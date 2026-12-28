@@ -16,6 +16,7 @@ import type { Kysely } from 'kysely';
 import { hostsOf, type InventoryNames } from '../actions/store';
 import type { ActionField } from '../actions/types';
 import type { LaunchedThrough } from '../approvals/shapers';
+import type { NobodyDecides } from '../approvals/types';
 import type { Schema } from '../db/schema';
 import { environmentImage } from '../environments/image';
 import type { FlowError } from '../flowErrors';
@@ -26,7 +27,7 @@ import {
   inventoryFs,
   modelOfText,
 } from '../inventories/store';
-import { namesIndex } from '../inventory/ansibleNames';
+import { commentedSources, namesIndex } from '../inventory/ansibleNames';
 import { type Git, GitError, refProblem, type TreeEntry } from '../projects/git';
 import { followLinks } from '../projects/links';
 import { missingFiles } from '../projects/notHeld';
@@ -266,7 +267,12 @@ export interface LaunchForm {
   /** AFS-272: the steps a run goes through when everything goes well, by title (`stepsOf`). */
   steps?: string[];
   /** AFS-272: the flow's approvals, by title, with the approvers each names (none: the default). */
-  approvals?: { title: string; approvers: string[] }[];
+  approvals?: {
+    title: string;
+    approvers: string[];
+    /** R3T6-5: nobody could decide it for a run that this person launches. */
+    nobodyDecides?: NobodyDecides;
+  }[];
   /** AFS-410: what the flow does to the devices, for the "What will happen" lines. */
   happens?: Happens;
   /**
@@ -797,17 +803,26 @@ export async function prepareLaunch(
           sets,
           ways,
           stats,
-          reading: async () =>
-            readInventoryVars(
+          reading: async () => {
+            const cfg = kept || inventory ? undefined : await readText('ansible.cfg');
+            const said = typeof cfg === 'string' ? commentedSources(cfg) : undefined;
+            const got = await readInventoryVars(
               deps.git,
               project.id,
               commit,
               await treeOf(),
               kept
                 ? { own: (await inventoryFs(kept.text).read(INVENTORY_FILE)) ?? '' }
-                : { inventory: inventory ?? '' },
+                : { inventory: inventory ?? said?.[0] ?? '' },
               await namesOf(),
-            ),
+            );
+            return said && said.length > 1
+              ? {
+                  ...got,
+                  unread: [...got.unread, 'ansible.cfg has a comment behind several inventories'],
+                }
+              : got;
+          },
         }
       : {}),
   });

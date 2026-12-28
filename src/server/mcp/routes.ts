@@ -20,7 +20,15 @@ import { Server, WebStandardStreamableHTTPServerTransport } from '@modelcontextp
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
 import { Access } from '../access/grants';
-import { comparedLines, evidenceWords, type Gate, throughWords, waysOut } from '../approvals/types';
+import {
+  absentWords,
+  comparedLines,
+  evidenceWords,
+  type Gate,
+  NOBODY_DECIDES,
+  throughWords,
+  waysOut,
+} from '../approvals/types';
 import type { Schema } from '../db/schema';
 import type { Inbox, InboxItem, InboxVerb } from '../inbox/types';
 import { INVENTORY_TOOL, listInventory } from '../inventory/mcp';
@@ -1001,11 +1009,14 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
               // AFS-395: what the flow found for the approvers, as text.
               ...(gate.summary ? { summary: summaryPlain(gate.summary) } : {}),
               // AFS-412: what this run found before the approval, apart from the earlier check.
-              ...(gate.summary || gate.hosts?.length
+              ...(gate.summary || gate.hosts?.length || gate.notHere?.length
                 ? {
                     found: {
                       ...(gate.summary ? { summary: summaryPlain(gate.summary) } : {}),
                       ...(gate.hosts?.length ? { waitingHosts: gate.hosts } : {}),
+                      ...(gate.notHere?.length
+                        ? { didNotGetHere: gate.notHere.map(absentWords) }
+                        : {}),
                     },
                   }
                 : {}),
@@ -1033,6 +1044,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
               ...(throughWords(a).length ? { launchedThrough: throughWords(a) } : {}),
               mayDecide: a.mayDecide,
               ...(a.why ? { why: a.why } : {}),
+              ...(gate.nobodyDecides ? { nobodyDecides: NOBODY_DECIDES } : {}),
             };
           }),
         );

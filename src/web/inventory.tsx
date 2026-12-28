@@ -27,6 +27,7 @@ import {
   useState,
 } from 'react';
 import type { FileDiff, InventoryView } from '../server/inventory/inventory';
+import type { Said } from '../server/inventory/reads';
 import { secretLooking } from '../server/inventory/secretNames';
 import type { Credential } from '../server/secrets/credentials';
 import { atLeast, useProjectAccess } from './access';
@@ -674,21 +675,14 @@ export function InventoryEditor({
               }}
             />
           )}
-          {model.problems.length > 0 && (
-            <div className="notice inv-problems" role="note">
-              <p>Ansible will refuse these lines:</p>
-              <ul>
-                {model.problems.map((p) => (
-                  <li key={`${p.file}:${p.line}`}>
-                    <code>
-                      {p.file}:{p.line + 1}
-                    </code>{' '}
-                    {p.message}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
+          <Problems
+            head="Ansible refuses these lines:"
+            problems={model.problems.filter((p: Said) => !p.goesOn)}
+          />
+          <Problems
+            head="Ansible reads these lines, but not as they look:"
+            problems={model.problems.filter((p: Said) => p.goesOn)}
+          />
           <div className="inv-main">
             <section className="panel inv-tree" aria-label="Groups and hosts">
               <Tree
@@ -885,6 +879,25 @@ export function InventoryEditor({
         </>
       )}
     </>
+  );
+}
+
+function Problems({ head, problems }: { head: string; problems: Said[] }) {
+  if (!problems.length) return null;
+  return (
+    <div className="notice inv-problems" role="note">
+      <p>{head}</p>
+      <ul>
+        {problems.map((p) => (
+          <li key={`${p.file}:${p.line}:${p.message}`}>
+            <code>
+              {p.file}:{p.line + 1}
+            </code>{' '}
+            {p.message}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

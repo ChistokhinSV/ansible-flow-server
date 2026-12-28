@@ -25,10 +25,17 @@ import type { LaunchField } from '@ansible-flow/core/run/launch';
 import { parseInput } from '@ansible-flow/core/run/launch';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { type Access, accessOf, atLeast } from '../access/grants';
-import { asNow, endRefused } from '../api/streams';
+import { asNow, endRefused, KEEP_ALIVE_MS, sayAlive } from '../api/streams';
 import { versionOf } from '../api/versions';
-import { approveHolders, decidersOf, gatesOf } from '../approvals/gates';
+import {
+  approvalPlace,
+  approveHolders,
+  decidersOf,
+  gatesOf,
+  nobodyDecides,
+} from '../approvals/gates';
 import { changersOf, type LaunchedThrough, throughOf } from '../approvals/shapers';
+import { NOBODY_DECIDES } from '../approvals/types';
 import { changedKeys } from '../audit/changes';
 import { administrator, inSession, signedIn } from '../auth/guards';
 import { FailureLimiter } from '../auth/limiter';
@@ -57,7 +64,7 @@ import {
 } from '../launch/prepare';
 import { withinLimit } from '../launch/reach';
 import { stepDevicesWords } from '../launch/stepDevices';
-import { valueText } from '../launch/values';
+import { runsWhenEmpty, valueText } from '../launch/values';
 import type { NotLaunched } from '../notify/notLaunched';
 import { getProject, getWorkspace } from '../projects/store';
 import type { VarIndexes } from '../projects/vars';
@@ -113,6 +120,7 @@ import {
   type ActionPlaceWords,
   type ActionSettings,
   actionEditAddress,
+  EMPTY_PARAM,
   REPLY_PARAM,
   replyObject,
   SYSTEM_NAME,
@@ -130,7 +138,6 @@ const NO_RUN = { error: 'not_found', message: 'No such run' };
 const LOOK_MS = 1000;
 /** AFS-207: the same person, action and values within this long is taken for the same press. */
 const TWIN_MS = 30_000;
-const KEEP_ALIVE_MS = 15_000;
 
 const SETTINGS = {
   type: 'object',
@@ -555,6 +562,14 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
               ? orWords(holders)
               : 'an administrator';
           happens.push(`It waits at ${node.title} until ${who} decides.`);
+          // R3T6-5: as the launch page says it, before anyone starts a run that nobody can let on.
+          const where = await approvalPlace(
+            db,
+            { id: place.project, workspace: place.workspace },
+            place.file,
+          );
+          if (await nobodyDecides(db, named, where, where.selfApprove ? [] : [user.id]))
+            happens.push(NOBODY_DECIDES);
         }
     }
     // AFS-176 (AFS-175's note): the values the action keeps fixed are not listed by their
@@ -613,7 +628,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
     values: Record<string, string>,
     inventory: InventoryNames | undefined,
   ): Record<string, number> | undefined => {
-    if (!inventory || inventory.dynamic) return undefined;
+    if (!inventory || inventory.dynamic || inventory.cut) return undefined;
     const counts: Record<string, number> = {};
     for (const f of fields)
       if (f.type === 'host_list' && values[f.name]?.trim()) {
@@ -640,16 +655,27 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       const given: Record<string, string> = {};
       let refused: string | undefined;
       let replyText: string | undefined;
+      const emptied = request.query?.[EMPTY_PARAM];
+      if (typeof emptied === 'string')
+        for (const name of emptied.split(',').filter(Boolean)) {
+          const field = fields.find((f) => f.name === name);
+          // A number, or yes or no, has no empty value: it runs with its start value, as on the form.
+          given[name] = (field && runsWhenEmpty(field, '')) ?? '';
+        }
       for (const [name, value] of Object.entries(request.query ?? {})) {
         if (Array.isArray(value)) {
           refused ??= `This link gives ${name.slice(0, 60)} more than once: it is not clear which to use. Ask whoever made the link to fix it.`;
           continue;
         }
         if (name === REPLY_PARAM) replyText = value;
+        else if (name === EMPTY_PARAM) continue;
         // AFS-260: an empty value (NetBox's for a device without an address) gives nothing:
         // the input keeps its start value and, when required, the form asks for it.
-        else if (value.trim()) given[name] = value;
-        else if (!fields.some((f) => f.name === name)) given[name] = value;
+        else if (value.trim()) {
+          if (Object.hasOwn(given, name))
+            refused ??= `This link gives ${name.slice(0, 60)} a value and says that it is empty: it is not clear which to use. Ask whoever made the link to fix it.`;
+          else given[name] = value;
+        } else if (!fields.some((f) => f.name === name)) given[name] = value;
       }
       const unknown = Object.keys(given).find((n) => !fields.some((f) => f.name === n));
       if (unknown)
@@ -1289,6 +1315,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         });
         let open = true;
         let last = '';
+        let looked = Date.now();
         const send = async () => {
           if (!open) return;
           if (!(await queue.get(id))) return;
@@ -1304,6 +1331,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
           }
           const { run } = may;
           const now = await progress(may);
+          looked = Date.now();
           const said = JSON.stringify(now);
           if (said !== last && open) {
             last = said;
@@ -1341,7 +1369,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         });
         looking = setInterval(() => void send().catch(() => undefined), LOOK_MS * 2);
         alive = setInterval(() => {
-          if (open) raw.write(': still here\n\n');
+          if (open) sayAlive(raw, looked);
         }, KEEP_ALIVE_MS);
         return reply;
       },
@@ -1498,7 +1526,11 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
     }
     if (groups.length) {
       const inventory = await inventoryOf(config, prepared.form);
-      const missing = inventory && !inventory.dynamic && groups.find((g) => !inventory.groups[g]);
+      const missing =
+        inventory &&
+        !inventory.dynamic &&
+        !inventory.cut &&
+        groups.find((g) => !inventory.groups[g]);
       if (missing)
         throw new ActionError(
           'invalid',

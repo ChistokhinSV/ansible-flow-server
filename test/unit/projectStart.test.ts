@@ -93,6 +93,23 @@ describe('archives', () => {
     expect(text(fromTar, 'flows/a.flow.yaml')).toBe('a');
   });
 
+  it('takes the zip of Windows PowerShell 5.1: folders with a backslash at the end (R3T6-6)', async () => {
+    const bytes = zip({
+      'net\\roles\\': '',
+      'net\\roles\\ntp\\': '',
+      'net\\roles\\ntp\\tasks\\main.yml': '- debug:\n',
+      'net\\site.yml': '- hosts: all\n',
+    });
+    expect([...(await archiveFiles(bytes, LIMITS)).keys()].sort()).toEqual([
+      'roles/ntp/tasks/main.yml',
+      'site.yml',
+    ]);
+    // A name that really is a file and a folder is said, not a failure of the server.
+    await expect(archiveFiles(zip({ a: 'x', 'a-b': 'y', 'a/c': 'z' }), LIMITS)).rejects.toThrow(
+      'The archive has a as a file and as a folder',
+    );
+  });
+
   it('refuses paths that leave the project, a .git folder, links, and what is not an archive', async () => {
     expect(await refusal(archiveFiles(zip({ '../evil.yml': 'x' }), LIMITS))).toMatch(
       /outside the project: "..\/evil.yml"/,

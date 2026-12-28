@@ -17,6 +17,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { ApiError, api } from './api';
+import { sayBehind, sayUpToDate } from './behind';
 import { guide } from './guide';
 import { isRefusal, refusedNow, sayRefused } from './refused';
 import { holdUnsaved, Link, navigate } from './router';
@@ -36,6 +37,29 @@ export const messageOf = (error: unknown): string =>
  * AFS-461: `poll` is the reload of a timer: it asks no more once the answer was a refusal (401,
  * 403, 404), and the page then says that it is no longer kept up to date.
  */
+const ANSWER_MS = 15_000;
+
+/**
+ * R3T6-3: what is read again on a timer and gets no answer (nor an error) is not up to date. One
+ * unanswered question may be followed by others: the first of them counts.
+ */
+function useAnswers() {
+  const id = useId();
+  const heard = useRef(Date.now());
+  const waiting = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const answered = useCallback(() => {
+    heard.current = Date.now();
+    clearTimeout(waiting.current);
+    waiting.current = undefined;
+    sayUpToDate(id);
+  }, [id]);
+  const asked = useCallback(() => {
+    waiting.current ??= setTimeout(() => sayBehind(id, heard.current), ANSWER_MS);
+  }, [id]);
+  useEffect(() => answered, [answered]);
+  return { asked, answered };
+}
+
 export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
   // `failure`: what the error was, for a page that shows more of it than its words (AFS-164).
   const [state, setState] = useState<{
@@ -49,6 +73,7 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
   const [turn, setTurn] = useState(0);
   const over = useRef(false);
   const polled = useRef(false);
+  const { asked, answered } = useAnswers();
   // biome-ignore lint/correctness/useExhaustiveDependencies: the caller names what a load depends on
   useEffect(() => {
     let current = true;
@@ -56,7 +81,10 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
     polled.current = false;
     over.current = false;
     setState((before) => ({ ...before, loading: true, error: undefined, failure: undefined }));
-    load().then(
+    if (byTimer) asked();
+    const answer = load();
+    answer.then(answered, answered);
+    answer.then(
       (data) => current && setState({ data, loading: false }),
       (error) => {
         if (!current) return;

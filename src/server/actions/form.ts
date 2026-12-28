@@ -82,7 +82,7 @@ export function problemsOf(
     if (f.type !== 'host_list' || !inventory) continue;
     // A group the inventory does not have offers no hosts: every name is outside it.
     const outside = f.group
-      ? outsideGroup(f, value, groupHosts(inventory.groups, f.group) ?? [])
+      ? outsideGroup(f, value, groupHosts(inventory.groups, f.group) ?? [], inventory.unread)
       : undefined;
     const wrong = outside ?? hostProblem(f, value, inventory);
     if (wrong) problems.push(wrong);
@@ -129,14 +129,20 @@ export async function hostsAnswer(
         }
       : {}),
     ...(index.dynamic ? { dynamic: true } : {}),
-    ...(!index.hosts.length && !groups.length
-      ? {
-          why: index.dynamic
-            ? 'The inventory finds its hosts when it runs: type the names'
-            : 'The inventory names no hosts',
-        }
-      : {}),
+    ...(index.unread ? { unread: index.unread } : {}),
+    ...(!index.dynamic && !index.unread && index.stops ? { stops: index.stops } : {}),
+    ...whyNone(index, groups),
   };
+}
+
+function whyNone(index: InventoryNames, groups: string[]): { why?: string } {
+  if (index.unread)
+    return { why: `The inventory could not be read here: ${index.unread}. Type the names` };
+  if (index.stops && !index.dynamic)
+    return { why: `A run will not start: Ansible stops reading the inventory at ${index.stops}` };
+  if (index.hosts.length || groups.length) return {};
+  if (index.dynamic) return { why: 'The inventory finds its hosts when it runs: type the names' };
+  return { why: 'The inventory names no hosts' };
 }
 
 export type Held =

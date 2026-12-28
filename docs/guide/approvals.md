@@ -15,7 +15,8 @@ decision. If the designer version in this server cannot run such a flow that way
 
 The values that steps after the approval read are kept with the run while it waits, but never one that
 holds the text of a secret. If a later step reads such a value, the run fails before anybody is asked
-and names the step and the output: give that step the secret as an input of its own. A value that is
+and names the step, the output and the secrets the run was given (never their values): give that step
+the secret as an input of its own. A value that is
 only the same as a secret by chance is treated the same way. With the designer version in this server,
 a run also ends there when the name of a waiting device holds the text of a secret.
 
@@ -29,6 +30,10 @@ a run also ends there when the name of a waiting device holds the text of a secr
 - **No self-approval by default**: whoever launched the run cannot approve it unless an
   administrator enables **Who launched a run may decide its approvals** under **Govern › Access**
   (`selfApprove`).
+- **When nobody can decide**: on a server with one administrator, a run they launch has no one left
+  to decide it. The launch page says so before you start it, and the approval says so while it
+  waits, with the link to **Govern › Access**: give someone else **Approve**, or turn that setting
+  on.
 - **The same holds for who chose what an unattended run does.** A schedule or a
   [signed link](actions.md#signed-links-automated-triggers) launches as its owner, whoever changed
   it last. So the run's approvals are not decided by:
@@ -65,7 +70,8 @@ Before you decide, each gate shows what happens next:
 - **This run found**: what this run found before the approval. When the approval step has a
   **Summary** in the flow, it is what the run computed for the approvers when the hosts got there,
   for example which hosts will change and from which version to which. Then the hosts that wait
-  there.
+  there, and the hosts that did not get there, each with the step where it fell out and why. The
+  decision is not about those. The mail to the approvers names them too.
 - **Earlier check**: the latest **Check** run of the same operation that had ended before this
   run was launched: how it went and when, then that check compared with this run. Each line reads
   **same**, **differs** (and how) or **not verified**:

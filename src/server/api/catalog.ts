@@ -968,7 +968,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'may run the published operation',
     C,
   )(
-    'AFS-176: what a link to a published operation gives (its query: values by input name, `_reply` where the result goes back): the form, the values, what is missing or not right, and whether it is ready to confirm. Nothing runs',
+    'AFS-176: what a link to a published operation gives (its query: values by input name, `_reply` where the result goes back, `_empty` the inputs that are empty on purpose, by name between commas): the form, the values, what is missing or not right, and whether it is ready to confirm. Nothing runs',
     json(ANSWERS.publishedLink),
   ),
   'GET /api/v1/operations/published/:id/hosts': S(
@@ -1146,7 +1146,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     R,
   )(
-    'The run as it goes, as server-sent events: run, view, output, end',
+    'The run as it goes, as server-sent events: run, view, output, end, and `alive` every 15 seconds while the server can read it (every stream has it)',
     EVENTS('run, view, output and end: the run as it goes'),
   ),
   'POST /api/v1/runs/:id/cancel': S(

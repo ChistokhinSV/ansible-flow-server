@@ -32,6 +32,7 @@ import type {
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
 import { accessOf } from '../access/grants';
+import { KEEP_ALIVE_MS, sayAlive } from '../api/streams';
 import { signedIn } from '../auth/guards';
 import type { SessionUser } from '../auth/sessions';
 import type { Schema } from '../db/schema';
@@ -52,7 +53,6 @@ const HERE_MS = 45_000;
 const FLUSH_MS = 3_000;
 /** How often a stream reads the draft's revision (an edit made through another server). */
 const LOOK_MS = 1_500;
-const KEEP_ALIVE_MS = 25_000;
 /** AFS-393: how long the role list waits for an image's collection roles the first time. */
 const ROLES_WAIT_MS = 20_000;
 
@@ -108,6 +108,34 @@ const STATUS: Record<DraftError['code'], number> = {
   values: 409,
   invalid: 400,
 };
+
+/**
+ * R3T6-14: the published operations that run this flow of the project's branch at one commit, and
+ * not at the one just saved: the save changes nothing for who runs them.
+ */
+async function publishedBehind(
+  db: Kysely<Schema>,
+  projectId: string,
+  file: string,
+  commit: string,
+): Promise<{ name: string; commit: string }[]> {
+  const branch = (await getProject(db, projectId))?.gitRef;
+  const rows = await db
+    .selectFrom('launch_config')
+    .select(['name', 'git_ref', 'commit_id', 'form_commit'])
+    .where('project_id', '=', projectId)
+    .where('flow_file', '=', file)
+    .where('form_title', 'is not', null)
+    .where('form_enabled', '=', 1)
+    .orderBy('name')
+    .execute();
+  return rows.flatMap((r) => {
+    const runs = r.form_commit ?? r.commit_id;
+    return runs && runs !== commit && (!r.git_ref || r.git_ref === branch)
+      ? [{ name: r.name, commit: runs }]
+      : [];
+  });
+}
 
 const editorOf = (u: SessionUser): Editor => ({ id: u.id, login: u.login, name: u.name });
 
@@ -402,10 +430,12 @@ export function registerDrafts(
       savingListeners.set(id, savingSet);
       // An edit made through another server is seen here by its revision; a draft saved or
       // discarded there is gone here.
+      let looked = Date.now();
       const looking = setInterval(() => {
         void drafts
           .text(id)
           .then((t) => {
+            looked = Date.now();
             if (!t) {
               send('discarded', {});
               finish();
@@ -415,7 +445,7 @@ export function registerDrafts(
           .catch(() => undefined);
       }, LOOK_MS);
       const alive = setInterval(() => {
-        if (open) raw.write(': still here\n\n');
+        if (open) sayAlive(raw, looked);
       }, KEEP_ALIVE_MS);
       const finish = () => {
         if (!open) return;
@@ -635,8 +665,14 @@ export function registerDrafts(
       const body = request.body ?? {};
       await flushPages(request.params.id, me, body.tab);
       const { tab: _tab, answerConflicts, ...options } = body;
+      const of = await drafts.get(request.params.id);
       try {
-        return await drafts.save(request.params.id, { ...editorOf(me), email }, options);
+        const done = await drafts.save(request.params.id, { ...editorOf(me), email }, options);
+        const stillOn =
+          of && !done.unchanged
+            ? await publishedBehind(deps.db, of.project, of.file, done.commit).catch(() => [])
+            : [];
+        return { ...done, ...(stillOn.length ? { stillOn } : {}) };
       } catch (e) {
         // AFS-149: the pages ask for clashes as an answer, not a refusal (a 409 is a console error).
         if (answerConflicts && e instanceof DraftError && e.code === 'conflict')

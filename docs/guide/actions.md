@@ -59,7 +59,8 @@ main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when i
   the version.
 - **The commit it runs**: a published operation with real runs runs one commit, the one it was
   published at (or turned to real runs at), so a change pushed to its branch never reaches its
-  runners unseen. When the branch moves on, its Settings say so (_main has moved on to
+  runners unseen. Save of a flow names the published operations that still run an older commit. When
+  the branch moves on, its Settings say so (_main has moved on to
   4b81c07d9a2e (2 newer commits)_). **Update to latest** lists those commits and the files they
   change; **Update to 4b81c07d9a2e** then runs that commit, and only that one: if the branch
   moved again in between, nothing changes and the list is read again. The audit log records each
@@ -149,8 +150,9 @@ becomes a chip with **×** to take it out, and a counter says how many it takes 
 
 - An input that takes **one host** shows groups but does not take them ("a group, 12 hosts: pick one
   host"); a second pick takes the place of the first.
-- Names must be in the inventory. When the inventory has a dynamic source (or cannot be read), a
-  name it does not list can be added: it is checked when the run starts.
+- Names must be in the inventory. When the inventory has a dynamic source, or a part of it could not be
+  read here (the form says why), a name it does not list can be added: it is checked when the run
+  starts. A device scope and an input narrowed to a group refuse what cannot be checked.
 - A link that gives a group for a one-host input is not right: the form opens with that field empty
   and the reason under it ("Switch takes one host; edge is a group of 12").
 - The confirmation names the hosts: "Switch on 1 host: sw-edge-02".
@@ -173,7 +175,7 @@ Under **Links** on `/operations/<id>/edit`, you can generate pre-filled URLs
 (`https://flows.example.com/a/<operation id>?<input>=<value>&…`):
 
 - **A link with values**: pre-fill some or all asked inputs to share in tickets, chat or runbooks
-  (runners also have **Copy a link with these values** on the form, a start value you emptied included; where the browser does not let
+  (runners also have **Copy a link with these values** on the form; `_empty=note,ntp` in it names the start values you emptied, which are empty for who opens it too; where the browser does not let
   the page copy, the link is shown under it to copy by hand). Opening a link never starts a run:
   a complete link opens a confirmation page with **Run**, and an incomplete one asks only for the
   missing fields.

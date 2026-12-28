@@ -199,6 +199,10 @@ Open an operation's **Launch** tab (or click **Run** directly on a flow's canvas
 
 ![A run on the workbench: Details on the left, canvas in the middle, Terminal below](images/run.png)
 
+When the server is not heard for a while (the line is down, or silent), a page that follows something
+live says **Not up to date** and when it last heard. It tries again by itself, and the line goes away
+once it is up to date.
+
 Queued runs execute up to `AFS_MAX_RUNS` (default `4`) on the server's built-in worker and
 `AFS_MAX_RUNS_PER_PROJECT` (`1`) per project.
 

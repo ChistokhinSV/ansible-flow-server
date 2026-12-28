@@ -16,6 +16,7 @@ import {
   type LaunchConfig,
   type Run,
 } from './api';
+import { behindSince } from './behind';
 import { ask } from './confirm';
 import { useNarrow } from './debugger';
 import { AWAY_WORDS, allFit, changeWords, oldValueWords, subjectOf } from './draftWords';
@@ -691,7 +692,7 @@ export function FlowPage({
   useEffect(() => {
     if (!waitsWhileEditing) return;
     setClock(Date.now());
-    const timer = setInterval(() => refusedNow() ?? setClock(Date.now()), 15_000);
+    const timer = setInterval(() => refusedNow() ?? behindSince() ?? setClock(Date.now()), 15_000);
     return () => clearInterval(timer);
   }, [waitsWhileEditing]);
   // AFS-287: a canvas loaded again while a debug run is in place here (after Stop editing, in
@@ -1400,6 +1401,15 @@ export function addActivity(list: Activity[], next: Activity): Activity[] {
 const listWords = (names: string[]) =>
   names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? '');
 
+/** R3T6-14: after a save, the published operations it changes nothing for. */
+export function stillOnWords(ops?: { name: string; commit: string }[]): string {
+  if (!ops?.length) return '';
+  const [one] = ops;
+  return ops.length === 1 && one
+    ? ` The published operation ${one.name} still runs ${one.commit.slice(0, 12)}, without this change, until it is updated on its Settings page.`
+    : ` These published operations still run an older commit, without this change, until each is updated on its Settings page: ${listWords(ops.map((o) => o.name))}.`;
+}
+
 /** AFS-186: " with Mia Ortega as co-author", " with A and B as co-authors", or nothing. */
 export function coAuthorWords(names?: string[]): string {
   if (!names?.length) return '';
@@ -1842,7 +1852,7 @@ export function DraftBar({
             {done.added?.length
               ? `, with the sample's ${done.added.length} file${done.added.length === 1 ? '' : 's'}`
               : ''}
-            {coAuthorWords(done.coAuthors)}.
+            {coAuthorWords(done.coAuthors)}.{stillOnWords(done.stillOn)}
             {done.leftOut?.length
               ? ` Not in it, as what they stood at is gone or was replaced: the comment${done.leftOut.length === 1 ? '' : 's'} ${done.leftOut.join(' ; ')}`
               : ''}

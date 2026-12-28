@@ -892,6 +892,81 @@ export async function wouldDecide(
   return !!held;
 }
 
+/**
+ * R3T6-5: nobody on the server may decide this approval now, administrators counted in: then its
+ * run waits without an answer. The rule of `whyNot`, asked of everyone who can sign in. `except`:
+ * who launched the run and who shaped it, where the workspace does not let them decide.
+ */
+export async function nobodyDecides(
+  db: Db,
+  approvers: readonly string[],
+  place: { workspace: string; project: string; flowFile: string },
+  except: readonly string[],
+): Promise<boolean> {
+  const people = (
+    await db
+      .selectFrom('user_account')
+      .select(['id', 'login', 'is_admin'])
+      .where('disabled', '=', 0)
+      .execute()
+  ).filter((p) => !except.includes(p.id));
+  if (people.some((p) => p.is_admin === 1)) return false;
+  const grants = await db
+    .selectFrom('access_grant')
+    .select('principal_id')
+    .where('level', '=', 'approve')
+    .where('workspace_id', '=', place.workspace)
+    .where((eb) =>
+      eb.or([
+        eb('project_id', 'is', null),
+        eb.and([eb('project_id', '=', place.project), eb('flow_file', '=', place.flowFile)]),
+      ]),
+    )
+    .execute();
+  const holders = new Set(grants.map((g) => g.principal_id));
+  const wanted = new Set(approvers.map((a) => a.toLowerCase()));
+  const members = await db
+    .selectFrom('group_member')
+    .innerJoin('user_group', 'user_group.id', 'group_member.group_id')
+    .select(['group_member.user_id as user', 'user_group.id', 'user_group.name'])
+    .execute();
+  return !people.some((p) => {
+    const groups = members.filter((m) => m.user === p.id);
+    return (
+      (holders.has(p.id) || groups.some((g) => holders.has(g.id))) &&
+      (!wanted.size ||
+        wanted.has(p.login.toLowerCase()) ||
+        groups.some((g) => wanted.has(g.name.toLowerCase())))
+    );
+  });
+}
+
+/** Where an approval of a flow is decided, and whether who launches a run may decide it. */
+export async function approvalPlace(
+  db: Db,
+  project: { id: string; workspace: string },
+  flowFile: string,
+): Promise<{
+  workspace: string;
+  project: string;
+  flowFile: string;
+  key: string;
+  selfApprove: boolean;
+}> {
+  const row = await db
+    .selectFrom('workspace')
+    .select(['key', 'self_approve'])
+    .where('id', '=', project.workspace)
+    .executeTakeFirstOrThrow();
+  return {
+    workspace: project.workspace,
+    project: project.id,
+    flowFile,
+    key: row.key,
+    selfApprove: row.self_approve === 1,
+  };
+}
+
 /** Why this person may not decide this gate; undefined when they may. */
 export function whyNot(
   who: Decider,

@@ -16,7 +16,7 @@ import type { Kysely } from 'kysely';
 import type { ActionReply } from '../actions/types';
 import { waitingHosts, wouldDecide } from '../approvals/gates';
 import type { LaunchedThrough } from '../approvals/shapers';
-import { throughWords } from '../approvals/types';
+import { type AbsentHost, absentWords, type Gate, throughWords } from '../approvals/types';
 import type { Schema } from '../db/schema';
 import type { Logger } from '../log';
 import { type LostReason, type LostReport, lostWords, placeWords } from '../runs/contact';
@@ -124,6 +124,16 @@ const UNSUCCESSFUL = new Set(['failed', 'lost']);
 /** AFS-143: how a run ended, in the words the pages use. */
 const ENDED_WORDS = STATE_WORDS;
 
+/** R3T6-4: the devices an approval's mail names as not there, the first 20. */
+const absentLines = (absent: readonly AbsentHost[]): string[] =>
+  absent.length
+    ? [
+        `Did not get to this approval (${absent.length}):`,
+        ...absent.slice(0, 20).map((h) => `  ${absentWords(h)}`),
+        ...(absent.length > 20 ? [`  and ${absent.length - 20} more`] : []),
+      ]
+    : [];
+
 export class Notifier {
   private readonly channels: Map<ChannelKind, Channel>;
   private timer: NodeJS.Timeout | undefined;
@@ -149,6 +159,11 @@ export class Notifier {
       }
     | undefined
   >;
+
+  /** R3T6-4: the devices that did not get to a waiting approval (approvals/notHere.ts). */
+  notHere?:
+    | ((gate: Pick<Gate, 'run' | 'status' | 'hosts' | 'node'>) => Promise<AbsentHost[]>)
+    | undefined;
 
   constructor(
     private readonly db: Db,
@@ -520,6 +535,13 @@ export class Notifier {
         hosts.length > 20
           ? `${hosts.slice(0, 20).join(', ')} and ${hosts.length - 20} more`
           : hosts.join(', ');
+      const absent =
+        (await this.notHere?.({
+          run: run.id,
+          status: 'waiting',
+          hosts,
+          node: { id: gate.node_id, key: gate.node_key, title: gate.title },
+        }).catch(() => undefined)) ?? [];
       const link = this.link(`/runs/${run.id}`);
       // AFS-146: what the approver needs to decide: the run's inputs (secrets as ***), and
       // whether it changes anything.
@@ -534,6 +556,7 @@ export class Notifier {
         ...(hosts.length
           ? [`${hosts.length === 1 ? 'Host' : `Hosts (${hosts.length})`} waiting: ${shownHosts}`]
           : []),
+        ...absentLines(absent),
         // AFS-193: a list or group address reaches who launched it too: they do not decide it.
         `Launched by ${run.requestedName} (${run.mode === 'real' ? 'a real run' : 'a check run'})${launcherLeftOut ? ', who does not decide it' : ''}.`,
         // AFS-493: who chose what it does, when that was not its launcher alone.
@@ -555,6 +578,7 @@ export class Notifier {
             ...(approval.intent ? { intent: approval.intent } : {}),
             ...(found ? { summary: found } : {}),
             ...(hosts.length ? { hosts } : {}),
+            ...(absent.length ? { notHere: absent } : {}),
             ...(gate.deadline ? { deadline: gate.deadline } : {}),
           },
           ...(link ? { link } : {}),

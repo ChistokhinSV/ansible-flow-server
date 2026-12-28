@@ -16,6 +16,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
 import { type Access, accessOf, atLeast } from '../access/grants';
 import { manager } from '../access/manager';
+import { KEEP_ALIVE_MS, sayAlive } from '../api/streams';
 import { administrator, signedIn } from '../auth/guards';
 import { FailureLimiter } from '../auth/limiter';
 import type { Schema } from '../db/schema';
@@ -83,8 +84,6 @@ export interface ProjectDeps {
   vars?: VarIndexes;
 }
 
-/** A comment line now and then keeps a quiet stream open through proxies. */
-const KEEP_ALIVE_MS = 25_000;
 /** AFS-61: a hook's body is read only for its signature; GitHub sends at most 25 MB. */
 const HOOK_BODY_MAX = 25 * 1024 * 1024;
 const COMMIT_PATTERN = { type: 'string', pattern: '^[0-9a-f]{40}$' };
@@ -835,7 +834,7 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
     send('commit', { commit: project.commit ?? null });
     const unwatch = await deps.watch.watch(project.id, (move) => send('moved', move));
     const alive = setInterval(() => {
-      if (open) raw.write(': still here\n\n');
+      if (open) sayAlive(raw);
     }, KEEP_ALIVE_MS);
     streams.add(raw);
     raw.on('close', () => {

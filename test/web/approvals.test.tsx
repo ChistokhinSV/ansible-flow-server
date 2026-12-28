@@ -267,6 +267,9 @@ describe('approvals', () => {
         rejectedEnds: true,
         summary: 'Backups saved on **3** devices',
         hosts: ['fw-01', 'sw-edge-01', 'sw-edge-02'],
+        notHere: [
+          { name: 'sw-edge-04', words: 'unreachable at Precheck', reason: 'No route to host' },
+        ],
         evidence: {
           checkRun: {
             id: 'r0',
@@ -288,7 +291,14 @@ describe('approvals', () => {
     const old = {
       ...waiting('r2', false, 'Only change-board may decide this approval'),
       // A gate opened before the steps were kept: the next step alone; no check run yet.
-      gate: gate({ id: 'g-r2', run: 'r2', next: { approved: 'Upgrade' }, evidence: {} }),
+      gate: gate({
+        id: 'g-r2',
+        run: 'r2',
+        next: { approved: 'Upgrade' },
+        evidence: {},
+        deciders: [],
+        nobodyDecides: { accessPage: '/w/net/-/access' },
+      }),
     };
     routes = {
       'GET /session': () => ({ body: omar }),
@@ -312,6 +322,14 @@ describe('approvals', () => {
     const found = yours.querySelector('[data-gate-found]') as HTMLElement;
     expect(found.textContent).toMatch(/^This run found/);
     expect(found.textContent).toMatch(/Backups saved on 3 devices/);
+    // R3T6-4: who fell out before it is said where the decision is made, and in its question.
+    expect(found.textContent).toContain(
+      '1 host did not get here: your decision is not about it.sw-edge-04: unreachable at Precheck (No route to host)',
+    );
+    answer = false;
+    fireEvent.click(within(yours).getByRole('button', { name: /^Approve…/ }));
+    await waitFor(() => expect(questions).toHaveLength(1));
+    expect(questions[0]).toContain('1 other host did not get here and does not go on.');
     const earlier = yours.querySelector('[data-gate-evidence]') as HTMLElement;
     expect(earlier.textContent).toMatch(/^Earlier check/);
     const evidence = within(earlier).getByRole('link', { name: 'Check run #6' });
@@ -336,6 +354,14 @@ describe('approvals', () => {
     // A gate opened before the rejected path was kept says its rejected step, or that the hosts
     // stop.
     expect(within(others).getByText('The hosts do not go on')).toBeTruthy();
+    // R3T6-5: nobody can decide it: said, with the setting and the way to it.
+    expect(others.textContent).toContain('Who decides: nobody can now');
+    expect(others.querySelector('[data-nobody-decides]')?.textContent).toMatch(
+      /it waits without an answer\..*"Who launched a run may decide its approvals": Govern › Access\./,
+    );
+    expect(within(others).getByRole('link', { name: 'Govern › Access' }).getAttribute('href')).toBe(
+      '/w/net/-/access',
+    );
     expect(within(others).getByText('No earlier check of this operation')).toBeTruthy();
   });
 

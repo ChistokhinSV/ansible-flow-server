@@ -867,8 +867,10 @@ export const SCHEMAS = {
       decidedAt: time,
       comment: str,
       hosts: strings,
+      notHere: listOf(obj({ name: str, words: str }, { reason: str })),
       decidedByName: str,
       deciders: strings,
+      nobodyDecides: obj({}, { accessPage: str }),
       next: obj({}, { approved: str, rejected: str, timeout: str }),
       after: strings,
       rejectedAfter: strings,
@@ -1113,6 +1115,10 @@ export const SCHEMAS = {
       credentialNames: strings,
       environmentInfo: obj({ name: str }, { image: str, why: str }),
       flowGone: str,
+      noMail: {
+        const: true,
+        description: 'This server has no mail server: nobody is told by mail',
+      },
       where: {
         ...obj(
           {
@@ -1189,7 +1195,9 @@ export const SCHEMAS = {
       limit: str,
       origins: textMap,
       steps: strings,
-      approvals: listOf(obj({ title: str, approvers: strings })),
+      approvals: listOf(
+        obj({ title: str, approvers: strings }, { nobodyDecides: obj({}, { accessPage: str }) }),
+      ),
       happens: obj(
         {
           contact: { type: 'string', enum: ['yes', 'no', 'unknown'] },
@@ -2228,6 +2236,16 @@ export const ANSWERS = {
       inGroup: { type: 'object', additionalProperties: strings },
       sizes: { type: 'object', additionalProperties: int },
       why: str,
+      unread: {
+        ...str,
+        description:
+          'Why a part of the inventory could not be read here: a name it does not list may be given, and is checked when the run starts',
+      },
+      stops: {
+        ...str,
+        description:
+          'The file and line at which Ansible stops reading the inventory: a run will not start',
+      },
       scope: obj({ allow: strings, max: int }, {}, 'AFS-447: the scope the names are cut to'),
     },
     'The inventory names a host list of a published operation offers',
@@ -2672,7 +2690,16 @@ export const ANSWERS = {
     anyOf: [
       obj(
         { commit: str },
-        { unchanged: { const: true }, coAuthors: strings, added: strings, leftOut: strings },
+        {
+          unchanged: { const: true },
+          coAuthors: strings,
+          added: strings,
+          leftOut: strings,
+          stillOn: {
+            ...listOf(obj({ name: str, commit: str })),
+            description: 'The published operations of this flow that go on with an older commit',
+          },
+        },
         'The commit made',
       ),
       obj(

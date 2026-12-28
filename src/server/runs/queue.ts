@@ -37,6 +37,7 @@ import type { TypedHosts } from '../launch/typedHosts';
 import { serverMeta } from '../meta';
 import { open, seal } from '../secrets/crypto';
 import type { MasterKey } from '../secrets/masterKey';
+import { withSecretsNamed } from './carry';
 import {
   bothChanged,
   type ChangedTwice,
@@ -2682,7 +2683,10 @@ export class RunQueue {
       const state: Outcome = outcome;
       // AFS-147: who stopped it, by the name the pages show people by.
       const who = row.cancelled_by ? await nameOf(trx, row.cancelled_by) : undefined;
-      const why = state === 'cancelled' ? stoppedBy(error, who) : error;
+      const why =
+        state === 'cancelled'
+          ? stoppedBy(error, who)
+          : error && (await secretsSaid(trx, row, error));
       // AFS-499: never before it started: a worker's clock may be behind, or one here set back.
       const ended = row.started_at && row.started_at > iso(now) ? row.started_at : iso(now);
       this.unsaid.set(id, { token, ended });
@@ -3697,6 +3701,31 @@ export function pausedGoneView(viewJson: string, title: string, why = pausedGone
 }
 
 /** AFS-147: a person's name by their login; the login when they have no name (or are gone). */
+/** R3T6-8: a stop over a secret kept at an approval names the run's secrets, wherever it ran. */
+async function secretsSaid(
+  db: Db,
+  row: { inputs_shown_json: string; credentials_json: string },
+  error: string,
+): Promise<string> {
+  // Any other end needs no lookup.
+  if (withSecretsNamed(error, [], []) === error) return error;
+  const shown = JSON.parse(row.inputs_shown_json) as Record<string, unknown>;
+  const ids = JSON.parse(row.credentials_json) as string[];
+  const creds = ids.length
+    ? await db
+        .selectFrom('credential')
+        .select('name')
+        .where('id', 'in', ids)
+        .orderBy('name')
+        .execute()
+    : [];
+  return withSecretsNamed(
+    error,
+    Object.keys(shown).filter((name) => shown[name] === '***'),
+    creds.map((c) => c.name),
+  );
+}
+
 async function nameOf(db: Db, login: string): Promise<string> {
   const row = await db
     .selectFrom('user_account')

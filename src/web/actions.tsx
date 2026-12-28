@@ -6,6 +6,7 @@
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import {
   actionEditAddress,
+  EMPTY_PARAM,
   type PublishedStanding,
   publishedWords,
   runnersWords,
@@ -56,8 +57,8 @@ export { actionEditAddress };
 
 /**
  * AFS-201: the full link to an action with these values filled in, to hand to someone. An empty one
- * is left for the person who opens it, unless it has a start value: emptied, it goes as empty, or
- * that value would come back. An action never asks a secret, so none is in it.
+ * is left for the person who opens it, unless it has a start value: emptied, it is named as empty
+ * (EMPTY_PARAM), or that value would come back. An action never asks a secret, so none is in it.
  */
 export function linkWithValues(
   origin: string,
@@ -65,13 +66,18 @@ export function linkWithValues(
   values: Record<string, string>,
   starts: Record<string, string> = {},
 ): string {
-  const query = new URLSearchParams(
-    Object.entries(values)
-      .map(([name, value]) => [name, value.trim()] as [string, string])
-      .filter(([name, value]) => value || starts[name]?.trim()),
-  ).toString();
+  const query = queryOf(values, starts);
   return `${origin}/a/${encodeURIComponent(id)}${query ? `?${query}` : ''}`;
 }
+
+function queryOf(values: Record<string, string>, starts: Record<string, string>): string {
+  const given = Object.entries(values).map(([name, value]) => [name, value.trim()] as const);
+  const query = new URLSearchParams(given.filter(([, v]) => v).map(([n, v]) => [n, v]));
+  const emptied = given.filter(([n, v]) => !v && starts[n]?.trim()).map(([n]) => n);
+  if (emptied.length) query.set(EMPTY_PARAM, emptied.join(','));
+  return query.toString();
+}
+
 export const progressAddress = (run: string) => `/operations/runs/${encodeURIComponent(run)}`;
 
 const names = hostNames;
@@ -135,7 +141,7 @@ export function pickedWords(picked: readonly string[], sizes: Record<string, num
 
 /** AFS-207: how many hosts a host list's value names, from the group sizes the form read. */
 function countOf(value: string, hosts: ActionHosts | undefined): number | undefined {
-  if (!hosts?.sizes || hosts.dynamic) return undefined;
+  if (!hosts?.sizes || hosts.dynamic || hosts.unread) return undefined;
   let n = 0;
   for (const name of names(value)) n += hosts.sizes[name] ?? 1;
   return n;
@@ -436,6 +442,10 @@ interface Picks {
   why?: string;
   /** AFS-215: a dynamic source finds hosts when it runs: other names may be typed. */
   dynamic?: boolean;
+  /** Why a part of the inventory could not be read here: other names may be typed too. */
+  unread?: string;
+  /** The file and line at which Ansible stops reading the inventory. */
+  stops?: string;
 }
 
 /** AFS-215: how many names the picker lists at once; a search narrows the rest. */
@@ -470,7 +480,7 @@ function HostPicker({
   const all = p?.names ?? [];
   const sizes = p?.sizes ?? {};
   // Free names: a source that finds hosts when it runs, or nothing to pick from.
-  const free = !!p && (!!p.dynamic || (!all.length && !!p.why));
+  const free = !!p && (!!p.dynamic || !!p.unread || (!all.length && !!p.why));
   const typed = query.trim();
   const q = typed.toLowerCase();
   const matching = all.filter((n) => !q || n.toLowerCase().includes(q));
@@ -616,8 +626,13 @@ function HostPicker({
         <small className="muted" id={`${id}-hint`}>
           {hint}
           {free
-            ? `${hint ? ' ' : ''}${p?.dynamic ? 'Names the inventory finds when it runs may be typed: they are checked when the run starts.' : `${p?.why ?? ''}.`}`
+            ? `${hint ? ' ' : ''}${p?.unread ? `The inventory could not be read here: ${p.unread}. Other names may be typed: they are checked when the run starts.` : p?.dynamic ? 'Names the inventory finds when it runs may be typed: they are checked when the run starts.' : `${p?.why ?? ''}.`}`
             : ''}
+        </small>
+      )}
+      {p?.stops && all.length > 0 && (
+        <small className="bad-text">
+          A run will not start: Ansible stops reading the inventory at {p.stops}.
         </small>
       )}
       {problem && (
@@ -856,13 +871,22 @@ export function picksFor(
     const inGroup = data.inGroup?.[field.group];
     return inGroup?.length
       ? { names: inGroup }
-      : { names: [], why: `The inventory names no hosts in ${field.group}` };
+      : {
+          names: [],
+          why: data.unread
+            ? `Who is in ${field.group} cannot be told: the inventory could not be read here (${data.unread})`
+            : data.stops
+              ? `A run will not start: Ansible stops reading the inventory at ${data.stops}`
+              : `The inventory names no hosts in ${field.group}`,
+        };
   }
   return {
     names: [...data.groups, ...data.hosts],
     ...(data.sizes ? { sizes: data.sizes } : {}),
     ...(data.why ? { why: data.why } : {}),
     ...(data.dynamic ? { dynamic: true } : {}),
+    ...(data.unread ? { unread: data.unread } : {}),
+    ...(data.stops ? { stops: data.stops } : {}),
   };
 }
 
@@ -982,9 +1006,7 @@ export function ActionFormView({
       // group is, for the question.
       let counts: Record<string, number> | undefined;
       if (f.fields.some((x) => x.type === 'host_list')) {
-        const query = new URLSearchParams(
-          Object.entries(values).filter(([, v]) => v.trim()) as [string, string][],
-        ).toString();
+        const query = queryOf(values, Object.fromEntries(f.fields.map((x) => [x.name, x.text])));
         const checked = await api.actionLink(id, query).catch(() => undefined);
         if (f.seen && checked?.form.seen && checked.form.seen !== f.seen) {
           showMoved(checked.form);
@@ -1411,7 +1433,7 @@ function PublicationCommit({
                 ? ` (${data.commits.length}${data.more ? '+' : ''} newer commit${data.commits.length === 1 && !data.more ? '' : 's'})`
                 : ''
             }.`
-          : `It runs the newest commit of ${data.branch ?? 'its branch'}.`}
+          : `That is the newest commit of ${data.branch ?? 'its branch'} now. A later one is taken only when you choose it here.`}
       </p>
       {behind && !open && (
         <button

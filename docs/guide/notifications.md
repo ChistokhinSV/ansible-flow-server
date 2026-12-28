@@ -31,6 +31,7 @@ the schedule says so (**skip** after downtime or while its run goes) is not told
 - **Email (SMTP)**: administrators configure SMTP (`STARTTLS` on `587`, `TLS` on `465`, or local
   relay) under **Govern › Settings › Notifications** (`/admin/notifications/settings`, requires an
   administrator password session). Set `AFS_PUBLIC_URL` so links in messages resolve.
+  While no mail server is set, an operation that tells somebody says so on its page.
 - **Webhooks and headers**: payloads are JSON with a Slack / Mattermost / Rocket.Chat compatible
   `text` line plus `event`, `at`, `server`, `run` (with its `operation`, by name, when it came from
   one) and `approval` (for a waiting approval with its `message` or `intent`, its `hosts`, and the

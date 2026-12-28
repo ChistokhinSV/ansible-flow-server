@@ -1,10 +1,14 @@
 // AFS-483: the event streams of all tabs share the connections a browser has for one server. The
 // other tabs are played by what they write in the browser's storage. AFS-484: a run's stream that
 // breaks goes on where the output heard so far ends.
+import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { HELD, heldOf, LiveStream } from '../../src/web/liveStream';
+import { behindSince } from '../../src/web/behind';
+import { BehindNotice } from '../../src/web/behindNotice';
+import { BREAK_MS, HELD, heldOf, LiveStream, SILENT_MS } from '../../src/web/liveStream';
 import { clearRefused, refusedNow } from '../../src/web/refused';
 import { Feed } from '../../src/web/runFeed';
+import { useLoad } from '../../src/web/ui';
 
 class FakeSource {
   static all: FakeSource[] = [];
@@ -207,7 +211,10 @@ describe('a stream the server took away (AFS-461)', () => {
     a.emit('refused', words);
     // The server then ends it, which the browser would answer by connecting again.
     a.fail();
-    await vi.advanceTimersByTimeAsync(120_000);
+    for (let i = 0; i < 8; i++) {
+      await vi.advanceTimersByTimeAsync(15_000);
+      b.emit('alive');
+    }
     expect(FakeSource.all).toHaveLength(2);
     expect(b.readyState).not.toBe(2);
     expect(refused).toHaveBeenCalledTimes(1);
@@ -274,5 +281,79 @@ describe("a run's output over a broken connection (AFS-484)", () => {
     FakeSource.last.emit('end', { state: 'succeeded' });
     vi.advanceTimersByTime(60_000);
     expect(FakeSource.open).toHaveLength(0);
+  });
+});
+
+let answer: (v: string) => void = () => undefined;
+let polls: { poll(): void } | undefined;
+function List() {
+  const list = useLoad(
+    () =>
+      new Promise<string>((done) => {
+        answer = done;
+      }),
+    [],
+  );
+  polls = list;
+  return <p>{list.data}</p>;
+}
+
+describe('a page that is not up to date says so (R3T6-3)', () => {
+  it('when the line is refused, but not for a short break, and until it is back', () => {
+    render(<BehindNotice />);
+    stream();
+    act(() => FakeSource.last.emit('open'));
+    const then = Date.now();
+    act(() => FakeSource.last.fail());
+    act(() => void vi.advanceTimersByTime(BREAK_MS - 1000));
+    expect(screen.queryByRole('alert')).toBeNull();
+    act(() => FakeSource.last.fail());
+    act(() => void vi.advanceTimersByTime(2000));
+    expect(behindSince()).toBe(then);
+    expect(screen.getByRole('alert').textContent).toMatch(/^Not up to date/);
+    act(() => void vi.advanceTimersByTime(5000));
+    act(() => FakeSource.last.emit('open'));
+    expect(screen.queryByRole('alert')).toBeNull();
+    cleanup();
+  });
+
+  it('when the line goes silent without an error, and opens it again by itself', () => {
+    stream();
+    FakeSource.last.emit('open');
+    for (let i = 0; i < 6; i++) {
+      vi.advanceTimersByTime(15_000);
+      FakeSource.last.emit('alive');
+    }
+    expect(FakeSource.all).toHaveLength(1);
+    vi.advanceTimersByTime(SILENT_MS + 10);
+    expect(behindSince()).toBeDefined();
+    expect(FakeSource.all).toHaveLength(2);
+    // The new one hangs too: tried again.
+    vi.advanceTimersByTime(21_000);
+    expect(FakeSource.all).toHaveLength(3);
+    FakeSource.last.emit('open');
+    expect(behindSince()).toBeUndefined();
+  });
+
+  it('nothing is said of a stream that is closed', () => {
+    const one = stream();
+    FakeSource.last.emit('open');
+    FakeSource.last.fail();
+    one.close();
+    vi.advanceTimersByTime(60_000);
+    expect(behindSince()).toBeUndefined();
+  });
+
+  it('a list read again on a timer that gets no answer', async () => {
+    render(<List />);
+    await act(async () => answer('one'));
+    for (let i = 0; i < 4; i++) {
+      act(() => polls?.poll());
+      act(() => void vi.advanceTimersByTime(5000));
+    }
+    expect(behindSince()).toBeDefined();
+    await act(async () => answer('two'));
+    expect(behindSince()).toBeUndefined();
+    cleanup();
   });
 });

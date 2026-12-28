@@ -12,6 +12,19 @@ import type { Schema } from '../db/schema';
 /** How long after access was taken away a stream may still go, at most. */
 export const CHECK_MS = 1000;
 
+/** How often a stream says that it is there. */
+export const KEEP_ALIVE_MS = 15_000;
+
+/**
+ * R3T6-3: a page cannot tell a silent line from a quiet run, so it is told: `alive`. Not when what
+ * the stream looks at could not be read since the last one (`looked`, the time of the last look
+ * that went well): the line is there then, but what the page shows may be old.
+ */
+export function sayAlive(raw: ServerResponse, looked = Date.now()): void {
+  const fresh = Date.now() - looked < KEEP_ALIVE_MS;
+  raw.write(fresh ? 'event: alive\ndata: null\n\n' : ': still here\n\n');
+}
+
 /** What a person may do by who they are: a change of it needs a stream opened anew. */
 const rights = (u: SessionUser) => {
   const { name: _name, ...token } = u.token ?? { name: '' };

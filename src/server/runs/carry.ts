@@ -320,5 +320,26 @@ export function resumedCarry(
     : vetted;
 }
 
+/**
+ * R3T6-8: such a refusal with the names of the secrets the run had, never their values: which of
+ * them it was is not known, as the engine leaves out the value and says only where it stood.
+ */
+export function withSecretsNamed(
+  error: string,
+  inputs: readonly string[],
+  credentials: readonly string[],
+): string {
+  if (!/^The run stops (before|after) the approval[:,]/.test(error)) return error;
+  const of = (one: string, many: string, names: readonly string[]) =>
+    names.length ? [`the ${names.length > 1 ? many : one} ${names.join(', ')}`] : [];
+  const had = [
+    ...of('input', 'inputs', inputs),
+    ...of('credential', 'credentials', credentials),
+  ].join(' and ');
+  return had
+    ? `${error}. The secrets this run was given: ${had}. A vaulted file or the inventory can hold others`
+    : `${error}. This run was given no secret input and no credential: look for the secret in vaulted files and in the inventory`;
+}
+
 const refusal = (reader: string, what: string, host?: string) =>
   `The run stops before the approval: ${reader} comes after it and reads ${what}, which holds the text of a secret${host ? ` on ${host}` : ''}. A secret is not kept while a run waits, and its masked text must not reach a device. Give the secret to ${reader} as an input of its own, or make the value after the approval. If the text is no secret and only the same as one by chance, read a part of the value without it`;

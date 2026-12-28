@@ -119,6 +119,34 @@ for (const [name, config] of databases) {
       expect(told).toEqual([id]);
     });
 
+    it('a stop over a kept secret names the secrets of the run, never a value (R3T6-8)', async () => {
+      const q = queue();
+      const said =
+        'The run stops before the approval: "Upgrade" reads what holds the text of a secret';
+      const end = async (inputs: object, shown: object, error: string) => {
+        const run = await q.enqueue(
+          launchOf(a, inputs as never),
+          shown as never,
+          DANA,
+          'Nightly',
+          T0,
+        );
+        const token = (await q.claim('afs-1', at(10)))?.token as string;
+        await q.start(run.id, token, at(11));
+        await q.finish(run.id, token, 'failed', error, at(12));
+        return (await q.get(run.id))?.error;
+      };
+      const [inputs, shown] = [
+        { vendor: 'Fict-Token-9', vlan: 7 },
+        { vendor: '***', vlan: 7 },
+      ];
+      expect(await end(inputs, shown, said)).toBe(
+        `${said}. The secrets this run was given: the input vendor. A vaulted file or the inventory can hold others`,
+      );
+      expect(await end({}, {}, said)).toContain('look for the secret in vaulted files');
+      expect(await end(inputs, shown, 'failed at Upgrade')).toBe('failed at Upgrade');
+    });
+
     it('a server beside another one on its database gives no run out, to any worker', async () => {
       const q = queue();
       await fill(q, [a]);

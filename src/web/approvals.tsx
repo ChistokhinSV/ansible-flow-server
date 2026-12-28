@@ -3,9 +3,11 @@
 // takes a comment, kept with it and shown to everyone who looks at the run.
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import {
+  absentWords,
   comparedLines,
   decidersWords,
   evidenceWords,
+  NOBODY_FIX,
   throughWords,
   waysOut,
 } from '../server/approvals/types';
@@ -72,6 +74,10 @@ function DecideForm({
       ? `The ${gate.hosts.length === 1 ? 'host' : `${gate.hosts.length} hosts`} waiting here`
       : 'The hosts waiting here';
     const one = gate.hosts?.length === 1;
+    const absent = gate.notHere?.length ?? 0;
+    const others = absent
+      ? ` ${absent === 1 ? '1 other host' : `${absent} other hosts`} did not get here and ${absent === 1 ? 'does' : 'do'} not go on.`
+      : '';
     const next = gate.next;
     const what = `"${gate.node.title}" of ${run}`;
     const kept = said
@@ -79,7 +85,7 @@ function DecideForm({
       : '';
     const yes = await ask(
       decision === 'approved'
-        ? `Approve ${what}? ${hosts} ${one ? 'goes' : 'go'} on to ${next?.approved ? `"${next.approved}"` : 'the next steps'}. ${kept || 'No comment.'}`
+        ? `Approve ${what}? ${hosts} ${one ? 'goes' : 'go'} on to ${next?.approved ? `"${next.approved}"` : 'the next steps'}.${others} ${kept || 'No comment.'}`
         : `Reject ${what}? ${hosts} ${next?.rejected ? `${one ? 'goes' : 'go'} to "${next.rejected}"` : `${one ? 'takes' : 'take'} the rejected path`} and ${one ? 'does' : 'do'} not go on. ${kept}`,
       {
         yes: decision === 'approved' ? 'Approve' : 'Reject',
@@ -277,6 +283,55 @@ const STATUS_TONE: Record<string, string> = {
  */
 const gateWord = (status: string): string => (status === 'cancelled' ? 'run stopped' : status);
 
+/** R3T6-5: nobody can decide: said where it matters, with the setting and the way to it. */
+export function NobodyDecides({
+  of,
+  launching = false,
+}: {
+  of: NonNullable<Gate['nobodyDecides']>;
+  /** Before the launch: what would happen. */
+  launching?: boolean;
+}) {
+  return (
+    <p className="notice warn" role="note" data-nobody-decides>
+      {launching
+        ? 'Nobody else on this server can decide it, and you may not decide a run you launch: it would wait without an answer. '
+        : 'Nobody on this server can decide it now: it waits without an answer. '}
+      {of.accessPage ? (
+        <>
+          To change that, {NOBODY_FIX}: <Link to={of.accessPage}>Govern › Access</Link>.
+        </>
+      ) : (
+        <>An administrator can {NOBODY_FIX}, under Govern › Access.</>
+      )}
+    </p>
+  );
+}
+
+/** R3T6-4: the devices that fell out before the approval: a yes is not for them. */
+function NotHere({ hosts }: { hosts: NonNullable<Gate['notHere']> }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? hosts : hosts.slice(0, 5);
+  return (
+    <div data-gate-not-here>
+      <p>
+        <strong>{hosts.length === 1 ? '1 host' : `${hosts.length} hosts`} did not get here</strong>:
+        your decision is not about {hosts.length === 1 ? 'it' : 'them'}.
+      </p>
+      <ul>
+        {shown.map((h) => (
+          <li key={h.name}>{absentWords(h)}</li>
+        ))}
+      </ul>
+      {hosts.length > 5 && (
+        <button type="button" className="secondary" onClick={() => setAll(!all)}>
+          {all ? 'Fewer' : `All ${hosts.length}`}
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** One gate: what it asks, who decided and why, or the form to decide. */
 function GateCard({
   gate,
@@ -314,7 +369,7 @@ function GateCard({
       ) : null}
       {/* AFS-412: what this run found, labelled apart from the earlier check below. AFS-395:
           the summary the run computed; AFS-133: the hosts that wait here. */}
-      {(gate.summary || (gate.hosts && gate.hosts.length > 0)) && (
+      {(gate.summary || (gate.hosts?.length ?? 0) + (gate.notHere?.length ?? 0) > 0) && (
         <div className="gate-part" data-gate-found>
           {gate.status === 'waiting' && <p className="gate-part-label">This run found</p>}
           {gate.summary && <SummaryText text={gate.summary} of={gate.node.key} />}
@@ -325,6 +380,7 @@ function GateCard({
               {gate.hosts.length > 12 ? ', …' : ''}
             </p>
           )}
+          {gate.notHere && gate.notHere.length > 0 && <NotHere hosts={gate.notHere} />}
         </div>
       )}
       {/* AFS-143: "waiting since" only while it waits; a decided one says when it was asked. */}
@@ -334,7 +390,7 @@ function GateCard({
           Waiting since <Time at={gate.createdAt} /> ({span(gate.createdAt)})
           {/* AFS-133, AFS-146: who may decide, always, by name. AFS-211: as it is now, not as
               if it were decided. AFS-271: when it times out is said with what happens then. */}{' '}
-          · Who decides: {decidersText(gate)}
+          · Who decides: {gate.nobodyDecides ? 'nobody can now' : decidersText(gate)}
         </p>
       ) : (
         <p className="muted">
@@ -353,6 +409,7 @@ function GateCard({
           {gate.comment && <q className="comment">{gate.comment}</q>}
         </p>
       )}
+      {gate.nobodyDecides && <NobodyDecides of={gate.nobodyDecides} />}
       {gate.status === 'waiting' && <Consequences gate={gate} />}
       {/* AFS-431: a decided one shows the evidence it was decided on, as it was kept. */}
       {gate.status !== 'waiting' && gate.evidence && <EarlierCheck evidence={gate.evidence} />}
@@ -362,7 +419,7 @@ function GateCard({
         ) : (
           // AFS-193: why not (Who decides is already in the line above).
           <p className="muted" data-gate-why>
-            {why ? `${why}.` : `${decidersText(gate)} decides it.`}
+            {why ? `${why}.` : gate.nobodyDecides ? '' : `${decidersText(gate)} decides it.`}
           </p>
         ))}
     </div>

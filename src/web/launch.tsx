@@ -40,6 +40,7 @@ import {
   type Run,
   type User,
 } from './api';
+import { NobodyDecides } from './approvals';
 import { useChangedSince, wasOf } from './changedSince';
 import { ask } from './confirm';
 import { EnvironmentCheck, environmentAddress } from './environments';
@@ -1043,6 +1044,7 @@ function WillRun({
   project: string;
 }) {
   const approvals = form.approvals ?? [];
+  const nobody = approvals.find((a) => a.nobodyDecides)?.nobodyDecides;
   const credentials = c.credentialNames?.length ? c.credentialNames : c.credentials;
   return (
     <aside className="panel will-run" aria-labelledby="will-run" data-will-run>
@@ -1071,6 +1073,7 @@ function WillRun({
         <dt>Approval</dt>
         <dd data-will-approvals>{approvalWords(approvals, real)}</dd>
       </dl>
+      {real && nobody && <NobodyDecides of={nobody} launching />}
       {form.inventoryProblem && (
         <p className="notice error" role="note" data-inventory-problem>
           A run will not start: {form.inventoryProblem}
@@ -1153,7 +1156,10 @@ function WillRun({
         {c.notify && (
           <>
             <dt>Tells</dt>
-            <dd>{notifyWords(c.notify)}</dd>
+            <dd>
+              {notifyWords(c.notify)}
+              {c.noMail && <span className="warn-text"> · {NO_MAIL}</span>}
+            </dd>
           </>
         )}
         {c.lastRun && (
@@ -1195,6 +1201,10 @@ function EnvironmentWords({ config: c, workspace }: { config: LaunchConfig; work
     </>
   );
 }
+
+/** R3T6-12: a recipient set, and no way to send mail. */
+const NO_MAIL =
+  'No mail server is set on this server (Govern › Settings › Notifications), so nobody is told by mail.';
 
 /** Whom a configuration's runs tell, and when. */
 const notifyWords = (notify: NonNullable<LaunchConfig['notify']>) =>
@@ -1266,7 +1276,10 @@ function SettingsFacts({
       <dt>Credentials</dt>
       <dd>{(c.credentialNames ?? c.credentials).join(', ') || 'none'}</dd>
       <dt>Tells</dt>
-      <dd>{c.notify ? notifyWords(c.notify) : 'nobody'}</dd>
+      <dd>
+        {c.notify ? notifyWords(c.notify) : 'nobody'}
+        {c.notify && c.noMail && <span className="warn-text"> · {NO_MAIL}</span>}
+      </dd>
       <dt>Changed</dt>
       <dd>
         <Time at={c.updatedAt} />
@@ -1812,7 +1825,10 @@ export function LaunchConfigPage({
     ? new Set([...hostNames.data.hosts, ...hostNames.data.groups])
     : undefined;
   const pickable = (value: string) =>
-    !!known?.size && !hostNames.data?.dynamic && listNames(value).every((n) => known.has(n));
+    !!known?.size &&
+    !hostNames.data?.dynamic &&
+    !hostNames.data?.unread &&
+    listNames(value).every((n) => known.has(n));
   // AFS-140: a problem goes once the field it is about is changed.
   const settle = (field: string) =>
     setProblems((before) =>
@@ -3672,6 +3688,11 @@ function ConfigFields({
           )}
         </Labelled>
       </div>
+      {tellWhen && existing?.noMail && (
+        <p className="notice warn" role="status" data-no-mail>
+          {NO_MAIL}
+        </p>
+      )}
       {changed.notice}
       {(general || fieldless) && (
         <p className="notice error" role="alert" tabIndex={-1}>

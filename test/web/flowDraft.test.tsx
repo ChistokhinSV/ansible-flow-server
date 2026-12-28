@@ -8,7 +8,7 @@
 // selects a step on the canvas.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { discardQuestion, FlowPage, summaryWords } from '../../src/web/flow';
+import { discardQuestion, FlowPage, stillOnWords, summaryWords } from '../../src/web/flow';
 import { navigate } from '../../src/web/router';
 import { listenForSaveKey, SAVE_KEY } from '../../src/web/saveKey';
 
@@ -136,6 +136,13 @@ describe('a draft whose flow is gone from the branch (AFS-506)', () => {
     expect(await screen.findByText(/Saved as/)).toBeTruthy();
     expect(sent.map((b) => (b as { putBack?: boolean }).putBack)).toEqual([undefined, true]);
   });
+});
+
+it('after Save, names the published operations it changes nothing for (R3T6-14)', () => {
+  const one = { name: 'Reload', commit: '62500aad17020000' };
+  expect(stillOnWords(undefined)).toBe('');
+  expect(stillOnWords([one])).toContain('Reload still runs 62500aad1702, without this change');
+  expect(stillOnWords([one, { ...one, name: 'Audit' }])).toContain(': Reload and Audit.');
 });
 
 describe("a flow's draft on its page (AFS-149)", () => {

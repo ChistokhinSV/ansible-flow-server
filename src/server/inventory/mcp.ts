@@ -3,9 +3,8 @@
 // Access is the API's: the tool asks GET …/inventory as the caller first, so a project they may
 // not read is refused there; the text is the designer's own (`inventoryTool`, action list).
 import { inventoryTool } from '@ansible-flow/core/ai/inventory';
-import { readInventory } from '@ansible-flow/core/inventory/files';
 import type { Git } from '../projects/git';
-import { asShown } from './ansibleNames';
+import { asShown, readNamed } from './ansibleNames';
 import { deepMasked, Overlay, settingOf, withoutSecret } from './inventory';
 import { brokenLine, type HiddenAt, hiddenByAnchor } from './mask';
 import { NAME_MASK, secretInText, secretLooking, VALUE_MASK } from './secretNames';
@@ -82,7 +81,8 @@ export async function listInventory(
   const result = await inventoryTool(
     {
       read: async () => {
-        const data = asShown(await readInventory(overlay.fs(), settingOf(chosen)));
+        const { read, strict } = await readNamed(overlay.fs(), settingOf(chosen));
+        const data = asShown(read, strict);
         hiddenAt = hiddenByAnchor([...data.texts, ...data.varFiles]);
         return {
           data: { ...data, problems: data.problems.map((p) => withoutSecret(p, data.texts)) },

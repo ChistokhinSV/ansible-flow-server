@@ -157,6 +157,16 @@ export function archiveKind(bytes: Buffer): 'zip' | 'tar.gz' | undefined {
   return undefined;
 }
 
+/** The first path that would be a file and a folder at once: neither Git nor a disk takes that. */
+export function fileAndFolder(files: { has(path: string): boolean; keys(): Iterable<string> }) {
+  for (const path of files.keys())
+    for (let at = path.indexOf('/'); at > 0; at = path.indexOf('/', at + 1)) {
+      const folder = path.slice(0, at);
+      if (files.has(folder)) return folder;
+    }
+  return undefined;
+}
+
 /**
  * The files of a zip or tar.gz archive, with one folder that holds everything taken off (a start);
  * `keepTop` keeps it (AFS-78: a folder's archive unpacked into a folder of the project).
@@ -170,6 +180,11 @@ export async function archiveFiles(
   if (!kind) throw new StartRefused('Not a zip or tar.gz archive');
   const files = kind === 'zip' ? unzip(bytes, limits) : await untar(bytes, limits);
   if (!files.size) throw new StartRefused('The archive has no files');
+  const both = fileAndFolder(files);
+  if (both)
+    throw new StartRefused(
+      `The archive has ${both} as a file and as a folder: a project can have only one of them`,
+    );
   return options.keepTop ? files : withoutTopFolder(files);
 }
 
@@ -209,7 +224,11 @@ function unzip(bytes: Buffer, limits: Limits): StartFiles {
           if (error) throw new StartRefused(`The zip file is damaged: ${error.message}`);
           tally.bytes(chunk.length);
           chunks.push(chunk);
-          if (final) files.set(path, { bytes: Buffer.concat(chunks) });
+          if (!final) return;
+          const whole = Buffer.concat(chunks);
+          // R3T6-6: the zip of Windows PowerShell 5.1 ends a folder's name with a backslash.
+          if (entry.name.endsWith('\\') && !whole.length) return;
+          files.set(path, { bytes: whole });
         } catch (e) {
           failure = e;
           entry.terminate();

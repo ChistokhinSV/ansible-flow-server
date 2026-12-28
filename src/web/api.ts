@@ -695,6 +695,8 @@ export const api = {
           added?: string[];
           /** R3T5-4: comments that found no place in the flow merged with the branch. */
           leftOut?: string[];
+          /** R3T6-14: the published operations of the flow that go on with an older commit. */
+          stillOn?: { name: string; commit: string }[];
           conflicts?: undefined;
         }
       | {
@@ -708,6 +710,7 @@ export const api = {
           coAuthors?: undefined;
           added?: undefined;
           leftOut?: undefined;
+          stillOn?: undefined;
         }
     >('POST', `/drafts/${id}/save`, input),
   /** AFS-186: `tab`: this page, whose typing is not waited for. */

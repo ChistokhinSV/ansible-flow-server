@@ -414,8 +414,16 @@ for (const [name, config] of databases) {
         'dana',
       );
       const asked = smtp.received.length;
+      notifier.notHere = async () => [
+        {
+          name: 'sw-edge-02',
+          words: 'unreachable at Read the version',
+          reason: 'No route to host',
+        },
+      ];
       notifier.approvalWaiting(run.id, g.id);
       await notifier.idle();
+      notifier.notHere = undefined;
       await deleteGrant(db(), noc.id);
       expect(sentTo(asked).sort()).toEqual(['noc@example.net', 'omar@example.net']);
       const mail = readable(smtp.received.at(-1)?.data ?? '');
@@ -423,6 +431,10 @@ for (const [name, config] of databases) {
       expect(mail).toContain(`https://flows.example.net/runs/${run.id}`);
       // AFS-146: what the approver needs to decide: the inputs, secret-looking ones as ***.
       expect(mail).toContain('Inputs:');
+      // R3T6-4: and who did not get there.
+      expect(mail.replace(/\r/g, '')).toContain(
+        'Did not get to this approval (1):\n  sw-edge-02: unreachable at Read the version (No route to host)',
+      );
       expect(mail).toContain('api_password = ***');
       expect(mail).toContain('target_version = 7.4.2');
       expect(mail).not.toContain('hunter2');
