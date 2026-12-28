@@ -40,6 +40,10 @@ secret provider, an OpenID Connect provider, a directory, a stream's headers and
   `ANSIBLE_INVENTORY`, `ANSIBLE_ROLES_PATH`, the `ANSIBLE_…_PLUGINS` folders and a few more. Set
   those in the execution environment image or in the project's `ansible.cfg`. A credential saved with
   such a name before stays as it is and can be changed; the run's output warns of it.
+- **A registry that cannot be reached** ends a run before it starts, since a `registry` credential
+  signs in and pulls the image first. The part after an approval goes on all the same when the very
+  image the first part ran in is still on that machine; its output says so. A registry that refuses
+  the sign-in or the image ends the run there too.
 - **Passwords are data.** A password or a user name with `{{` in it is given to Ansible as it is and is
   never read as a template.
 

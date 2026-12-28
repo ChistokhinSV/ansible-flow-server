@@ -53,6 +53,7 @@ import {
 import type { RunHub } from '../runs/hub';
 import { type GateSpec, type LastGate, VIEW_KEPT_MS } from '../runs/jobLink';
 import type { Outcome, Run, RunQueue, StepRecord } from '../runs/queue';
+import { ranInOf } from '../runs/queue';
 import type { Revealed } from '../secrets/credentials';
 import type { MasterKey } from '../secrets/masterKey';
 import type { Caller } from '../secrets/providers/clients';
@@ -115,6 +116,11 @@ export interface WorkerJob {
   approvals?: Record<string, RunApproval>;
   /** The events of the segments run before (possibly on another worker), oldest first. */
   earlierEvents?: string[];
+  /**
+   * The ids of the image the part before ran in. There also when none are known: a worker sends the
+   * ids of its own only to a server that takes them.
+   */
+  ranIn?: string[];
   /** AFS-333: a step-by-step or debug run: what it was asked for, and its driver's last word. */
   step?: StepRecord;
 }
@@ -286,6 +292,7 @@ export class WorkerJobs {
             }
           : {}),
         ...(earlierEvents ? { earlierEvents } : {}),
+        ranIn: ranInOf(segments),
         ...(step ? { step } : {}),
       };
     } catch (e) {
@@ -476,13 +483,24 @@ export class WorkerJobs {
   }
 
   /** A segment of a flow with approvals begins (AFS-28). */
-  async segment(worker: Worker, id: string, token: string, name: string, dir: string) {
+  async segment(
+    worker: Worker,
+    id: string,
+    token: string,
+    { name, dir, image }: { name: string; dir: string; image?: string[] },
+  ) {
     // AFS-332: a lost run's later segment, reported late: its events come in its events.
     if (await this.deps.queue.lateAttempt(id, token, worker.id)) return;
     const held = await this.held(worker, id, token);
     const folder = this.folder(held.projectId, id, dir);
     await mkdir(folder, { recursive: true });
-    if (!(await this.deps.queue.addSegment(id, token, { name, dir: folder })))
+    if (
+      !(await this.deps.queue.addSegment(id, token, {
+        name,
+        dir: folder,
+        ...(image ? { image } : {}),
+      }))
+    )
       throw new JobRefused(409, 'not_held', LOST);
     this.deps.hub?.publish(id, { kind: 'state' });
   }

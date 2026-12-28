@@ -39,6 +39,13 @@ export function withSignInFolder(command: Engine, dir: string, args: string[]): 
 export const loginArgs = (command: Engine, dir: string, username: string, host: string) =>
   withSignInFolder(command, dir, ['login', '--username', username, '--password-stdin', host]);
 
+type EngineCall = (
+  command: Engine,
+  args: string[],
+  input: string | undefined,
+  timeoutMs: number,
+) => Promise<{ code: number; said: string }>;
+
 /** Runs the engine with `input` on its standard input; resolves with its code and what it said. */
 function engine(
   command: Engine,
@@ -68,6 +75,75 @@ function engine(
   });
 }
 
+/** Words of a registry that gave no answer, or none of its own (a proxy before it that says 502). */
+const NO_ANSWER =
+  /connection refused|connection reset|no such host|no route to host|network is unreachable|host is (?:down|unreachable)|i\/o timeout|timeout|timed out|deadline exceeded|temporary failure|server misbehaving|\bEOF\b|broken pipe|\b50[234]\b/i;
+/** Words of a registry that did answer: this sign-in, or this image for it, is refused. */
+const REFUSED = /unauthori[sz]ed|denied|forbidden|incorrect username|\b40[13]\b/i;
+
+/** The registry could not be reached: nothing is said of the sign-in or the image. */
+export class RegistryAway extends Error {}
+
+const failure = (text: string, code: number, said: string): Error =>
+  !REFUSED.test(said) && (code === 137 || NO_ANSWER.test(said))
+    ? new RegistryAway(text)
+    : new Error(text);
+
+/** The engine's id of an image and its digests: the same image has one of them in common. */
+export async function imageIds(
+  command: Engine,
+  image: string,
+  cli: EngineCall = engine,
+): Promise<string[]> {
+  const format = '{{.Id}}{{range .RepoDigests}} {{.}}{{end}}';
+  const got = await cli(
+    command,
+    ['image', 'inspect', '--format', format, image],
+    undefined,
+    60_000,
+  );
+  if (got.code !== 0) return [];
+  return got.said
+    .trim()
+    .split(/\s+/)
+    .map((id) => /[0-9a-f]{64}$/.exec(id)?.[0])
+    .filter((id): id is string => !!id);
+}
+
+/**
+ * The image for one part of a run: signed in and pulled, as for the first. A part after an approval
+ * goes on without the registry when that cannot be reached and the engine still has the very image
+ * the part before it ran in (`ranIn`): the change is half done, and nothing else would run. A
+ * registry that answers and refuses still ends the run. `line`: for the output; `ids`: for the
+ * next part.
+ */
+export async function pullForPart(
+  command: Engine,
+  image: string,
+  signIn: RegistrySignIn,
+  dir: string,
+  ranIn: readonly string[] = [],
+  cli: EngineCall = engine,
+): Promise<{ line: string; ids: string[] }> {
+  try {
+    const line = await pullWithSignIn(command, image, signIn, dir, undefined, cli);
+    return { line, ids: await imageIds(command, image, cli) };
+  } catch (e) {
+    if (!(e instanceof RegistryAway) || !ranIn.length) throw e;
+    const ids = await imageIds(command, image, cli);
+    if (!ids.length)
+      throw new Error(`${e.message}. The image is not on this machine any more either`);
+    if (!ids.some((id) => ranIn.includes(id)))
+      throw new Error(
+        `${e.message}. The image on this machine is not the one the part before ran in, so it is not used`,
+      );
+    return {
+      line: `${e.message}. The run goes on in the image its part before ran in, which is still on this machine`,
+      ids,
+    };
+  }
+}
+
 /**
  * Signs in to the image's registry with `signIn` and pulls the image. Resolves with a line for the
  * run's log; rejects with why it could not, the password never in it.
@@ -78,6 +154,7 @@ export async function pullWithSignIn(
   signIn: RegistrySignIn,
   dir: string,
   timeoutMs = 30 * 60_000,
+  cli: EngineCall = engine,
 ): Promise<string> {
   const host = registryOf(image);
   const wanted = registryHost(signIn.host);
@@ -87,14 +164,21 @@ export async function pullWithSignIn(
   const clean = (text: string) => hideSaid(text, [signIn.password]).trim().split('\n').at(-1) ?? '';
   try {
     const login = loginArgs(command, dir, signIn.username, wanted);
-    const signedIn = await engine(command, login, signIn.password, 120_000);
+    const signedIn = await cli(command, login, signIn.password, 120_000);
     if (signedIn.code !== 0)
-      throw new Error(
+      throw failure(
         `Signing in to ${wanted} as ${signIn.username} failed: ${clean(signedIn.said)}`,
+        signedIn.code,
+        signedIn.said,
       );
     const pull = withSignInFolder(command, dir, ['pull', image]);
-    const pulled = await engine(command, pull, undefined, timeoutMs);
-    if (pulled.code !== 0) throw new Error(`The image could not be pulled: ${clean(pulled.said)}`);
+    const pulled = await cli(command, pull, undefined, timeoutMs);
+    if (pulled.code !== 0)
+      throw failure(
+        `The image could not be pulled: ${clean(pulled.said)}`,
+        pulled.code,
+        pulled.said,
+      );
     return `registry "${signIn.name}": signed in to ${wanted} as ${signIn.username}, image pulled`;
   } finally {
     await rm(dir, { recursive: true, force: true });

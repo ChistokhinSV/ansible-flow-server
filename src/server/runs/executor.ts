@@ -108,7 +108,7 @@ import {
   serverProbeSource,
 } from './probes';
 import { type Job, type Outcome, pausedGone, type RunQueue, type StepRecord } from './queue';
-import { pullWithSignIn } from './registry';
+import { pullForPart } from './registry';
 import { repositoryConfig } from './repoConfig';
 import { wholeNames } from './startPattern';
 import {
@@ -246,6 +246,8 @@ export interface ExecutorOptions {
    * nothing is read.
    */
   missingTargets?: (q: Omit<InventoryQuestion, 'image'> & { image: string }) => Promise<string[]>;
+  /** Tests: what signs in to a registry and pulls. */
+  pull?: typeof pullForPart;
   /** AFS-333: where a remote worker's inventory probes get the commit and credentials. */
   probeSource?: ProbeSource;
   /** AFS-464, tests: what runs and follows a run's container, and what asks the engine. */
@@ -1618,18 +1620,22 @@ export class Executor implements Stepper {
       // AFS-331: a remote worker gets them from the server once per attempt, never kept.
       secrets = await link.secrets();
       const signIn = secrets.signIn;
-      if (signIn && this.engine && !this.options.runner) {
+      let ranIn: string[] = [];
+      const pull = this.options.pull ?? (this.options.runner ? undefined : pullForPart);
+      if (signIn && this.engine && pull) {
         try {
-          line(
-            `Credential: ${await pullWithSignIn(
-              this.engine,
-              image,
-              signIn,
-              join(this.options.dataDir, 'secrets-tmp', `${r.id}-registry`),
-            )}`,
+          const pulled = await pull(
+            this.engine,
+            image,
+            signIn,
+            join(this.options.dataDir, 'secrets-tmp', `${r.id}-registry`),
+            laterPart ? await link.ranIn() : [],
           );
+          line(`Credential: ${pulled.line}`);
+          ranIn = pulled.ids;
         } catch (e) {
-          return await finish('failed', (e as Error).message);
+          const said = (e as Error).message;
+          return await finish('failed', laterPart ? notBegun(said, true) : said);
         }
       }
       const owner = await this.ownerOf(image);
@@ -2011,7 +2017,14 @@ export class Executor implements Stepper {
         if (view.error === NO_EVENTS && errorLines.some((l) => NO_HOSTS.test(l)))
           return await finish('failed', noHostWhy({ ...r, skipped: [...skipped] }), view);
         if (view.error === NO_EVENTS && errorLines.length)
-          return await finish('failed', `${NO_EVENTS}: ${errorLines.at(-1)}`, view);
+          return await finish(
+            'failed',
+            // The engine's own words for the next part's container (its image is gone, say).
+            laterPart && neverRan(view.rc)
+              ? notBegun(errorLines.at(-1) as string, true)
+              : `${NO_EVENTS}: ${errorLines.at(-1)}`,
+            view,
+          );
         // AFS-132: a run that reached no host did nothing: not a success.
         if (view.state === 'done' && view.rc === 0 && !view.error && whole && noHostRan(view))
           return await finish('failed', noHostWhy({ ...r, skipped: [...skipped] }), view);
@@ -2233,7 +2246,13 @@ export class Executor implements Stepper {
         // The pinned engine does not know every one of these as a secret: whoever reads its events
         // while it writes them masks with them. Before the start: nothing may come between it and Ansible.
         await link.guard?.(folder(runId), hidden);
-        if (!(await link.addSegment({ name: current.name, dir: folder(runId) }))) {
+        if (
+          !(await link.addSegment({
+            name: current.name,
+            dir: folder(runId),
+            ...(ranIn.length ? { image: ranIn } : {}),
+          }))
+        ) {
           why ??= 'lost';
           return;
         }

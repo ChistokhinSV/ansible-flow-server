@@ -311,8 +311,17 @@ export class RemoteLink implements JobLink {
     return true;
   }
 
-  async addSegment(segment: { name: string; dir: string }): Promise<boolean> {
-    const body = { name: segment.name, dir: basename(segment.dir) };
+  async ranIn(): Promise<string[]> {
+    return this.deps.job.ranIn ?? [];
+  }
+
+  async addSegment(segment: { name: string; dir: string; image?: string[] }): Promise<boolean> {
+    const body = {
+      name: segment.name,
+      dir: basename(segment.dir),
+      // A server of an earlier release refuses what it does not know.
+      ...(segment.image && this.deps.job.ranIn ? { image: segment.image.slice(0, 100) } : {}),
+    };
     if (!this.started) {
       // The first segment starts the job: the server must say it is still this worker's.
       if (!(await this.begin('segments', body))) return false;

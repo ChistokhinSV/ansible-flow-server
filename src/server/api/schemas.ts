@@ -1893,6 +1893,7 @@ export const ANSWERS = {
       gate: open(obj({})),
       approvals: open(obj({})),
       earlierEvents: listOf(str),
+      ranIn: listOf(str),
       step: open(obj({})),
     },
     'A job the worker takes: the run, its lease and what it needs but its secrets',

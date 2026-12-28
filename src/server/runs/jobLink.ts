@@ -32,6 +32,7 @@ import { leftNoWord } from './cut';
 import type { RunHub } from './hub';
 import { OutputFile } from './outputFile';
 import type { Job, Outcome, RunQueue, StepRecord } from './queue';
+import { ranInOf } from './queue';
 import type { RegistrySignIn } from './registry';
 import type { Workdir, Workdirs } from './workdir';
 
@@ -112,7 +113,10 @@ export interface JobLink {
    * remote worker, whose folders nobody else reads and which masks what it sends.
    */
   guard?(dir: string, hidden: readonly string[]): Promise<void>;
-  addSegment(segment: { name: string; dir: string }): Promise<boolean>;
+  /** `image`: the ids of the image it runs in, when its registry needs a sign-in. */
+  addSegment(segment: { name: string; dir: string; image?: string[] }): Promise<boolean>;
+  /** The image the part before this job ran in, as `addSegment` was told. */
+  ranIn(): Promise<string[]>;
   /** AFS-177: a step-by-step run's pause (null: going on), with the view so far. */
   paused(title: string | null, after: boolean, view?: RunView): void;
   keepControl(control: StepRecord['control']): Promise<void>;
@@ -467,7 +471,11 @@ export class LocalLink implements JobLink {
     this.guarded.push(dir);
   }
 
-  addSegment(segment: { name: string; dir: string }) {
+  async ranIn() {
+    return ranInOf(await this.ready(() => this.deps.queue.segments(this.id)));
+  }
+
+  addSegment(segment: { name: string; dir: string; image?: string[] }) {
     return this.ready(() => this.deps.queue.addSegment(this.id, this.job.token, segment));
   }
 

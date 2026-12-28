@@ -43,6 +43,7 @@ import { ProjectSync } from '../../src/server/projects/sync';
 import { cutOf } from '../../src/server/runs/cut';
 import { Executor, type ExecutorOptions } from '../../src/server/runs/executor';
 import { RunQueue } from '../../src/server/runs/queue';
+import { createCredential } from '../../src/server/secrets/credentials';
 import { seal } from '../../src/server/secrets/crypto';
 import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
 import { type TestRepo, testRepo } from './helpers/repo';
@@ -1532,5 +1533,40 @@ describe('a database that is away around an approval', () => {
     expect(error).not.toMatch(/nothing ran on any device/i);
     expect(error).toMatch(/^Stopped before its next part: .*What the parts before it did stands/);
     expect(ran).toHaveLength(1);
+  });
+
+  it('gives the part after the approval the image the part before ran in (R2T3-6)', async () => {
+    const registry = await createCredential(database.db, key, project.workspace, {
+      name: 'team registry',
+      kind: 'registry',
+      fields: { host: 'registry.example.net', username: 'robot' },
+      secret: { password: 'pull-word' },
+    });
+    const before: (readonly string[])[] = [];
+    const run = await launch();
+    await database.db
+      .updateTable('run')
+      .set({ credentials_json: JSON.stringify([registry.id]) })
+      .where('id', '=', run.id)
+      .execute();
+    const ex = executor(dir('image'), undefined, {
+      pull: async (_e, _i, _s, _d, ranIn = []) => {
+        before.push(ranIn);
+        if (before.length === 2) throw new Error('Signing in failed: connection refused');
+        return { line: 'pulled', ids: ['a1', 'b2'] };
+      },
+    });
+    await ex.start();
+    try {
+      await stateIs(run.id, 'waiting');
+      await approve(run.id);
+      await stateIs(run.id, 'failed');
+    } finally {
+      await ex.stop();
+    }
+    expect(before).toEqual([[], ['a1', 'b2']]);
+    expect((await queue.get(run.id))?.error).toMatch(
+      /^Stopped before its next part: Signing in failed.*What the parts before it did stands/,
+    );
   });
 });

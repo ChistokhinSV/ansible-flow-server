@@ -568,6 +568,9 @@ function segmentWorkersOf(json: string | null): Pick<Run, 'segmentWorkers'> {
   );
   return new Set(said.map((s) => s.worker)).size > 1 ? { segmentWorkers: said } : {};
 }
+/** The ids of the image the last of these segments ran in; none when they were not kept. */
+export const ranInOf = (segments: readonly { image?: string[] }[]): string[] =>
+  segments.at(-1)?.image ?? [];
 /** How many queued runs are read at a time, and shown in the queue view. */
 const QUEUE_PAGE = 500;
 /** How many runs one tick moves or ends: each is told and audited; the next tick goes on. */
@@ -2400,7 +2403,9 @@ export class RunQueue {
    * AFS-28: the segments a run of a flow with approvals has run, in order, each with the
    * designer's folder of its events. A run without approvals has none (its folder is run_dir).
    */
-  async segments(id: string): Promise<{ name: string; dir: string; worker?: string }[]> {
+  async segments(
+    id: string,
+  ): Promise<{ name: string; dir: string; worker?: string; image?: string[] }[]> {
     const row = await this.db
       .selectFrom('run')
       .select('segments_json')
@@ -2413,7 +2418,7 @@ export class RunQueue {
   addSegment(
     id: string,
     token: string,
-    segment: { name: string; dir: string },
+    segment: { name: string; dir: string; image?: string[] },
     now = new Date(),
   ): Promise<boolean> {
     return this.locked(async (trx) => {

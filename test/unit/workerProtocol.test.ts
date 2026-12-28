@@ -1526,8 +1526,12 @@ describe('AFS-472: a refused report, a lost answer, a full disk', () => {
     const job = (await post('/api/v1/worker/claim', { free: 1 })).json();
     const url = `/api/v1/worker/jobs/${run.id}/segments`;
     for (let i = 0; i < 2; i++)
-      expect((await post(url, { name: 'start', dir: 'seg-1' }, job.token)).statusCode).toBe(200);
-    expect(await queue.segments(run.id)).toHaveLength(1);
+      expect(
+        (await post(url, { name: 'start', dir: 'seg-1', image: ['a1'] }, job.token)).statusCode,
+      ).toBe(200);
+    // R2T3-6: with the image it runs in, which the part after an approval may need to know.
+    expect(job.ranIn).toEqual([]);
+    expect(await queue.segments(run.id)).toMatchObject([{ name: 'start', image: ['a1'] }]);
   });
 
   it("R1T3-1: an approval's time counts from when it opens here, whatever the worker's clock says", async () => {
