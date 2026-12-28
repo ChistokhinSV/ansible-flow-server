@@ -5,6 +5,7 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CONTAINER, shQuote } from '@ansible-flow/core/run/command';
+import { patternWords } from '../launch/hostNames';
 import { limitFile } from './hostSets';
 
 /** AFS-240: a run again of some hosts: the file in its folder that limits it to them. */
@@ -52,7 +53,8 @@ export function withController(limit: string | undefined): string | undefined {
   const parts = pattern.split(/[,:]/).map((p) => p.trim());
   if (parts.some((p) => p.startsWith('&') || p.startsWith('!'))) return limit;
   if (parts.some((p) => CONTROLLER_NAMES.includes(p))) return limit;
-  return `${pattern},localhost`;
+  // Beside a comma Ansible no longer cuts at colons or blanks: the words are said one by one.
+  return [...patternWords(pattern), 'localhost'].join(',');
 }
 
 /** The arguments of a container run with `--limit <limit>` added to its ansible-playbook. */

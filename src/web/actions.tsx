@@ -10,6 +10,7 @@ import {
   runnersWords,
   UNSAVED_WORDS,
 } from '../server/actions/types';
+import { hostNames, hostText } from '../server/launch/hostNames';
 import { ActionLinks, ValueLink } from './actionLinks';
 import {
   type Action,
@@ -64,7 +65,9 @@ export function linkWithValues(origin: string, id: string, values: Record<string
 }
 export const progressAddress = (run: string) => `/operations/runs/${encodeURIComponent(run)}`;
 
-const names = (text: string) =>
+const names = hostNames;
+/** Choices as typed: between commas, of an input of any kind. */
+const choiceNames = (text: string) =>
   text
     .split(',')
     .map((n) => n.trim())
@@ -72,8 +75,8 @@ const names = (text: string) =>
 /** A chip pressed: in or out of the list; AFS-207: for a list of one host, it takes the place. */
 export const toggle = (text: string, name: string, one = false) => {
   const have = names(text);
-  if (have.includes(name)) return have.filter((n) => n !== name).join(', ');
-  return one ? name : [...have, name].join(', ');
+  if (have.includes(name)) return hostText(have.filter((n) => n !== name));
+  return hostText(one ? [name] : [...have, name]);
 };
 
 /** AFS-207: what a host list takes, in words: "one host", "up to 3 hosts". */
@@ -465,11 +468,11 @@ function HostPicker({
   const shown = matching.slice(0, PICKER_MOST);
   const takesGroup = (n: string) => !(one && sizes[n] !== undefined);
   const offerTyped =
-    free && !!typed && !/[\s,]/.test(typed) && !all.includes(typed) && !picked.includes(typed);
+    free && !!typed && !typed.includes(',') && !all.includes(typed) && !picked.includes(typed);
   const pick = (n: string) => {
     if (!takesGroup(n)) return;
-    if (picked.includes(n)) onChange(picked.filter((x) => x !== n).join(', '));
-    else onChange(one ? n : [...picked, n].join(', '));
+    if (picked.includes(n)) onChange(hostText(picked.filter((x) => x !== n)));
+    else onChange(hostText(one ? [n] : [...picked, n]));
     setQuery('');
   };
   const counter = field.max ? `${picked.length} of ${field.max}` : pickedWords(picked, sizes);
@@ -480,7 +483,7 @@ function HostPicker({
   const takeOut = (n: string) => {
     const at = picked.indexOf(n);
     const rest = picked.filter((x) => x !== n);
-    onChange(rest.join(', '));
+    onChange(hostText(rest));
     const next = rest[at] ?? rest[at - 1];
     land(() =>
       next
@@ -1602,7 +1605,9 @@ export function ConfigActionSection({
       return;
     }
     // AFS-254: a group and choices do not go together; neither is dropped without a word.
-    const both = Object.values(rows).find((r) => r.on && r.group.trim() && names(r.choices).length);
+    const both = Object.values(rows).find(
+      (r) => r.on && r.group.trim() && choiceNames(r.choices).length,
+    );
     if (both) {
       setError(
         `${both.label.trim() || 'A host list'}: give Choices or Only hosts of group, not both. A group narrows the hosts to its own; choices name them.`,
@@ -1630,9 +1635,9 @@ export function ConfigActionSection({
           name: n,
           label: r.label.trim(),
           ...(r.help.trim() ? { help: r.help.trim() } : {}),
-          ...(names(r.choices).length ? { choices: names(r.choices) } : {}),
+          ...(choiceNames(r.choices).length ? { choices: choiceNames(r.choices) } : {}),
           ...(r.group.trim() ? { group: r.group.trim() } : {}),
-          ...(hostList(n) && r.start.trim() ? { start: names(r.start).join(', ') } : {}),
+          ...(hostList(n) && r.start.trim() ? { start: hostText(names(r.start)) } : {}),
           ...(hostList(n) && Number(r.max) > 0 ? { max: Number(r.max) } : {}),
         }));
       await api.setConfigAction(config, { ...settings, asked, scope });
@@ -1862,33 +1867,34 @@ export function ConfigActionSection({
                             </Labelled>
                           )}
                           {/* AFS-254: kept in sight while it holds a group, so it is not lost. */}
-                          {i.type === 'host_list' && (!names(r.choices).length || !!r.group) && (
-                            <Labelled
-                              label="Only hosts of group"
-                              hint="An inventory group: the form offers only its hosts, and takes no others. Empty: any."
-                            >
-                              {(props) => (
-                                <>
-                                  <input
-                                    {...props}
-                                    maxLength={200}
-                                    spellCheck={false}
-                                    list={`${id}-groups`}
-                                    value={r.group}
-                                    onChange={(e) => set({ group: e.target.value })}
-                                  />
-                                  {/* AFS-207: the inventory's groups, offered as one types. */}
-                                  <datalist id={`${id}-groups`}>
-                                    {Object.entries(inventory.data ?? {}).map(([g, n]) => (
-                                      <option key={g} value={g}>
-                                        {`${n} ${n === 1 ? 'host' : 'hosts'}`}
-                                      </option>
-                                    ))}
-                                  </datalist>
-                                </>
-                              )}
-                            </Labelled>
-                          )}
+                          {i.type === 'host_list' &&
+                            (!choiceNames(r.choices).length || !!r.group) && (
+                              <Labelled
+                                label="Only hosts of group"
+                                hint="An inventory group: the form offers only its hosts, and takes no others. Empty: any."
+                              >
+                                {(props) => (
+                                  <>
+                                    <input
+                                      {...props}
+                                      maxLength={200}
+                                      spellCheck={false}
+                                      list={`${id}-groups`}
+                                      value={r.group}
+                                      onChange={(e) => set({ group: e.target.value })}
+                                    />
+                                    {/* AFS-207: the inventory's groups, offered as one types. */}
+                                    <datalist id={`${id}-groups`}>
+                                      {Object.entries(inventory.data ?? {}).map(([g, n]) => (
+                                        <option key={g} value={g}>
+                                          {`${n} ${n === 1 ? 'host' : 'hosts'}`}
+                                        </option>
+                                      ))}
+                                    </datalist>
+                                  </>
+                                )}
+                              </Labelled>
+                            )}
                           {i.type === 'host_list' && (
                             <Labelled
                               label="How many hosts"

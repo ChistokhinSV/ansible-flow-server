@@ -35,6 +35,7 @@ import type { ScenarioChecks } from '../scenarios/checks';
 import { approvalProblem } from './approvalPlaces';
 import { type ConfigTarget, flowAt, fullCommit, type LaunchConfig, type RunMode } from './configs';
 import { type Happens, happensOf } from './happens';
+import { readHostList, wholeLimit } from './hostNames';
 import { insideSteps } from './insideSteps';
 import { stepDevicesOf } from './reach';
 import { type SavedAt, savedAt } from './savedAt';
@@ -395,7 +396,7 @@ export async function prepareLaunch(
   const mode = request.mode ?? config.mode;
   if (mode !== 'check' && mode !== 'real') return fail('A run is check or real', 'mode');
   // AFS-191: a limit given at launch, even an empty one, is the run's: empty runs without one.
-  const limit = request.limit !== undefined ? request.limit.trim() || undefined : config.limit;
+  let limit = request.limit !== undefined ? request.limit.trim() || undefined : config.limit;
   if (limit && (limit.length > 500 || /[\n\r\0]/.test(limit)))
     return fail('A limit is one line of at most 500 characters', 'limit');
 
@@ -438,6 +439,15 @@ export async function prepareLaunch(
       inventory.startsWith('/'))
   )
     return fail('An inventory is a path inside the repository', 'inventory');
+  let inventoryNames: Promise<InventoryNames | undefined> | undefined;
+  const namesOf = () => {
+    inventoryNames ??= (
+      kept
+        ? buildVarIndex(inventoryFs(kept.text), { inventory: INVENTORY_FILE })
+        : varsFor(deps).index(project.id, commit, { inventory: inventory ?? '' })
+    ).catch(() => undefined);
+    return inventoryNames;
+  };
   const fields: FormField[] = launchFields(flow.doc, config.inputs, mode === 'check', false);
   markTargets(flow.doc, fields);
   for (const field of fields) {
@@ -445,10 +455,16 @@ export async function prepareLaunch(
     delete field.value;
     const given = flow.doc.flow.inputs?.[field.name]?.default;
     if (field.secret) continue;
-    if (given !== undefined) field.flowDefault = valueText(given);
+    if (given !== undefined) field.flowDefault = valueText(given, field.type);
     // AFS-504: the text of its value, from which the same value is read again.
     const start = config.inputs[field.name] ?? given;
-    if (start !== undefined) field.text = valueText(start);
+    if (start !== undefined) field.text = valueText(start, field.type);
+  }
+  let limitProblem: string | undefined;
+  if (limit) {
+    const whole = wholeLimit(limit, /[\s:]/.test(limit) ? await namesOf() : undefined);
+    if ('error' in whole) limitProblem = whole.error;
+    else limit = whole.limit;
   }
   const steps = stepsOf(flow.doc);
   const approvals = approvalsOf(flow.doc);
@@ -472,6 +488,7 @@ export async function prepareLaunch(
   };
 
   const problems: Problem[] = [];
+  if (limitProblem) problems.push({ field: 'limit', message: limitProblem });
   // AFS-492: files the commit names and the server has not: a run would not notice.
   const missing = await missingFiles(deps.git, project.id, commit).catch((e) => {
     if (!(e instanceof GitError)) throw e;
@@ -498,16 +515,17 @@ export async function prepareLaunch(
         field.text,
     ]),
   );
-  const lists = hostListTexts(fields, typed);
-  if ('error' in lists) problems.push({ field: lists.field, message: lists.error });
-  const texts = 'texts' in lists ? lists.texts : typed;
+  const lists = await readHostLists(fields, typed, namesOf, request.values);
+  const texts = lists.texts;
+  problems.push(...lists.problems);
   for (const field of fields)
     if (field.required && !texts[field.name]?.trim())
       problems.push({ field: field.name, message: `${field.name} is required` });
   const read = readFields(fields, texts);
+  if ('inputs' in read) Object.assign(read.inputs, lists.inputs);
   if ('inputs' in read)
     for (const field of fields)
-      if (!field.secret && field.name in read.inputs)
+      if (!field.secret && field.type !== 'host_list' && field.name in read.inputs)
         read.inputs[field.name] = givenValue(
           field.type,
           texts[field.name] ?? '',
@@ -587,15 +605,6 @@ export async function prepareLaunch(
   const targets = targetsOf(flow.doc, read.inputs);
   const readText = async (path: string) =>
     (await deps.git.read(project.id, commit, path).catch(() => undefined))?.toString('utf8');
-  let inventoryNames: Promise<InventoryNames | undefined> | undefined;
-  const namesOf = () => {
-    inventoryNames ??= (
-      kept
-        ? buildVarIndex(inventoryFs(kept.text), { inventory: INVENTORY_FILE })
-        : varsFor(deps).index(project.id, commit, { inventory: inventory ?? '' })
-    ).catch(() => undefined);
-    return inventoryNames;
-  };
   const scoped = !!(
     await deps.db
       .selectFrom('launch_config')
@@ -722,37 +731,41 @@ function route(config: LaunchConfig): Pick<PreparedLaunch, 'route'> | undefined 
 }
 
 /**
- * AFS-191: the host lists typed as a JSON list (the text starts with "["), as names separated by
- * commas, which is how the designer's reading takes a host list. A text that does not read as a
- * list of names is refused at its field, so it never becomes a host name of its own.
+ * The host lists of a launch, read name by name (`inputs`). Read as plain text by the designer's
+ * reading, a device "core 01" became the group core: `texts` has a stand-in for them there. The
+ * inventory is asked only where a name may be read in two ways.
  */
-export function hostListTexts(
+export async function readHostLists(
   fields: readonly LaunchField[],
-  texts: Record<string, string>,
-): { texts: Record<string, string> } | { field: string; error: string } {
-  const out = { ...texts };
+  typed: Record<string, string>,
+  inventory: () => Promise<InventoryNames | undefined>,
+  values: Record<string, unknown> = {},
+): Promise<{
+  texts: Record<string, string>;
+  inputs: Record<string, string[]>;
+  problems: Problem[];
+}> {
+  const texts = { ...typed };
+  const inputs: Record<string, string[]> = {};
+  const problems: Problem[] = [];
   for (const field of fields) {
-    const text = texts[field.name]?.trim() ?? '';
-    if (field.type !== 'host_list' || !text.startsWith('[')) continue;
-    let value: unknown;
-    try {
-      value = JSON.parse(text);
-    } catch {
-      value = undefined;
-    }
-    const names = Array.isArray(value)
-      ? value.map((v) =>
-          typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '',
-        )
-      : [];
-    if (!Array.isArray(value) || names.some((n) => !n || /[\s,]/.test(n)))
-      return {
+    const text = typed[field.name]?.trim() ?? '';
+    if (field.type !== 'host_list' || field.secret || !text) continue;
+    // A text made of a list (an earlier run's) is that list, whatever its text reads as.
+    const own = values[field.name];
+    const got = readHostList(
+      Array.isArray(own) && valueText(own).trim() === text ? JSON.stringify(own) : text,
+      /[\s!&]/.test(text) ? await inventory() : undefined,
+    );
+    if ('error' in got)
+      problems.push({
         field: field.name,
-        error: `${field.name} is not a JSON list of names: write it as ["web-01", "web-02"], or the names separated by commas`,
-      };
-    out[field.name] = names.join(', ');
+        message: `${field.name}${got.error.startsWith('not ') ? ' is' : ':'} ${got.error}`,
+      });
+    else inputs[field.name] = got.names;
+    texts[field.name] = 'error' in got || got.names.length ? 'names' : '';
   }
-  return { texts: out };
+  return { texts, inputs, problems };
 }
 
 /** A prepared launch as an answer to a request: a secret-looking input's value is not repeated. */

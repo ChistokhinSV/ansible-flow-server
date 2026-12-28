@@ -28,6 +28,7 @@ import {
 } from '../runs/targets';
 import type { CredentialKind } from '../secrets/credentials';
 import { KIND_NAME } from '../secrets/kinds';
+import { readHostList } from './hostNames';
 import { valueText } from './values';
 
 export type RunMode = 'check' | 'real';
@@ -469,7 +470,9 @@ export class LaunchConfigs {
           `${key} is a secret input: it is not kept as a start value. Store it on the launch form (Store this value), use a credential, or give it at launch`,
           key,
         );
-      const read = parseInput(field.type, valueText(value));
+      const text = valueText(value, field.type);
+      const read =
+        field.type === 'host_list' ? readHostList(text, undefined) : parseInput(field.type, text);
       if ('error' in read) throw invalid(`${key}: ${read.error}`, key);
     }
 

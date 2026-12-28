@@ -16,7 +16,7 @@ import { indexInputs } from '@ansible-flow/core/inventory/varIndex';
 import { checkInputs } from '@ansible-flow/core/run/launch';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { accessOf, atLeast } from '../access/grants';
-import { heldToForm } from '../actions/form';
+import { heldToForm, inventoryOf } from '../actions/form';
 import { scopeRefusal } from '../actions/scope';
 import { actionFields, getAction } from '../actions/store';
 import { versionOf } from '../api/versions';
@@ -62,13 +62,14 @@ export type InventoryReader = (
 import { changedKeys } from '../audit/changes';
 import { addDevBundle, getDevBundle } from './dev';
 import {
-  hostListTexts,
   type LaunchForm,
   type LaunchRequest,
   type PrepareDeps,
   prepareLaunch,
+  readHostLists,
   refusedError,
   refusedStatus,
+  varsFor,
   withoutSecrets,
 } from './prepare';
 
@@ -861,9 +862,14 @@ export function registerLaunch(
           form.fields.map((f) => [f.name, asked.inputs?.[f.name] ?? f.text]),
         );
         // AFS-191: a host list typed as JSON reads as its names; a broken one is said at its field.
-        const lists = hostListTexts(form.fields, typed);
-        const read = 'error' in lists ? lists : checkInputs(form.fields, lists.texts);
-        const inputs = 'inputs' in read ? read.inputs : {};
+        const lists = await readHostLists(form.fields, typed, () =>
+          inventoryOf({ db: deps.db, vars: varsFor(deps) }, config, form),
+        );
+        const wrong = lists.problems[0];
+        const read = wrong
+          ? { field: wrong.field ?? '', error: wrong.message }
+          : checkInputs(form.fields, lists.texts);
+        const inputs = 'inputs' in read ? { ...read.inputs, ...lists.inputs } : {};
         // Where it is read, and what was typed: an answer kept for both is the answer (AFS-402).
         const ask = {
           place: [

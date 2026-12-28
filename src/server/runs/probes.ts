@@ -13,6 +13,7 @@ import { inventoryGroups, launchFacts } from '@ansible-flow/node/run/facts';
 import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
 import type { InventoryAnswer, InventoryQuestion } from '../launch/facts';
+import { itemPattern } from '../launch/hostNames';
 import type { Logger } from '../log';
 import type { MasterKey } from '../secrets/masterKey';
 import { SecretResolver } from '../secrets/providers/resolver';
@@ -107,6 +108,29 @@ export interface ProbesOptions {
   max?: number;
 }
 
+/**
+ * The probe asked about a run's targets item by item: an item with a blank in it goes with a comma
+ * after it, as the run's play reads it, and its name comes back without it.
+ */
+export function namedTargets<C extends { call(...args: never[]): Promise<unknown> }>(client: C): C {
+  const call = client.call.bind(client) as (
+    method: string,
+    params: Record<string, unknown>,
+    ...rest: unknown[]
+  ) => Promise<unknown>;
+  return Object.assign(Object.create(client) as C, {
+    call: async (method: string, params: Record<string, unknown>, ...rest: unknown[]) => {
+      const targets = params?.targets;
+      if (method !== 'inventory' || !Array.isArray(targets)) return call(method, params, ...rest);
+      const own = new Map(targets.map((t) => [itemPattern(String(t)), String(t)]));
+      const got = (await call(method, { ...params, targets: [...own.keys()] }, ...rest)) as {
+        unknown?: string[];
+      };
+      return got?.unknown ? { ...got, unknown: got.unknown.map((n) => own.get(n) ?? n) } : got;
+    },
+  });
+}
+
 export class InventoryProbes {
   private readonly probes = new Map<string, Promise<Probe>>();
   private next = 0;
@@ -127,7 +151,7 @@ export class InventoryProbes {
         environment,
       };
     }
-    const runProbe = { client: probe.client, label: probe.label };
+    const runProbe = { client: namedTargets(probe.client), label: probe.label };
     try {
       const pattern = q.limit?.trim();
       const [found, groups, limitHosts] = await Promise.all([

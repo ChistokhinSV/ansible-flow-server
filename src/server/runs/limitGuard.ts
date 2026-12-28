@@ -13,6 +13,7 @@ import { effectiveTargets, resolvePattern } from '@ansible-flow/core/engine/targ
 import { modelOf } from '@ansible-flow/core/flow/model';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import { CONTAINER } from '@ansible-flow/core/run/command';
+import { itemPattern } from '../launch/hostNames';
 import { playbookSteps } from '../launch/wrapped';
 
 export const GUARD_FILE = 'limit_guard.py';
@@ -46,7 +47,7 @@ export function guardHosts(
 ): Pick<GuardFacts, 'hosts' | 'anywhere'> {
   const own = [...effectiveTargets(modelOf(doc)).values()].map((t) => resolvePattern(t, inputs));
   return {
-    hosts: [...new Set([...targets, ...own.filter((t): t is string => !!t)])],
+    hosts: [...new Set([...targets.map(itemPattern), ...own.filter((t): t is string => !!t)])],
     ...(own.includes(undefined) || playbookSteps(doc).length ? { anywhere: true } : {}),
   };
 }
@@ -118,7 +119,7 @@ if any(n in known for n in NAMES) or "localhost" in listing:
     for pattern in facts["hosts"]:
         if taken or not added:
             break
-        taken = sorted((set(away) if pattern.strip() in NAMES else added) & matched(pattern))
+        taken = sorted((set(away) if pattern.strip() in NAMES else added) & matched(pattern + "," if pattern in known else pattern))
     if taken:
         host = taken[0]
         refuse("part of this run works on the controller, so its limit also takes localhost, and the inventory has "

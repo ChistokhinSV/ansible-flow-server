@@ -1434,6 +1434,10 @@ describe('suggestions for a list of names (AFS-99)', () => {
     expect(toggleName('', 'web')).toBe('web');
     expect(toggleName('db,  web', 'web')).toBe('db');
     expect(toggleName('db', 'web')).toBe('db, web');
+    // R1T2-1: a name with a blank stays one name, picked or taken out.
+    expect(toggleName('', 'core 01')).toBe('["core 01"]');
+    expect(toggleName('["core 01"]', 'web')).toBe('["core 01","web"]');
+    expect(toggleName('["core 01","web"]', 'core 01')).toBe('web');
   });
 });
 

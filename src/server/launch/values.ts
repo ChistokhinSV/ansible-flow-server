@@ -2,6 +2,8 @@
 // default nobody edited reached the run as other values (a list of maps cut at its commas, null and
 // 1.5 as texts). Pure: the pages use it too.
 
+import { hostText } from './hostNames';
+
 /** Whether a list reads the same as items separated by commas. */
 const plain = (items: readonly unknown[]) =>
   items.length > 0 &&
@@ -9,10 +11,11 @@ const plain = (items: readonly unknown[]) =>
   !(items[0] as string).startsWith('[');
 
 /** A value as the text of its field: what `parseInput` reads back as the same value. */
-export function valueText(value: unknown): string {
+export function valueText(value: unknown, type?: string): string {
   if (value === undefined) return '';
   if (Array.isArray(value)) {
     if (!value.length) return '';
+    if (type === 'host_list') return hostText(value.map(String));
     return plain(value) ? value.join(', ') : JSON.stringify(value);
   }
   return value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value);

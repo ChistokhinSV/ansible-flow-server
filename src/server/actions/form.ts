@@ -7,6 +7,7 @@ import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
 import { INVENTORY_FILE, inventoryFs, inventoryTextAt } from '../inventories/store';
 import type { LaunchConfig } from '../launch/configs';
+import { readHostList } from '../launch/hostNames';
 import type { LaunchForm } from '../launch/prepare';
 import { valueText } from '../launch/values';
 import type { VarIndexes } from '../projects/vars';
@@ -72,7 +73,8 @@ export function problemsOf(
       problems.push({ field: f.name, message: chosen.error });
       continue;
     }
-    const read = parseInput(f.type, value);
+    const read =
+      f.type === 'host_list' ? readHostList(value, inventory) : parseInput(f.type, value);
     if ('error' in read) {
       problems.push({ field: f.name, message: `${f.label}: ${read.error}` });
       continue;

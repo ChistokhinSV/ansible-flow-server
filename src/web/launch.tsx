@@ -18,6 +18,7 @@ import {
 } from 'react';
 import { errorsLead, type FlowError } from '../server/flowErrors';
 import type { FactsReply } from '../server/launch/facts';
+import { hostNames, hostText } from '../server/launch/hostNames';
 import { type StepDevices, stepDevicesWords } from '../server/launch/stepDevices';
 import { valueText } from '../server/launch/values';
 import { type CredentialKind, KIND_NAME as KIND_LABEL } from '../server/secrets/kinds';
@@ -139,7 +140,7 @@ export function fillFrom(
       secret.push(f.name);
       continue;
     }
-    const text = valueText(run.inputs[f.name]);
+    const text = valueText(run.inputs[f.name], f.type);
     if (text !== f.text) texts[f.name] = text;
   }
   const differs: string[] = [];
@@ -376,18 +377,15 @@ function Crumbs({
 }
 
 /** One input of the flow, as text, the way its type is typed. */
-/** The names of a comma-separated list as typed; a JSON list is not split here. */
+/** The names of a list as typed, between commas or as a JSON list; none while that is not whole. */
 /** AFS-402: a time of today as the person's clock shows it. */
 const clock = (iso: string) =>
   new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-export const listNames = (typed: string): string[] =>
-  typed.trimStart().startsWith('[')
-    ? []
-    : typed
-        .split(',')
-        .map((p) => p.trim())
-        .filter(Boolean);
+export const listNames = (typed: string): string[] => {
+  const names = hostNames(typed);
+  return typed.trimStart().startsWith('[') && names[0]?.startsWith('[') ? [] : names;
+};
 
 /**
  * AFS-97, AFS-99: suggestions for a comma-separated list being typed, for a datalist. A browser
@@ -418,7 +416,7 @@ export function listSuggestions(typed: string, names: readonly string[]): string
 /** AFS-99: a name added to or taken out of a comma-separated list. */
 export function toggleName(typed: string, name: string): string {
   const names = listNames(typed);
-  return (names.includes(name) ? names.filter((n) => n !== name) : [...names, name]).join(', ');
+  return hostText(names.includes(name) ? names.filter((n) => n !== name) : [...names, name]);
 }
 
 /** A datalist of these suggestions, for an input's `list`. */

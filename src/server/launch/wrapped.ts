@@ -22,6 +22,7 @@ import {
   YAMLMap,
 } from 'yaml';
 import { hostsOf, type InventoryNames } from '../actions/store';
+import { patternWords } from './hostNames';
 
 /** Names that are the controller, never a device. */
 const CONTROLLER = new Set(['localhost', '127.0.0.1', '::1']);
@@ -809,9 +810,9 @@ export function wrappedDevices(input: WrappedInput): WrappedDevices {
       .split(/[,\s]+/)
       .map((n) => n.trim())
       .filter(Boolean);
-  const pickNames = input.pick.flatMap(named);
+  const pickNames = input.pick.flatMap((n) => n.split(',').map((p) => p.trim())).filter(Boolean);
   if (!pickNames.length) return refuse('Pick the devices it runs on');
-  const limitNames = input.limit ? named(input.limit) : undefined;
+  const limitNames = input.limit ? patternWords(input.limit) : undefined;
   // A source that finds its hosts when it runs: only names, which the limit file holds as they are.
   const unknownable = !inv || inv.dynamic || inv.cut;
   let picked: string[];
