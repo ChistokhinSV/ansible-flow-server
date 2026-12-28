@@ -71,7 +71,8 @@ sudo -u afs /usr/local/bin/ansible-flow-server backup /var/lib/ansible-flow-serv
   `master.key` (or `AFS_MASTER_KEY`) separately, or pass `--with-key` and protect the archive like a
   secret.
 - **Restore**: stop the server (`restore` refuses while one runs on the data folder, or uses the
-  same PostgreSQL database) and restore into an empty data directory and database (`--force`
+  same PostgreSQL database; when the machine of that server died, PostgreSQL lets go of it within
+  some two minutes, or as soon as you start PostgreSQL again) and restore into an empty data directory and database (`--force`
   overwrites existing data) with the matching master key in place. A server that has started but was
   never used counts as empty. Mismatched keys and backups from a newer server version are refused
   before anything is replaced:

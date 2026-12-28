@@ -543,7 +543,7 @@ async function noServerOn(database: Database): Promise<void> {
   if (!rows.length) return;
   const at = [...new Set(rows.map((r) => r.at).filter(Boolean))].join(' and ');
   throw new BackupError(
-    `A server uses this database now${at ? ` (from ${at})` : ''}: stop it, then restore again. Nothing was changed.`,
+    `A server uses this database now${at ? ` (from ${at})` : ''}: stop it, then restore again. When its machine is gone (switched off, cut off from the network), PostgreSQL lets go of its connections within some two minutes: wait, then restore again. Those of a server before 2.0 it keeps for up to two hours, or until PostgreSQL is started again. Nothing was changed.`,
   );
 }
 

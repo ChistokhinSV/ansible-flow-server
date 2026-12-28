@@ -3,7 +3,7 @@
 import { type AddressInfo, createServer, type Socket } from 'node:net';
 import { sql } from 'kysely';
 import { afterEach, describe, expect, it } from 'vitest';
-import { type Database, openDatabase } from '../../src/server/db/database';
+import { type Database, openDatabase, unnamed } from '../../src/server/db/database';
 import { databaseAway } from '../../src/server/db/outage';
 import { atLeisure } from '../../src/server/db/queryWatch';
 
@@ -51,6 +51,9 @@ const rows = (names: string[], lines: string[][]) =>
     message('C', Buffer.from('SELECT 1\0')),
   ]);
 
+/** Of a query sent as text alone. */
+const NO_VALUES: string[] = [];
+
 /** What a PostgreSQL does, as far as these tests ask it. */
 class Fake {
   /** Nothing is answered, not even a new connection. */
@@ -58,6 +61,9 @@ class Fake {
   /** Whether it says that it works on the queries it has not answered. */
   works = true;
   readonly cancelled: number[] = [];
+  /** The name each connection gave itself, and the settings it asked for. */
+  readonly names: string[] = [];
+  readonly settings: string[] = [];
   private pids = 100;
   readonly open = new Map<number, { socket: Socket; query: string }>();
   private readonly server = createServer((socket) => this.serve(socket));
@@ -97,6 +103,8 @@ class Fake {
         got = got.subarray(size);
         if (!begun) {
           begun = true;
+          const said = one.toString('utf8', 8).split('\0');
+          this.names.push(said[said.indexOf('application_name') + 1] ?? '');
           socket.write(
             Buffer.concat([
               message('R', int(0)),
@@ -107,7 +115,7 @@ class Fake {
           continue;
         }
         const type = String.fromCharCode(one[0] as number);
-        if (type === 'Q') this.query(pid, one.toString('utf8', 5, size - 1), []);
+        if (type === 'Q') this.query(pid, one.toString('utf8', 5, size - 1), NO_VALUES);
         if (type === 'P') parsed = one.toString('utf8', 6).split('\0')[0] ?? '';
         if (type === 'B') this.query(pid, parsed, this.values(one));
       }
@@ -131,7 +139,17 @@ class Fake {
   private query(pid: number, text: string, values: string[]): void {
     const me = this.open.get(pid);
     if (!me) return;
-    if (/^select pid, query/.test(text)) {
+    if (/^select set_config/.test(text)) {
+      this.settings.push(text);
+      const extended = values !== NO_VALUES;
+      me.socket.write(
+        Buffer.concat([
+          ...(extended ? [message('1'), message('2')] : []),
+          rows(['set'], [['']]),
+          READY,
+        ]),
+      );
+    } else if (/^select pid, query/.test(text)) {
       const going = [...this.open].filter(([, o]) => o.query && this.works);
       me.socket.write(
         Buffer.concat([
@@ -156,9 +174,9 @@ class Fake {
 describe('a query that gets no answer', () => {
   let database: Database | undefined;
   let fake: Fake;
-  const start = async (options: object = {}) => {
+  const start = async (options: object = {}, query = '') => {
     fake = new Fake();
-    database = openDatabase({ kind: 'postgres', url: await fake.listen() }, 'afs', {
+    database = openDatabase({ kind: 'postgres', url: (await fake.listen()) + query }, 'afs', {
       limitMs: 200,
       lookMs: 20,
       askMs: 200,
@@ -203,6 +221,22 @@ describe('a query that gets no answer', () => {
     const next = sql`select 1 as n`.execute(db);
     fake.answer(await waiting());
     expect((await next).rows).toEqual([{ n: '1' }]);
+  });
+
+  it('R3T3-4, R3T3-5: goes by the name of the server, and asks PostgreSQL to notice its end', async () => {
+    const db = await start({}, '?application_name=mine&connect_timeout=5');
+    const asked = sql`select 1 as n`.execute(db);
+    const pid = await waiting();
+    // The watch asks after it on a connection of its own.
+    await within(asked, 600);
+    fake.answer(pid);
+    await asked;
+    expect(new Set(fake.names)).toEqual(new Set(['afs', 'afs check']));
+    expect(fake.settings[0]).toMatch(/tcp_keepalives_idle', '30'/);
+    expect(unnamed('postgres://a@h/d?application_name=x')).toBe('postgres://a@h/d');
+    expect(unnamed('postgres://a@h/d?ssl=true&application_name=x%20y&p=1')).toBe(
+      'postgres://a@h/d?ssl=true&p=1',
+    );
   });
 
   it('ends when PostgreSQL does not know of it (another one has the address now)', async () => {
@@ -263,6 +297,16 @@ describe.skipIf(!url)('the same on a real PostgreSQL', () => {
     expect(databaseAway(e)).toBe(true);
     // The connection it was on is as good as before.
     expect((await sql`select 1 as n`.execute(db)).rows).toEqual([{ n: 1 }]);
+  });
+
+  it('R3T3-4, R3T3-5: has the name and the settings of the server, whatever its address says', async () => {
+    const at = `${url}${url?.includes('?') ? '&' : '?'}application_name=mine`;
+    const database = openDatabase({ kind: 'postgres', url: at }, 'afs watch name', {});
+    opened.push(database);
+    const { rows: got } = await sql`select current_setting('application_name') as name,
+      current_setting('tcp_keepalives_idle') as idle,
+      current_setting('tcp_keepalives_count') as count`.execute(database.db);
+    expect(got).toEqual([{ name: 'afs watch name', idle: '30', count: '6' }]);
   });
 
   it('frees a lock that a connection cut off in a transaction still holds', async () => {
