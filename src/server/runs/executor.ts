@@ -125,6 +125,7 @@ import {
   failedWhy,
   NO_HOSTS,
   noHostWhy,
+  notBegun,
   pathOf,
   plainStepLine,
   skippedTarget,
@@ -256,6 +257,8 @@ export interface ExecutorOptions {
   heartbeatMs?: number;
   /** Tests: how long until a database that is away is tried again. */
   dbAgainMs?: number;
+  /** Tests: how long the start of a part waits for it (PREPARE_WAIT_MS). */
+  prepareWaitMs?: number;
   pollMs?: number;
   /**
    * AFS-116: where runs reach this server, asked for each run (the certificate may change); none:
@@ -972,6 +975,7 @@ export class Executor implements Stepper {
       handled: Date.now(),
       stopping: () => this.stopping,
       ...(this.options.dbAgainMs ? { againMs: this.options.dbAgainMs } : {}),
+      ...(this.options.prepareWaitMs ? { prepareWaitMs: this.options.prepareWaitMs } : {}),
     });
   }
 
@@ -1302,11 +1306,25 @@ export class Executor implements Stepper {
     /** AFS-464: the container of this turn never started, because the engine did not answer. */
     let notStarted = false;
     /** An earlier part of the run did something (it goes on after an approval). */
-    let laterPart = false;
+    // From its record, not from what this turn has read by now: it may end before it reads more.
+    let laterPart = !!r.startedAt;
     const runningAtEnd = () =>
       endedIn ?? this.deps.hub?.live(r.id)?.summary?.running ?? lastRunning;
     /** AFS-177: a step-by-step run: what it was asked for, and what its driver said last. */
-    const stepRec = r.step ? await link.stepRecord().catch(() => undefined) : undefined;
+    // Without it the run would go through steps it was to pause at: it does not start then.
+    let unreadStep: { error: unknown } | undefined;
+    const controller = new AbortController();
+    void stopped.then((s) => {
+      why ??= s;
+      controller.abort();
+    });
+    link.until?.(controller.signal);
+    const stepRec = r.step
+      ? await link.stepRecord().catch((error) => {
+          unreadStep = { error };
+          return undefined;
+        })
+      : undefined;
     let control: StepRecord['control'] | undefined = stepRec?.control;
     /** AFS-214: what a debug run (Debug this failure) asked the engine for, as it was asked. */
     // AFS-179: a debug run gets the engine's debugger (AFD_DEBUG) and its failure filters.
@@ -1319,11 +1337,6 @@ export class Executor implements Stepper {
     let pausedAt: { node: string; title: string; id?: string } | undefined;
     /** AFS-177: who sent Stop to it (the run says who stopped it). */
     let stepStopBy: string | undefined;
-    const controller = new AbortController();
-    void stopped.then((s) => {
-      why ??= s;
-      controller.abort();
-    });
     // AFS-331: a remote worker keeps every lease it holds in its own heartbeat (one call).
     const beat = link.beat?.bind(link);
     const heartbeat = beat
@@ -1512,12 +1525,10 @@ export class Executor implements Stepper {
      * AFS-479: a run whose output the disk does not take leaves no events either: what it did
      * would not be known. It is not started then; one that runs already goes on.
      */
-    const cannotKeep = async (earlier = false) => {
+    const cannotKeep = async () => {
       const problem = await link.unwritable?.();
       return problem
-        ? earlier
-          ? `Stopped before its next part: what the run says cannot be kept (${problem}). What the parts before it did stands, and nothing after them ran. Make room and look at their results before you run it again`
-          : `Not started: what the run says cannot be kept (${problem}), so nothing ran on any device. Make room, then run it again`
+        ? notBegun(`what the run says cannot be kept (${problem})`, laterPart, 'Make room')
         : undefined;
     };
 
@@ -1527,7 +1538,10 @@ export class Executor implements Stepper {
     let secrets: JobSecrets | undefined;
     /** AFS-499: the log says which: nothing ran, or something may have. */
     let ansibleRan = false;
+    /** The run while it is put to wait at an approval: Ansible has ended, the next part is not on. */
+    let atGate: { title: string; view: RunView } | undefined;
     try {
+      if (unreadStep) throw unreadStep.error;
       // The commit's files (AFS-331: on a remote worker, the server's snapshot of the commit).
       workdir = await link.workdir();
       if (!workdir) return await finish('failed', 'The project is gone');
@@ -2145,7 +2159,7 @@ export class Executor implements Stepper {
           : gate.status === 'timed out'
             ? 'timeout'
             : 'rejected';
-      laterPart = !!gate;
+      laterPart ||= !!gate;
       let segment = gate
         ? nextSegment(segments, gate.segment, decision as GateDecision)
         : segments.find((g) => g.name === 'start');
@@ -2178,7 +2192,7 @@ export class Executor implements Stepper {
       while (segment) {
         const current = segment;
         const runId = runName(r, current.name);
-        const unkept = await cannotKeep(laterPart);
+        const unkept = await cannotKeep();
         if (unkept) return await finish('failed', unkept);
         // The pinned engine does not know every one of these as a secret: whoever reads its events
         // while it writes them masks with them. Before the start: nothing may come between it and Ansible.
@@ -2244,6 +2258,11 @@ export class Executor implements Stepper {
             : undefined;
           // The gate opens on the server; the run waits there, holding no worker. AFS-177: what
           // the driver said last goes on in the segment after the decision.
+          const seen = maskView(await withChanges(whole), (t) => hide(t, hidden));
+          atGate = { title, view: seen };
+          // Nothing of this turn uses them again, and the wait may be long when the database is away.
+          await cleanup?.().catch(() => undefined);
+          await secrets?.close().catch(() => undefined);
           const waited = await link.wait(
             {
               node: { id: current.gate, key: node?.key ?? current.gate, title },
@@ -2261,7 +2280,7 @@ export class Executor implements Stepper {
               after: approvedPath(doc, current.gate),
               ...rejectedWay(doc, current.gate),
             },
-            maskView(await withChanges(whole), (t) => hide(t, hidden)),
+            seen,
             stepRec && control ? control : undefined,
             (until) => {
               const limit = until?.deadline
@@ -2298,7 +2317,10 @@ export class Executor implements Stepper {
         this.deps.queue && databaseAway(e)
           ? ansibleRan
             ? "The server's database did not answer while the run was going, so the run ended here: its output says what it did so far"
-            : `Not started: the server's database did not answer as the run was being prepared, so ${laterPart ? 'nothing ran after the approval' : 'nothing ran on any device. Run it again'}`
+            : notBegun(
+                `the server's database did not answer as ${laterPart ? 'that part' : 'the run'} was being prepared`,
+                laterPart,
+              )
           : e instanceof Error
             ? e.message
             : 'The run could not be prepared';
@@ -2309,9 +2331,14 @@ export class Executor implements Stepper {
           ? 'A run ended with an error of the server, after Ansible had started'
           : 'A run failed before Ansible ran',
       );
-      await finish(...(why ? stoppedWhy() : (['failed', message] as [Outcome, string]))).catch(
-        (f) => say.error({ err: f }, 'Recording the run failed'),
-      );
+      const [outcome, error]: [Outcome, string] = why ? stoppedWhy() : ['failed', message];
+      await finish(
+        outcome,
+        atGate && why === 'shutdown'
+          ? `The ${link.local ? 'server' : 'worker'} stopped before the approval ${atGate.title} could open: what ran before it stands, and nothing after it ran`
+          : error,
+        atGate?.view,
+      ).catch((f) => say.error({ err: f }, 'Recording the run failed'));
     } finally {
       clearInterval(heartbeat);
       clearTimeout(timeout);

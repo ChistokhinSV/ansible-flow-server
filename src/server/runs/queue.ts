@@ -14,11 +14,19 @@
 
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
+import type { RunView } from '@ansible-flow/core/protocol';
 import type { StepControl } from '@ansible-flow/core/run/step';
 import { type ExpressionBuilder, type Kysely, sql, type Transaction } from 'kysely';
-import type { EndAtGate } from '../approvals/gates';
+import {
+  approvalsOf,
+  closeGates,
+  type EndAtGate,
+  gatesOf,
+  type NewGate,
+  openGate,
+} from '../approvals/gates';
 import { changersJson, type LaunchedThrough } from '../approvals/shapers';
-import type { RunChanger } from '../approvals/types';
+import type { Gate, RunChanger } from '../approvals/types';
 import { recordAudit } from '../audit/store';
 import type { Schema } from '../db/schema';
 import { inventoryProblem, inventoryTextAt } from '../inventories/store';
@@ -2263,8 +2271,8 @@ export class RunQueue {
   }
 
   /** AFS-177: what a step-by-step run keeps (with its driver's last word); none for others. */
-  async stepRecord(id: string): Promise<StepRecord | undefined> {
-    const row = await this.db
+  async stepRecord(id: string, db: Db = this.db): Promise<StepRecord | undefined> {
+    const row = await db
       .selectFrom('run')
       .select('step_json')
       .where('id', '=', id)
@@ -2276,10 +2284,15 @@ export class RunQueue {
    * AFS-177: what the driver said last, for the segment after an approval. AFS-205: and who set
    * the pause points it has now, when someone changed them.
    */
-  async keepControl(id: string, control: StepRecord['control'], pointsBy?: string): Promise<void> {
-    const step = await this.stepRecord(id);
+  async keepControl(
+    id: string,
+    control: StepRecord['control'],
+    pointsBy?: string,
+    db: Db = this.db,
+  ): Promise<void> {
+    const step = await this.stepRecord(id, db);
     if (!step) return;
-    await this.db
+    await db
       .updateTable('run')
       .set({
         step_json: JSON.stringify({ ...step, control, ...(pointsBy ? { pointsBy } : {}) }),
@@ -2398,13 +2411,13 @@ export class RunQueue {
   }
 
   /** How the run went so far, while it waits: what its page and canvas show. */
-  async saveView(id: string, view: unknown, now = new Date()): Promise<void> {
-    const row = await this.db
+  async saveView(id: string, view: unknown, now = new Date(), db: Db = this.db): Promise<void> {
+    const row = await db
       .selectFrom('run')
       .select('plan_json')
       .where('id', '=', id)
       .executeTakeFirst();
-    await this.db
+    await db
       .updateTable('run')
       .set({
         view_json: JSON.stringify(view),
@@ -2688,22 +2701,110 @@ export class RunQueue {
   wait(id: string, token: string, now = new Date()): Promise<boolean> {
     return this.locked(async (trx) => {
       const row = await this.leased(trx, id, token, now);
-      if (!row) return false;
-      await trx
-        .updateTable('run')
-        .set({
-          state: 'waiting',
-          started_at: row.started_at ?? iso(now),
-          contact_lost_at: null,
-          lease_owner: null,
-          lease_token: null,
-          lease_until: null,
-          updated_at: iso(now),
-        })
-        .where('id', '=', id)
-        .execute();
-      return true;
+      if (row) await this.letWait(trx, row, now);
+      return !!row;
     });
+  }
+
+  private async letWait(trx: Db, row: Row, now: Date): Promise<void> {
+    await trx
+      .updateTable('run')
+      .set({
+        state: 'waiting',
+        started_at: row.started_at ?? iso(now),
+        contact_lost_at: null,
+        lease_owner: null,
+        lease_token: null,
+        lease_until: null,
+        updated_at: iso(now),
+      })
+      .where('id', '=', row.id)
+      .execute();
+  }
+
+  /**
+   * The run reached an approval: its gate opens and the run waits there, both or neither, so the
+   * same call may be made again when the database went away before it answered. `gate.id` is the
+   * caller's: a gate that is there under it was opened by the call that got no answer.
+   * `stopped`: a stop was asked for by then, so the run ends there and nobody is asked. Undefined:
+   * the run is not this worker's any more.
+   */
+  async waitAt(
+    token: string,
+    gate: NewGate & { id: string },
+    whole: RunView,
+    control?: StepRecord['control'],
+    now = new Date(),
+  ): Promise<{ view: RunView; gate: Gate; stopped?: string } | undefined> {
+    const id = gate.run;
+    const done = await this.locked(async (trx) => {
+      const viewOf = (gates: Gate[]): RunView => ({
+        ...whole,
+        state: 'running',
+        approvals: approvalsOf(gates),
+      });
+      const row = await this.leased(trx, id, token, now);
+      if (!row) {
+        const gates = await gatesOf(trx, id);
+        const there = gates.find((g) => g.id === gate.id);
+        return there && { view: viewOf(gates), gate: there };
+      }
+      const opened = await openGate(trx, gate, now);
+      const view = viewOf(await gatesOf(trx, id));
+      await this.saveView(id, view, now, trx);
+      // AFS-177: what the driver said last goes on in the segment after the decision.
+      if (control) await this.keepControl(id, control, undefined, trx);
+      await this.letWait(trx, row, now);
+      if (row.cancel_requested !== 1) return { view, gate: opened };
+      const by = row.cancelled_by ?? '';
+      const waiting = (await trx
+        .selectFrom('run')
+        .selectAll()
+        .where('id', '=', id)
+        .executeTakeFirst()) as Row;
+      const stopped = await this.stopNow(trx, waiting, by, now);
+      await closeGates(trx, id, by || undefined);
+      return { view, gate: opened, stopped };
+    });
+    if (done && 'stopped' in done && done.stopped) this.ended([id]);
+    return done;
+  }
+
+  /** Ends a run no worker has (queued, or waiting at an approval) as stopped, and says it. */
+  private async stopNow(trx: Db, row: Row, by: string, now: Date): Promise<string> {
+    // AFS-147: a run stopped before it went on says who stopped it and where it was.
+    const who = await nameOf(trx, by);
+    const gate =
+      row.state === 'waiting'
+        ? await trx
+            .selectFrom('run_gate')
+            .select(['title', 'node_id'])
+            .where('run_id', '=', row.id)
+            .where('status', '=', 'waiting')
+            .executeTakeFirst()
+        : undefined;
+    const said =
+      row.state === 'queued'
+        ? `Stopped by ${who} before it started`
+        : `Stopped by ${who} while it waited for approval${gate ? ` at ${gate.title}` : ''}`;
+    await trx
+      .updateTable('run')
+      .set({
+        state: 'cancelled',
+        cancel_requested: 1,
+        cancelled_by: by,
+        ended_at: iso(now),
+        updated_at: iso(now),
+        error: said,
+        // AFS-110: what the canvas shows of it ends too: a run stopped while it waited for a
+        // decision no longer reads as waiting there (nothing else writes its view any more).
+        ...(row.view_json
+          ? { view_json: JSON.stringify(stoppedView(row.view_json, who, gate?.node_id)) }
+          : {}),
+      })
+      .where('id', '=', row.id)
+      .execute();
+    return said;
   }
 
   /**
@@ -2815,38 +2916,7 @@ export class RunQueue {
       const row = await trx.selectFrom('run').selectAll().where('id', '=', id).executeTakeFirst();
       if (!row) return undefined;
       endedNow = row.state === 'queued' || row.state === 'waiting';
-      // AFS-147: a run stopped before it went on says who stopped it and where it was.
-      const who = endedNow ? await nameOf(trx, by) : by;
-      const gate =
-        row.state === 'waiting'
-          ? await trx
-              .selectFrom('run_gate')
-              .select(['title', 'node_id'])
-              .where('run_id', '=', id)
-              .where('status', '=', 'waiting')
-              .executeTakeFirst()
-          : undefined;
-      if (row.state === 'queued' || row.state === 'waiting')
-        await trx
-          .updateTable('run')
-          .set({
-            state: 'cancelled',
-            cancel_requested: 1,
-            cancelled_by: by,
-            ended_at: iso(now),
-            updated_at: iso(now),
-            error:
-              row.state === 'queued'
-                ? `Stopped by ${who} before it started`
-                : `Stopped by ${who} while it waited for approval${gate ? ` at ${gate.title}` : ''}`,
-            // AFS-110: what the canvas shows of it ends too: a run stopped while it waited for a
-            // decision no longer reads as waiting there (nothing else writes its view any more).
-            ...(row.view_json
-              ? { view_json: JSON.stringify(stoppedView(row.view_json, who, gate?.node_id)) }
-              : {}),
-          })
-          .where('id', '=', id)
-          .execute();
+      if (endedNow) await this.stopNow(trx, row, by, now);
       else if (row.state === 'running' && row.cancel_requested === 0) {
         await trx
           .updateTable('run')
@@ -3347,7 +3417,7 @@ export class RunQueue {
               ...released,
               state: 'lost',
               ended_at: iso(now),
-              error: `Given to a worker ${row.attempts} times, and no worker started it`,
+              error: `Given to a worker ${row.attempts} times, and no worker started ${row.started_at ? 'its next part: what the parts before it did stands' : 'it'}`,
             })
             .where('id', '=', row.id)
             .execute();

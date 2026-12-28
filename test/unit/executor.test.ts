@@ -223,6 +223,7 @@ function executor(
       timeoutMs: options.timeoutMs ?? 60_000,
       heartbeatMs: 30,
       dbAgainMs: 20,
+      prepareWaitMs: 100,
       pollMs: 20,
       ...(options.repoConfig ? { repoConfig: options.repoConfig } : {}),
       ...(options.defaultImage ? { defaultImage: options.defaultImage } : {}),

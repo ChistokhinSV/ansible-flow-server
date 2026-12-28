@@ -434,7 +434,8 @@ for (const [name, config] of databases) {
       }
       expect(await q.get(run.id)).toMatchObject({
         state: 'lost',
-        error: 'Given to a worker 3 times, and no worker started it',
+        error:
+          'Given to a worker 3 times, and no worker started its next part: what the parts before it did stands',
       });
     });
 

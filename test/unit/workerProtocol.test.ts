@@ -29,6 +29,7 @@ import type { RunView } from '@ansible-flow/core/protocol';
 import type { ScenarioResult } from '@ansible-flow/core/scenario/scenarios';
 import type { RunFlowHooks, RunFlowRequest } from '@ansible-flow/node/run/runFlow';
 import type { FastifyInstance } from 'fastify';
+import { sql } from 'kysely';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../../src/server/app';
 import { gatesOf } from '../../src/server/approvals/gates';
@@ -67,6 +68,8 @@ const HELLO = readFileSync(join(__dirname, '../fixtures/hello.flow.yaml'), 'utf8
   '    devices:',
   '    api_token:\n      type: string\n    devices:',
 );
+/** The runs whose approvers were told that an approval waits. */
+const askedFor: string[] = [];
 const root = mkdtempSync(join(tmpdir(), 'afs-wp-'));
 
 /** Every file under a folder, with its text. */
@@ -286,6 +289,7 @@ beforeAll(async () => {
     defaultImage: async () => 'afd-ee:2.19',
     timeoutMinutes: () => 30,
     recordInputs: () => true,
+    approvalWaiting: (run) => void askedFor.push(run),
     scenarioResult: async (run, result) => {
       scenarioResults.push({ run, result });
     },
@@ -1387,36 +1391,46 @@ describe('AFS-472: a refused report, a lost answer, a full disk', () => {
     await proxy.close();
   }, 30_000);
 
-  it('a worker that restarts before its start was answered says that nothing ran', async () => {
-    const dir = join(root, 'spool-starting');
-    const job = { run: 'r1', token: 't1', server: 'https://flows.example.com' };
-    const first = spool(dir, { job });
-    first.output('Run 7 of Hello\n');
-    await first.starting();
-    await until(
-      () => existsSync(dir) && readdirSync(dir).some((name) => name.endsWith('.events.json')),
-    );
-    const got: { route: string; body: unknown }[] = [];
-    const again = await Outbox.resume(
-      {
-        dir,
-        budget: new SpoolBudget(10_000_000),
-        send: async (route, body) => {
-          got.push({ route, body });
-          return 'ok';
+  it.each([
+    ['a run', {}, /^Not started: .*nothing ran on any device/],
+    [
+      'the part after an approval (R2T3-7)',
+      { later: true as const },
+      /^Stopped before its next part: .*stands, and nothing after them ran/,
+    ],
+  ])(
+    'a worker that restarts before the start of %s was answered says what ran',
+    async (_, part, said) => {
+      const dir = join(root, `spool-starting-${Object.keys(part).length}`);
+      const job = { run: 'r1', token: 't1', server: 'https://flows.example.com', ...part };
+      const first = spool(dir, { job });
+      first.output('Run 7 of Hello\n');
+      await first.starting();
+      await until(
+        () => existsSync(dir) && readdirSync(dir).some((name) => name.endsWith('.events.json')),
+      );
+      const got: { route: string; body: unknown }[] = [];
+      const again = await Outbox.resume(
+        {
+          dir,
+          budget: new SpoolBudget(10_000_000),
+          send: async (route, body) => {
+            got.push({ route, body });
+            return 'ok';
+          },
+          mask: (t) => t,
+          log: quiet,
+          gone: () => undefined,
         },
-        mask: (t) => t,
-        log: quiet,
-        gone: () => undefined,
-      },
-      job.server,
-    );
-    await again?.outbox.close();
-    expect(got.at(-1)).toMatchObject({
-      route: 'finish',
-      body: { outcome: 'failed', error: expect.stringMatching(/^Not started: .*nothing ran/) },
-    });
-  });
+        job.server,
+      );
+      await again?.outbox.close();
+      expect(got.at(-1)).toMatchObject({
+        route: 'finish',
+        body: { outcome: 'failed', error: expect.stringMatching(said) },
+      });
+    },
+  );
 
   it('a full disk: the report is kept in memory and sent in order, and nothing is thrown', async () => {
     // A file where the spool folder must be: every write fails, as on a full disk.
@@ -1560,6 +1574,46 @@ describe('AFS-472: a refused report, a lost answer, a full disk', () => {
     // No commit has the flow of a debug run: nobody's clock is trusted, it waits for a person.
     expect(await reach({ deadline: past }, { dev_bundle: 'b-1' })).toBeUndefined();
     expect(await reach({})).toBeUndefined();
+  });
+
+  it('R2T3-3: an approval the database did not take at once opens once, and asks its people once', async () => {
+    const w = await registered('dc-east-28');
+    const spent = await app.inject({
+      method: 'POST',
+      url: '/api/v1/workers/register',
+      payload: { registration: w.token, version: VERSION, engine: 'docker', os: 'linux' },
+    });
+    const token = spent.json().token as string;
+    const post = (url: string, payload: object, lease?: string) =>
+      app.inject({ method: 'POST', url, headers: headers(token, lease), payload });
+    await post('/api/v1/worker/heartbeat', { free: 2 });
+    const run = await launch(w.id, 'dc-east-28');
+    await database.db
+      .updateTable('run')
+      .set({ flow_file: 'flows/approval.flow.yaml' })
+      .where('id', '=', run.id)
+      .execute();
+    const job = (await post('/api/v1/worker/claim', { free: 1 })).json();
+    await post(`/api/v1/worker/jobs/${run.id}/start`, { dir: 'r-1' }, job.token);
+    const gate = {
+      node: { id: '01JCRBN0000000000000000003', key: 'gate', title: 'Approve the change' },
+      segment: 'start',
+      carried: {},
+    };
+    const reached = () => post(`/api/v1/worker/jobs/${run.id}/wait`, { gate }, job.token);
+    // The gate goes in, the run's own record does not: nothing of it may stay.
+    await sql`create trigger away before update on run when new.state = 'waiting'
+      begin select raise(abort, 'database is locked'); end`.execute(database.db);
+    expect((await reached()).statusCode).toBeGreaterThanOrEqual(500);
+    await sql`drop trigger away`.execute(database.db);
+    expect(await gatesOf(database.db, run.id)).toEqual([]);
+    expect(await stateOf(run.id)).toBe('running');
+    // It is taken, but the answer does not reach the worker: it says it again.
+    expect((await reached()).statusCode).toBe(200);
+    expect((await reached()).statusCode).toBe(200);
+    expect((await gatesOf(database.db, run.id)).map((g) => g.status)).toEqual(['waiting']);
+    expect(await stateOf(run.id)).toBe('waiting');
+    expect(askedFor.filter((id) => id === run.id)).toHaveLength(1);
   });
 
   it('R2T1-1: masked names from a worker of an earlier version open no approval: the run ends', async () => {

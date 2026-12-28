@@ -17,7 +17,7 @@ import type { RunApproval, RunView } from '@ansible-flow/core/protocol';
 import { stripAnsi } from '@ansible-flow/core/run/ansi';
 import type { ScenarioResult } from '@ansible-flow/core/scenario/scenarios';
 import type { Kysely } from 'kysely';
-import { approvalsOf, gateEvidence, gatesOf, lastGate, openGate } from '../approvals/gates';
+import { approvalsOf, gateEvidence, gatesOf, lastGate } from '../approvals/gates';
 import { recordAudit } from '../audit/store';
 import { createRunToken, revokeRunTokens } from '../auth/tokens';
 import type { Schema } from '../db/schema';
@@ -184,12 +184,17 @@ export interface WorkerJobsDeps {
 
 type Worker = { id: string; name: string };
 const attemptOf = (token: string) => createHash('sha256').update(token).digest('hex');
+/** The id of the gate a job opens at the end of a part: the same when the worker sends it again. */
+const gateIdOf = (token: string, segment: string) =>
+  createHash('sha256').update(`gate\n${segment}\n${token}`).digest('hex').slice(0, 32);
 const LOST =
   'This job is not yours any more: its lease ended before it started, or it was given away';
 
 export class WorkerJobs {
   /** The secret values sent per run, to mask what its worker sends (in memory only). */
   private readonly hidden = new Map<string, string[]>();
+  /** The gates opened here for jobs: a report sent again does not ask its people twice. */
+  private readonly opened = new Set<string>();
   /** The output kept per run, to stop at the size the executor keeps. */
   private readonly written = new Map<string, number>();
   /** AFS-333: step, inspect and probe requests to workers, and their answers. */
@@ -759,8 +764,18 @@ export class WorkerJobs {
       hub?.publish(id, { kind: 'output', text });
       return;
     }
+    const gateId = body.gate && gateIdOf(token, body.gate.segment);
+    // Sent again as the answer got lost, after the gate had opened: nothing is left to do.
+    if (gateId && this.opened.has(gateId)) return;
+    const before = gateId && (await gatesOf(db, id)).find((g) => g.id === gateId);
+    if (before) {
+      if (before.status === 'waiting') this.deps.approvalWaiting?.(id, before.id);
+      this.opened.add(before.id);
+      this.forget(id);
+      return;
+    }
     await this.held(worker, id, token);
-    if (!body.gate) {
+    if (!body.gate || !gateId) {
       if (!(await queue.wait(id, token))) throw new JobRefused(409, 'not_held', LOST);
       this.forget(id);
       return;
@@ -797,29 +812,31 @@ export class WorkerJobs {
       (run) => queue.inputsOf(run),
       (masked?.summary as { hosts?: unknown } | undefined)?.hosts,
     );
-    const opened = await openGate(db, {
-      ...spec,
-      run: id,
-      ...(seconds ? { timeoutSeconds: seconds } : {}),
-      ...(evidence ? { evidence } : {}),
-    });
-    const waiting: RunView = {
-      ...(masked ?? {}),
-      state: 'running',
-      approvals: approvalsOf(await gatesOf(db, id)),
-    } as RunView;
     this.dropLater(id);
-    await queue.saveView(id, waiting);
-    if (body.control) await queue.keepControl(id, body.control);
-    if (!(await queue.wait(id, token))) throw new JobRefused(409, 'not_held', LOST);
-    if (body.said) {
-      const text = `${this.mask(id, stripAnsi(body.said)).trim()}\n`;
+    const waited = await queue.waitAt(
+      token,
+      {
+        ...spec,
+        id: gateId,
+        run: id,
+        ...(seconds ? { timeoutSeconds: seconds } : {}),
+        ...(evidence ? { evidence } : {}),
+      },
+      (masked ?? {}) as RunView,
+      body.control,
+    );
+    if (!waited) throw new JobRefused(409, 'not_held', LOST);
+    const { view: waiting, gate: opened, stopped } = waited;
+    this.opened.add(gateId);
+    const said = stopped ?? body.said;
+    if (said) {
+      const text = `${this.mask(id, stripAnsi(said)).trim()}\n`;
       await appendFile(this.deps.outputFile(id), text, { mode: 0o600 });
       hub?.publish(id, { kind: 'output', text });
     }
     hub?.publish(id, { kind: 'view', view: waiting });
     hub?.ended(id);
-    this.deps.approvalWaiting?.(id, opened.id);
+    if (!stopped) this.deps.approvalWaiting?.(id, opened.id);
     this.forget(id);
   }
 

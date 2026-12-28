@@ -523,7 +523,8 @@ run starts.
 
 **The database is away as a run ends** (it restarts, or its disk is full): a run on the built-in
 worker is not lost for that. Its end is kept in the server and recorded when the database takes it
-again; the run reads running until then. Do not restart the server meanwhile: a run whose end was not
+again; the run reads running until then. So it is with an approval that was reached meanwhile: it
+opens, and its people are asked, once the database is back. Do not restart the server meanwhile: a run whose end was not
 recorded is `lost` after that.
 
 **Credential files** of a run on the built-in worker (an SSH key, say) are in `secrets-tmp/` of the

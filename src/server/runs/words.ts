@@ -297,3 +297,12 @@ export const STATE_WORDS: Record<string, string> = {
 
 /** A state in words; an unknown one as it is. */
 export const stateWord = (state: string): string => STATE_WORDS[state] ?? state;
+
+/**
+ * Why a run, or its next part, did not begin. "Nothing ran on any device" is said only of a run
+ * that never had a part before (`later`: it had, so devices may be changed already).
+ */
+export const notBegun = (why: string, later: boolean, first?: string): string =>
+  later
+    ? `Stopped before its next part: ${why}. What the parts before it did stands, and nothing after them ran. ${first ? `${first} and look` : 'Look'} at their results before you run it again`
+    : `Not started: ${why}, so nothing ran on any device. ${first ? `${first}, then run` : 'Run'} it again`;
