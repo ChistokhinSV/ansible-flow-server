@@ -131,7 +131,7 @@ export function outcomeText(line: HostOutcomeLine): string {
     return line.step ? `${what} at ${line.step.title}` : what;
   }
   if (line.notChecked && line.outcome === 'went well')
-    return 'not checked: its playbook tasks are skipped in a check run';
+    return 'not checked: a check run skips its tasks';
   // AFS-362: the designer's words, as the run's header says them: "stopped before Hold the host",
   // not "stopped at" it.
   return reportedWords(outcomeWords(withId(line)));
@@ -434,8 +434,8 @@ export function AfterCheck({
           <strong>
             It says nothing about {notChecked === 1 ? '1 host' : `${notChecked} hosts`}.
           </strong>{' '}
-          Ansible skips commands, shells and scripts in a check, and the playbook has no other task
-          for {notChecked === 1 ? 'it' : 'them'}. A real run is the first time they run there.
+          Ansible skips commands, shells and scripts in a check, and there is no other task for{' '}
+          {notChecked === 1 ? 'it' : 'them'}. A real run is the first time they run there.
         </p>
       )}
       <p className="small">

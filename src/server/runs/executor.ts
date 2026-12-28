@@ -78,6 +78,7 @@ import type { Git } from '../projects/git';
 import type { ProjectSync } from '../projects/sync';
 import type { MasterKey } from '../secrets/masterKey';
 import type { Caller } from '../secrets/providers/clients';
+import { cameToTheEnd, neverAnswered, uncheckedDevices } from './ansibleFacts';
 import { type CatalogState, ModuleCatalogs } from './catalogs';
 import { type Following, followContainer } from './container';
 import { AGENT_FAILURES, CredentialProblem } from './credentials';
@@ -1898,6 +1899,20 @@ export class Executor implements Stepper {
         // AFS-132: a run that reached no host did nothing: not a success.
         if (view.state === 'done' && view.rc === 0 && !view.error && whole && noHostRan(view))
           return await finish('failed', noHostWhy({ ...r, skipped: [...skipped] }), view);
+        // A check that skipped a task (a command, a module that cannot check) learned nothing of
+        // what it does: the device is not said to be unchanged by it, whatever kind of step it is.
+        const unchecked =
+          r.mode === 'check' && view.state === 'done' && view.summary && eventsAtEnd
+            ? uncheckedDevices(await eventsAtEnd())
+            : { nothing: [], part: [] };
+        if (unchecked.part.length) view = { ...view, partlyChecked: unchecked.part } as RunView;
+        const nothingLearned = (hosts: readonly string[]) => {
+          view = { ...view, notChecked: [...hosts] } as RunView;
+          line(
+            `Nothing was learned about ${hosts.join(', ')}: a check run skips every task there is for ${hosts.length === 1 ? 'it' : 'them'}`,
+          );
+        };
+        if (unchecked.nothing.length) nothingLearned(unchecked.nothing);
         // AFS-422: a device counts as done only when a task of the wrapped playbook ran for it.
         const wrappedSteps = playbookSteps(doc);
         const devices = (job.limitHosts ?? []).filter(
@@ -1931,13 +1946,12 @@ export class Executor implements Stepper {
           // AFS-509: Ansible skips a command, shell or script task in a check. There is a task for
           // the device, so the check did not fail; it learned nothing of it, and says so.
           const notChecked = idle.filter((h) => r.mode === 'check' && left.has(h));
-          if (notChecked.length) {
-            view = { ...view, notChecked } as RunView;
-            line(
-              `Nothing was learned about ${notChecked.join(', ')}: a check run skips every task the playbook has for ${notChecked.length === 1 ? 'it' : 'them'}`,
-            );
-          }
-          const nothing = idle.filter((h) => !notChecked.includes(h));
+          if (notChecked.some((h) => !unchecked.nothing.includes(h)))
+            nothingLearned([...new Set([...unchecked.nothing, ...notChecked])].sort());
+          // When Ansible gave up before the end, that is why nothing ran for the others: not
+          // that the playbook has no task for them.
+          const gaveUp = view.rc !== 0 && !cameToTheEnd(await eventsAtEnd());
+          const nothing = gaveUp ? [] : idle.filter((h) => !notChecked.includes(h));
           if (nothing.length) {
             // Each at the playbook step it reached, else the first one.
             const stepOf = (h: string) =>
@@ -1961,7 +1975,18 @@ export class Executor implements Stepper {
         }
         // AFS-208: Ansible can end with 0 although a host failed (an include error a rescue routed
         // to an open port keeps the host out of the outcome play): the hosts say how it went.
-        if (view.state === 'done' && view.rc === 0 && !view.error && hostsFailed(view))
+        // So does one whose playbook ignores that a device is gone (ignore_unreachable): a device
+        // that never answered again did not go well.
+        const gone =
+          view.rc === 0 && view.summary?.unreachable?.length && eventsAtEnd
+            ? neverAnswered(await eventsAtEnd(), view.summary.unreachable)
+            : [];
+        if (
+          view.state === 'done' &&
+          view.rc === 0 &&
+          !view.error &&
+          (hostsFailed(view) || gone.length > 0)
+        )
           return await finish('failed', failedWhy(view, steps, undefined), view);
         // AFS-301: Ansible ended with 0 after it gave up on the playbook (a role not found): hosts
         // that failed at a step and reached no end did not go well, and the run did not either.

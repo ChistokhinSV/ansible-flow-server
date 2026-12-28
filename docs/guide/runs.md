@@ -357,7 +357,17 @@ Each host of a run that ended gets one line:
   step may change them, and a recovery verified earlier reads **not verified**. The run's reason
   names the step. A host that had reached its end keeps its own line.
 - **Not checked** (`notChecked` in the API) is a device a check run learned nothing about: every task
-  its playbook has for it is a command, a shell or a script, which Ansible skips in a check.
+  there is for it is a command, a shell, a script or a module that cannot check, which Ansible skips
+  in a check. A ping and the facts tell nothing either. When another task did look at the device, it
+  reads **went well** with the effect **unknown**, never "no change reported".
+- **When Ansible gives up on every host because of one** (`any_errors_fatal`, a `run_once` task that
+  failed, too many failures), the others did not go well: they read `stopped in` that step.
+- **A device a playbook lost under `ignore_unreachable`** counts as reached again once a task on the
+  device itself goes well (a reboot that is waited for). One that never answers again is
+  **unreachable** and fails the run, though Ansible ends with 0.
+- **A failure a playbook rescues or clears itself** is no failure of the host.
+- **A step that runs on hosts of its own** fails on those hosts: they are named at the step, and the
+  devices that waited for it read failed at the same step, with their names.
 - **Went well** alone says that the run cannot tell whether it changed the host: a script ran for
   it (Ansible reports no change for one whatever it did, unless the step's **changed when** says
   so), or a playbook step in a run recorded before its changes were read. Look at the device or the

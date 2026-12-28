@@ -154,6 +154,8 @@ interface ViewOfOutcomes extends Omit<ViewOfEnd, 'summary' | 'step'> {
   step?: { stopped?: { hosts?: string[]; failed?: string[]; after?: boolean } };
   /** AFS-509: devices a check run learned nothing about. */
   notChecked?: string[];
+  /** Devices a check run skipped a task for and looked at with another one. */
+  partlyChecked?: string[];
 }
 
 /** The lines of a run that ended, or undefined while it goes or when it never reached a host. */
@@ -254,6 +256,8 @@ export async function runResults(
   // AFS-362: where a stopped run stopped (the step it was in, and whether a failure pause after
   // the step was stopped), so its hosts say "stopped before X" as the header does.
   const notChecked = new Set(v.notChecked ?? []);
+  // A check looked at part of what the run does to them: "not changed" would be a guess.
+  const partly = new Set(v.partlyChecked ?? []);
   const unsaid = changeUnsaid(doc, summary, run.mode);
   const outcomes = hostOutcomes(doc, summary, {
     hosts,
@@ -270,7 +274,8 @@ export async function runResults(
     )
     .map((o) =>
       // AFS-507: no word of a change is not "not changed" where the run could not say it.
-      o.outcome === 'not changed' && (unsaid(o.name) || notChecked.has(o.name))
+      o.outcome === 'not changed' &&
+      (unsaid(o.name) || notChecked.has(o.name) || partly.has(o.name))
         ? { ...o, outcome: 'went well' as const }
         : o,
     );
@@ -283,7 +288,9 @@ export async function runResults(
     .map((line) =>
       notChecked.has(line.name)
         ? { ...line, effect: 'unknown' as const, notChecked: true as const }
-        : line,
+        : partly.has(line.name) && line.effect === 'none expected'
+          ? { ...line, effect: 'unknown' as const }
+          : line,
     )
     .map(notApproved)
     .map((line) => {

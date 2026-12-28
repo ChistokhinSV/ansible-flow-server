@@ -258,7 +258,7 @@ describe('host outcome lines', () => {
       ok: true,
       notChecked: true,
     };
-    expect(outcomeText(line)).toBe('not checked: its playbook tasks are skipped in a check run');
+    expect(outcomeText(line)).toBe('not checked: a check run skips its tasks');
     const { container } = render(<AfterCheck notChecked={1} />);
     expect(container.querySelector('h2')?.textContent).not.toContain('went well');
     expect(container.textContent).toContain('It says nothing about 1 host.');

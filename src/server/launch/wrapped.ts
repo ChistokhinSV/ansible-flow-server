@@ -956,7 +956,7 @@ export function servedDevices(
 export const NOTHING_RAN = 'Nothing ran for this device';
 
 /** AFS-509: the words for a device whose tasks a check run all skipped: neither good nor bad. */
-export const NOT_CHECKED = 'not checked: its playbook tasks are skipped in a check run';
+export const NOT_CHECKED = 'not checked: a check run skips its tasks';
 
 /**
  * A run's summary with the devices nothing ran for failed at the playbook step: off every port
