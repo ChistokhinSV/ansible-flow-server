@@ -564,7 +564,7 @@ export function registerRuns(
       // says so instead of a step it has not begun.
       const queued =
         run.state === 'queued'
-          ? (await queue.queueView().catch(() => [])).find((q) => q.run.id === run.id)
+          ? (await queue.queueView(undefined, new Date(), run.id).catch(() => []))[0]
           : undefined;
       const shown = forReader(run, me);
       return queued

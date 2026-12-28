@@ -2843,7 +2843,10 @@ export const ANSWERS = {
         ),
       ),
     },
-    { workers: { ...listOf(TARGET_WORKER), description: 'For administrators' } },
+    {
+      more: { ...int, description: 'How many more wait: the oldest 500 are listed' },
+      workers: { ...listOf(TARGET_WORKER), description: 'For administrators' },
+    },
     'The queued runs you may see, oldest first',
   ),
   workerTargets: obj(

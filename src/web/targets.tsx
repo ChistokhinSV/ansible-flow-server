@@ -41,10 +41,12 @@ export const targetsApi = {
   choices: (workspace: string) =>
     apiCall<WorkerTargets>('GET', `/worker-targets?workspace=${encodeURIComponent(workspace)}`),
   queue: () =>
-    apiCall<{ runs: (QueuedRun & { mayStop?: boolean })[]; workers?: TargetWorker[] }>(
-      'GET',
-      '/queue',
-    ),
+    apiCall<{
+      runs: (QueuedRun & { mayStop?: boolean })[];
+      /** How many more wait than the oldest ones listed. */
+      more?: number;
+      workers?: TargetWorker[];
+    }>('GET', '/queue'),
 };
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -1184,6 +1186,12 @@ export function QueuePage() {
       )}
       <Loading state={queue} />
       {queue.data && !runs.length && <p className="empty">No run waits in the queue.</p>}
+      {!!queue.data?.more && (
+        <p className="muted">
+          The {runs.length} runs that wait longest. {plural(queue.data.more, 'more run')} behind
+          them.
+        </p>
+      )}
       {runs.length > 0 && (
         <Scroll className="qu-list">
           <table>

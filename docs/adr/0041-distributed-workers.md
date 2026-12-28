@@ -339,7 +339,11 @@ ordered list of **targets** (mock-up `launch-tags`), on its Settings beside the 
   targets and conditions on its Settings and in the launch form.
 - **The queue wait** (setting, default 60 minutes, counted from the launch) limits the whole list:
   then the run fails, "No target took it in 60 minutes: dc-east-1 (busy), `site-a` (busy),
-  dc-west-1 (offline), `server` (not reached)", and the inbox says so.
+  dc-west-1 (offline), `server` (not reached)", and the inbox says so. It counts the wait for a
+  worker only: not while a worker is there for the run and its project's limit alone holds it, and
+  it begins anew after that, after an approval, and when a worker took the run and never started it.
+  A remote worker that was added and never started brings no queue wait to runs the built-in worker
+  takes.
 
 **The launch form** says where the run will go: "Runs on dc-east-1 (1 of 2 slots free). If it is
 offline or busy for 5 minutes: a worker tagged `site-a`. If those are offline for 10 minutes:

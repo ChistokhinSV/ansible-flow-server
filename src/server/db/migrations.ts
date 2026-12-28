@@ -9,6 +9,13 @@ import { type Migration, type MigrationProvider, Migrator } from 'kysely/migrati
 import { hostCounts } from '../runs/hostCounts';
 
 const MIGRATIONS: Record<string, Migration> = {
+  // R1T3-2: from when a queued run's wait for a worker counts (schema.ts `worker_wait_from`): the
+  // time it waited for its project's place alone is not that wait.
+  '0073_run_worker_wait': {
+    async up(db: Kysely<unknown>) {
+      await db.schema.alterTable('run').addColumn('worker_wait_from', 'text').execute();
+    },
+  },
   // AFS-478: a fire that was taken and has not ended (JSON: when it was due, and a sign of life of
   // the server that has it), so one that a stopping server cut off is found and not lost.
   '0070_schedule_firing': {
