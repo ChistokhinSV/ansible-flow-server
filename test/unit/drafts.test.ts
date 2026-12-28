@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { parseFlow } from '@ansible-flow/core/flow/document';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { parse, stringify } from 'yaml';
 import { buildApp } from '../../src/server/app';
 import { createToken } from '../../src/server/auth/tokens';
@@ -390,12 +390,19 @@ describe('saving a draft open in several tabs (AFS-149)', () => {
         ).status,
       ).toBe(204);
     })();
-    const started = Date.now();
+    // The longest a page may take (3 s): it must not run out, tab B says it is done. The time of the
+    // whole save would count git too, which is slow on some machines.
+    const ranOut = vi.fn();
+    const real = globalThis.setTimeout;
+    const timers = vi
+      .spyOn(globalThis, 'setTimeout')
+      .mockImplementation(((run: (_?: unknown) => void, ms?: number) =>
+        real(ms === 3000 ? () => run(ranOut()) : run, ms)) as typeof setTimeout);
     const saved = await call('mia', 'POST', `/drafts/${draft}/save`, { tab: 'tab-a' });
+    timers.mockRestore();
     await typed;
     expect(saved.status).toBe(200);
-    // It did not wait for the longest a page may take (3 s): tab B said it was done.
-    expect(Date.now() - started).toBeLessThan(2900);
+    expect(ranOut).not.toHaveBeenCalled();
     const text = execFileSync('git', ['show', `${saved.json.commit}:${FILE}`], {
       cwd: bare,
       encoding: 'utf8',
