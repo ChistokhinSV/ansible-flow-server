@@ -9064,6 +9064,25 @@ a.last-run-ago > .muted {
   max-width: 24ch;
   overflow-wrap: anywhere;
 }
+/* R3T6-11: a long name wraps, so the outcome and the error beside it stay on the screen. */
+.device-rows th.long-name {
+  min-width: 24ch;
+  max-width: 32ch;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+@media print {
+  .device-table .table-scroll {
+    overflow: visible;
+  }
+  .device-rows th.long-name {
+    min-width: 16ch;
+    max-width: 24ch;
+  }
+  .device-rows tr {
+    break-inside: avoid;
+  }
+}
 .run-report .run-output .output {
   max-height: 70vh;
 }

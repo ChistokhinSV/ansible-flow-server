@@ -269,7 +269,7 @@ export function DeviceTable({
                 ['failed', 'unreachable', 'stopped'].includes(line.outcome) || !!line.rolledBack;
               return (
                 <tr key={line.name} data-device={line.name}>
-                  <th scope="row" className="mono">
+                  <th scope="row" className={`mono${line.name.length > 32 ? ' long-name' : ''}`}>
                     {line.name}
                   </th>
                   <td className={bad ? 'oc-bad' : undefined}>
