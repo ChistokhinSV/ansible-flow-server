@@ -47,6 +47,7 @@ import { type SavedAt, savedAt } from './savedAt';
 import type { StepDevices } from './stepDevices';
 import { type TypedHosts, typedHostsOf } from './typedHosts';
 import { emptyValue, givenValue, runsWhenEmpty, valueText } from './values';
+import { type Assigned, mergeAssigned, type WaySet } from './ways';
 import {
   CONTROLLER,
   type DroppedDevice,
@@ -684,7 +685,8 @@ export async function prepareLaunch(
     form,
   });
   if (asked && 'problem' in asked) return refuseDevices(asked.problem);
-  const sets = new Set<string>();
+  const sets: Assigned = new Map();
+  const ways: WaySet[] = [];
   const stats = new Set<string>();
   const playbooks = playbookSteps(flow.doc);
   if (playbooks.length) {
@@ -694,7 +696,8 @@ export async function prepareLaunch(
       ),
     );
     for (const r of readings) {
-      for (const name of r.sets ?? []) sets.add(name);
+      mergeAssigned(sets, r.sets);
+      ways.push(...(r.ways ?? []));
       for (const name of r.stats ?? []) stats.add(name);
     }
     // Ansible gives a prompt nobody answers no value: a template wrote the word "None" on a device.
@@ -773,6 +776,7 @@ export async function prepareLaunch(
           read: readText,
           files,
           sets,
+          ways,
           stats,
           reading: async () =>
             readInventoryVars(
