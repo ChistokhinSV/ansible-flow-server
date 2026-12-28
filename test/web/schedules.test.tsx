@@ -261,6 +261,36 @@ describe('schedules of an operation', () => {
     );
   });
 
+  it('renaming one keeps an input it gives empty; the row says the values', async () => {
+    const mine = { ...weekdays, inputs: { devices: 'fw-edge-01', retries: '' } };
+    routes = {
+      ...page(dana, () => [mine]),
+      'PATCH /operations/c1/schedules/s1': (body) => ({ body: { ...mine, ...(body as object) } }),
+    };
+    show(dana);
+    const box = await section();
+    const one = await within(box).findByRole('article', { name: 'Weekdays at three' });
+    expect(one.querySelector('[data-schedule-inputs]')?.textContent).toBe(
+      'with devices: fw-edge-01; retries: (empty)',
+    );
+    const rename = async (typed?: string) => {
+      const at = await within(box).findByRole('button', { name: 'Change Weekdays at three' });
+      fireEvent.click(at);
+      fireEvent.change(await within(box).findByLabelText('Name'), { target: { value: 'Nightly' } });
+      for (const value of typed === undefined ? [] : [typed, ''])
+        fireEvent.change(within(box).getByLabelText('retries'), { target: { value } });
+      const before = sent('PATCH /operations/c1/schedules/s1').length;
+      fireEvent.click(within(box).getByRole('button', { name: 'Save' }));
+      await waitFor(() =>
+        expect(sent('PATCH /operations/c1/schedules/s1').length).toBeGreaterThan(before),
+      );
+      return sent('PATCH /operations/c1/schedules/s1').at(-1);
+    };
+    expect(await rename()).toMatchObject({ inputs: { devices: 'fw-edge-01', retries: '' } });
+    // Typed in and cleared: the start value, as the field says.
+    expect(((await rename('4')) as { inputs: object }).inputs).toEqual({ devices: 'fw-edge-01' });
+  });
+
   it('Delete gives the focus to the heading and says so (AFS-309)', async () => {
     let list: Record<string, unknown>[] = [weekdays];
     routes = {
