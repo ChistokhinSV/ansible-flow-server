@@ -385,6 +385,36 @@ describe('run again', () => {
     });
   });
 
+  it('offers the hosts an end that stops the run left behind (R1T2-7)', async () => {
+    const run = await ended({
+      ...VIEW,
+      summary: {
+        ...VIEW.summary,
+        hosts: ['fw-a', 'fw-c'],
+        nodes: { [PING]: { ok_hosts: ['fw-c'], failed_hosts: ['fw-a'] } },
+        unreachable: [],
+        stoppedAll: { node: STOPPED },
+        problems: { [PING]: { 'fw-a': VIEW.summary.problems[PING]?.['fw-a'] } },
+      },
+    });
+    const offer = (await (
+      await fetch(`${url}/api/v2/runs/${run.id}/relaunch`, {
+        headers: { authorization: `Bearer ${tokens.omar}` },
+      })
+    ).json()) as { sets: Record<string, unknown>; reasons: unknown };
+    expect(offer.sets).toMatchObject({
+      total: 2,
+      notOk: ['fw-a', 'fw-c'],
+      stopped: [{ host: 'fw-c', title: 'Read a few facts' }],
+    });
+    expect(JSON.stringify(offer.reasons)).toContain('fw-c');
+    const again = await post(run.id, { hosts: 'not-ok' });
+    expect(again.status).toBe(201);
+    expect(((await again.json()) as { relaunchOf: unknown }).relaunchOf).toMatchObject({
+      count: 2,
+    });
+  });
+
   it('runs a run again as before with {}, with the credentials its configuration has now (AFS-238)', async () => {
     const run = await ended();
     await configs.update(configId, { credentials: [cred.y as string] });
