@@ -43,7 +43,8 @@ Problems Ansible would refuse in the files (a host written in two forms, a range
 as `sw[01-04]` for `sw[01:04]`, a group name Ansible warns
 about) are listed above the tree, with the file and line. So are variables files Ansible does not
 read, such as `group_vars/core.yml` beside a folder `group_vars/core/`, and files too large to read
-here.
+here. Where such a line makes Ansible stop reading (a `; comment` behind a host in an INI file too), the
+launch page says that a run will not start, with the file and line.
 
 ### What cannot be changed here, and why
 
