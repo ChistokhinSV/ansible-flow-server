@@ -42,6 +42,7 @@ import { whereAfter } from '../projects/changeWords';
 import type { FileChange } from '../projects/files';
 import { getProject, getWorkspace } from '../projects/store';
 import { ACTIVE, type RunQueue } from '../runs/queue';
+import { JumpWatch } from '../runs/silence';
 
 type Db = Kysely<Schema>;
 
@@ -415,6 +416,12 @@ export class Schedules {
   private everyMs = 30_000;
   private ticking?: Promise<number>;
   private stopping = false;
+  /** The first time this server looked at its schedules, and whether the clock jumped since the last. */
+  private lookedFrom = Number.POSITIVE_INFINITY;
+  private readonly jumps = new JumpWatch();
+  private jumped = false;
+  /** A clock that never jumps, in ms; tests give their own. */
+  clock = () => performance.now();
   /** AFS-478: the fire under way here, until its run is being queued. */
   private firing?: { row: Row; mark: string; settled: boolean; queueing: boolean };
 
@@ -798,6 +805,8 @@ export class Schedules {
   /** Fires every schedule due at `now`; resolves with how many it took. */
   async tick(now = new Date()): Promise<number> {
     if (this.deps.mayFire?.() === false) return 0;
+    this.lookedFrom = Math.min(this.lookedFrom, now.getTime());
+    this.jumped = this.jumps.jumped(now.getTime(), this.clock());
     await this.findCutOff(now);
     await this.clockSetBack(now);
     const due = await this.db
@@ -893,10 +902,23 @@ export class Schedules {
     return Number(kept.numUpdatedRows) > 0;
   }
 
+  /** Why a time was passed over: this server ran at it, or it did not. */
+  private whyMissed(due: string): string {
+    if (Date.parse(due) < this.lookedFrom) return 'while the server was down';
+    return this.jumped
+      ? "as the server's clock went past it (it was set ahead, or the machine slept)"
+      : 'as the server could not start it in time (its database did not answer, or it was busy)';
+  }
+
   private async take(row: Row, now: Date): Promise<void> {
     const late = now.getTime() - Date.parse(row.next_at as string) > GRACE_MS;
     if (late && row.missed === 'skip')
-      return this.settle(row, now, 'skipped', `Missed at ${row.next_at} while the server was down`);
+      return this.settle(
+        row,
+        now,
+        'skipped',
+        `Missed at ${row.next_at} ${this.whyMissed(row.next_at as string)}`,
+      );
     await this.fire(row, now).catch((e) => {
       if (e instanceof GivenBack) throw e;
       // The run may be queued although the database gave no answer: a later look finds out

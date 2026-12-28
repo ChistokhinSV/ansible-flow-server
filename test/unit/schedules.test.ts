@@ -423,6 +423,36 @@ for (const [name, config] of databases) {
         await call('rita', 'DELETE', at(`/${id}`));
       });
 
+      it('a skipped time says why it was missed (R2T3-10)', async () => {
+        const skipped = async (tick: (server: Schedules, due: number) => Promise<unknown>) => {
+          const id = await once('Passed over', { missed: 'skip' });
+          const at = Date.now() + 60_000;
+          await db()
+            .updateTable('schedule')
+            .set({ next_at: new Date(at).toISOString() })
+            .where('id', '=', id)
+            .execute();
+          await tick(new Schedules({ db: db(), git, sync, queue, log }), at);
+          return (await last(id))?.detail;
+        };
+        const first = await skipped((s, due) => s.tick(new Date(due + 600_000)));
+        expect(first).toMatch(/^Missed at .* while the server was down$/);
+        const jumped = await skipped(async (s, due) => {
+          s.clock = () => 1_000;
+          await s.tick(new Date(due - 1_000));
+          await s.tick(new Date(due + 600_000));
+        });
+        expect(jumped).toMatch(/^Missed at .* as the server's clock went past it/);
+        const busy = await skipped(async (s, due) => {
+          let steady = 1_000;
+          s.clock = () => steady;
+          await s.tick(new Date(due - 1_000));
+          steady += 601_000;
+          await s.tick(new Date(due + 600_000));
+        });
+        expect(busy).toMatch(/^Missed at .* could not start it in time/);
+      });
+
       it('killed: one catch-up run, or missed when it is to skip those', async () => {
         const killed = async (missed: string) => {
           const id = await once(`Killed, ${missed}`, { missed });
