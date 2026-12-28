@@ -704,7 +704,7 @@ export function FilesPage({
       </>
     ) : (
       // AFS-143, AFS-152: what was looked for, with a way back to a page the person can open.
-      <MissingProject workspace={workspace} project={key} error={found.error} />
+      <MissingProject workspace={workspace} project={key} state={found} />
     );
   // AFS-206: grants on some flows only reach those flows and their runs, not the files.
   if (!me.admin && access?.flowOnly)

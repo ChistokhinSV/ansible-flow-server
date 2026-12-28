@@ -43,7 +43,7 @@ import { ask } from './confirm';
 import { EnvironmentCheck, environmentAddress } from './environments';
 import { SameAsLine, useSameAs } from './firstCheck';
 import { launchHeld } from './heldDevices';
-import { Missing, MissingProject } from './help';
+import { Missing, MissingProject, NotRead, notRead } from './help';
 import { noHostWhy } from './noHost';
 import { movedWords, planChangedWords, screenFacts } from './planWords';
 import { Link, navigate, useUnsaved } from './router';
@@ -296,11 +296,20 @@ function MissingConfig({
   workspace,
   project,
   id,
+  state,
 }: {
   workspace: string;
   project: Project;
   id: string;
+  state: Parameters<typeof NotRead>[0]['state'];
 }) {
+  if (notRead(state.failure))
+    return (
+      <>
+        <Crumbs workspace={workspace} project={project.key} last="Operation" />
+        <NotRead title="Operation" state={state} />
+      </>
+    );
   return (
     <>
       <Crumbs workspace={workspace} project={project.key} last="Operation" />
@@ -1664,9 +1673,9 @@ export function LaunchConfigPage({
   // AFS-152: a project or a configuration not there (or not shared): what was looked for, with a
   // way back to a page the person can open.
   if (!project.loading && !project.data)
-    return <MissingProject workspace={workspace} project={key} error={project.error} />;
+    return <MissingProject workspace={workspace} project={key} state={project} />;
   if (config.error && project.data)
-    return <MissingConfig workspace={workspace} project={project.data} id={id} />;
+    return <MissingConfig workspace={workspace} project={project.data} id={id} state={config} />;
   if (!c || !project.data)
     return (
       <>
@@ -3572,9 +3581,9 @@ export function LaunchConfigEdit({
   const title = id ? `Change ${existing.data?.name ?? 'operation'}` : 'Add an operation';
 
   if (!project.loading && !project.data)
-    return <MissingProject workspace={workspace} project={key} error={project.error} />;
+    return <MissingProject workspace={workspace} project={key} state={project} />;
   if (id && existing.error && project.data)
-    return <MissingConfig workspace={workspace} project={project.data} id={id} />;
+    return <MissingConfig workspace={workspace} project={project.data} id={id} state={existing} />;
   if (!project.data || (id && !existing.data) || (!access.data && !access.error))
     return (
       <>
