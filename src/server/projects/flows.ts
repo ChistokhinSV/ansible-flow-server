@@ -10,10 +10,10 @@ import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import { type Finding, validateFlow } from '@ansible-flow/core/flow/validate';
 import { indexInputs } from '@ansible-flow/core/inventory/varIndex';
 import type { Snapshot } from '@ansible-flow/core/protocol';
-import { autoPositions, shownLayout } from '@ansible-flow/node/autoLayout';
 import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
 import { type FlowSummary, summarizeFlow } from '../flows';
+import { autoPositions, shownLayout } from '../layout/autoLayout';
 import type { Git } from './git';
 import type { VarIndexes } from './vars';
 
