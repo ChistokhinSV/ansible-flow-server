@@ -449,24 +449,25 @@ for (const [name, config] of databases) {
       await addConfig('waits', [{ worker: 'dc-east-1' }], 'none');
       await addConfig('moves', [{ worker: 'dc-east-1' }]);
       const q = queue(60, false);
+      await setSetting(db(), 'queue.looked', T0.toISOString());
       await q.enqueue(launchOf('waits', b), {}, DANA, undefined, T0);
       expect(await q.claim('afs-worker', T0, 'dc-east-1')).toBeDefined();
       const waits = await q.enqueue(launchOf('waits'), {}, DANA, undefined, T0);
       const moves = await q.enqueue(launchOf('moves'), {}, DANA, undefined, T0);
       // The worker is not heard of from the start: the move's wait of 5 minutes begins.
       expect(await looks(q, 1, 3)).toEqual({ moved: 0, failed: 0 });
-      // Off for 62 minutes, and for a day after 1 more; another process each time.
+      // Off for 62 minutes, and then for a day; another process each time.
       expect(await queue(60, false).advance(min(65))).toEqual({ moved: 0, failed: 0 });
       expect(await looks(queue(60, false), 66, 66)).toEqual({ moved: 0, failed: 0 });
       const later = 66 + 24 * 60;
       const again = queue(60, false);
       expect(await looks(again, later, later + 1)).toEqual({ moved: 0, failed: 0 });
-      // It was looked at for 5 minutes in all now, and for 60 at the end.
+      // The worker was missed for 5 minutes in all now, and waited for for 60 at the end.
       expect(await looks(again, later + 2, later + 2)).toEqual({ moved: 1, failed: 0 });
       expect((await again.get(moves.id))?.targetReached).toBe(1);
       await again.cancel(moves.id, 'dana', min(later + 2));
-      expect(await looks(again, later + 3, later + 56)).toEqual({ moved: 0, failed: 0 });
-      expect(await looks(again, later + 57, later + 57)).toEqual({ moved: 0, failed: 1 });
+      expect(await looks(again, later + 3, later + 55)).toEqual({ moved: 0, failed: 0 });
+      expect(await looks(again, later + 56, later + 56)).toEqual({ moved: 0, failed: 1 });
       expect((await again.get(waits.id))?.error).toMatch(/^No target took it in 60 minutes/);
       // A clock set back in between makes nothing fail either.
       const next = await again.enqueue(launchOf('waits'), {}, DANA, undefined, min(later + 60));
