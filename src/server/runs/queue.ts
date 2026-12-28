@@ -3380,6 +3380,8 @@ export class RunQueue {
     };
   }
 
+  private givenOffset: number | undefined;
+
   /**
    * Runs whose lease ran out: the worker stopped answering. Not started yet: back in the queue
    * (or cancelled, if that was asked; or lost after MAX_ATTEMPTS). Started: lost.
@@ -3394,8 +3396,10 @@ export class RunQueue {
     const contact: ContactChange[] = [];
     const lostNow: (ContactChange & { reason: LostReason })[] = [];
     const now = at ?? new Date();
-    // A time that is given (tests) is as far ahead on both clocks.
-    const steady = this.clock() + (at ? at.getTime() - Date.now() : 0);
+    // A time that is given (tests) is as far ahead on both clocks; the difference is taken once, as
+    // its parts of a millisecond would otherwise decide between two times that are given.
+    if (at) this.givenOffset ??= this.clock() - Date.now();
+    const steady = at ? at.getTime() + (this.givenOffset as number) : this.clock();
     const jumped = !at && this.jumps.jumped(now.getTime(), steady);
     const result = await this.locked(async (trx) => {
       const going = await trx
