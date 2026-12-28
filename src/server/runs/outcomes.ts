@@ -39,7 +39,7 @@ import type { Git } from '../projects/git';
 import { eventsOf, lostReportOf, neverReachedOf } from './contactRoutes';
 import { CONTROLLER_NAMES, devicesOnly } from './controller';
 import { countsText, type OutcomeCount } from './counts';
-import { cutOf, effectsOf, type ViewOfEnd } from './cut';
+import { type Cut, cutOf, effectsOf, type ViewOfEnd } from './cut';
 import { hide } from './hide';
 import {
   droppedUnreachable,
@@ -180,8 +180,13 @@ export async function runResults(
   deps: { git: Git; queue: RunQueue },
   run: Run,
   view?: unknown,
+  /**
+   * R3T6-4: the approval (its step's id) this run waits at: read as a run that stopped there, so
+   * the hosts that fell out before it say where and why.
+   */
+  waitsAt?: string,
 ): Promise<RunResults | undefined> {
-  if (ACTIVE.includes(run.state)) return undefined;
+  if (ACTIVE.includes(run.state) && !waitsAt) return undefined;
   let v = (view ?? (await deps.queue.view(run.id))) as ViewOfOutcomes | undefined;
   // AFS-469: lost before its first view was kept (the server killed in its first seconds): its
   // events name the devices, else its launch does, and that is all that is known of them.
@@ -237,7 +242,9 @@ export async function runResults(
   // AFS-458: a run that ended so before 2.0.0-rc.2 kept no stoppedAt, only its error; it is read
   // the same way, stopped at the flow's approval when it has one only.
   // AFS-462: nor did a run whose Ansible was killed.
-  const short = cutOf(run, v as ViewOfEnd, doc.nodes);
+  const short: Cut | undefined = waitsAt
+    ? { stoppedAt: waitsAt, approval: true, between: true }
+    : cutOf(run, v as ViewOfEnd, doc.nodes);
   const cut = !!short;
   // AFS-322: a stopped run's hosts Ansible could not reach read unreachable, as they do when the
   // run goes to its end (its outcome play says so then).
@@ -316,7 +323,8 @@ export async function runResults(
     });
   const reached = countsOf(doc, outcomes);
   const counts = withNotChecked(reached, lines);
-  if (!sameCounts(run.counts, counts)) await deps.queue.setCounts(run.id, counts).catch(() => {});
+  if (!waitsAt && !sameCounts(run.counts, counts))
+    await deps.queue.setCounts(run.id, counts).catch(() => {});
   const byKey = new Map(doc.nodes.filter((n) => n.type === 'end').map((n) => [`end:${n.key}`, n]));
   const ends = reached.flatMap((c): EndReached[] => {
     const end = byKey.get(c.key);

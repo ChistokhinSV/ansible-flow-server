@@ -10,6 +10,7 @@ import { type Access, accessOf } from '../access/grants';
 import { signedIn } from '../auth/guards';
 import { getUser } from '../auth/users';
 import type { Schema } from '../db/schema';
+import type { Git } from '../projects/git';
 import { getWorkspace } from '../projects/store';
 import type { RunHub } from '../runs/hub';
 import type { RunQueue } from '../runs/queue';
@@ -26,6 +27,7 @@ import {
   timeOutGate,
   whyNot,
 } from './gates';
+import { notHere } from './notHere';
 import type { LaunchedThrough } from './shapers';
 import { decidersWords, type RunChanger, type WaitingApproval } from './types';
 
@@ -36,6 +38,8 @@ const text = (max: number, min = 1) => ({ type: 'string', minLength: min, maxLen
 export interface ApprovalDeps {
   db: Kysely<Schema>;
   queue: RunQueue;
+  /** The flows, to say where the hosts that did not get to an approval ended. */
+  git?: Git;
   hub?: RunHub;
   /** AFS-29: told of each decision. */
   decided?: (run: string, gate: string) => void;
@@ -143,7 +147,9 @@ export function registerApprovals(app: FastifyInstance, deps: ApprovalDeps): App
     const shown = { ...rest, ...(evidence ? { evidence } : {}) };
     if (gate.status !== 'waiting') return shown;
     const deciders = await decidersOf(db, gate, place, selfApprove ? [] : behind);
-    return { ...shown, deciders };
+    // An approval is decided also when this cannot be read: then nothing is said of it.
+    const absent = await notHere(deps, gate).catch(() => undefined);
+    return { ...shown, ...(absent ? { notHere: absent } : {}), deciders };
   };
 
   /**

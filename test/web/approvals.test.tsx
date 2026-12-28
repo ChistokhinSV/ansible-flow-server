@@ -267,6 +267,9 @@ describe('approvals', () => {
         rejectedEnds: true,
         summary: 'Backups saved on **3** devices',
         hosts: ['fw-01', 'sw-edge-01', 'sw-edge-02'],
+        notHere: [
+          { name: 'sw-edge-04', words: 'unreachable at Precheck', reason: 'No route to host' },
+        ],
         evidence: {
           checkRun: {
             id: 'r0',
@@ -312,6 +315,14 @@ describe('approvals', () => {
     const found = yours.querySelector('[data-gate-found]') as HTMLElement;
     expect(found.textContent).toMatch(/^This run found/);
     expect(found.textContent).toMatch(/Backups saved on 3 devices/);
+    // R3T6-4: who fell out before it is said where the decision is made, and in its question.
+    expect(found.textContent).toContain(
+      '1 host did not get here: your decision is not about it.sw-edge-04: unreachable at Precheck (No route to host)',
+    );
+    answer = false;
+    fireEvent.click(within(yours).getByRole('button', { name: /^Approve…/ }));
+    await waitFor(() => expect(questions).toHaveLength(1));
+    expect(questions[0]).toContain('1 other host did not get here and does not go on.');
     const earlier = yours.querySelector('[data-gate-evidence]') as HTMLElement;
     expect(earlier.textContent).toMatch(/^Earlier check/);
     const evidence = within(earlier).getByRole('link', { name: 'Check run #6' });

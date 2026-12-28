@@ -865,6 +865,7 @@ export const SCHEMAS = {
       decidedAt: time,
       comment: str,
       hosts: strings,
+      notHere: listOf(obj({ name: str, words: str }, { reason: str })),
       decidedByName: str,
       deciders: strings,
       next: obj({}, { approved: str, rejected: str, timeout: str }),

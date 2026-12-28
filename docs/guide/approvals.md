@@ -65,7 +65,8 @@ Before you decide, each gate shows what happens next:
 - **This run found**: what this run found before the approval. When the approval step has a
   **Summary** in the flow, it is what the run computed for the approvers when the hosts got there,
   for example which hosts will change and from which version to which. Then the hosts that wait
-  there.
+  there, and the hosts that did not get there, each with the step where it fell out and why. The
+  decision is not about those. The mail to the approvers names them too.
 - **Earlier check**: the latest **Check** run of the same operation that had ended before this
   run was launched: how it went and when, then that check compared with this run. Each line reads
   **same**, **differs** (and how) or **not verified**:

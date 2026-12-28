@@ -23,6 +23,7 @@ import {
   resumeDecided,
   timeOutDue,
 } from '../../src/server/approvals/gates';
+import { notHere } from '../../src/server/approvals/notHere';
 import { comparedLines } from '../../src/server/approvals/types';
 import { listAudit } from '../../src/server/audit/store';
 import { createRunToken, createToken, listTokens } from '../../src/server/auth/tokens';
@@ -367,6 +368,60 @@ describe('a run of a flow with an approval', () => {
     // The limit as it was given: what localhost lets in beyond it is what the check looks for.
     expect(facts).toMatchObject({ limit: 'fw-01', hosts: expect.arrayContaining(run.targets) });
     expect((await queue.get(run.id))?.error).toBe(why);
+  });
+
+  it('says which hosts did not get to it, where they fell out and why (R3T6-4)', async () => {
+    const ex = executor(join(root, 'data-nothere'));
+    const run = await launch();
+    await ex.start();
+    await stateIs(run.id, 'waiting');
+    await ex.stop();
+    const CHECK = '01JCRBN0000000000000000002';
+    const view = (await queue.view(run.id)) as RunView;
+    await database.db
+      .updateTable('run')
+      .set({
+        limit_hosts_json: JSON.stringify(['fw-edge-01', 'fw-edge-02', 'fw-edge-03', 'fw-edge-04']),
+        view_json: JSON.stringify({
+          ...view,
+          summary: {
+            outcome: {},
+            failures: [{ host: 'fw-edge-03', node: CHECK, msg: 'The window is closed' }],
+            unreachable: [],
+            hosts: ['fw-edge-01', 'fw-edge-02', 'fw-edge-03'],
+            nodes: { [CHECK]: { ok_hosts: ['fw-edge-01'] } },
+            problems: {
+              [CHECK]: {
+                'fw-edge-02': { status: 'unreachable', msg: 'No route to host' },
+                'fw-edge-03': { status: 'failed', msg: 'The window is closed' },
+              },
+            },
+          },
+        }),
+      })
+      .where('id', '=', run.id)
+      .execute();
+    const [gate] = await gatesOf(database.db, run.id);
+    const absent = await notHere({ git, queue }, gate as never);
+    expect(absent?.map((h) => h.name).sort()).toEqual(['fw-edge-02', 'fw-edge-03', 'fw-edge-04']);
+    const of = (name: string) => absent?.find((h) => h.name === name);
+    expect(of('fw-edge-02')?.words).toBe('unreachable at Check the change window');
+    expect(of('fw-edge-02')?.reason).toContain('No route to host');
+    expect(of('fw-edge-03')).toEqual({
+      name: 'fw-edge-03',
+      words: 'failed at Check the change window',
+      reason: 'The window is closed',
+    });
+    expect(of('fw-edge-04')?.words).toBe('not reached');
+    // Reading it leaves the run's counts alone: it has not ended.
+    expect((await queue.get(run.id))?.counts).toBeUndefined();
+    // Over HTTP too, here on a server that cannot read the flow: named, and that it is not known why.
+    const [told] = (await call('omar', 'GET', `/api/v2/runs/${run.id}/approvals`)).json();
+    expect(told.notHere).toHaveLength(3);
+    expect(told.notHere[0].words).toBe('did not get here, and the run does not say why');
+    const [listed] = (await call('omar', 'GET', '/api/v2/approvals')).json();
+    expect(listed.gate.notHere).toHaveLength(3);
+    expect((await call('dana', 'POST', `/api/v2/runs/${run.id}/cancel`)).statusCode).toBe(202);
   });
 
   it('waits at it, holding no worker; the right person approves, and it goes on', async () => {

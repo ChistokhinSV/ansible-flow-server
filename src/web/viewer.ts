@@ -581,6 +581,7 @@ async function start(): Promise<void> {
       why?: string;
       deciders?: string[];
       hosts?: string[];
+      notHere?: { name: string; words: string; reason?: string }[];
       next?: Record<string, string>;
     };
     const told = new Map((gates.data as Told[]).map((g) => [g.node.id, g]));
@@ -599,6 +600,8 @@ async function start(): Promise<void> {
             ...(!g.mayDecide && g.why ? { why: g.why } : {}),
             ...(g.deciders ? { deciders: g.deciders } : {}),
             ...(g.hosts?.length ? { hosts: g.hosts } : {}),
+            // R3T6-4: said by a designer that knows it; an older one leaves it out.
+            ...(g.notHere?.length ? { notHere: g.notHere } : {}),
             ...(g.next ? { next: g.next } : {}),
           },
         ];

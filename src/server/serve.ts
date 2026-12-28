@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { buildModel } from '@ansible-flow/core/flow/model';
 import { buildApp } from './app';
 import { resumeDecided, timeOutDue } from './approvals/gates';
+import { notHere } from './approvals/notHere';
 import { auditStream, pruneAudit, recordAudit } from './audit/store';
 import { DirectorySync, LdapSignIn } from './auth/ldap/ldap';
 import { sweepSessions } from './auth/sessions';
@@ -567,6 +568,7 @@ async function startHeld(
           : {}),
       };
     };
+    notify.notHere = async (gate) => (await notHere({ git, queue: runs }, gate)) ?? [];
     runs.onLost = (id, why, by) => {
       const at = new Date().toISOString().slice(11, 16);
       said(

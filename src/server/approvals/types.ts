@@ -11,6 +11,19 @@ export interface RunChanger {
   what: 'schedule' | 'operation';
 }
 
+/** R3T6-4: a device of the run that did not get to its approval, and what became of it. */
+export interface AbsentHost {
+  name: string;
+  /** "unreachable at Check the change window", "failed at Backup", or that it is not known. */
+  words: string;
+  /** Why, in one masked line. */
+  reason?: string;
+}
+
+/** R3T6-4: "fw-02: failed at Backup (no space left)". */
+export const absentWords = (h: AbsentHost): string =>
+  `${h.name}: ${h.words}${h.reason ? ` (${h.reason})` : ''}`;
+
 export interface Gate {
   id: string;
   run: string;
@@ -37,6 +50,11 @@ export interface Gate {
   comment?: string;
   /** AFS-133: the hosts that waited here, for whoever decides (from the carried host sets). */
   hosts?: string[];
+  /**
+   * R3T6-4: while it waits: the run's devices that did not get here. Absent when that cannot be
+   * told; empty when all did.
+   */
+  notHere?: AbsentHost[];
   /** AFS-146: who decided, by display name (decidedBy is the login). */
   decidedByName?: string;
   /**

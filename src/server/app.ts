@@ -456,6 +456,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       db: deps.database.db,
       queue: deps.runs,
       ...(deps.hub ? { hub: deps.hub } : {}),
+      ...(deps.projects ? { git: deps.projects.git } : {}),
       ...(notifier ? { decided: (run, gate) => notifier.approvalDecided(run, gate) } : {}),
     });
     // AFS-212: Home's inbox, what needs the person now.
