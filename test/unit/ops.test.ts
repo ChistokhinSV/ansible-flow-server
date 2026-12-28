@@ -25,7 +25,8 @@ import { createLogger } from '../../src/server/log';
 import { backup, readManifest, restore } from '../../src/server/ops/backup';
 import { readiness } from '../../src/server/ops/health';
 import { Metrics } from '../../src/server/ops/metrics';
-import { createWorkspace } from '../../src/server/projects/store';
+import { createProject, createWorkspace } from '../../src/server/projects/store';
+import { RunQueue } from '../../src/server/runs/queue';
 import { createCredential, reveal } from '../../src/server/secrets/credentials';
 import { loadMasterKey } from '../../src/server/secrets/masterKey';
 import { startServer } from '../../src/server/serve';
@@ -370,6 +371,20 @@ describe('metrics and readiness', () => {
       metricsToken: token,
       readiness: { dataDir: dir, engine: () => undefined, minFreeBytes: 1 },
     });
+    // A run that waits, and the job of a scenario check beside it: the check is no run.
+    const key = loadMasterKey(configOf(dir));
+    const place = await createWorkspace(database.db, { key: 'net', name: 'Network' });
+    const { id: project } = await createProject(database.db, place.id, {
+      key: 'fw',
+      name: 'Firewalls',
+      gitUrl: 'https://git.example.net/net/fw.git',
+      ref: 'main',
+    });
+    const queue = new RunQueue(database.db, 'sqlite', key);
+    const flow = { file: 'flows/a.flow.yaml', key: 'a', name: 'A', version: 1 };
+    const by = { id: 'u', login: 'dana' };
+    const commit = 'a'.repeat(40);
+    await queue.enqueueScenarios({ project, commit, flow, image: 'ee:1', by } as never);
     metrics.runEnded('check', 'succeeded', 42);
     metrics.buildEnded('done', 300);
     expect((await app.inject({ url: '/healthz' })).statusCode).toBe(200);
