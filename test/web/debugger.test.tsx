@@ -889,6 +889,31 @@ describe('AFS-258: round 2', () => {
     expect(again.value).toBe('vlan_id + 1');
   });
 
+  it('the Debug Console keeps what was asked before a step, under its pause (R3T6-15)', async () => {
+    const props = {
+      run: { ...run, id: 'r-steps' } as Run,
+      mayDrive: true,
+      launcher: 'Dana',
+      onRun: () => undefined,
+      onError: () => undefined,
+    };
+    const at = (id: string) => ({ ...step, paused: { ...pause, id } }) as ShownStep;
+    const ask = async (expr: string) => {
+      const box = await screen.findByLabelText('Jinja expression to evaluate');
+      fireEvent.change(box, { target: { value: expr } });
+      fireEvent.keyDown(box, { key: 'Enter' });
+      await screen.findByText(expr);
+    };
+    const { rerender, container } = render(<DebugPanel {...props} step={at('p1')} />);
+    await ask('vlan_id + 1');
+    await ask('vlan_id + 2');
+    rerender(<DebugPanel {...props} step={at('p2')} />);
+    expect(screen.getByText('vlan_id + 1')).toBeTruthy();
+    await ask('vlan_id + 3');
+    // One line over each pause's questions, not over each question.
+    expect(container.querySelectorAll('[data-said-at]')).toHaveLength(2);
+  });
+
   it('the toolbar is in VS Code’s order: Continue, Step, Retry, Stop', async () => {
     render(
       <DebugPanel

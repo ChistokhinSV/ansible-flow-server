@@ -88,7 +88,7 @@ Console** tabs on a phone):
   - **Debug Console**: evaluate read-only Jinja expressions (`Enter`, `Shift+Enter` for newline, `↑`
     for history; `2` s limit; `lookup`/`query` and vault filters are refused). Braces typed on one
     side only are left out, and the line says so under its answer, as Watch does. Log point lines
-    appear above it.
+    appear above it. Questions and answers stay for the whole run, under the step each was asked at.
   - **Terminal** and **Problems**: full Ansible output and per-host failure messages (at a
     failure pause too, on the run's page and on the flow's page).
 - **Status line**: states why and where the run paused (at a failure pause where Retry is not

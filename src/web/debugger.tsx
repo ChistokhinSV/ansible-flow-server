@@ -621,6 +621,9 @@ export interface Said {
   answer: InspectAnswer;
   /** AFS-365: braces typed on one side only, left out (as Watch says it). */
   note?: string;
+  /** R3T6-15: the pause it was asked at, and the step the run stood at then. */
+  pause?: string;
+  at?: string;
 }
 
 /**
@@ -717,7 +720,8 @@ export function useDebugSession({
   const [watches, setWatches] = useState<string[]>([]);
   const [watched, setWatched] = useState<InspectAnswer['results']>();
   const pauseId = pause?.id;
-  const keptKey = `${run.id}:${pauseId ?? ''}`;
+  // R3T6-15: one console for the whole run, so before and after a step can be compared.
+  const keptKey = run.id;
   const [kept, setKept] = useState<ConsoleKept>(
     () => consoleKept.get(keptKey) ?? { expr: '', said: [] },
   );
@@ -810,7 +814,8 @@ export function useDebugSession({
   // biome-ignore lint/correctness/useExhaustiveDependencies: once per pause
   useEffect(() => {
     const had = consoleKept.get(keptKey);
-    setHost(had?.said.at(-1)?.host ?? (pause ? firstHost(pause) : undefined));
+    const last = had?.said.at(-1);
+    setHost(last && last.pause === pauseId ? last.host : pause ? firstHost(pause) : undefined);
     setScopes(undefined);
     setWatched(undefined);
     setKept(had ?? { expr: '', said: [] });
@@ -900,9 +905,17 @@ export function useDebugSession({
     const note = watchNote(kept.expr, 'Evaluated');
     keep({
       expr: '',
-      said: [...now.said, { expr: text, host, answer, ...(note ? { note } : {}) }].slice(
-        -SAID_KEPT,
-      ),
+      said: [
+        ...now.said,
+        {
+          expr: text,
+          host,
+          answer,
+          ...(note ? { note } : {}),
+          ...(pauseId ? { pause: pauseId } : {}),
+          ...(title ? { at: title } : {}),
+        },
+      ].slice(-SAID_KEPT),
     });
   };
 
@@ -1335,12 +1348,17 @@ export function ConsoleView({ s }: { s: DebugSession }) {
   return (
     <div className="wb-console" data-debug-eval>
       <LogLines logs={s.step?.logs ?? []} names={s.logNames} />
-      <ol className="wb-said" aria-label="Evaluated at this pause">
+      <ol className="wb-said" aria-label="Evaluated in this run">
         {s.said.map((said, i) => {
           const a = answerText(said.answer);
           return (
             // biome-ignore lint/suspicious/noArrayIndexKey: lines come in order and never move
             <li key={i}>
+              {said.at && said.pause !== s.said[i - 1]?.pause && (
+                <p className="muted small wb-said-at" data-said-at>
+                  Paused at {said.at}
+                </p>
+              )}
               <code className="wb-said-expr">
                 <span className="muted">{said.host} ›</span> {said.expr}
               </code>
