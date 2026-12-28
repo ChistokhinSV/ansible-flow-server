@@ -28,6 +28,7 @@ import {
 } from '../inventories/store';
 import { namesIndex } from '../inventory/ansibleNames';
 import { type Git, GitError, refProblem, type TreeEntry } from '../projects/git';
+import { followLinks } from '../projects/links';
 import { missingFiles } from '../projects/notHeld';
 import { getProject } from '../projects/store';
 import type { ProjectSync } from '../projects/sync';
@@ -657,15 +658,22 @@ export async function prepareLaunch(
       .where('id', '=', config.id)
       .executeTakeFirst()
   )?.form_scope;
-  const files = () => deps.git.files(project.id, commit);
   let tree: Promise<TreeEntry[]> | undefined;
   const treeOf = () => {
     tree ??= deps.git.tree(project.id, commit);
     return tree;
   };
+  // Links lead where they do in the run's checkout, which is of the same commit.
+  let followed: ReturnType<typeof followLinks> | undefined;
+  const followedOf = async () => {
+    followed ??= followLinks(deps.git, project.id, await treeOf());
+    return followed;
+  };
+  const files = async () => (await followedOf()).tree.map((e) => e.path);
   let reader: ReturnType<typeof commitReader> | undefined;
   const readText = async (path: string) => {
-    reader ??= commitReader(deps.git, project.id, commit, await treeOf(), { follow: !scoped });
+    const all = await followedOf();
+    reader ??= commitReader(all, project.id, commit);
     return reader(path);
   };
   let wrapped: { devices: string[]; limitHosts: string[]; narrowed?: true } | undefined;

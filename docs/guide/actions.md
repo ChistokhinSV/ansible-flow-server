@@ -91,8 +91,9 @@ main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when i
   host's facts, variable files of a role encrypted as a whole) is refused with the reason: name the host in the flow or
   in an input. An input that a run leaves out counts as one of those: the inventory may have a
   variable of that name. A file of the repository that was not read (an inventory, `group_vars`,
-  `host_vars`, a role or a task file that is a link, over the size limit or not text) is refused
-  too, and named. A `group_vars` or `host_vars` file encrypted as a whole with Ansible Vault is not
+  `host_vars`, a role or a task file that is over the size limit or not text) is refused
+  too, and named. A link is followed inside the repository; one that leads out of it, nowhere or in
+  a circle is refused. A `group_vars` or `host_vars` file encrypted as a whole with Ansible Vault is not
   read and not refused: do not set addresses in one. The controller (`localhost`) is not a device. What a script or a shell command
   connects to by itself cannot be seen. No confirmation gets past it. A schedule outside it cannot be saved, and a fire outside
   it (after the scope changed) is refused and says why. Someone who may change the operation can

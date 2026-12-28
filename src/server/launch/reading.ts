@@ -1,5 +1,5 @@
 // What the check of a device scope reads of a commit, where a file that was not read is never taken
-// as one that is not there: too large, a link, not text or not YAML, it may hold anything, and an
+// as one that is not there: too large, a link out of it, not text or not YAML, it may hold anything, and an
 // address among it. `unread` names it, and the scope is refused.
 //
 // The variables are read here once more, whole: the designer's index (projects/vars.ts) is made for
@@ -14,6 +14,7 @@ import type { InventoryNames } from '../actions/store';
 import { INVENTORY_FILE } from '../inventories/store';
 import { hostWord, iniHost } from '../inventory/hostName';
 import { type Git, MAX_FILE_BYTES, type TreeEntry } from '../projects/git';
+import { type Followed, followLinks, LINK } from '../projects/links';
 import { gitFs, VARS_MAX_FILE_BYTES } from '../projects/vars';
 
 /** A file of the commit that is there and was not read, and why, in words. */
@@ -31,48 +32,33 @@ export interface InventoryReading {
   unread: string[];
 }
 
-const LINK = '120000';
 const YAML_NAME = /\.(ya?ml|json)$/;
 
+type Files = Pick<Followed, 'why'> & { at: ReadonlyMap<string, TreeEntry> };
+
 /** Why a file of the commit is not read; undefined: it is, or nothing is there. */
-function whyNot(path: string, at: ReadonlyMap<string, TreeEntry>, most: number) {
+function whyNot(path: string, { at, why }: Files, most: number) {
   for (let p = path; p && p !== '.'; p = posix.dirname(p))
-    if (at.get(p)?.mode === LINK) return `${p} is a link, which is not followed`;
+    if (at.get(p)?.mode === LINK) return `${p} is a link that ${why.get(p) ?? 'cannot be read'}`;
   const size = at.get(path)?.size ?? 0;
   return size > most ? `${path} is too large to be read (over ${most / 1024} KB)` : undefined;
 }
 
 /**
- * Reads the files of a commit; one that is there and cannot be read is said to be so. `follow`: a
- * link is what it leads to inside the repository; else it is a file not read, since a list of the
- * commit's files does not have what is behind it.
+ * Reads the files of a commit, those behind its links too; one that is there and cannot be read is
+ * said to be so.
  */
 export function commitReader(
-  git: Pick<Git, 'read'>,
+  { tree, git, why }: Followed,
   project: string,
   commit: string,
-  tree: readonly TreeEntry[],
-  { most = MAX_FILE_BYTES, follow = false } = {},
+  { most = MAX_FILE_BYTES } = {},
 ): (path: string) => Promise<string | Unread | undefined> {
   const at = new Map(tree.map((e) => [e.path, e]));
-  /** The path with its first link replaced by where that leads; as it was: it has none. */
-  const behind = async (path: string): Promise<string> => {
-    const parts = path.split('/');
-    for (let i = 1; i <= parts.length; i++) {
-      const p = parts.slice(0, i).join('/');
-      if (at.get(p)?.mode !== LINK) continue;
-      const to = (await git.read(project, commit, p).catch(() => undefined))?.toString('utf8');
-      if (!to || to.startsWith('/')) return path;
-      const next = posix.join(posix.dirname(p), to, ...parts.slice(i));
-      return next.startsWith('..') ? path : next;
-    }
-    return path;
-  };
   return async (given) => {
-    let path = posix.normalize(given);
-    for (let hops = 0; follow && hops < 10; hops++) path = await behind(path);
-    const why = whyNot(path, at, most);
-    if (why) return { unread: why };
+    const path = posix.normalize(given);
+    const not = whyNot(path, { at, why }, most);
+    if (not) return { unread: not };
     if (!at.has(path)) return undefined;
     const bytes = await git.read(project, commit, path).catch(() => undefined);
     if (!bytes) return { unread: `${path} could not be read` };
@@ -138,19 +124,21 @@ async function readNow(
   git: Git,
   project: string,
   commit: string,
-  tree: TreeEntry[],
+  listed: TreeEntry[],
   from: From,
   names: Names,
 ): Promise<InventoryReading> {
+  const followed = await followLinks(git, project, listed);
+  const { tree } = followed;
   const unread = new Set<string>();
   const defs: Record<string, Defs[string][number][]> = Object.create(null);
   const add = (name: string, value: unknown, scope: { kind: string; host?: string }) => {
     defs[name] = [...(defs[name] ?? []), { scope, ...template(value) }];
   };
-  const at = new Map(tree.map((e) => [e.path, e]));
-  const whole = commitReader(git, project, commit, tree, { most: VARS_MAX_FILE_BYTES });
+  const links: Files = { at: new Map(tree.map((e) => [e.path, e])), why: followed.why };
+  const whole = commitReader(followed, project, commit, { most: VARS_MAX_FILE_BYTES });
   const own = 'own' in from ? from.own : undefined;
-  const files = gitFs(git, project, commit, tree);
+  const files = gitFs(followed.git, project, commit, tree);
   const fs: InventoryFs = {
     ...files,
     async read(path) {
@@ -197,7 +185,7 @@ async function readNow(
     unread.add('ansible.cfg has inventories built from the inputs of the run (use_extra_vars)');
 
   // A folder is its files; one that holds more than the designer reads may name more hosts.
-  const listed = new Set(inv.sources.map((s) => s.path));
+  const read = new Set(inv.sources.map((s) => s.path));
   const bases = new Set<string>();
   for (const raw of own !== undefined ? [] : inv.named) {
     const path = raw.replace(/^\.\//, '').replace(/\/+$/, '');
@@ -206,7 +194,7 @@ async function readNow(
     const missed =
       dir &&
       tree.find(
-        (e) => e.path.startsWith(`${path}/`) && !ignoredInFolder(e.path) && !listed.has(e.path),
+        (e) => e.path.startsWith(`${path}/`) && !ignoredInFolder(e.path) && !read.has(e.path),
       );
     if (missed) unread.add(`${path} has more files than are read (${missed.path})`);
   }
@@ -223,7 +211,7 @@ async function readNow(
   for (const base of bases)
     for (const of of ['host', 'group'] as const) {
       const dir = base ? `${base}/${of}_vars` : `${of}_vars`;
-      const linked = whyNot(dir, at, Number.POSITIVE_INFINITY);
+      const linked = whyNot(dir, links, Number.POSITIVE_INFINITY);
       if (linked) unread.add(linked);
       for (const entry of tree) {
         if (!entry.path.startsWith(`${dir}/`)) continue;
@@ -239,7 +227,7 @@ async function readNow(
         const name = last === undefined ? top.replace(YAML_NAME, '') : top;
         // Of a host only the run finds, or a README.
         const sure = last !== undefined || YAML_NAME.test(top) || !top.includes('.');
-        const why = whyNot(entry.path, at, VARS_MAX_FILE_BYTES);
+        const why = whyNot(entry.path, links, VARS_MAX_FILE_BYTES);
         if (why) unread.add(why);
         else
           take.push({
