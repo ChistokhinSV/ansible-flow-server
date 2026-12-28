@@ -659,8 +659,13 @@ for (const [name, config] of databases) {
         inputs: { devices: 'sw-core-01' },
       });
       expect(outside.status).toBe(400);
+      // A JSON list is read as names, never refused as the wrong kind of value (R1T2-10).
+      const both = await call('mia', 'POST', `/api/v2/operations/published/${edge}/run`, {
+        inputs: { devices: ['sw-edge-02', 'sw-core-01'] },
+      });
+      expect(both.body.message).toMatch(/sw-core-01 is not/);
       const ran = await call('mia', 'POST', `/api/v2/operations/published/${edge}/run`, {
-        inputs: { devices: 'sw-edge-02' },
+        inputs: { devices: ['sw-edge-02'] },
       });
       expect(ran.status).toBe(201);
       run = ran.body.id as string;

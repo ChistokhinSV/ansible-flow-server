@@ -61,6 +61,7 @@ export type InventoryReader = (
 
 import { changedKeys } from '../audit/changes';
 import { addDevBundle, getDevBundle } from './dev';
+import { INPUT_VALUE, listInputs } from './listInputs';
 import {
   type LaunchForm,
   type LaunchRequest,
@@ -183,27 +184,10 @@ const REQUEST = {
       maxProperties: 200,
       // AFS-254: text as typed, or a JSON list (a host list as ["web-01", "web-02"]): the list
       // is read as its JSON text, as the form's field takes it.
-      additionalProperties: {
-        anyOf: [
-          { type: 'string', maxLength: 100_000 },
-          { type: 'array', maxItems: 10_000, items: { type: ['string', 'number'] } },
-        ],
-      },
+      additionalProperties: INPUT_VALUE(100_000),
     },
   },
 };
-
-/** AFS-254: inputs given as JSON lists, as the text the launch form would hold for them. */
-function asTexts(asked: LaunchRequest): LaunchRequest {
-  const inputs = asked.inputs as Record<string, string | (string | number)[]> | undefined;
-  if (!inputs || !Object.values(inputs).some(Array.isArray)) return asked;
-  return {
-    ...asked,
-    inputs: Object.fromEntries(
-      Object.entries(inputs).map(([n, v]) => [n, Array.isArray(v) ? JSON.stringify(v) : v]),
-    ),
-  };
-}
 
 /**
  * AFS-183: per flow input, one line: the steps that read it, its default, what it wins over (the
@@ -712,9 +696,8 @@ export function registerLaunch(
 
   const devRequest = async (
     projectId: string,
-    given: LaunchRequest,
+    asked: LaunchRequest,
   ): Promise<LaunchRequest | Refusal> => {
-    const asked = asTexts(given);
     if (!asked.dev && (asked.environment || asked.inventory))
       return {
         status: 400,
@@ -764,7 +747,7 @@ export function registerLaunch(
    */
   app.post<WithId & { Body: LaunchRequest }>(
     '/api/v1/operations/:id/check',
-    { schema: { ...ID, body: REQUEST } },
+    { preValidation: listInputs, schema: { ...ID, body: REQUEST } },
     async (request, reply) => {
       // Asking changes nothing, so a read-only token may ask.
       if (!request.user)
@@ -821,6 +804,7 @@ export function registerLaunch(
     app.post<WithId & { Body: LaunchRequest & { groups?: boolean; fresh?: boolean } }>(
       '/api/v1/operations/:id/facts',
       {
+        preValidation: listInputs,
         schema: {
           ...ID,
           body: {
@@ -951,7 +935,7 @@ export function registerLaunch(
   /** Settles a launch as `check` does, and puts the run in the queue. */
   app.post<WithId & { Body: LaunchRequest & { step?: StepRequest; expect?: string } }>(
     '/api/v1/operations/:id/launch',
-    { schema: { ...ID, body: REQUEST } },
+    { preValidation: listInputs, schema: { ...ID, body: REQUEST } },
     async (request, reply) => {
       // operator on its flow: checked before. Another branch or commit than the configuration
       // names is rw's: an operator runs what was set up for them.

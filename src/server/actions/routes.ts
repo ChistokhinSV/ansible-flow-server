@@ -35,6 +35,7 @@ import { preferencesOf } from '../auth/preferences';
 import type { SessionUser } from '../auth/sessions';
 import type { LaunchConfig } from '../launch/configs';
 import { flowAt, LaunchConfigs } from '../launch/configs';
+import { INPUT_VALUE, listInputs } from '../launch/listInputs';
 import {
   factsFingerprint,
   fingerprintOf,
@@ -945,6 +946,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       return { user, action, config, prepared, signed, replyTo, system };
     };
     const runSchema = {
+      preValidation: listInputs,
       schema: {
         ...ID,
         body: {
@@ -954,7 +956,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
             inputs: {
               type: 'object',
               maxProperties: 50,
-              additionalProperties: { type: 'string', maxLength: 10_000 },
+              additionalProperties: INPUT_VALUE(10_000),
             },
             // AFS-176: where the result goes back (a link's _reply), and that it came by a link.
             reply: text(200, 1),
