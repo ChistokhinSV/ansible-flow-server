@@ -214,6 +214,18 @@ def test_problems_of_a_refused_launch_are_listed(calls):
     assert "devices is required" in str(e.value) and "No inventory" in str(e.value)
 
 
+def test_a_wrong_ca_path_is_named(tmp_path):
+    missing = tmp_path / "no-such-ca.pem"
+    with pytest.raises(AFSError) as e:
+        client(ca_path=str(missing))
+    assert "ca_path %s cannot be used: No such file" % missing in e.value.message
+    other = tmp_path / "notes.txt"
+    other.write_text(u"not a certificate")
+    with pytest.raises(AFSError) as e:
+        client(ca_path=str(other))
+    assert str(other) in e.value.message
+
+
 def test_no_token_is_refused_before_any_request():
     with pytest.raises(AFSError) as e:
         AFSClient(URL, "")

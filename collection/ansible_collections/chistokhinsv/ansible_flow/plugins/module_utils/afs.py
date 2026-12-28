@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import re
 import socket
+import ssl
 import time
 import uuid
 
@@ -101,6 +102,12 @@ class AFSClient(object):
         self._token = token
         self.validate_certs = validate_certs
         self.ca_path = ca_path
+        if ca_path and validate_certs and self.base.lower().startswith("https:"):
+            try:
+                ssl.create_default_context(cafile=ca_path)
+            except (OSError, ValueError) as e:
+                raise AFSError("ca_path %s cannot be used: %s" % (
+                    ca_path, getattr(e, "strerror", None) or to_text(e)))
         self.timeout = timeout
         self.retries = retries
         self.retry_delay = retry_delay
