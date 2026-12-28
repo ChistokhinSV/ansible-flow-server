@@ -16,7 +16,11 @@ import {
   type ModelVar,
 } from '@ansible-flow/core/inventory/model';
 import { defaultInventory, newInventoryText } from '@ansible-flow/core/inventory/origins';
-import type { InventoryChangeOp, InventoryPlan } from '@ansible-flow/core/inventory/plan';
+import {
+  type InventoryChangeOp,
+  type InventoryPlan,
+  pathBefore,
+} from '@ansible-flow/core/inventory/plan';
 import { inventoryCandidates } from '@ansible-flow/core/view/inventorySources';
 import type { Git, TreeEntry } from '../projects/git';
 import { rootInventories } from './found';
@@ -613,6 +617,8 @@ export async function planAt(
     );
   const planned = ops.length ? planWithVaulted(data, ops) : { writes: [], renames: [], lines: [] };
   if ('error' in planned) throw new InventoryRefused('refused', planned.error, planned.choose);
+  const unsafe = await unsafeWrite(work, data, planned);
+  if (unsafe) throw new InventoryRefused('refused', `${unsafe}. Nothing was changed.`);
   const lossy = work.notUtf8(planned);
   if (lossy.length)
     throw new InventoryRefused(
@@ -630,6 +636,35 @@ export async function planAt(
     lines: [...before.lines, ...planned.lines],
   };
   return { overlay, plan, ...(created ? { created } : {}) };
+}
+
+/**
+ * Why a plan's write is not done: a file that is there and was not read (a link, too large, one of
+ * too many) would be replaced by the one variable, and a new variables file beside a file or a
+ * folder with the bare name would never be read by Ansible.
+ */
+async function unsafeWrite(
+  work: Overlay,
+  data: InventoryData,
+  plan: Pick<InventoryPlan, 'writes' | 'renames'>,
+): Promise<string | undefined> {
+  const read = new Set([...data.texts, ...data.varFiles].map((f) => f.path));
+  for (const w of plan.writes) {
+    const path = pathBefore(w.path, plan.renames);
+    if (read.has(path)) continue;
+    const parts = path.split('/');
+    const there = parts.map((_, i) => parts.slice(0, i + 1).join('/')).find((p) => work.has(p));
+    if (there)
+      return `${there} was not read here (a link, too large, or one of too many files), so it is not written over: change it on the Files tab`;
+    const bare = path.replace(/\.ya?ml$/, '');
+    if (
+      /^(host|group)_vars$/.test(parts.at(-2) ?? '') &&
+      bare !== path &&
+      (await work.fs().kind(bare))
+    )
+      return `Ansible reads ${bare} and not ${path} beside it: change it on the Files tab`;
+  }
+  return undefined;
 }
 
 /** The commit message when the person wrote none: the change lines, the first as the subject. */
