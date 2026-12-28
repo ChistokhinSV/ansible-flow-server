@@ -285,7 +285,7 @@ scenarios:
   ]);
   const run = await call('POST', `/operations/${config.id}/launch`, {});
   // AFS-177: a step-by-step run paused before its second step. Nothing runs flows here, so the
-  // record is put as a worker leaves it while the run waits (its lease far ahead: never lost).
+  // record is put as a worker leaves it while the run waits (no lease: the check for silent runs passes it over).
   const stepped = await call('POST', `/operations/${config.id}/launch`, {
     step: { every: true },
   });
@@ -453,7 +453,7 @@ scenarios:
     sqlite.prepare('update workspace set self_approve = 1').run();
     const pause = sqlite.prepare(
       `update run set state = 'running', claimed_at = ?, started_at = ?, attempts = 1,
-         lease_owner = 'layout', lease_token = 'layout', lease_until = '2999-01-01T00:00:00.000Z',
+         lease_owner = 'layout', lease_token = 'layout', lease_until = null,
          step_paused = 'Read the minimal facts', view_json = ?, updated_at = ? where id = ?`,
     );
     pause.run(now, now, JSON.stringify(pausedView), now, stepped.id);
