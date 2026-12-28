@@ -63,7 +63,10 @@ main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when i
   4b81c07d9a2e (2 newer commits)_). **Update to latest** lists those commits and the files they
   change; **Update to 4b81c07d9a2e** then runs that commit, and only that one: if the branch
   moved again in between, nothing changes and the list is read again. The audit log records each
-  update. To run the branch's newest commit instead, tick **Follow its branch** in the form: that
+  update. An input the flow renamed or removed takes its field off the form: the list says which
+  fields the form loses and which start values are no longer used, and afterwards the summary says
+  what is **Not on the form** until you change the form to ask for the new input.
+  To run the branch's newest commit instead, tick **Follow its branch** in the form: that
   is a choice you make. A published operation made before this keeps following its branch until
   someone chooses; its Settings offer **Run only** the commit it runs now. Check-only published
   operations follow their branch as before.

@@ -21,6 +21,7 @@
 import type { ServerResponse } from 'node:http';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import type { RunView } from '@ansible-flow/core/protocol';
+import type { LaunchField } from '@ansible-flow/core/run/launch';
 import { parseInput } from '@ansible-flow/core/run/launch';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { type Access, accessOf, atLeast } from '../access/grants';
@@ -1375,7 +1376,11 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       .where('project_id', '=', place.project)
       .where('file', '=', place.file)
       .executeTakeFirst();
+    // R1T6-10: fields it asks for that the flow it runs does not take.
+    const inputs = action && config ? await inputsAt(config, action) : undefined;
+    const gone = action && inputs?.fields ? goneOf(action, inputs.fields) : [];
     return {
+      ...(gone.length ? { gone } : {}),
       ...((pin ?? config?.commit)
         ? { pinned: (pin ?? config?.commit) as string }
         : { branch, ...(now ? { commit: now } : {}) }),
@@ -1495,6 +1500,31 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
     return action;
   };
 
+  /**
+   * R1T6-10: the flow's inputs at a commit, as the publication's form reads them; or why the flow
+   * cannot be read there.
+   */
+  const inputsAt = async (config: LaunchConfig, action: Action, commit?: string) => {
+    const read = await prepareLaunch(
+      deps,
+      atPin(config, { mode: action.mode, commit: commit ?? action.commit }),
+      {},
+      false,
+    ).catch((e) => ({
+      ok: false as const,
+      form: undefined,
+      problems: [{ message: String((e as Error).message) }],
+    }));
+    return read.form
+      ? { fields: read.form.fields }
+      : { unread: (read.ok ? undefined : read.problems[0]?.message) ?? 'The flow cannot be read' };
+  };
+  /** The fields its form asks for that these inputs do not have: a runner never sees them. */
+  const goneOf = (action: Action, fields: readonly LaunchField[]) =>
+    action.asked
+      .filter((a) => !fields.some((f) => f.name === a.name && !f.secret))
+      .map((a) => ({ name: a.name, label: a.label }));
+
   /** AFS-436: the commit an operation's branch is at now (its own pin, when it has one). */
   const latestOf = async (config: LaunchConfig): Promise<{ branch?: string; latest?: string }> => {
     if (config.commit) return { latest: config.commit };
@@ -1534,6 +1564,18 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         date: c.date,
       }));
       const files = await deps.git.changedFiles(config.project, pinned, latest).catch(() => []);
+      // R1T6-10: an input renamed or removed takes its field off the form, and with it what the
+      // field allowed: said before, not found out by a runner.
+      const next = await inputsAt(config, action, latest);
+      const now = await inputsAt(config, action);
+      const has = (fields: readonly LaunchField[], name: string) =>
+        fields.some((f) => f.name === name);
+      const { fields } = next;
+      const gone = fields ? goneOf(action, fields) : [];
+      const added = fields
+        ? fields.filter((f) => now.fields && !has(now.fields, f.name)).map((f) => f.name)
+        : [];
+      const unused = fields ? Object.keys(config.inputs).filter((name) => !has(fields, name)) : [];
       return {
         ...base,
         onBranch,
@@ -1542,6 +1584,10 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         ...(onBranch && since < 0 ? { more: true } : {}),
         files: files.slice(0, 200),
         ...(files.length > 200 ? { moreFiles: files.length - 200 } : {}),
+        ...(gone.length ? { gone } : {}),
+        ...(added.length ? { added } : {}),
+        ...(unused.length ? { unused } : {}),
+        ...(next.unread ? { unread: next.unread } : {}),
       };
     },
   );
@@ -1575,7 +1621,15 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
           ...(latest ? { latest } : {}),
         });
       await pinAction(db, config.id, latest, me);
-      request.auditDetail = { title: action.title, from: action.commit ?? 'branch', to: latest };
+      const { fields } = await inputsAt(config, action, latest);
+      const gone = fields ? goneOf(action, fields) : [];
+      request.auditDetail = {
+        title: action.title,
+        from: action.commit ?? 'branch',
+        to: latest,
+        // R1T6-10: the fields its form lost with it.
+        ...(gone.length ? { gone: gone.map((g) => g.name) } : {}),
+      };
       return (await getAction(db, config.id)) as Action;
     },
   );

@@ -1066,6 +1066,11 @@ export const api = {
       onBranch?: boolean;
       more?: boolean;
       moreFiles?: number;
+      /** R1T6-10: what its form loses, what the flow takes anew, start values without an input. */
+      gone?: { name: string; label: string }[];
+      added?: string[];
+      unused?: string[];
+      unread?: string;
       commits: { commit: string; subject: string; author: string; date: string }[];
       files: { file: string; change: 'added' | 'changed' | 'removed' }[];
     }>('GET', `/operations/${encodeURIComponent(config)}/publication/update`),

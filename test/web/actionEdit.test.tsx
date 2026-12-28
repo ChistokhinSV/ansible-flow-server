@@ -412,6 +412,57 @@ describe('a pinned publication', () => {
   });
 });
 
+// R1T6-10: an input renamed in the flow took its field off the form without a word.
+describe('a field the flow has no input for any more', () => {
+  it('is said before the update that loses it, and on the form that lost it', async () => {
+    const pinned = { ...action, commit: 'a'.repeat(40), follow: false };
+    const standing = (gone?: unknown) => ({ runners: 1, ...(gone ? { gone } : {}) });
+    let lost = false;
+    routes = {
+      ...pageRoutes(true),
+      'GET /operations/c1/publication': () => ({
+        body: {
+          publication: pinned,
+          place,
+          mayManage: true,
+          grants: [],
+          tokens: [],
+          standing: standing(lost ? [{ name: 'reason', label: 'Why' }] : undefined),
+        },
+      }),
+      'GET /operations/c1/publication/update': () => ({
+        body: {
+          pinned: 'a'.repeat(40),
+          branch: 'main',
+          latest: 'b'.repeat(40),
+          commits: [],
+          files: [],
+          gone: [{ name: 'reason', label: 'Why' }],
+          added: ['ticket'],
+          unused: ['reason'],
+        },
+      }),
+      'POST /operations/c1/publication/update': () => {
+        lost = true;
+        return { body: { ...pinned, commit: 'b'.repeat(40) } };
+      },
+    };
+    section();
+    fireEvent.click(await screen.findByRole('button', { name: 'Update to latest' }));
+    expect(document.querySelector('[data-form-loses]')?.textContent).toMatch(
+      /stops asking for Why \(reason\).*bbbbbbbbbbbb.*its new inputs: ticket/,
+    );
+    expect(document.querySelector('[data-unused-values]')?.textContent).toMatch(/reason/);
+    expect(document.querySelector('[data-gone-fields]')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Update to bbbbbbbbbbbb' }));
+    await waitFor(() =>
+      expect(document.querySelector('[data-gone-fields]')?.textContent).toMatch(
+        /Not on the form: Why/,
+      ),
+    );
+  });
+});
+
 // R1T6-2: the later save put back the scope and On that somebody else had just changed.
 describe('a form somebody else saved meanwhile', () => {
   it('keeps what is typed, says what they changed, and saves it on theirs', async () => {

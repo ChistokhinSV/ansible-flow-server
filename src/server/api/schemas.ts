@@ -2107,8 +2107,13 @@ export const ANSWERS = {
       onBranch: bool,
       more: bool,
       moreFiles: int,
+      // R1T6-10
+      gone: listOf(obj({ name: str, label: str })),
+      added: strings,
+      unused: strings,
+      unread: str,
     },
-    'What "Update to latest" brings: the commits since the pinned one (at most 50) and the files they change',
+    'What "Update to latest" brings: the commits since the pinned one (at most 50) and the files they change; `gone`: fields the form asks for that the flow has no input for there (they go off the form); `added`: inputs the flow takes there and not now; `unused`: start values it has no input for there; `unread`: why the flow cannot be read there',
   ),
   upgradeReport: obj(
     {
@@ -2224,6 +2229,8 @@ export const ANSWERS = {
           commit: str,
           pinned: str,
           unsaved: bool,
+          // R1T6-10: fields it asks for that the flow it runs has no input for: not on the form.
+          gone: listOf(obj({ name: str, label: str })),
         },
       ),
       place: obj({

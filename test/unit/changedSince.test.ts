@@ -1,6 +1,7 @@
 // R1T6-2: two people save one form of settings. A save made on settings somebody else has changed
 // since is refused with what they are now, and changes nothing; one without `was` works as before;
 // two partial changes at the same moment are both kept.
+// R1T6-10: "Update to latest" says which fields the form loses.
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -318,5 +319,28 @@ describe('a save made on settings changed since (R1T6-2)', () => {
       const after = (await call('GET', `${at}/${id}`)).body;
       expect([after.name.toLowerCase(), after[field]], at).toEqual(['renamed', value]);
     }
+  });
+});
+
+describe('an input renamed in the flow (R1T6-10)', () => {
+  it('the update says the field the form loses; after it the form says it is not there', async () => {
+    const real = await made(op('/publication'), { ...FORM, mode: 'real', follow: false }, 'PUT');
+    expect(real.commit).toMatch(/^[0-9a-f]{40}$/);
+    const before = (await call('GET', op('/publication/update'))).body;
+    expect(before.gone).toBeUndefined();
+    await made(`/projects/${project}/files`, {
+      changes: [{ op: 'write', path: FILE, text: FLOW.replace('    tag:\n', '    label:\n') }],
+    });
+    const update = await call('GET', op('/publication/update'));
+    expect(update.body).toMatchObject({
+      gone: [{ name: 'tag', label: 'Tag' }],
+      added: ['label'],
+      unused: ['tag'],
+    });
+    expect((await call('GET', op('/publication'))).body.standing.gone).toBeUndefined();
+    await made(op('/publication/update'), { to: update.body.latest });
+    expect((await call('GET', op('/publication'))).body.standing.gone).toEqual([
+      { name: 'tag', label: 'Tag' },
+    ]);
   });
 });

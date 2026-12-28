@@ -1416,6 +1416,25 @@ function PublicationCommit({
             </ul>
           )}
           {data.more && <p className="muted">And older ones.</p>}
+          {!!data.gone?.length && (
+            <p className="warn-text" data-form-loses>
+              The form stops asking for {data.gone.map((g) => `${g.label} (${g.name})`).join(', ')}:
+              the flow at {short(data.latest as string)} has no such input
+              {data.added?.length ? ` (its new inputs: ${data.added.join(', ')})` : ''}. Runners can
+              no longer give it, so a run uses what the flow does without it. Change the form after
+              the update to ask for the new name.
+            </p>
+          )}
+          {!!data.unused?.length && (
+            <p className="warn-text" data-unused-values>
+              Start values it no longer uses: {data.unused.join(', ')}.
+            </p>
+          )}
+          {data.unread && (
+            <p className="warn-text">
+              The flow at {short(data.latest as string)} cannot be read: {data.unread}
+            </p>
+          )}
           <p>
             {data.files.length
               ? `Files it changes: ${data.files.map((f) => `${f.file} (${f.change})`).join(', ')}${
@@ -1779,6 +1798,14 @@ export function ConfigActionSection({
                 {action.asked.length
                   ? action.asked.map((a) => `${a.label} (${a.name})`).join(', ')
                   : 'nothing'}
+                {!!state.data.standing?.gone?.length && (
+                  <p className="warn-text" data-gone-fields>
+                    Not on the form: {state.data.standing.gone.map((g) => g.label).join(', ')}. The
+                    flow it runs has no input{' '}
+                    {state.data.standing.gone.map((g) => g.name).join(', ')}. Change the form to ask
+                    for what the flow takes now.
+                  </p>
+                )}
               </dd>
             </div>
             <div>

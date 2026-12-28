@@ -1032,7 +1032,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrators',
     C,
   )(
-    'What "Update to latest" brings a pinned publication: the commits since its commit (at most 50) and the files they change. Nothing changes',
+    'What "Update to latest" brings a pinned publication: the commits since its commit (at most 50), the files they change, and the fields its form loses with them. Nothing changes',
     json(ANSWERS.publicationUpdate),
   ),
   'POST /api/v1/operations/:id/publication/update': S(
