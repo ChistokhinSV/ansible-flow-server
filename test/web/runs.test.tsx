@@ -1630,7 +1630,7 @@ describe('a step-by-step run', () => {
       /^Paused before Read a few facts · 2 hosts · stops by itself in (59|60) min$/,
     );
     fireEvent.click(within(bar).getByRole('button', { name: 'Step' }));
-    await waitFor(() => expect(sent).toEqual([{ command: 'step' }]));
+    await waitFor(() => expect(sent).toEqual([{ command: 'step', pause: 't-2' }]));
     // The run goes on: the bar offers Pause and Stop.
     stream.emit('view', { state: 'running', step: { ...paused, paused: undefined } });
     const going = await within(bar).findByRole('button', { name: 'Pause' });
@@ -1650,9 +1650,9 @@ describe('a step-by-step run', () => {
     fireEvent.click(within(bar).getByRole('button', { name: 'Stop' }));
     await waitFor(() =>
       expect(sent).toEqual([
-        { command: 'step' },
+        { command: 'step', pause: 't-2' },
         { command: 'pause' },
-        { command: 'continue' },
+        { command: 'continue', pause: 't-2' },
         { command: 'stop' },
       ]),
     );
@@ -1673,6 +1673,8 @@ describe('a step-by-step run', () => {
     };
     window.history.replaceState(null, '', '/runs/r1');
     render(<App />);
+    await screen.findByText('step by step');
+    (FakeStream.last as FakeStream).emit('view', { state: 'running', step: paused });
     const bar = await barOf(/^Paused before Read a few facts/);
     fireEvent.click(within(bar).getByRole('button', { name: 'Step' }));
     await screen.findByText('The run is not paused: Pause pauses it before its next step');
@@ -1743,7 +1745,7 @@ describe('AFS-205: the step bar', () => {
     const go = within(bar).getByRole('button', { name: 'Continue' });
     go.focus();
     fireEvent.click(go);
-    await waitFor(() => expect(sent).toEqual([{ command: 'continue' }]));
+    await waitFor(() => expect(sent).toEqual([{ command: 'continue', pause: 't-1' }]));
     stream.emit('run', { ...stepping, pausedBefore: undefined });
     stream.emit('view', {
       state: 'running',
@@ -1763,12 +1765,14 @@ describe('AFS-205: the step bar', () => {
     );
     fireEvent.keyDown(document.body, { key: 'F10' });
     fireEvent.keyDown(document.body, { key: 'F8' });
-    await waitFor(() => expect(sent).toEqual([{ command: 'continue' }, { command: 'pause' }]));
+    await waitFor(() =>
+      expect(sent).toEqual([{ command: 'continue', pause: 't-1' }, { command: 'pause' }]),
+    );
     stream.emit('view', { state: 'running', step: paused });
     await barOf(/^Paused before Read a few facts/);
     fireEvent.keyDown(document.body, { key: 'F10' });
     await waitFor(() => expect(sent).toHaveLength(3));
-    expect(sent[2]).toEqual({ command: 'step' });
+    expect(sent[2]).toEqual({ command: 'step', pause: 't-1' });
   });
 
   it('AFS-518: a key pressed as the bar changes means what the bar says', async () => {
