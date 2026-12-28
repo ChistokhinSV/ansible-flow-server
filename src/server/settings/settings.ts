@@ -9,7 +9,7 @@
 // the server starts with the value it had. It never stops for a value saved here.
 import type { Kysely } from 'kysely';
 import { recordAudit } from '../audit/store';
-import { type Config, ConfigError, loadConfig } from '../config';
+import { type Config, ConfigError, loadConfig, shownAddress } from '../config';
 import type { Schema, ServerSettingTable } from '../db/schema';
 import type { Logger } from '../log';
 import { open, seal } from '../secrets/crypto';
@@ -513,7 +513,10 @@ export class ServerSettings {
             setting: name,
             old:
               typeof before === 'string' && before !== ''
-                ? before
+                ? // One saved by an earlier version and refused since may hold a password.
+                  this.ignored.has(name)
+                  ? shownAddress(before)
+                  : before
                 : `default (${def.get(this.config) ?? 'unset'})`,
             new: words(value),
             pending: false,

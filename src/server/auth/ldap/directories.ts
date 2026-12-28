@@ -38,6 +38,8 @@ export function urlProblem(url: string, startTls: boolean): string | undefined {
   } catch {
     return 'url: ldaps://dc1.example.net:636, or ldap://ldap.example.net:389 with StartTLS';
   }
+  if (u.username || u.password)
+    return 'url: without a user or password in it: give them as the bind DN and its password';
   if (u.protocol === 'ldaps:') return undefined;
   if (u.protocol !== 'ldap:') return 'url: an ldaps:// or ldap:// address';
   // A password never crosses the network in clear: StartTLS, or a directory on this machine.
