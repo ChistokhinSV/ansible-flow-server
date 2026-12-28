@@ -21,6 +21,7 @@ import type { MetricsSink } from '../ops/metrics';
 import { getWorkspace } from '../projects/store';
 import { type Engine, findEngine } from '../runs/executor';
 import { OutputFile } from '../runs/outputFile';
+import { minutesOf } from '../runs/targets';
 import { getCredential, reveal } from '../secrets/credentials';
 import type { MasterKey } from '../secrets/masterKey';
 import {
@@ -115,7 +116,7 @@ const spawnRunner: Runner = (command, args, { log, timeoutMs, input }) =>
     }
     let stdout = '';
     const timer = setTimeout(() => {
-      log?.(`\nStopped after ${Math.round(timeoutMs / 60_000)} minutes.\n`);
+      log?.(`\nStopped after ${minutesOf(timeoutMs)}.\n`);
       child.kill('SIGKILL');
     }, timeoutMs);
     child.stdout.on('data', (b: Buffer) => {
