@@ -405,7 +405,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     const mode = body.mode ?? old.mode;
     const row = await deps.db
       .selectFrom('run')
-      .select(['dev_bundle', 'step_json'])
+      .select(['dev_bundle', 'step_json', 'plan_json'])
       .where('id', '=', id)
       .executeTakeFirst();
     const dev = row?.dev_bundle ?? undefined;
@@ -468,6 +468,9 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       if (why) return refuse(403, why, 'step');
     }
 
+    // A run held to fewer devices than its operation's runs again on those, never on the rest.
+    const was = row?.plan_json ? (JSON.parse(row.plan_json) as RunPlan) : undefined;
+    const held = was?.narrowed && was.devices?.length ? { devices: was.devices } : {};
     // The launch's checks, with the run's inputs, at its commit or the newest.
     const inputs = (await queue.inputsOf(id)) ?? {};
     const typed = Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, valueText(v)]));
@@ -496,6 +499,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
               inputs: typed,
               values: inputs,
               limit: old.limit ?? '',
+              ...held,
               ...(old.typedHosts ? { typedHosts: old.typedHosts } : {}),
             },
             false,
@@ -509,6 +513,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
               inputs: typed,
               values: inputs,
               limit: old.limit ?? '',
+              ...held,
               ...(old.typedHosts ? { typedHosts: old.typedHosts } : {}),
             },
             true,

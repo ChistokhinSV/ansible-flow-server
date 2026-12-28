@@ -24,7 +24,7 @@ import {
 import { hostsOf, type InventoryNames } from '../actions/store';
 
 /** Names that are the controller, never a device. */
-const CONTROLLER = new Set(['localhost', '127.0.0.1', '::1']);
+export const CONTROLLER = new Set(['localhost', '127.0.0.1', '::1']);
 /** The variable the generated code gives a wrapped playbook: the devices of the step. */
 const AFD_HOSTS = /^\s*\{\{\s*afd_hosts\s*\}\}\s*$/;
 /** Delegation to the host itself. */
@@ -891,10 +891,6 @@ export function wrappedDevices(input: WrappedInput): WrappedDevices {
   }
   return { ok: true, devices, limit, dropped };
 }
-
-/** Whether the confirmed devices are exactly the set the launch works out. */
-export const sameDevices = (a: readonly string[], b: readonly string[]) =>
-  a.length === b.length && new Set(a).size === new Set([...a, ...b]).size;
 
 /** The play names the generated code has: every other play is a wrapped playbook's own. */
 export function generatedPlayNames(files: readonly { text: string }[]): Set<string> {

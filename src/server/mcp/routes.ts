@@ -81,6 +81,13 @@ const LAUNCH = {
   ref: str('Another branch to run the newest commit of (needs rw on the flow)'),
   commit: str('A commit to run, its id: 7 to 40 hex digits (needs rw on the flow)'),
   limit: str("Ansible's --limit, in place of the operation's; empty: no limit"),
+  devices: {
+    type: 'array',
+    items: { type: 'string' },
+    minItems: 1,
+    description:
+      'Host names the run is held to: fewer than it would run on by its inputs. It is refused when a name is not one of those',
+  },
   inputs: {
     type: 'object',
     description: 'The flow\'s inputs as text, by name: "fw-edge-01, fw-edge-02" is a host list',

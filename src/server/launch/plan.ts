@@ -25,8 +25,10 @@ export interface RunPlan {
   mode: PreparedLaunch['mode'];
   /** The hosts and groups the flow starts on, in order, as given. */
   targets: string[];
-  /** A flow that wraps a playbook: the devices it runs on, in order. */
+  /** A flow that wraps a playbook, or a launch that named its devices: those it runs on, in order. */
   devices?: string[];
+  /** The launch named those devices, fewer than it would run on: a run again keeps to them. */
+  narrowed?: true;
   /**
    * AFS-463: the devices steps reach besides those: where a step has a target of its own, what it
    * delegates to, or why that is known only when it runs. Absent: no step does.
@@ -93,6 +95,7 @@ export function planOf(launch: PreparedLaunch, form: LaunchForm): RunPlan {
     mode: launch.mode,
     targets: [...launch.targets],
     ...(launch.devices ? { devices: [...launch.devices] } : {}),
+    ...(launch.narrowed ? { narrowed: true as const } : {}),
     ...(stepDevices.length ? { stepDevices } : {}),
     ...(launch.limit ? { limit: launch.limit } : {}),
     ...(launch.typedHosts ? { typedHosts: launch.typedHosts } : {}),

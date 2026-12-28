@@ -1774,12 +1774,14 @@ export class Executor implements Stepper {
                 controller: carries,
               });
               // AFS-466: localhost the server put there must be the controller, never a device of
-              // that name: the run asks its inventory before Ansible starts. A wrapped playbook's
-              // limit file has it from the launch, for its plays on the controller.
-              const wraps =
-                !!playbookSteps(doc).length &&
-                !!job.limitHosts?.some((h) => ['localhost', '127.0.0.1', '::1'].includes(h));
-              const guarded = wraps || (carries && addsController(r.limit, job.limitHosts));
+              // that name: the run asks its inventory before Ansible starts. The limit file of a
+              // wrapped playbook, or of a launch that named its devices, has it from the launch,
+              // for work on the controller.
+              const controllers = ['localhost', '127.0.0.1', '::1'];
+              const fromLaunch =
+                !!job.limitHosts?.some((h) => controllers.includes(h)) &&
+                (!!playbookSteps(doc).length || !r.targets.some((t) => controllers.includes(t)));
+              const guarded = fromLaunch || (carries && addsController(r.limit, job.limitHosts));
               if (guarded)
                 await writeGuard(folder(runId), {
                   ...(inventoryArg ? { inventory: inventoryArg } : {}),
