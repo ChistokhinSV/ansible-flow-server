@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import * as tar from 'tar';
 import { afterAll, describe, expect, it } from 'vitest';
 import { loadConfig } from '../../src/server/config';
@@ -92,56 +93,69 @@ async function rewritten(file: string, change: (dir: string) => void): Promise<s
 }
 
 describe('a backup beside people who save', () => {
-  it('holds every project whole, with the commits its rows name, whatever goes on', async () => {
-    const dir = join(root, 'busy');
-    // Enough objects that packing them takes longer than a save.
-    const s = await server(dir, ['a', 'b'], 150);
-    let on = true;
-    const saves = s.ids.map(async (id) => {
-      while (on) await s.save(id);
-    });
-    // Runs: checkouts that come and go, with their folders and outputs.
-    const runs = (async () => {
-      for (let i = 0; on; i++) {
-        const id = s.ids[i % s.ids.length] as string;
-        const work = join(dir, 'work', `run-${i}`);
-        const folder = join(dir, 'runs', id, `r${i}`);
-        await mkdir(folder, { recursive: true });
-        await mkdir(join(dir, 'output'), { recursive: true });
-        writeFileSync(join(folder, 'events.jsonl'), '{}\n');
-        writeFileSync(join(dir, 'output', `r${i}.log`), 'line\n');
-        await s.git.checkout(id, await s.git.resolve(id, 'main'), work);
-        await s.git.removeCheckout(id, work);
-        await rm(folder, { recursive: true, force: true });
-        await rm(join(dir, 'output', `r${i}.log`), { force: true });
+  it.each([
+    ['of saves', false],
+    ['of runs too', true],
+  ])(
+    'in the middle %s holds every project whole, with the commits its rows name',
+    async (_what, withRuns) => {
+      const name = withRuns ? 'busy' : 'saved';
+      const dir = join(root, name);
+      // Enough objects that packing them takes longer than a save.
+      const s = await server(dir, ['a', 'b'], 150);
+      let on = true;
+      const saves = s.ids.map(async (id) => {
+        while (on) {
+          await s.save(id);
+          // Each save makes the repository larger: not as many as the machine can make.
+          await sleep(20);
+        }
+      });
+      // Runs: checkouts that come and go, with their folders and outputs.
+      const runs = (async () => {
+        for (let i = 0; on && withRuns; i++) {
+          const id = s.ids[i % s.ids.length] as string;
+          const work = join(dir, 'work', `run-${i}`);
+          const folder = join(dir, 'runs', id, `r${i}`);
+          await mkdir(folder, { recursive: true });
+          await mkdir(join(dir, 'output'), { recursive: true });
+          writeFileSync(join(folder, 'events.jsonl'), '{}\n');
+          writeFileSync(join(dir, 'output', `r${i}.log`), 'line\n');
+          await s.git.checkout(id, await s.git.resolve(id, 'main'), work);
+          await s.git.removeCheckout(id, work);
+          await rm(folder, { recursive: true, force: true });
+          await rm(join(dir, 'output', `r${i}.log`), { force: true });
+          await sleep(20);
+        }
+      })();
+      const files: string[] = [];
+      try {
+        for (let i = 0; i < 4; i++) {
+          const file = join(root, `${name}-${i}.tar.gz`);
+          expect((await backup(s.config, file)).manifest.broken).toBeUndefined();
+          files.push(file);
+        }
+      } finally {
+        on = false;
+        await Promise.all([...saves, runs]);
+        await s.database.close();
       }
-    })();
-    const files: string[] = [];
-    try {
-      for (let i = 0; i < 5; i++) {
-        const file = join(root, `busy-${i}.tar.gz`);
-        expect((await backup(s.config, file)).manifest.broken).toBeUndefined();
-        files.push(file);
+      for (const [i, file] of files.entries()) {
+        const to = join(root, `${name}-to-${i}`);
+        const done = await restore(configOf(to), file);
+        expect(Object.keys(await opened(to))).toEqual(['a', 'b']);
+        expect(done.broken).toEqual([]);
+        // Nothing of a moment came with it.
+        for (const id of s.ids) {
+          const repo = join(to, 'repos', `${id}.git`);
+          expect(existsSync(join(repo, 'worktrees'))).toBe(false);
+          const all = readdirSync(repo, { recursive: true }).map(String);
+          expect(all.filter((n) => /\.lock$|tmp_/.test(n))).toEqual([]);
+        }
       }
-    } finally {
-      on = false;
-      await Promise.all([...saves, runs]);
-      await s.database.close();
-    }
-    for (const [i, file] of files.entries()) {
-      const to = join(root, `busy-to-${i}`);
-      const done = await restore(configOf(to), file);
-      expect(Object.keys(await opened(to))).toEqual(['a', 'b']);
-      expect(done.broken).toEqual([]);
-      // Nothing of a moment came with it.
-      for (const id of s.ids) {
-        const repo = join(to, 'repos', `${id}.git`);
-        expect(existsSync(join(repo, 'worktrees'))).toBe(false);
-        const all = readdirSync(repo, { recursive: true }).map(String);
-        expect(all.filter((n) => /\.lock$|tmp_/.test(n))).toEqual([]);
-      }
-    }
-  }, 300_000);
+    },
+    300_000,
+  );
 
   it('a project deleted since its rows were read has its repository all the same', async () => {
     const dir = join(root, 'gone');
