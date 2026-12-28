@@ -1055,11 +1055,6 @@ function WillRun({
             hasTargets={hasTargets}
             dynamic={!!form.dynamic}
           />
-          {form.inventoryProblem && (
-            <p className="notice error" role="note" data-inventory-problem>
-              A run will not start: {form.inventoryProblem}
-            </p>
-          )}
         </dd>
         <dt>Contact</dt>
         <dd data-will-contact>{contactWords(form.happens)}</dd>
@@ -1074,6 +1069,11 @@ function WillRun({
         <dt>Approval</dt>
         <dd data-will-approvals>{approvalWords(approvals, real)}</dd>
       </dl>
+      {form.inventoryProblem && (
+        <p className="notice error" role="note" data-inventory-problem>
+          A run will not start: {form.inventoryProblem}
+        </p>
+      )}
       <h3>What runs</h3>
       <dl className="facts">
         <dt>Flow</dt>

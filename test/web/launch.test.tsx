@@ -1820,7 +1820,9 @@ describe('AFS-272: what will run, and the run Launch starts', () => {
   it('AFS-410: an empty required field turns Launch off, saying why; a dynamic inventory decides the devices', async () => {
     routes = {
       ...common(dana),
-      'GET /operations/c1/form?': () => ({ body: { ...form, dynamic: true, happens } }),
+      'GET /operations/c1/form?': () => ({
+        body: { ...form, dynamic: true, happens, inventoryProblem: 'sw-[01-04]: no range' },
+      }),
       'POST /operations/c1/facts': () => ({ body: facts }),
     };
     window.history.replaceState(null, '', '/w/net/core/launch/c1');
@@ -1830,6 +1832,10 @@ describe('AFS-272: what will run, and the run Launch starts', () => {
     ) as HTMLElement;
     expect(aside.querySelector('[data-will-hosts]')?.textContent).toBe(
       'The devices are decided when it runs',
+    );
+    // R2T6-1: said before anything is started.
+    expect(aside.querySelector('[data-inventory-problem]')?.textContent).toBe(
+      'A run will not start: sw-[01-04]: no range',
     );
     // No number is guessed for a dynamic inventory.
     const launch = await screen.findByRole('button', { name: 'Check the devices' });
