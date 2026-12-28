@@ -369,6 +369,40 @@ describe('host sets', () => {
 });
 
 // AFS-438 (test/contract/relaunch-reasons.json): one reason a host; only failures are ticked.
+describe('what Ansible itself decided about a host', () => {
+  const summary = {
+    ...VIEW.summary,
+    hosts: [h1, h2, h3],
+    outcome: {},
+    unreachable: [],
+    problems: {},
+    nodes: { [APPLY]: { ok_hosts: [h1, h2] }, [VERIFY]: { ok_hosts: [h1] } },
+  };
+
+  it('a host Ansible gave up on with another one stopped, though the run went on (R1T2-2)', () => {
+    const sets = hostSets(
+      { summary: { ...summary, hosts: [h1, h2], dropped: [h2] } },
+      NODES,
+      false,
+      EDGES,
+    );
+    expect(sets.stopped).toEqual([{ host: h2, node: VERIFY, title: 'Verify' }]);
+    expect(sets.notOk).toEqual([h2]);
+  });
+
+  it('a host of a step’s own target failed at that step (R1T2-5)', () => {
+    const problems = { [APPLY]: { [h3]: { task: 'drain', status: 'failed', msg: 'busy' } } };
+    const sets = hostSets(
+      { summary: { ...summary, problems, targetFailed: { [APPLY]: [h3] } } },
+      NODES,
+    );
+    expect(sets.failed).toEqual([
+      { host: h3, node: APPLY, title: 'Apply config', task: 'drain', msg: 'busy' },
+    ]);
+    expect(sets.handled).toEqual([]);
+  });
+});
+
 describe('reasons to run a host again', () => {
   const sets: HostSets = {
     total: 6,

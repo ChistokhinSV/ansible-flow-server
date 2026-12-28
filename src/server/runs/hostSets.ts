@@ -74,6 +74,10 @@ export interface ViewOfHosts {
     timings?: Record<string, { start: number; end: number }>;
     problems?: Record<string, Record<string, Problem>>;
     exits?: Record<string, Record<string, string[]>>;
+    /** Hosts Ansible gave up on because of another one, and went on or ended without. */
+    dropped?: string[];
+    /** Per step with a target of its own, the target's hosts it failed on. */
+    targetFailed?: Record<string, string[]>;
     /** What each step did on each host, as the designer reads it. */
     work?: RunSummary['work'];
   };
@@ -325,6 +329,15 @@ export function hostSets(
     const p = f.node && own ? { node: f.node, problem: own } : first(f.host);
     wrong(f.host, p, at(f.host, f.node, { task: f.task, msg: f.msg }));
   }
+  // A step with a target of its own: it went wrong on these, and the flow sent on the others.
+  for (const [node, targets] of Object.entries(s.targetFailed ?? {}).sort(byStart))
+    for (const host of targets) {
+      const problem = s.problems?.[node]?.[host];
+      const goesOn = Object.values(s.nodes ?? {}).some((ports) =>
+        Object.values(ports).some((list) => list.includes(host)),
+      );
+      if (!goesOn) wrong(host, problem && { node, problem }, at(host, node));
+    }
   for (const [host, why] of Object.entries(s.outcome ?? {})) {
     const p = unrouted(host) ?? first(host);
     const against = p ? undefined : notLetOn(host);
@@ -383,6 +396,11 @@ export function hostSets(
     }
     stoppedHosts = hosts.filter((h) => !failed.has(h) && !unreachable.has(h) && !finished?.has(h));
   }
+  // Ansible gave up on them with another host, also when it went on to its end with the rest.
+  const givenUp = (s.dropped ?? []).filter(
+    (h) => named(h) && !failed.has(h) && !unreachable.has(h) && !stoppedHosts.includes(h),
+  );
+  stoppedHosts = [...stoppedHosts, ...givenUp];
   const bad = new Set([...failed.keys(), ...unreachable.keys(), ...stoppedHosts]);
   return {
     total: hosts.length,
@@ -394,7 +412,9 @@ export function hostSets(
       // Rollback); else where the run stopped.
       const there = !!stepStopped?.node && (stepStopped.hosts ?? []).includes(host);
       const next = there ? undefined : nextStep(host);
-      const node = there ? stepStopped?.node : (next ?? view?.stoppedAt);
+      const node = there
+        ? stepStopped?.node
+        : (next ?? view?.stoppedAt ?? [...steps.keys()].find((id) => started(id, host)));
       // AFD-375: a host that had passed that step (a failure pause is after it) stopped after it:
       // as the engine says it, or as the ports it left the step by show.
       const after = !!node && ((there && !!stepStopped?.after) || (!next && left(node, host)));

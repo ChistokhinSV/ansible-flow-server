@@ -82,6 +82,24 @@ describe('a run in words (AFS-147)', () => {
     expect(failedWhy(v, nodes, 4)).toBe(
       '1 of 3 hosts could not be reached: b (Ansible ended with code 4: one or more hosts could not be reached)',
     );
+    // Beside hosts that failed too: the code says the same.
+    const both = view({
+      hosts: ['a', 'b', 'c'],
+      failures: [{ host: 'a', node: 'n1', task: 'check' }] as never,
+      unreachable: ['b'],
+    });
+    expect(failedWhy(both, nodes, 4)).toBe(
+      '1 of 3 hosts failed at Pre-checks, 1 could not be reached (b) (Ansible ended with code 4: one or more hosts could not be reached)',
+    );
+  });
+
+  it('names the step whose own target failed (R1T2-5)', () => {
+    const v = view({
+      hosts: ['fw-01', 'sw-edge-01'],
+      problems: { n1: { 'sw-edge-01': { task: 'drain', status: 'failed' } } } as never,
+      targetFailed: { n1: ['sw-edge-01'] },
+    } as never);
+    expect(failedWhy(v, nodes, 2)).toMatch(/^1 of 2 hosts failed at Pre-checks/);
   });
 });
 
