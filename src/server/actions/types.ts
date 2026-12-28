@@ -81,7 +81,13 @@ export interface PublicationScope {
 
 export const SCOPE_ENTRIES_MAX = 20;
 export const SCOPE_COUNT_MAX = 1000;
-const ENTRY = /^[A-Za-z0-9_.*?-]{1,200}$/;
+/**
+ * R3T2-6: a name as an inventory may have it ("Zabbix servers", "Lab/F5"), or one with `*` and `?`.
+ * Not what Ansible reads as more than a name: a union, an exclusion, a range, a regular expression.
+ */
+const ENTRY = /^[\p{L}\p{N}_.*?](?:[\p{L}\p{M}\p{N}_.*?@+()#%/' -]{0,199})$/u;
+/** An IPv6 address as a host's name; `edge:core` is a union. */
+const isEntry = (a: string) => ENTRY.test(a) || (/^[\da-f:.]{3,60}$/i.test(a) && /:.*:/.test(a));
 
 /** A scope as given to the settings: checked; null clears it. */
 export function readScope(
@@ -99,7 +105,7 @@ export function readScope(
     return { error: 'Name at least one group or host the operation may run on', field: 'scope' };
   if (list.length > SCOPE_ENTRIES_MAX)
     return { error: `At most ${SCOPE_ENTRIES_MAX} groups or hosts in a scope`, field: 'scope' };
-  const bad = list.find((a) => !ENTRY.test(a) || a === 'all' || /^\*+$/.test(a));
+  const bad = list.find((a) => !isEntry(a) || a === 'all' || /^\*+$/.test(a));
   if (bad !== undefined)
     return {
       error: `${bad.slice(0, 60)} is not a group, host or pattern a scope can hold (not all, not *)`,

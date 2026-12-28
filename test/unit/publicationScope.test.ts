@@ -78,12 +78,43 @@ describe('a scope held against what a launch resolves to', () => {
     ).toBeUndefined();
   });
 
+  it('holds names with blanks, slashes and any letters, and IPv6 hosts (R3T2-6)', () => {
+    const groups = ['Zabbix servers', 'Lab/F5 BIG-IP', 'Köln (alt)'];
+    const inventory: InventoryNames = {
+      hosts: ['fw-01', 'fw-02', 'sw-01', '2001:db8::7'],
+      groups: {
+        'Zabbix servers': { parents: [], hosts: ['fw-01'] },
+        'Lab/F5 BIG-IP': { parents: [], hosts: ['fw-02'] },
+        'Köln (alt)': { parents: [], hosts: ['sw-01'] },
+      },
+    };
+    const allow = [...groups, '2001:db8::7'];
+    expect(readScope({ allow, max: 4 })).toEqual({ scope: { allow, max: 4 } });
+    const held = (targets: string[], given: string[]) =>
+      scopeProblem({ allow: given, max: 4 }, launch(targets), FIELDS, inventory);
+    expect(held(allow, allow)).toBeUndefined();
+    expect(held(['sw-01'], ['Zabbix servers'])?.body.hosts).toEqual(['sw-01']);
+    expect(held(['Zabbix servers'], ['Lab/*'])?.body.hosts).toEqual(['fw-01']);
+    expect(held(['fw-01'], ['fw-0?'])).toBeUndefined();
+  });
+
   it('a scope is stored only when it bounds something', () => {
     expect(readScope({ allow: ['edge', ' edge '], max: 2 })).toEqual({
       scope: { allow: ['edge'], max: 2 },
     });
     expect(readScope(null)).toEqual({ scope: null });
-    for (const allow of [[], ['all'], ['*'], ['a b'], ['fw[']])
+    for (const allow of [
+      [],
+      ['all'],
+      ['*'],
+      ['fw['],
+      ['!edge'],
+      ['&edge'],
+      ['~fw'],
+      ['edge:core'],
+      ['a;b'],
+      ['a\'b"'],
+    ])
       expect(readScope({ allow, max: 2 })).toHaveProperty('error');
     expect(readScope({ allow: ['edge'], max: 0 })).toHaveProperty('error');
   });
