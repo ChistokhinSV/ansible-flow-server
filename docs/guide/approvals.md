@@ -15,7 +15,8 @@ decision. If the designer version in this server cannot run such a flow that way
 
 The values that steps after the approval read are kept with the run while it waits, but never one that
 holds the text of a secret. If a later step reads such a value, the run fails before anybody is asked
-and names the step and the output: give that step the secret as an input of its own. A value that is
+and names the step, the output and the secrets the run was given (never their values): give that step
+the secret as an input of its own. A value that is
 only the same as a secret by chance is treated the same way. With the designer version in this server,
 a run also ends there when the name of a waiting device holds the text of a secret.
 
