@@ -228,7 +228,7 @@ describe('the Notifications page, round 1', () => {
       });
       await vi.advanceTimersByTimeAsync(15_000);
       await screen.findByText('Run 102 ended');
-      expect(screen.getByText('Run 52 ended')).toBeTruthy();
+      await screen.findByText('Run 52 ended');
       expect(screen.getByText('Run 51 ended')).toBeTruthy();
     } finally {
       vi.useRealTimers();
