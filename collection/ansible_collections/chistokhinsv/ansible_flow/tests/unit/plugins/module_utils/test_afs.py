@@ -20,6 +20,7 @@ from ansible_collections.chistokhinsv.ansible_flow.plugins.module_utils.afs impo
     changes_between,
     decide_approval,
     diff_of,
+    end_refused,
     ensure_present,
     host_outcomes,
     input_texts,
@@ -589,3 +590,58 @@ def test_run_result_gives_the_outputs_per_host():
     # A flow that gives nothing back, or a run not looked at closely: none.
     assert run_result(FakeView({"hosts": []}), {"id": "x2", "state": "succeeded"})["outputs"] == {}
     assert run_result(view, {"id": "x3", "state": "queued"}, with_view=False)["outputs"] == {}
+
+
+# --- check mode on a server that is not set up yet
+
+
+class Ended(Exception):
+    pass
+
+
+class FakeModule(object):
+    def __init__(self, check_mode=True, state="present"):
+        self.check_mode = check_mode
+        self.params = dict(state=state)
+        self.warnings = []
+
+    def warn(self, text):
+        self.warnings.append(text)
+
+    def exit_json(self, **result):
+        raise Ended(dict(result, failed=False))
+
+    def fail_json(self, **result):
+        raise Ended(dict(result, failed=True))
+
+
+def refused(module, error):
+    with pytest.raises(Ended) as e:
+        end_refused(module, error, "credential")
+    return e.value.args[0]
+
+
+def missing(calls):
+    calls["answers"].append((404, {"error": "not_found", "message": "no such workspace"}))
+    with pytest.raises(AFSError) as e:
+        client().need_workspace("network")
+    return e.value
+
+
+def test_check_mode_goes_on_without_what_an_earlier_task_would_make(calls):
+    module = FakeModule()
+    result = refused(module, missing(calls))
+    assert (result["failed"], result["changed"], result["credential"]) == (False, True, None)
+    assert "There is no workspace network" in module.warnings[0]
+    assert "There is no workspace network" in result["diff"]["after"]["state"]
+
+
+@pytest.mark.parametrize("module", [FakeModule(check_mode=False), FakeModule(state="absent")])
+def test_a_missing_workspace_fails_otherwise(calls, module):
+    result = refused(module, missing(calls))
+    assert (result["failed"], result["status"], module.warnings) == (True, 404, [])
+
+
+def test_check_mode_fails_on_other_refusals():
+    result = refused(FakeModule(), AFSError("no", status=403, error="forbidden"))
+    assert (result["failed"], result["error"]) == (True, "forbidden")

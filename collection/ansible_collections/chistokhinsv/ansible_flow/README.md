@@ -271,7 +271,8 @@ the version the task fails with `evidence_required`, naming the version to revie
 
 Run it again and nothing changes. Only the options given are compared; an option set to `""` clears a
 setting that can be empty (a description, a limit, a pinned commit). Run with `--check --diff` to see what
-would change.
+would change. On a server without the workspace yet, the tasks after it can say only that they would make
+something: they warn what is missing and the play goes on.
 
 Credentials keep their secret sealed on the server and never give it back, so it cannot be compared: the
 secret is sent when the credential is made (`update_secret: on_create`, the default). To rotate it, run with
