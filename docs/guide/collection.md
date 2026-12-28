@@ -33,6 +33,10 @@ changes anything on an older one. With a 1.3 server, install 1.3.1.
 `run` and `run_relaunch` ask the server what would run right before they start it, and start only that:
 when the commit, the inventory or the devices change in between, the task fails and nothing runs.
 
+While they wait (`wait: true`), a server that is away for a moment is asked again until `wait_timeout`.
+Without an answer by then the task fails with `state: unknown` and names the run: it may have gone
+well, so look at it before you roll anything back.
+
 ## Built into every run
 
 Every container run automatically mounts the server's bundled `chistokhinsv.ansible_flow` collection

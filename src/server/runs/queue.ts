@@ -707,6 +707,8 @@ export class RunQueue {
 
   /** AFS-515: the flow a run ran, at its commit (the app sets it; the queue has no git). */
   flowOf?: (run: Pick<Run, 'project' | 'commit' | 'flow'>) => Promise<FlowDocument | undefined>;
+  /** The devices a run was for, where it said no word of them itself (the app sets it too). */
+  devicesOf?: (run: Run) => Promise<string[]>;
 
   /**
    * AFS-499: the runs this server's own worker has in hand, each with its lease token. While the
@@ -714,9 +716,14 @@ export class RunQueue {
    * knows that they go, or holds their end until it can be recorded.
    */
   readonly inHand = new Map<string, string>();
+  /** Ends whose write got no answer: the lease and the time each was written with. */
+  private readonly unsaid = new Map<string, { token: string; ended: string }>();
 
   /** AFS-464: why the built-in worker of this server takes no run now (its executor says). */
   builtInWaits?: () => string | undefined;
+
+  /** Whether this server may give out runs: not beside another one on its database (serve.ts). */
+  mayTake?: () => boolean;
 
   /** AFS-330: the targeting settings now, with their defaults. */
   private settings(): TargetSettings & { queueWaitMinutes: number } {
@@ -1525,6 +1532,7 @@ export class RunQueue {
    * and does not hold back runs of other projects behind it.
    */
   async claim(worker: string, now = new Date(), workerId = BUILT_IN): Promise<Job | undefined> {
+    if (this.mayTake?.() === false) return undefined;
     const job = await this.claimed(worker, now, workerId);
     if (job) this.onStarted?.(job.run.id);
     return job;
@@ -2597,6 +2605,7 @@ export class RunQueue {
       const why = state === 'cancelled' ? stoppedBy(error, who) : error;
       // AFS-499: never before it started: a worker's clock may be behind, or one here set back.
       const ended = row.started_at && row.started_at > iso(now) ? row.started_at : iso(now);
+      this.unsaid.set(id, { token, ended });
       await trx
         .updateTable('run')
         .set({
@@ -2619,12 +2628,33 @@ export class RunQueue {
         .execute();
       return true;
     });
-    if (done) {
-      this.ended([id]);
-      // AFS-332: a run again of a lost run whose report came late: hosts both changed are said.
-      await this.lookForChangedTwice(id).catch(() => []);
-    }
-    return done;
+    if (!done) return this.endedBefore(id, token, outcome);
+    this.unsaid.delete(id);
+    this.ended([id]);
+    // AFS-332: a run again of a lost run whose report came late: hosts both changed are said.
+    await this.lookForChangedTwice(id).catch(() => []);
+    return true;
+  }
+
+  /**
+   * Whether this end was written though the database went away before it said so: then it is told
+   * now, once (notifications, streams), and not written again.
+   */
+  async endedBefore(id: string, token: string, outcome: Outcome): Promise<boolean> {
+    const said = this.unsaid.get(id);
+    if (said?.token !== token) return false;
+    const row = await this.db
+      .selectFrom('run')
+      .select(['state', 'ended_at', 'lease_token'])
+      .where('id', '=', id)
+      .executeTakeFirst();
+    // Still leased: the write did not go through.
+    if (row?.lease_token === token) return false;
+    if (!this.unsaid.delete(id)) return false;
+    if (row?.state !== outcome || row.ended_at !== said.ended) return false;
+    this.ended([id]);
+    await this.lookForChangedTwice(id).catch(() => []);
+    return true;
   }
 
   /**

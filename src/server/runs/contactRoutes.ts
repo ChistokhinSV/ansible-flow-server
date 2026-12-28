@@ -98,13 +98,16 @@ export async function lostReportOf(
   const limited = run.hostLimit ? await queue.limitDevicesOf(run.id) : [];
   // AFS-516: and those of the batches that never started.
   const later = neverReached([events], view?.summary?.hosts ?? []);
+  // Cut off before a word of any device: those it was for, of which nothing is known.
+  const silent = !limited.length && !later.length && !view?.summary?.hosts?.length;
+  const meant = silent ? ((await queue.devicesOf?.(run).catch(() => undefined)) ?? []) : [];
   const seen = view as ViewOfHosts | undefined;
   const nodes = (doc?.nodes ?? []) as unknown as FlowStep[];
   const edges = (doc?.edges ?? []) as unknown as FlowEdge[];
   const places = hostPlaces(
     summary,
     titles,
-    [...new Set([...limited, ...later])],
+    [...new Set([...limited, ...later, ...meant])],
     true,
     endedHosts(seen, nodes, edges),
   );

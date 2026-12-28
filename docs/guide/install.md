@@ -25,7 +25,8 @@ docker compose logs server | grep -i "setup code"
   stored [credentials](credentials.md) cannot be decrypted without it.
 - **PostgreSQL**: set `AFS_DB_PASSWORD` and
   `AFS_DATABASE_URL=postgres://afs:${AFS_DB_PASSWORD}@postgres:5432/afs` in `.env`, then run
-  `docker compose --profile postgres up -d`.
+  `docker compose --profile postgres up -d`. One database is for one server: see
+  [Backup and restore](operations.md#backup-and-restore).
 - **Container engine and security**: runs start as sibling containers through `AFS_ENGINE_SOCKET`
   (default `/var/run/docker.sock`; rootless Docker: `/run/user/<uid>/docker.sock`). **Whoever can
   use that socket controls the host machine**, and the server runs as `root` inside its container to

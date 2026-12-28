@@ -513,6 +513,10 @@ worker is not lost for that. Its end is kept in the server and recorded when the
 again; the run reads running until then. Do not restart the server meanwhile: a run whose end was not
 recorded is `lost` after that.
 
+**Credential files** of a run on the built-in worker (an SSH key, say) are in `secrets-tmp/` of the
+server's data folder while it runs, and removed at its end. Those of a run that a crash cut off are
+removed when the server starts again and has its container engine, before it takes a run.
+
 ## Out of contact and lost runs
 
 A run on a [worker](workers.md) whose worker stops answering is **out of contact**: its badge says
@@ -536,7 +540,9 @@ got…** opens a table of each host's last known place (with a late report, wher
 - A run is also lost when the **server itself stopped** while its built-in worker ran it. It has the
   same **How far it got**, and **Run again…** with **Not finished**, **All** or **Choose** (on any
   worker its targets name, the server's own included). Hosts the server heard nothing of before
-  the end are said to be unknown, never "not reached" as a fact: check them first.
+  the end are said to be unknown, never "not reached" as a fact: check them first. When it stopped
+  (or a worker was killed) before the run said a word of any host, every host the run was for is
+  listed that way, by its launch and its inventory.
 - **Run again on another worker…** runs it again, never on the worker it was lost with:
   **Not finished** (every host that was not at an end of the flow, the default), **All**, or
   **Choose**. A real

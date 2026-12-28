@@ -262,6 +262,41 @@ const until = async (check: () => Promise<boolean>, ms = 5000) => {
 const ended = (id: string) =>
   until(async () => !['queued', 'running'].includes((await queue.get(id))?.state ?? ''));
 
+describe('a run the server could not prepare, or was cut off in', () => {
+  it('says in plain words that the database went away, and that nothing ran', async () => {
+    const { ex, seen } = executor(async () => ({ rc: 0 }));
+    const run = await launch();
+    const start = queue.start;
+    queue.start = async () => {
+      throw Object.assign(new Error('the database system is shutting down'), { code: '57P03' });
+    };
+    try {
+      await ex.start();
+      await ended(run.id);
+    } finally {
+      queue.start = start;
+      await ex.stop();
+    }
+    const after = await queue.get(run.id);
+    expect(seen).toHaveLength(0);
+    expect(after?.state).toBe('failed');
+    expect(after?.error).toBe(
+      "Not started: the server's database did not answer as the run was being prepared, so nothing ran on any device. Run it again",
+    );
+    expect(readFileSync(ex.outputFile(run.id), 'utf8')).not.toContain('shutting down');
+  });
+
+  it('leaves no key: what a killed server left is removed as it starts, the folder is not', async () => {
+    const folder = join(dataDir, 'secrets-tmp');
+    mkdirSync(join(folder, 'cut-off'), { recursive: true });
+    writeFileSync(join(folder, 'cut-off', 'ssh_key'), 'left');
+    const { ex } = executor(async () => ({ rc: 0 }));
+    await ex.start();
+    await ex.stop();
+    expect(readdirSync(folder)).toEqual([]);
+  });
+});
+
 describe("the repository's Ansible config (AFS-80)", () => {
   it('is read in the run image over the run checkout and goes into the run', async () => {
     const asked: { image: string; root: string; name: string }[] = [];

@@ -8,6 +8,7 @@ import io
 import json
 import socket
 
+from http.client import IncompleteRead
 from urllib.error import HTTPError
 
 import pytest
@@ -24,6 +25,7 @@ from ansible_collections.chistokhinsv.ansible_flow.plugins.module_utils.afs impo
     input_texts,
     run_result,
     wait_for_run,
+    wait_result,
 )
 
 TOKEN = "afs_t0ken_s3cret_value"
@@ -381,6 +383,93 @@ def test_wait_times_out():
     assert timed_out and run["state"] == "running"
     assert clock.now == 30
     assert runs.looks == 4
+
+
+class AwayRuns(FakeRuns):
+    """A run whose server does not answer some of the looks: a None among the states, or an error."""
+
+    def run(self, run_id):
+        found = super(AwayRuns, self).run(run_id)
+        if found["state"] is None:
+            raise AFSError("GET /runs/r1: cannot reach it: Connection refused", no_answer=True)
+        if isinstance(found["state"], Exception):
+            raise found["state"]
+        return found
+
+    def run_url(self, run_id):
+        return URL + "/runs/" + run_id
+
+
+def test_wait_goes_on_while_the_server_is_away():
+    clock = Clock()
+    runs = AwayRuns(["running"] + [None] * 20 + ["running", "succeeded"])
+    run, timed_out = wait_for_run(runs, "r1", 600, 5, sleep=clock.sleep, clock=clock)
+    assert run["state"] == "succeeded" and not timed_out
+
+
+def test_wait_without_an_answer_says_the_result_is_not_known():
+    clock = Clock()
+    with pytest.raises(AFSError) as e:
+        wait_for_run(AwayRuns(["running", None]), "r1", 30, 5, sleep=clock.sleep, clock=clock)
+    assert clock.now == 30
+    assert "result of run 7 is not known" in str(e.value)
+    assert e.value.run == {"id": "r1", "number": 7, "url": URL + "/runs/r1", "state": "unknown"}
+
+
+@pytest.mark.parametrize("status", [401, 403, 404])
+def test_a_refusal_ends_the_wait_at_once(status):
+    clock = Clock()
+    with pytest.raises(AFSError) as e:
+        wait_for_run(AwayRuns(["running", AFSError("no", status=status)]), "r1", 600, 5, sleep=clock.sleep, clock=clock)
+    assert e.value.status == status and clock.now == 5
+
+
+def test_an_ended_run_is_read_though_the_server_goes_away_then():
+    clock = Clock()
+    runs = AwayRuns(["succeeded"])
+    views = [AFSError("busy", status=503, no_answer=True), {"summary": {"hosts": ["r1"]}}]
+
+    def run_view(run_id):
+        found = views.pop(0)
+        if isinstance(found, Exception):
+            raise found
+        return found
+
+    runs.run_view = run_view
+    out = wait_result(runs, {"id": "r1", "number": 7}, 10, 5, sleep=clock.sleep, clock=clock)
+    assert out["state"] == "succeeded" and out["hosts"] == {"r1": {"status": "ok"}} and out["timed_out"] is False
+
+
+@pytest.mark.parametrize("answer,away", [
+    ((502, b"<html>Bad gateway</html>"), True),
+    ((503, {"error": "unavailable"}), True),
+    ((504, {}), True),
+    (ConnectionResetError("reset"), True),
+    (IncompleteRead(b"{"), True),
+    ((200, b"<!doctype html><title>Back soon</title>"), True),
+    ((401, {"error": "unauthorized"}), False),
+    ((404, {"error": "not_found"}), False),
+])
+def test_what_is_no_answer_and_what_is_a_refusal(calls, answer, away):
+    calls["answers"].extend([answer] * 3)
+    with pytest.raises(AFSError) as e:
+        client().run("r1")
+    assert e.value.no_answer is away
+
+
+def test_a_lost_start_is_sent_again_while_the_task_waits_and_under_one_key(calls):
+    clock = Clock()
+    calls["answers"].extend([(200, {"expect": "sha256:ab"})] + [ConnectionResetError("reset")] * 12 + [(201, {"id": "r1"})])
+    c = AFSClient(URL, TOKEN, sleep=clock.sleep)
+    assert c.start_run("/operations/c1/launch", "/operations/c1/check", {}, wait=600, clock=clock)["id"] == "r1"
+    assert len(set(x["headers"]["Idempotency-Key"] for x in calls["seen"][1:])) == 1
+
+
+def test_a_start_without_an_answer_says_a_run_may_have_started(calls):
+    calls["answers"].extend([(200, {"expect": "sha256:ab"})] + [ConnectionResetError("reset")] * 3)
+    with pytest.raises(AFSError) as e:
+        client().start_run("/operations/c1/launch", "/operations/c1/check", {})
+    assert "Whether this started a run is not known" in str(e.value)
 
 
 # --- approvals

@@ -15,6 +15,7 @@ import socket
 import time
 import uuid
 
+from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 
@@ -35,6 +36,11 @@ FAILED_STATES = ("failed", "cancelled", "lost")
 # Answers worth asking again for a read (or a write with an idempotency key): the server or a proxy in front of it was busy.
 _RETRY_STATUS = (502, 503, 504)
 
+# A run start sent again with its key gets the same run for a day: asked again for less than that.
+_START_SECONDS = 6 * 60 * 60
+# What an ended run did is asked for at least this long, however little of wait_timeout is left.
+_READ_SECONDS = 60
+
 
 def connection_argument_spec():
     """The options every module takes to reach the server (see the connection doc fragment)."""
@@ -52,15 +58,19 @@ class AFSError(Exception):
 
     ``status`` is the HTTP status (0 when there was no answer), ``error`` the server's error code
     (``not_found``, ``taken``, ``invalid``...) and ``body`` the parsed answer, when it was JSON.
+    ``no_answer`` tells a server that is away (or a proxy that says so) from one that refuses: only
+    the first is worth asking again. ``run`` is what is known of the run the request was about.
     The message never carries the token: only the method, the path and what the server said.
     """
 
-    def __init__(self, message, status=0, error=None, body=None):
+    def __init__(self, message, status=0, error=None, body=None, no_answer=False, run=None):
         super(AFSError, self).__init__(message)
         self.message = message
         self.status = status
         self.error = error
         self.body = body if isinstance(body, dict) else {}
+        self.no_answer = no_answer
+        self.run = run or {}
 
     def __str__(self):
         return self.message
@@ -184,16 +194,18 @@ class AFSClient(object):
                 if refusal.error == "idempotency_in_progress" and not last:
                     self._sleep(self.retry_delay)
                     continue
+                refusal.no_answer = e.code in _RETRY_STATUS or refusal.error == "idempotency_in_progress"
                 raise refusal
             except SSLValidationError as e:
                 raise AFSError(
                     "%s: the server's certificate could not be checked (%s). Set ca_path to the CA "
                     "that signed it, or validate_certs: false for a lab server" % (where, self._scrub(to_text(e))))
-            except (URLError, UrlsConnectionError, socket.timeout, OSError) as e:
+            except (URLError, UrlsConnectionError, socket.timeout, OSError, HTTPException) as e:
                 if not last:
                     self._sleep(self.retry_delay)
                     continue
-                raise AFSError("%s: cannot reach %s: %s" % (where, self.base, self._scrub(to_text(e))))
+                raise AFSError("%s: cannot reach %s: %s" % (where, self.base, self._scrub(to_text(e))),
+                               no_answer=True)
         raise AFSError("%s: no answer" % where)  # not reached
 
     @staticmethod
@@ -331,7 +343,11 @@ class AFSClient(object):
     # --- runs
 
     def run(self, run_id):
-        return self.get("/runs/%s" % seg(run_id))
+        path = "/runs/%s" % seg(run_id)
+        found = self.get(path)
+        if not isinstance(found, dict):
+            raise AFSError("GET %s: the answer is not a run but another page (a proxy's?)" % path, no_answer=True)
+        return found
 
     def run_view(self, run_id):
         """How the run went, as the designer shows it; None before it started."""
@@ -340,15 +356,26 @@ class AFSClient(object):
     def run_approvals(self, run_id):
         return self.get("/runs/%s/approvals" % seg(run_id)) or []
 
-    def start_run(self, path, check_path, body):
+    def start_run(self, path, check_path, body, wait=0, clock=time.monotonic):
         """Starts a run of the plan the server says these values make now, and of no other.
 
         The server wants a program's real run to name its plan (``expect``). When the commit, the
         inventory or the devices move between the two requests, it refuses and nothing runs.
+
+        A start whose answer was lost may have made a run. It is sent again under the same key,
+        which gives that run and never makes a second one, for up to ``wait`` seconds.
         """
         checked = self.post(check_path, body)
-        return self.request("POST", path, body=dict(body, expect=checked["expect"]),
-                            idempotency_key=str(uuid.uuid4()))
+        body = dict(body, expect=checked["expect"])
+        key = str(uuid.uuid4())
+        try:
+            return ask_until(lambda: self.request("POST", path, body=body, idempotency_key=key),
+                             clock() + min(wait, _START_SECONDS), 5, self._sleep, clock)
+        except AFSError as e:
+            if e.no_answer:
+                e.message += (". Whether this started a run is not known: look at the server's runs before "
+                              "you start it again")
+            raise
 
     def run_url(self, run_id):
         return self.page_url("/runs/%s" % seg(run_id))
@@ -491,16 +518,40 @@ def host_outcomes(view):
     return out
 
 
+def ask_until(ask, deadline, interval, sleep, clock):
+    """What ``ask`` gives, asked again until the deadline while the server gives no answer. A refusal
+    ends it at once: asking again would be refused again."""
+    while True:
+        try:
+            return ask()
+        except AFSError as e:
+            left = deadline - clock()
+            if not e.no_answer or left <= 0:
+                raise
+            sleep(min(max(interval, 1), left))
+
+
 def wait_for_run(client, run_id, timeout, interval, through_approvals=False, sleep=time.sleep,
-                 clock=time.monotonic):
+                 clock=time.monotonic, number=None):
     """Asks for the run until it ends, or waits for an approval, or the time is up.
 
     Returns ``(run, timed_out)``. A run that waits for an approval is returned at once unless
     ``through_approvals``: then the wait goes on while someone decides.
+
+    A server that is away meanwhile (it restarts, say) says nothing of the run, which goes on: it is
+    asked again until the time is up. Without an answer the error says that the result is not known.
     """
     deadline = clock() + max(timeout, 0)
     while True:
-        run = client.run(run_id)
+        try:
+            run = ask_until(lambda: client.run(run_id), deadline, interval, sleep, clock)
+        except AFSError as e:
+            url = client.run_url(run_id)
+            e.run = dict(id=run_id, number=number, url=url, state="unknown")
+            e.message = "The result of run %s is not known: it may still go, or have ended well or not. See %s (%s)" % (
+                run_id if number is None else number, url, e.message)
+            raise
+        number = run.get("number", number)
         state = run.get("state")
         if state in FINAL_STATES:
             return run, False
@@ -510,6 +561,25 @@ def wait_for_run(client, run_id, timeout, interval, through_approvals=False, sle
         if left <= 0:
             return run, True
         sleep(min(max(interval, 1), left))
+
+
+def wait_result(client, run, timeout, interval, through_approvals=False, sleep=time.sleep,
+                clock=time.monotonic):
+    """Waits for the run and gives what the run modules return about it, with ``timed_out``."""
+    deadline = clock() + max(timeout, 0)
+    run, timed_out = wait_for_run(client, run["id"], timeout, interval, through_approvals, sleep, clock,
+                                  number=run.get("number"))
+    try:
+        result = ask_until(lambda: run_result(client, run), max(deadline, clock() + _READ_SECONDS), interval,
+                           sleep, clock)
+    except AFSError as e:
+        url = client.run_url(run["id"])
+        e.run = dict(id=run["id"], number=run.get("number"), url=url, state=run.get("state"))
+        e.message = "Run %s is %s, but what its hosts did could not be read. See %s (%s)" % (
+            run.get("number"), run.get("state"), url, e.message)
+        raise
+    result["timed_out"] = timed_out
+    return result
 
 
 def run_result(client, run, with_view=True):

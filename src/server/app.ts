@@ -65,6 +65,7 @@ import type { RunQueue } from './runs/queue';
 import { registerQueue } from './runs/queueRoutes';
 import { registerRelaunch } from './runs/relaunch';
 import { registerRuns } from './runs/routes';
+import { runDevices } from './runs/runDevices';
 import { registerStepping, type Stepper } from './runs/stepping';
 import { NO_QUEUE, ScenarioChecks } from './scenarios/checks';
 import { registerScenarios } from './scenarios/routes';
@@ -354,6 +355,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       // AFS-515: how far a lost run got is read against its flow, wherever it is said.
       deps.runs.flowOf = async (run) =>
         (await flowAt(git, run.project, run.commit, run.flow.file)).doc;
+      deps.runs.devicesOf = (run) => runDevices({ db: deps.database.db, vars }, run);
     }
     // AFS-214, AFS-240: Run again, of some hosts, step by step: through the launch's checks.
     if (deps.runs)

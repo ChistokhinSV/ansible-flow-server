@@ -92,6 +92,42 @@ for (const [name, config] of databases) {
       b = (await createProject(db(), workspace, { key: 'core', name: 'Core' }, false)).id;
     });
 
+    it('an end the database took but could not say so is told once, and not written twice', async () => {
+      const q = queue();
+      const told: string[] = [];
+      q.onEnded = (id) => void told.push(id);
+      const [run] = await fill(q, [a]);
+      const job = await q.claim('afs-1', at(10));
+      const [id, token] = [run?.id as string, job?.token as string];
+      await q.start(id, token, at(11));
+      // The commit went through; its answer did not.
+      const inner = q as unknown as { locked: (w: unknown) => Promise<unknown> };
+      const locked = inner.locked;
+      inner.locked = async (work) => {
+        await locked.call(q, work);
+        throw new Error('Connection terminated unexpectedly');
+      };
+      await expect(q.finish(id, token, 'succeeded', undefined, at(12))).rejects.toThrow();
+      inner.locked = locked;
+      expect(told).toEqual([]);
+      expect(await q.finish(id, token, 'succeeded', undefined, at(5_000))).toBe(true);
+      expect(told).toEqual([id]);
+      expect((await q.get(id))?.endedAt).toBe(at(12).toISOString());
+      // Said once: another report under that lease is refused, as ever.
+      expect(await q.finish(id, token, 'succeeded', undefined, at(6_000))).toBe(false);
+      expect(told).toEqual([id]);
+    });
+
+    it('a server beside another one on its database gives no run out, to any worker', async () => {
+      const q = queue();
+      await fill(q, [a]);
+      q.mayTake = () => false;
+      expect(await q.claim('afs-1', at(10))).toBeUndefined();
+      expect(await q.claim('dc-east-1', at(10), 'w-east')).toBeUndefined();
+      q.mayTake = () => true;
+      expect(await q.claim('afs-1', at(10))).toBeDefined();
+    });
+
     it("a scenario check before the first run leaves it #1, and is not a flow's last run (AFS-343)", async () => {
       const q = queue();
       const check = await q.enqueueScenarios(

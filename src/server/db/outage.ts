@@ -69,6 +69,17 @@ export async function outageWords(
   return "The server's database does not answer just now. Try again in a minute. If you were changing something, look first whether it was done.";
 }
 
+/** Whether it is the database itself that went away, and not a disk that is full or fails. */
+export const databaseAway = (e: unknown): boolean =>
+  isOutage(e) &&
+  !anyOf(
+    e,
+    ({ code, errcode, message }) =>
+      (typeof code === 'string' && /^(ENOSPC|EIO|53100|SQLITE_(FULL|IOERR|READONLY))/.test(code)) ||
+      (typeof errcode === 'number' && [8, 10, 13].includes(errcode & 0xff)) ||
+      (typeof message === 'string' && /disk is full|disk I\/O/i.test(message)),
+  );
+
 export function isOutage(e: unknown): boolean {
   return anyOf(
     e,

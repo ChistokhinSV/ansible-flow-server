@@ -250,11 +250,10 @@ export class WorkerAgent {
     // run and no job is taken until it is gone; until then the server has the worker as silent.
     await executor.ready;
     if (this.stopping) return;
-    // Whatever a stopped worker left: run folders, half-fetched snapshots, secret folders of jobs
-    // it was running. Its spool is sent once the worker is known (resumeSpools). AFS-477: only
+    // Whatever a stopped worker left: run folders, half-fetched snapshots (the credential files of
+    // its jobs are gone: the executor removes them). Its spool is sent once the worker is known (resumeSpools). AFS-477: only
     // now, when the data folder is this worker's: another one on it may have a run going there.
     await this.snapshots.sweep();
-    await rm(join(config.dataDir, 'secrets-tmp'), { recursive: true, force: true });
     await rm(join(config.dataDir, 'runs'), { recursive: true, force: true });
 
     if (!this.state) await this.register();

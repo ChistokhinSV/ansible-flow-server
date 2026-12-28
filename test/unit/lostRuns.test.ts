@@ -43,6 +43,7 @@ import { eventsOf, lostReportOf } from '../../src/server/runs/contactRoutes';
 import { hostSets } from '../../src/server/runs/hostSets';
 import { RunHub } from '../../src/server/runs/hub';
 import { type Run, RunQueue } from '../../src/server/runs/queue';
+import { runDevices } from '../../src/server/runs/runDevices';
 import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
 import { WorkerAgent } from '../../src/server/worker/agent';
 import { loadWorkerConfig } from '../../src/server/worker/config';
@@ -56,6 +57,11 @@ const VERSION = serverMeta().version;
 const bytes = newKey();
 const key: MasterKey = { key: bytes, id: keyId(bytes), source: 'env' };
 const HELLO = readFileSync(join(__dirname, '../fixtures/hello.flow.yaml'), 'utf8');
+/** The same flow, its last step one that changes its hosts. */
+const MOTD = HELLO.replace('key: hello\n', 'key: motd\n').replace(
+  /ref: ansible\.builtin\.debug\n {4}params:\n {6}msg: .*/,
+  'ref: ansible.builtin.copy\n    params:\n      dest: /etc/motd\n      content: hello',
+);
 const PING = '01M6GPM979RJPCDJ0XFF22GBSV';
 const FACTS = '01M6GPM99KC9TX091MCH61REQV';
 const HELLO_STEP = '01M6GPM9B1D563X8PKD5041JHV';
@@ -140,6 +146,7 @@ let app: FastifyInstance;
 let source: TestRepo;
 let project: Project;
 let config: string;
+let changing: string;
 let port: number;
 let n = 0;
 const ids: Record<string, string> = {};
@@ -156,7 +163,11 @@ beforeAll(async () => {
   queue = new RunQueue(db, 'sqlite', key, { maxRuns: 8, perProject: 8 }, { version: VERSION });
   registry = new WorkerRegistry(db, { version: VERSION, builtInSlots: 0 });
   await registry.ensureBuiltIn();
-  source = testRepo({ 'flows/hello.flow.yaml': HELLO, 'README.md': 'x\n' });
+  source = testRepo({
+    'flows/hello.flow.yaml': HELLO,
+    'flows/motd.flow.yaml': MOTD,
+    'README.md': 'x\n',
+  });
   const workspace = (await createWorkspace(db, { key: 'net', name: 'Network' })).id;
   const made = await createProject(
     db,
@@ -169,6 +180,14 @@ beforeAll(async () => {
     await new LaunchConfigs(db, git).create(project.id, {
       name: 'Hello',
       flowFile: 'flows/hello.flow.yaml',
+      inputs: { devices: HOSTS },
+    })
+  ).id;
+  changing = (
+    await new LaunchConfigs(db, git).create(project.id, {
+      name: 'Motd',
+      flowFile: 'flows/motd.flow.yaml',
+      mode: 'real',
       inputs: { devices: HOSTS },
     })
   ).id;
@@ -223,8 +242,8 @@ afterAll(async () => {
 });
 
 /** A run of the configuration launched by Dana, for these workers only. */
-async function launch(workers: { id: string; name: string }[]) {
-  const c = (await new LaunchConfigs(database.db, git).get(config)) as NonNullable<
+async function launch(workers: { id: string; name: string }[], of = config) {
+  const c = (await new LaunchConfigs(database.db, git).get(of)) as NonNullable<
     Awaited<ReturnType<LaunchConfigs['get']>>
   >;
   const prepared = await prepareLaunch({ db: database.db, git, sync }, c, {});
@@ -251,6 +270,17 @@ const targets = (id: string, workers: { id: string; name: string }[], reached = 
 async function registered(name: string) {
   const made = await registry.register({ name, tags: ['site-a'], slots: 2 });
   return { id: made.worker.id, name, token: made.registration.token };
+}
+
+/** One that takes jobs, played by the test itself. */
+async function taking(name: string) {
+  const made = await registered(name);
+  await database.db
+    .updateTable('worker')
+    .set({ state: 'active', last_seen_at: new Date().toISOString(), version: VERSION })
+    .where('id', '=', made.id)
+    .execute();
+  return made;
 }
 
 type Fake = (request: RunFlowRequest, hooks: RunFlowHooks) => Promise<Partial<RunView>>;
@@ -304,6 +334,13 @@ const api = async (method: string, url: string, login = 'dana', body?: unknown) 
     ...(body === undefined ? {} : { payload: body as object }),
   });
   return { status: r.statusCode, json: r.json() as Run & Record<string, unknown> };
+};
+/** A run's hosts as its page lists them: name, outcome, effect. */
+const hostsOf = async (id: string) => {
+  const { hosts } = (await api('GET', `/api/v2/runs/${id}/hosts`)).json as unknown as {
+    hosts: { name: string; outcome: string; effect: string }[];
+  };
+  return hosts.map((h) => [h.name, h.outcome, h.effect]).sort();
 };
 const runOf = async (id: string) => (await api('GET', `/api/v2/runs/${id}`)).json;
 const outputOf = (id: string) => {
@@ -565,29 +602,92 @@ describe('a worker that stops answering mid-run (ADR-0041 §3)', () => {
     }
   });
 
-  it('AFS-469: a run cut off before a word of its hosts says that, not that it reached none', async () => {
-    const run = await launch([{ id: 'server', name: 'server' }]);
-    const job = await queue.claim('afs-1');
-    await queue.start(run.id, job?.token as string);
-    await queue.expire(new Date(Date.now() + 5 * 60_000));
-    for (const hosts of ['not-finished', 'not-ok']) {
-      const no = await api('POST', `/api/v2/runs/${run.id}/relaunch`, 'omar', { hosts });
-      expect(no.status).toBe(422);
-      expect(no.json.message).toContain('which ones it reached is not known');
+  it('AFS-469: a run cut off before a word of its hosts names those it was for, as not known', async () => {
+    const cutOff = async () => {
+      const run = await launch([{ id: 'server', name: 'server' }], changing);
+      const job = await queue.claim('afs-1');
+      await queue.start(run.id, job?.token as string);
+      await queue.expire(new Date(Date.now() + 5 * 60_000));
+      return run;
+    };
+    const run = await cutOff();
+    expect(await hostsOf(run.id)).toEqual(HOSTS.map((h) => [h, 'stopped', 'unknown']));
+    const again = await api('POST', `/api/v2/runs/${run.id}/relaunch`, 'dana', {
+      hosts: 'not-ok',
+      mode: 'check',
+    });
+    expect(again.status, JSON.stringify(again.json)).toBe(201);
+    await queue.cancel(again.json.id, 'dana');
+    // Which they are cannot be told: that is said, not that it reached none.
+    const devicesOf = queue.devicesOf;
+    queue.devicesOf = async () => [];
+    try {
+      const other = await cutOff();
+      for (const hosts of ['not-finished', 'not-ok']) {
+        const no = await api('POST', `/api/v2/runs/${other.id}/relaunch`, 'dana', { hosts });
+        expect(no.status).toBe(422);
+        expect(no.json.message).toContain('which ones it reached is not known');
+      }
+      // All of its hosts still go.
+      const all = await api('POST', `/api/v2/runs/${other.id}/relaunch`, 'dana', { mode: 'check' });
+      expect(all.status).toBe(201);
+      await queue.cancel(all.json.id, 'dana');
+    } finally {
+      queue.devicesOf = devicesOf;
     }
-    // All of its hosts still go.
-    const all = await api('POST', `/api/v2/runs/${run.id}/relaunch`, 'omar', {});
-    expect(all.status).toBe(201);
-    await queue.cancel(all.json.id, 'dana');
+  });
+
+  it('a run whose worker was killed before its first word names its hosts as stopped, what they did not known', async () => {
+    const east = await taking('dc-east-10');
+    const cut = async (before?: object) => {
+      const run = await launch([east], changing);
+      const job = await queue.claim(east.name, new Date(), east.id);
+      const lease = job?.token as string;
+      await queue.start(run.id, lease);
+      if (before) await queue.saveView(run.id, before);
+      await jobs.finish({ id: east.id, name: east.name } as never, run.id, lease, {
+        outcome: 'failed',
+        error:
+          'The worker restarted while the run was going: what it said until then was sent, the rest of the run is not known. Hosts may be part-way through a step',
+      });
+      return run;
+    };
+    const first = await cut();
+    expect(await hostsOf(first.id)).toEqual(HOSTS.map((h) => [h, 'stopped', 'unknown']));
+    // Run again names them, and so the risk.
+    const may = await api('GET', `/api/v2/runs/${first.id}/relaunch`, 'dana');
+    expect(JSON.stringify(may.json)).toContain('sw-edge-02');
+    // Killed in the part after an approval: the part before went well, the run did not.
+    const nodes = Object.fromEntries([PING, FACTS].map((id) => [id, { ok_hosts: HOSTS }]));
+    const later = await cut({ state: 'waiting', summary: { ...NOTHING, hosts: HOSTS, nodes } });
+    for (const [, outcome] of await hostsOf(later.id)) expect(outcome).toBe('stopped');
+  });
+
+  it("a run's devices are read as its launch named them: groups, patterns, the limit", async () => {
+    const vars = {
+      index: async () => ({
+        hosts: ['fw-01', 'sw-edge-01', 'sw-edge-02'],
+        groups: { edge: { parents: [], hosts: ['sw-edge-01', 'sw-edge-02'] } },
+      }),
+    };
+    const of = (run: object) =>
+      runDevices(
+        { db: database.db, vars } as never,
+        { project: 'p', commit: 'c', ...run } as never,
+      );
+    expect(await of({ targets: ['edge'] })).toEqual(['sw-edge-01', 'sw-edge-02']);
+    expect(await of({ targets: ['all'], limit: 'fw-*' })).toEqual(['fw-01']);
+    expect(await of({ targets: ['sw-edge-0?', 'core-9'] })).toEqual([
+      'core-9',
+      'sw-edge-01',
+      'sw-edge-02',
+    ]);
+    // A limit only Ansible can read leaves none out.
+    expect(await of({ targets: ['edge'], limit: 'all:!sw-edge-01' })).toHaveLength(2);
   });
 
   it('AFS-469: a job ended by a restarted worker keeps the newest view it had sent', async () => {
-    const east = await registered('dc-east-9');
-    await database.db
-      .updateTable('worker')
-      .set({ state: 'active', last_seen_at: new Date().toISOString(), version: VERSION })
-      .where('id', '=', east.id)
-      .execute();
+    const east = await taking('dc-east-9');
     const run = await launch([east]);
     const job = await queue.claim(east.name, new Date(), east.id);
     const lease = job?.token as string;

@@ -148,6 +148,10 @@ With `wait: true` the module fails when the run ends `failed`, `cancelled` or `l
 `fail_on_failure: false`), and when `wait_timeout` is up while the run still goes. `wait_for_approvals: true`
 keeps waiting while someone decides. In Ansible check mode nothing is launched.
 
+A server that is away while the module waits (it restarts, say) is asked again until `wait_timeout`: the run goes on
+meanwhile. When it still gives no answer, the task fails with `state: unknown`: the run may have gone well, so check it
+before anything is rolled back. For that, do not set `wait_timeout` shorter than a restart of the server takes.
+
 `run` and `run_relaunch` ask the server what would run right before they start it, and start only that: when the
 commit, the inventory or the devices change in between, the task fails and nothing runs.
 

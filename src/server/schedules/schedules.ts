@@ -345,6 +345,8 @@ const requestOf = (s: {
 export interface ScheduleDeps extends PrepareDeps {
   queue: RunQueue;
   log: Logger;
+  /** Whether this server fires them: not beside another one on its database. */
+  mayFire?: () => boolean;
   /**
    * AFS-45: a fire refused because the configuration needs passing scenarios: its owner is told
    * (a notification), with the configuration's page.
@@ -773,6 +775,7 @@ export class Schedules {
 
   /** Fires every schedule due at `now`; resolves with how many it took. */
   async tick(now = new Date()): Promise<number> {
+    if (this.deps.mayFire?.() === false) return 0;
     await this.findCutOff(now);
     await this.clockSetBack(now);
     const due = await this.db

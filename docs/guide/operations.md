@@ -20,7 +20,7 @@ for a restart under `restartNeeded`.
   or data directory fails). The engine is asked again and again: when it goes away while the server
   runs, `/readyz` says so within about 15 seconds, runs and environment builds wait in the queue,
   and both go on by themselves when it is back. The same holds for a server started before its
-  engine.
+  engine. It is `degraded` too while another server works on the same database (`work` in `checks`).
 
   When the disk of the data folder fills up, runs already going go on, and the part of their output
   that could not be written is marked in it. A run that is about to start is not started: it fails
@@ -35,7 +35,10 @@ for a restart under `restartNeeded`.
 
 **While the database is away or a disk is full**, pages and the API answer `503` and say which; a
 page opened meanwhile comes back by itself. A change that was being made may or may not have been
-done: look before you make it again.
+done: look before you make it again. The server stays up, runs that are going go on on their
+devices, and their ends are recorded once the database takes them again
+([Runs](runs.md) says more). No new run starts meanwhile; one that was just being prepared fails as
+"Not started" and names the database.
 
 ## Backup and restore
 
@@ -131,6 +134,16 @@ removes the copy with its data.
 
 Never start two servers on one data folder: the second one takes no runs, and says so in its log and
 in the queue, until the first has stopped.
+
+Never run two servers on one PostgreSQL database either, each with a data folder of its own: the
+repositories and the output of runs are in the folder of one of them. The work belongs to the server
+that was first. A second one serves its pages but takes no runs, for its own worker or for remote
+ones, fires no schedules and builds nothing; its log and the queue say so, and its `/readyz` is
+`degraded`. It takes the work over only when the first one has said nothing for two minutes, and
+gives it back when that one returns (within a minute); after a day it keeps it. A server that starts
+again on its own data folder does not wait for a crash or a stop of its own, nor does a new
+container started beside the old one on the same volume. A copy of a data folder counts as the same
+folder and is not told apart, and servers of an earlier version do not take part: stop those first.
 
 The log and the [audit log](audit.md) say what was held. Only `restore` does this: a copy of the
 data folder or of the database put back by other means looks like an ordinary restart, and the

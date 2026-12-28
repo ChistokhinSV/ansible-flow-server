@@ -81,6 +81,9 @@ export function openDatabase(
   });
   // A connection that breaks while idle must not end the process; the next query gets another.
   pool.on('error', () => undefined);
+  // The pool listens only while a connection is idle in it. One that breaks between two queries of
+  // a transaction would end the process with nobody listening: the next query on it says it.
+  pool.on('connect', (client) => client.on('error', () => undefined));
   const db = new Kysely<Schema>({ dialect: new PostgresDialect({ pool }) });
   return {
     kind: 'postgres',

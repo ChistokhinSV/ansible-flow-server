@@ -40,6 +40,8 @@ options:
   wait_timeout:
     description:
       - Seconds to wait at most; the task fails when the time is up (the run goes on).
+      - A server that is away meanwhile (it restarts, say) is asked again until then. When it still gives no
+        answer, the task fails and says that the result of the run is not known, with RV(state=unknown).
     type: int
     default: 300
   poll_interval:
@@ -120,7 +122,7 @@ from ansible_collections.chistokhinsv.ansible_flow.plugins.module_utils.afs impo
     connection_argument_spec,
     run_result,
     seg,
-    wait_for_run,
+    wait_result,
 )
 
 
@@ -135,7 +137,7 @@ def main():
     module = AnsibleModule(argument_spec=spec, supports_check_mode=True)
     p = module.params
     client = AFSClient.from_module(module)
-    timed_out = None
+    changed = False
     try:
         run = client.run(p["run_id"])
         # Ended, or asked to stop already: nothing to do (a wait still waits for the stop).
@@ -144,15 +146,13 @@ def main():
             run = client.post("/runs/%s/cancel" % seg(run["id"]))
         if p["wait"] and not module.check_mode and run.get("state") not in FINAL_STATES:
             # A run asked to stop waits for nobody: it goes on to its end.
-            run, timed_out = wait_for_run(client, run["id"], p["wait_timeout"], p["poll_interval"],
-                                          through_approvals=True)
-        result = run_result(client, run)
+            result = wait_result(client, run, p["wait_timeout"], p["poll_interval"], through_approvals=True)
+        else:
+            result = run_result(client, run)
         result["changed"] = changed
-        if timed_out is not None:
-            result["timed_out"] = timed_out
     except AFSError as e:
-        module.fail_json(msg=to_native(e), status=e.status, error=e.error)
-    if timed_out:
+        module.fail_json(msg=to_native(e), status=e.status, error=e.error, changed=bool(e.run) and changed, **e.run)
+    if result.get("timed_out"):
         module.fail_json(msg="Run %s is still %s after %s seconds: %s" % (
             result["number"], result["state"], p["wait_timeout"], result["url"]), **result)
     module.exit_json(**result)

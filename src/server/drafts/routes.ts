@@ -403,12 +403,16 @@ export function registerDrafts(
       // An edit made through another server is seen here by its revision; a draft saved or
       // discarded there is gone here.
       const looking = setInterval(() => {
-        void drafts.text(id).then((t) => {
-          if (!t) {
-            send('discarded', {});
-            finish();
-          } else if (t.revision > revision) catchUp();
-        });
+        void drafts
+          .text(id)
+          .then((t) => {
+            if (!t) {
+              send('discarded', {});
+              finish();
+            } else if (t.revision > revision) catchUp();
+          })
+          // The database is away: it is looked at again.
+          .catch(() => undefined);
       }, LOOK_MS);
       const alive = setInterval(() => {
         if (open) raw.write(': still here\n\n');

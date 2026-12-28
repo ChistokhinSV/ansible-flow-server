@@ -10,6 +10,9 @@ import type { HostOutcome } from '@ansible-flow/core/run/outcome';
 /** The designer's error for a run that ended and wrote no events. */
 export const NO_EVENTS = 'The run produced no events';
 
+/** How the report of a worker that restarted while the run was going begins. */
+export const WORKER_RESTARTED = 'The worker restarted while the run was going';
+
 /** AFS-458: the error of a run whose segment ended before its hosts reached the approval. */
 const BEFORE_APPROVAL = /^The segment .+ ended before its hosts reached the approval$/;
 /** AFS-110: stopped while it waited (in the queue, at an approval): no step was running. */

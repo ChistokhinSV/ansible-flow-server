@@ -12,6 +12,7 @@ import type { Kysely } from 'kysely';
 import { recordAudit } from '../audit/store';
 import type { Schema } from '../db/schema';
 import { getSetting } from '../db/settings';
+import { HOLDER } from '../db/workHold';
 import type { Logger } from '../log';
 import { stoppedView } from '../runs/queue';
 import { cutOffDue, nextTime } from '../schedules/schedules';
@@ -25,6 +26,8 @@ const readable = (iso: string) => `${iso.slice(0, 16).replace('T', ' ')} UTC`;
 export async function markRestored(db: Db, backupAt: string): Promise<void> {
   // The backup may hold a mark of its own (taken of a restored server that never started).
   await db.deleteFrom('setting').where('name', '=', MARK).execute();
+  // Whose work the database was when it was taken: this server need not wait for that one.
+  await db.deleteFrom('setting').where('name', '=', HOLDER).execute();
   await db
     .insertInto('setting')
     .values({ name: MARK, value: backupAt, updated_at: new Date().toISOString() })
