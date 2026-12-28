@@ -22,7 +22,9 @@ reads them: of a variable written in two, it shows the value of the last. The ta
 
 A folder is read as Ansible reads a directory inventory: every file in it, `.ini` files too, with
 `host_vars/` and `group_vars/` beside it. Notes, backups and `.cfg` files are skipped, or what
-`inventory_ignore_extensions` in `ansible.cfg` says.
+`inventory_ignore_extensions` in `ansible.cfg` says. A file that is no inventory (a README, a
+Makefile, a template) stops no run: Ansible gives up on it and goes on, and so does the check before
+a launch.
 
 A project with no inventory offers **New inventory**: an empty YAML inventory at
 `inventories/hosts.yml`, or at a path you type. It is a commit of its own.
