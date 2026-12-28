@@ -53,6 +53,12 @@ export interface RunNotify {
   to: string[];
 }
 
+/**
+ * What `before` takes to ask for the messages after this one in the delivery log: `createdAt,id`.
+ */
+export const deliveryCursor = (d: Pick<Delivery, 'createdAt' | 'id'>): string =>
+  `${d.createdAt},${d.id}`;
+
 export type SmtpSecurity = 'tls' | 'starttls' | 'none';
 
 /** How the server sends email; the password is never shown, only whether there is one. */

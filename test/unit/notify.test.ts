@@ -40,6 +40,7 @@ import {
   retryNow,
   takeDue,
 } from '../../src/server/notify/store';
+import { deliveryCursor } from '../../src/server/notify/types';
 import { createProject, createWorkspace } from '../../src/server/projects/store';
 import { RunQueue } from '../../src/server/runs/queue';
 import { rotate } from '../../src/server/secrets/credentials';
@@ -670,6 +671,30 @@ for (const [name, config] of databases) {
         .deleteFrom('notification')
         .where('id', '=', id as string)
         .execute();
+    });
+
+    it('the delivery log read page by page shows every message, also many of one moment', async () => {
+      const at = new Date('2026-11-02T08:00:00Z');
+      const to = Array.from({ length: 25 }, (_, i) => ({
+        channel: 'email' as const,
+        recipient: `p${i}`,
+        target: `p${i}@example.net`,
+      }));
+      const ids = await enqueue(db(), { kind: 'test', message: MESSAGE }, to, at);
+      const seen: string[] = [];
+      let before: string | undefined = new Date(at.getTime() + 1).toISOString();
+      for (let page = 0; before && page < 10; page++) {
+        const got = await listDeliveries(db(), { before, limit: 10 });
+        seen.push(...got.map((d) => d.id));
+        const last = got.at(-1);
+        before = got.length === 10 && last ? deliveryCursor(last) : undefined;
+      }
+      expect(seen.filter((id) => ids.includes(id)).sort()).toEqual([...ids].sort());
+      expect(new Set(seen).size).toBe(seen.length);
+      // A time alone still asks for what was made before it.
+      const older = await listDeliveries(db(), { before: at.toISOString(), limit: 200 });
+      expect(older.some((d) => ids.includes(d.id))).toBe(false);
+      await db().deleteFrom('notification').where('id', 'in', ids).execute();
     });
 
     it("AFS-498: a receiver that hangs holds up its own messages and nobody else's", async () => {
