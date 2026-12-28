@@ -1,6 +1,6 @@
 // AFS-464: the `docker run` client ends, the container does not (the engine is played: helpers/engine).
 import { describe, expect, it } from 'vitest';
-import { engineCli, followContainer } from '../../src/server/runs/container';
+import { containerOutput, engineCli, followContainer } from '../../src/server/runs/container';
 import { FakeEngine } from './helpers/engine';
 
 const soon = (ms = 30) => new Promise((r) => setTimeout(r, ms));
@@ -142,5 +142,47 @@ describe("a run's container is followed to its real end (AFS-464)", () => {
     expect(lines.join('')).toContain(Buffer.from('value').toString('base64'));
     const none = engineCli('no-such-engine-here').start([], { out: () => {}, err: () => {} });
     expect(await none.exit).toBe('missing');
+  });
+});
+
+describe("a short container's output has a limit that ends the container", () => {
+  /** A client as `docker run` is while its container ignores the signal it passes on. */
+  const DEAF = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);";
+  const output = (script: string, o: { maxBytes?: number; failing?: number } = {}) => {
+    let removes = 0;
+    const said = containerOutput(process.execPath, ['-e', script], {
+      env: { AFS_TEST: 'given' },
+      timeoutMs: 2_000,
+      maxBytes: o.maxBytes ?? 1024 * 1024,
+      waits: [1, 1],
+      remove: async () => {
+        if (++removes <= (o.failing ?? 0)) throw new Error('the engine is busy');
+      },
+    });
+    return { said, removes: () => removes };
+  };
+
+  it('too long: the client is killed and the container removed before it is told', async () => {
+    const deaf = output(DEAF, { failing: 1 });
+    const started = Date.now();
+    await expect(deaf.said).rejects.toThrow(/took longer than .* and was stopped$/);
+    expect(Date.now() - started).toBeLessThan(15_000);
+    expect(deaf.removes()).toBe(2);
+    // An engine that cannot do it: said, not left out.
+    await expect(output(DEAF, { failing: 9 }).said).rejects.toThrow(
+      /container could not be removed: the engine is busy/,
+    );
+  });
+
+  it('too much: the same, and what it printed in time is its output', async () => {
+    const flood = output(`${DEAF} process.stdout.write('x'.repeat(3e6));`);
+    await expect(flood.said).rejects.toThrow(/^The answer is larger than 1 MiB$/);
+    expect(flood.removes()).toBe(1);
+    const good = output('process.stdout.write(process.env.AFS_TEST)');
+    expect(await good.said).toBe('given');
+    expect(good.removes()).toBe(0);
+    await expect(output("console.error('no such plugin'); process.exit(4)").said).rejects.toThrow(
+      /^no such plugin$/,
+    );
   });
 });

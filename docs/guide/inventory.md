@@ -305,6 +305,9 @@ The server reads it with `ansible-inventory` in a container on its own engine:
   tokens there, not in the configuration.
 - **How often**: every hour by default, from every 15 minutes to every day, or only when asked.
   **Read now** reads it at once, and a saved change of its configuration or settings is read soon.
+- **How long**: a read that takes longer than 5 minutes is stopped, with its container, and counts as
+  failed. Up to four inventories are read at once on their schedule, so a source that does not answer
+  does not hold up the others.
 
 The answer is kept: **Hosts and groups** shows it (read-only: change hosts at their source), with
 when it was read. Launches and the launch form use the newest good answer, and a run keeps the
