@@ -185,6 +185,8 @@ export async function inboxFor(
     .where('kind', '=', 'flow')
     .select([...light])
     .where('requested_by', '=', who.id)
+    // Said by itself too: an index finds the few runs in these states (R3T3-2).
+    .where('state', 'in', ['running', 'waiting'])
     .where((eb) =>
       eb.or([
         eb('state', '=', 'waiting'),

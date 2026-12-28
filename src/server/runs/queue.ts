@@ -29,6 +29,7 @@ import { changersJson, type LaunchedThrough } from '../approvals/shapers';
 import type { Gate, RunChanger } from '../approvals/types';
 import { recordAudit } from '../audit/store';
 import type { Schema } from '../db/schema';
+import { getSetting, setSetting } from '../db/settings';
 import { inventoryProblem, inventoryTextAt } from '../inventories/store';
 import { DRAFT_PREFIX } from '../launch/dev';
 import type { PreparedLaunch, StepAsked } from '../launch/prepare';
@@ -516,6 +517,78 @@ export interface WorkerTargets {
 
 type Db = Kysely<Schema>;
 type Row = Schema['run'];
+/** A run as lists read it: its view alone may be of megabytes, and no list shows it (R3T3-2). */
+type Listed = Omit<Row, 'view_json' | 'inputs_enc'>;
+const LISTED = Object.keys({
+  id: 1,
+  number: 1,
+  project_id: 1,
+  config_id: 1,
+  config_name: 1,
+  commit_id: 1,
+  git_ref: 1,
+  flow_file: 1,
+  flow_key: 1,
+  flow_name: 1,
+  flow_version: 1,
+  mode: 1,
+  inventory: 1,
+  inventory_id: 1,
+  inventory_name: 1,
+  inventory_version: 1,
+  inventory_read: 1,
+  typed_hosts: 1,
+  plan_json: 1,
+  ee_image: 1,
+  ee_default: 1,
+  run_limit: 1,
+  inputs_shown_json: 1,
+  targets_json: 1,
+  credentials_json: 1,
+  state: 1,
+  requested_by: 1,
+  requested_login: 1,
+  created_at: 1,
+  updated_at: 1,
+  claimed_at: 1,
+  started_at: 1,
+  ended_at: 1,
+  attempts: 1,
+  lease_owner: 1,
+  lease_token: 1,
+  lease_until: 1,
+  cancel_requested: 1,
+  cancelled_by: 1,
+  error: 1,
+  host_count: 1,
+  failed_count: 1,
+  outcome_counts_json: 1,
+  run_dir: 1,
+  segments_json: 1,
+  dev_bundle: 1,
+  schedule_id: 1,
+  shaped_by_json: 1,
+  action_title: 1,
+  step_json: 1,
+  step_paused: 1,
+  step_paused_after: 1,
+  relaunch_of_json: 1,
+  limit_hosts_json: 1,
+  kind: 1,
+  worker_targets_json: 1,
+  target_reached: 1,
+  target_since: 1,
+  target_held_since: 1,
+  queued_at: 1,
+  worker_wait_from: 1,
+  moves_json: 1,
+  worker_id: 1,
+  worker_name: 1,
+  events_seq: 1,
+  contact_lost_at: 1,
+  lost_reason: 1,
+  late_report_json: 1,
+} satisfies Record<keyof Listed, 1>) as (keyof Listed)[];
 /** A run's worker targets; null for a run from before targets (only the built-in takes it). */
 const targetsOfRow = (row: Pick<Row, 'worker_targets_json'>): RunTarget[] | null =>
   row.worker_targets_json ? (JSON.parse(row.worker_targets_json) as RunTarget[]) : null;
@@ -580,6 +653,10 @@ export const ranInOf = (segments: readonly { image?: string[] }[]): string[] =>
 const QUEUE_PAGE = 500;
 /** How many runs one tick moves or ends: each is told and audited; the next tick goes on. */
 const TICK_CHANGES = 500;
+/** When a server last looked at the waiting runs (R3T3-6), and how long two looks may be apart. */
+const LOOKED = 'queue.looked';
+const LOOK_GAP_MS = 2 * 60_000;
+const LOOK_WRITE_MS = 25_000;
 /** `worker_wait_from` of a run that waits for its project's place alone. */
 const HELD = 'held';
 /** What choosing among the queued runs reads: not their inputs or what the canvas shows of them. */
@@ -1068,7 +1145,7 @@ export class RunQueue {
     });
   }
 
-  private of(row: Row): Run {
+  private of(row: Listed): Run {
     return {
       id: row.id,
       number: row.number,
@@ -1160,7 +1237,7 @@ export class RunQueue {
   }
 
   /** AFS-332: out of contact now, lost with its worker, its late report, hosts changed twice. */
-  private contactFacts(row: Row): Partial<Run> {
+  private contactFacts(row: Listed): Partial<Run> {
     const record = contactOf(row.late_report_json);
     const out: Partial<Run> = {};
     if (row.state === 'running' && row.contact_lost_at)
@@ -1465,7 +1542,7 @@ export class RunQueue {
   async list(filter: RunFilter = {}): Promise<Run[]> {
     let query = this.db
       .selectFrom('run')
-      .selectAll()
+      .select(LISTED)
       .orderBy('created_at', 'desc')
       .orderBy('number', 'desc')
       // Numbers count within a project: the id settles runs of two projects made at once, so
@@ -3008,6 +3085,9 @@ export class RunQueue {
    * It does not count, and begins anew after, while a worker is there for the run and only its
    * project's limit holds it. Nor while no remote worker is in use (added, but never started) and
    * the built-in one takes its runs: as before workers, they wait for its slots.
+   *
+   * R3T3-6: nor does time count in which no server looked (it was off, or its database away), for
+   * the queue wait and for a move's wait: no worker could ask for the run then, nor be seen.
    */
   async advance(now = new Date()): Promise<{ moved: number; failed: number }> {
     const audits: { row: QueuedRow; move: Move; targets: RunTarget[] }[] = [];
@@ -3023,9 +3103,16 @@ export class RunQueue {
         group.ids.push(id);
         alike.set(key, group);
       };
+      const looked = Date.parse((await getSetting(trx, LOOKED)) ?? '');
+      const apart = now.getTime() - looked;
+      // Never looked, as far as is known: counted from now too.
+      const unseen = !(apart <= LOOK_GAP_MS);
+      const seenSince = (from: number) => (from < looked ? from + apart : now.getTime());
+      let any = false;
       for await (const page of this.queuedPages(trx)) {
         const queued = page.filter((row) => row.worker_targets_json !== null);
         if (!queued.length) continue;
+        any = true;
         state ??= { workers: await this.workersNow(trx, now), places: await this.places(trx) };
         const { workers, places } = state;
         const facts = await this.factsOf(trx, queued);
@@ -3062,11 +3149,15 @@ export class RunQueue {
           const before = row.worker_wait_from;
           if (held !== (before === HELD))
             change(row.id, { worker_wait_from: held ? HELD : iso(now) });
-          const since = Math.max(
+          let since = Math.max(
             Date.parse(row.queued_at ?? row.created_at),
             Date.parse(free.get(row.schedule_id) ?? '') || 0,
             before === HELD ? now.getTime() : Date.parse(before ?? '') || 0,
           );
+          if (unseen && !held) {
+            since = seenSince(since);
+            change(row.id, { worker_wait_from: iso(new Date(since)) });
+          }
           if (!held && now.getTime() - since >= waitMinutes * 60_000) {
             if (failed.length >= TICK_CHANGES) continue;
             await trx
@@ -3090,7 +3181,11 @@ export class RunQueue {
             failed.push(row.id);
             continue;
           }
-          const step = nextStep(targets, reached, row.target_held_since, workers, job, now);
+          const heldSince =
+            unseen && row.target_held_since
+              ? iso(new Date(seenSince(Date.parse(row.target_held_since))))
+              : row.target_held_since;
+          const step = nextStep(targets, reached, heldSince, workers, job, now);
           if (step.move) {
             if (audits.length >= TICK_CHANGES) continue;
             const move: Move = {
@@ -3116,6 +3211,7 @@ export class RunQueue {
             change(row.id, { target_held_since: step.heldSince });
         }
       }
+      if (any && !(apart >= 0 && apart < LOOK_WRITE_MS)) await setSetting(trx, LOOKED, iso(now));
       for (const { set, ids } of alike.values())
         for (let i = 0; i < ids.length; i += QUEUE_PAGE)
           await trx
@@ -3155,7 +3251,7 @@ export class RunQueue {
    */
   async queueView(visible?: Visible, now = new Date(), run?: string): Promise<QueuedRun[]> {
     if (visible && !visible.workspaces.length && !visible.flows.length) return [];
-    let query = this.db.selectFrom('run').selectAll().where('state', '=', 'queued');
+    let query = this.db.selectFrom('run').select(LISTED).where('state', '=', 'queued');
     if (visible) query = query.where(seenBy(visible));
     if (run) query = query.where('id', '=', run);
     const seen = await query

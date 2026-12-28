@@ -3,7 +3,14 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { Kysely, PostgresDialect, type SqliteDatabase, SqliteDialect, sql } from 'kysely';
+import {
+  CompiledQuery,
+  Kysely,
+  PostgresDialect,
+  type SqliteDatabase,
+  SqliteDialect,
+  sql,
+} from 'kysely';
 import pg from 'pg';
 import type { Config } from '../config';
 import { QueryWatch, type WatchOptions } from './queryWatch';
@@ -19,6 +26,26 @@ export interface Database {
 
 /** AFS-521: how the server names its connections to PostgreSQL, so `restore` sees that it runs. */
 export const SERVER_NAME = 'ansible-flow-server';
+
+/**
+ * R3T3-4: the address without a name of its own, which would win over the server's: by its name a
+ * restore sees that a server runs, and the server asks PostgreSQL after its own queries.
+ */
+export const unnamed = (url: string): string =>
+  url.replace(/([?&])application_name=[^&]*(&|$)/g, '$1').replace(/[?&]$/, '');
+
+/**
+ * R3T3-5: PostgreSQL asks after a connection it hears nothing of only after two hours (Linux'
+ * own time), and keeps it, with its locks, until then: a server whose machine died still "uses the
+ * database". Asked for on each connection, it is gone after some 90 seconds. Not in the address
+ * (`options`): poolers refuse that. Nothing to a PostgreSQL that cannot do it.
+ */
+const NOTICE_THE_DEAD = CompiledQuery.raw(
+  `select set_config('tcp_keepalives_idle', '30', false),
+   set_config('tcp_keepalives_interval', '10', false),
+   set_config('tcp_keepalives_count', '6', false),
+   set_config('tcp_user_timeout', '90000', false)`,
+);
 
 const NOTHING: ReturnType<SqliteDatabase['prepare']> = {
   reader: false,
@@ -77,8 +104,9 @@ export function openDatabase(
       close: () => db.destroy(),
     };
   }
+  const url = unnamed(config.url);
   const pool = new pg.Pool({
-    connectionString: config.url,
+    connectionString: url,
     application_name: name,
     max: 10,
     connectionTimeoutMillis: 10_000,
@@ -91,12 +119,20 @@ export function openDatabase(
   pool.on('error', () => undefined);
   // The pool listens only while a connection is idle in it. One that breaks between two queries of
   // a transaction would end the process with nobody listening: the next query on it says it.
-  const watcher = watch && new QueryWatch(config.url, name, watch);
+  const watcher = watch && new QueryWatch(url, name, watch);
   pool.on('connect', (client) => {
     client.on('error', () => undefined);
     watcher?.watch(client);
   });
-  const db = new Kysely<Schema>({ dialect: new PostgresDialect({ pool }) });
+  const db = new Kysely<Schema>({
+    dialect: new PostgresDialect({
+      pool,
+      onCreateConnection: async (connection) => {
+        // One that broke here fails the query it was made for, as any other does.
+        await connection.executeQuery(NOTICE_THE_DEAD).catch(() => undefined);
+      },
+    }),
+  });
   return {
     kind: 'postgres',
     db,

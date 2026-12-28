@@ -612,39 +612,58 @@ export class WorkerRegistry {
   async jobs(id: string, recent = 10): Promise<WorkerJobs | undefined> {
     const row = await this.row(id);
     if (!row) return undefined;
+    const columns = [
+      'id',
+      'number',
+      'flow_name',
+      'config_name',
+      'mode',
+      'state',
+      'events_seq',
+      'step_json',
+      'step_paused',
+      'contact_lost_at',
+      'claimed_at',
+      'started_at',
+      'ended_at',
+      'error',
+      'late_report_json',
+      'host_count',
+      'failed_count',
+      'kind',
+    ] as const;
     const mine = this.db
       .selectFrom('run')
-      .select([
-        'id',
-        'number',
-        'flow_name',
-        'config_name',
-        'mode',
-        'state',
-        'events_seq',
-        'step_json',
-        'step_paused',
-        'contact_lost_at',
-        'claimed_at',
-        'started_at',
-        'ended_at',
-        'error',
-        'late_report_json',
-        'host_count',
-        'failed_count',
-        'kind',
-      ])
       .where((eb) =>
         row.built_in
           ? eb.or([eb('worker_id', '=', id), eb('worker_id', 'is', null)])
           : eb('worker_id', '=', id),
       );
-    const running = await mine.where('state', '=', 'running').orderBy('claimed_at').execute();
-    const ended = await mine
+    const running = await mine
+      .select(columns)
+      .where('state', '=', 'running')
+      .orderBy('claimed_at')
+      .execute();
+    // Which ones first, from the index alone, and then those: a run's view may be of megabytes,
+    // and in SQLite the newer columns stand behind it (R3T3-2).
+    const last = await mine
+      .select('id')
       .where('state', 'in', ['succeeded', 'failed', 'cancelled', 'lost'])
       .orderBy('ended_at', 'desc')
       .limit(Math.min(Math.max(recent, 1), 50))
       .execute();
+    const ended = last.length
+      ? await this.db
+          .selectFrom('run')
+          .select(columns)
+          .where(
+            'id',
+            'in',
+            last.map((r) => r.id),
+          )
+          .orderBy('ended_at', 'desc')
+          .execute()
+      : [];
     const of = (r: (typeof running)[number]): WorkerJobRow => {
       let debug = false;
       try {

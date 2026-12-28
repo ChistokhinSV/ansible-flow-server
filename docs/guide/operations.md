@@ -71,7 +71,8 @@ sudo -u afs /usr/local/bin/ansible-flow-server backup /var/lib/ansible-flow-serv
   `master.key` (or `AFS_MASTER_KEY`) separately, or pass `--with-key` and protect the archive like a
   secret.
 - **Restore**: stop the server (`restore` refuses while one runs on the data folder, or uses the
-  same PostgreSQL database) and restore into an empty data directory and database (`--force`
+  same PostgreSQL database; when the machine of that server died, PostgreSQL lets go of it within
+  some two minutes, or as soon as you start PostgreSQL again) and restore into an empty data directory and database (`--force`
   overwrites existing data) with the matching master key in place. A server that has started but was
   never used counts as empty. Mismatched keys and backups from a newer server version are refused
   before anything is replaced:
@@ -108,8 +109,19 @@ sudo systemctl start ansible-flow-server
   was taken with `--with-key` and the new server has made a key already, move that key file away
   first; the restore puts the backup's key there.
 
-A backup needs room for the database's rows in the data folder and for the archive itself. When the
-disk is full, the command says so and removes what it had written.
+**Every project's repository is checked** before a backup says that it went well, also while people
+save and runs go. If one is broken on the server itself, no backup is made and the command names the
+project and the branch; `--allow-broken` makes the backup all the same and says what is not whole.
+`restore` checks them again, because backups of earlier versions, taken while somebody saved, can
+lack a project's newest commit: it then names the project and changes nothing. With
+`--allow-broken` it restores the rest, and that project's branch goes back to the newest commit the
+backup knows and has: what was saved after it is not in the backup. Both commands need `git`.
+
+A backup needs room for the database's rows in the data folder and for the archive itself (while it
+is written its name ends in `.part`), and for a copy of the files where the file system has no hard
+links; a restore needs room for the unpacked repositories. When the disk is full, the command says
+so and removes what it had written. What a killed backup left (`.afs-backup-…`) is removed by the
+next one.
 
 A restore that was cut off (killed, or the disk was full) is not complete: the server refuses to
 start on it and says so. Run the restore again with `--force`.
@@ -124,6 +136,9 @@ was taken from may have finished it. At the first start after a restore:
 - **Repeating schedules** go on from their next time, without a catch-up run.
 - **Messages** not sent yet stay in the delivery log as failed; an administrator can send them.
 - **Environment builds** not finished are failed: build them again.
+- **Images of environments** are not in a backup. On another machine (or after a clean-up of its
+  images) build each environment again before its flows run, unless it was pushed to a registry: a
+  run without its image fails before it starts and says so.
 - A program that sends a run start again with an `Idempotency-Key` the backup holds gets the first
   answer, for a day from the restore. The server knows nothing of what was started **after** the
   backup: such a request starts a new run, so check before you let programs send again.
