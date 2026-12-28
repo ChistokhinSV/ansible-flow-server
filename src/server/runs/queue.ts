@@ -2593,6 +2593,8 @@ export class RunQueue {
           target_since: iso(now),
           target_held_since: null,
           queued_at: iso(now),
+          // R1T3-6: this part of the run was given to no worker yet: the attempts are its own.
+          attempts: 0,
           updated_at: iso(now),
         })
         .where('id', '=', id)
