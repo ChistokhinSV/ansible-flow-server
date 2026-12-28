@@ -46,13 +46,18 @@ const INVENTORY: InventoryNames = {
 const reached = (
   text: string,
   inputs: Record<string, unknown> = {},
-  more: { inventory?: InventoryNames; read?: (path: string) => Promise<string | undefined> } = {},
+  more: {
+    inventory?: InventoryNames;
+    read?: (path: string) => Promise<string | undefined>;
+    hidden?: string[];
+  } = {},
 ) =>
   stepDevicesOf({
     doc: parse(text) as FlowDocument,
     inputs: { devices: ['fw-01'], ...inputs },
     inventory: async () => more.inventory ?? INVENTORY,
     ...(more.read ? { read: more.read } : {}),
+    ...(more.hidden ? { hidden: more.hidden } : {}),
   });
 
 describe('the devices the steps reach on their own', () => {
@@ -118,6 +123,42 @@ describe('the devices the steps reach on their own', () => {
     expect(
       await why(flowWith('    keywords:\n      vars:\n        ansible_host: 192.0.2.9\n')),
     ).toMatch(/another device/);
+  });
+
+  it('a value is written as Ansible writes it, a secret address counts (R2T2-4)', async () => {
+    const one = async (...args: Parameters<typeof reached>) => (await reached(...args))[0];
+    // True, not true: an inventory with both names must not be read as the other one.
+    const both = { ...INVENTORY, hosts: [...INVENTORY.hosts, 'sw-true', 'sw-True'] };
+    expect(
+      await one(DELEGATE('sw-{{ where }}'), { where: true }, { inventory: both }),
+    ).toMatchObject({ hosts: ['sw-True'] });
+    // A list in a text is written with its brackets, not as names.
+    expect(await one(TARGET('sw-core-01,{{ where }}'), { where: ['fw-01'] })).toMatchObject({
+      unknown: expect.stringMatching(/known only when it runs/),
+    });
+    expect(await one(HELLO, {}, { hidden: ['ansible_host'] })).toMatchObject({
+      unknown: expect.stringMatching(/the input ansible_host sends every step/),
+    });
+  });
+
+  it('after an approval, set_stats takes the place of an input (R2T2-4)', async () => {
+    const doc = parse(DELEGATE('{{ where }}')) as FlowDocument;
+    const steps = doc.nodes.filter((n) => n.type === 'task');
+    const say = steps.at(-1);
+    if (!say) throw new Error('no step');
+    say.impl = {
+      kind: 'module',
+      ref: 'ansible.builtin.set_stats',
+      params: { data: { where: 'sw-core-01' } },
+    } as never;
+    const of = (d: FlowDocument) =>
+      stepDevicesOf({ doc: d, inputs: { where: 'fw-01' }, inventory: async () => INVENTORY });
+    expect(await of(doc)).toMatchObject([{ hosts: ['fw-01'] }]);
+    const gate = { id: '01M6GPM979RJPCDJ0XFF22GBSX', key: 'gate', type: 'approval', title: 'Gate' };
+    const gated = { ...doc, nodes: [...doc.nodes, gate] } as FlowDocument;
+    expect(await of(gated)).toMatchObject([
+      { hosts: [], unknown: expect.stringMatching(/known only when it runs/) },
+    ]);
   });
 
   it('a role is read for what it delegates to; one that cannot be read is said', async () => {
@@ -382,14 +423,16 @@ function call(who: string, method: 'GET' | 'POST' | 'PUT', url: string, body?: u
   });
 }
 
-const save = async (text: string) => {
+const save = async (text: string, more: Record<string, string> = {}) => {
   const saved = await call('dana', 'POST', `/api/v2/projects/${project}/files`, {
     changes: [
       { op: 'write', path: FILE, text },
       { op: 'write', path: 'scope.ini', text: INI },
+      ...Object.entries(more).map(([path, text]) => ({ op: 'write', path, text })),
     ],
   });
-  expect(saved.statusCode, saved.body).toBe(201);
+  // 200: nothing changed.
+  expect([200, 201], saved.body).toContain(saved.statusCode);
 };
 const runs = async () => (await database.db.selectFrom('run').select('id').execute()).length;
 
@@ -542,6 +585,24 @@ describe('a scope holds for every step (R1T2-4)', () => {
     );
     const own = await call('dana', 'POST', `${op()}/launch`, { ...pick, engineering: true });
     expect(own.statusCode, own.body).toBe(201);
+  });
+
+  it('variables that were not read are named, on every path (R2T2-5)', async () => {
+    const vars = { 'group_vars/all.yml': `note: ${'x'.repeat(300_000)}\n` };
+    await save(HELLO, vars);
+    const pick = { inputs: { devices: 'fw-01' } };
+    for (const [who, url] of [
+      ['omar', `${published()}/run`],
+      ['dana', `${op()}/launch`],
+      ['token', `${op()}/launch`],
+    ] as const) {
+      const reply = await call(who, 'POST', url, pick);
+      expect(reply.statusCode, `${who} ${url} ${reply.body}`).toBe(409);
+      expect(reply.json().message).toMatch(/group_vars\/all\.yml is too large to be read/);
+    }
+    expect(await runs()).toBe(before);
+    await save(HELLO, { 'group_vars/all.yml': 'site: north\n' });
+    expect((await call('omar', 'POST', `${published()}/run`, pick)).statusCode).toBe(201);
   });
 
   it('a schedule and Run again are held to it, once the flow has such a step', async () => {

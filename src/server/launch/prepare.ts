@@ -27,7 +27,7 @@ import {
   inventoryFs,
   modelOfText,
 } from '../inventories/store';
-import { type Git, GitError, refProblem } from '../projects/git';
+import { type Git, GitError, refProblem, type TreeEntry } from '../projects/git';
 import { missingFiles } from '../projects/notHeld';
 import { getProject } from '../projects/store';
 import type { ProjectSync } from '../projects/sync';
@@ -41,6 +41,7 @@ import { readHostList, wholeLimit } from './hostNames';
 import { insideSteps } from './insideSteps';
 import { askedDevices, narrowed, notAmong } from './narrowed';
 import { stepDevicesOf } from './reach';
+import { commitReader, readInventoryVars } from './reading';
 import { type SavedAt, savedAt } from './savedAt';
 import type { StepDevices } from './stepDevices';
 import { type TypedHosts, typedHostsOf } from './typedHosts';
@@ -52,6 +53,9 @@ import {
   readPlaybook,
   wrappedDevices,
 } from './wrapped';
+
+/** The variables a credential gives a run, over an input of the same name (runs/credentials.ts). */
+const SIGN_IN = /^ansible_(user|password|become_(password|method|user))$/;
 
 /** What a launch may say beyond its configuration. */
 export type { TypedHosts } from './typedHosts';
@@ -633,8 +637,6 @@ export async function prepareLaunch(
 
   // AFS-422: a wrapped playbook names its own hosts: the run is held to the picked devices.
   const targets = targetsOf(flow.doc, read.inputs);
-  const readText = async (path: string) =>
-    (await deps.git.read(project.id, commit, path).catch(() => undefined))?.toString('utf8');
   const scoped = !!(
     await deps.db
       .selectFrom('launch_config')
@@ -643,6 +645,16 @@ export async function prepareLaunch(
       .executeTakeFirst()
   )?.form_scope;
   const files = () => deps.git.files(project.id, commit);
+  let tree: Promise<TreeEntry[]> | undefined;
+  const treeOf = () => {
+    tree ??= deps.git.tree(project.id, commit);
+    return tree;
+  };
+  let reader: ReturnType<typeof commitReader> | undefined;
+  const readText = async (path: string) => {
+    reader ??= commitReader(deps.git, project.id, commit, await treeOf(), { follow: !scoped });
+    return reader(path);
+  };
   let wrapped: { devices: string[]; limitHosts: string[]; narrowed?: true } | undefined;
   const asked = request.devices && askedDevices(request.devices);
   const refuseDevices = (message: string): Prepared => ({
@@ -652,6 +664,7 @@ export async function prepareLaunch(
   });
   if (asked && 'problem' in asked) return refuseDevices(asked.problem);
   const sets = new Set<string>();
+  const stats = new Set<string>();
   const playbooks = playbookSteps(flow.doc);
   if (playbooks.length) {
     const readings = await Promise.all(
@@ -659,7 +672,10 @@ export async function prepareLaunch(
         readPlaybook(readText, ref, scoped ? files : undefined),
       ),
     );
-    for (const r of readings) for (const name of r.sets ?? []) sets.add(name);
+    for (const r of readings) {
+      for (const name of r.sets ?? []) sets.add(name);
+      for (const name of r.stats ?? []) stats.add(name);
+    }
     // Ansible gives a prompt nobody answers no value: a template wrote the word "None" on a device.
     // Only an extra variable answers it, and those are the flow's inputs: not a step's own variables.
     const unasked = readings
@@ -723,17 +739,33 @@ export async function prepareLaunch(
   // AFS-463: the devices steps reach on their own. An operation held to a device scope has the
   // roles and task files of its steps read too: a delegation in one leaves the scope as well.
   const secret = new Set(fields.filter((f) => f.secret).map((f) => f.name));
+  // What the run gets: a default stands in `read.inputs` where it applies, and an input that is not
+  // there takes whatever the inventory or a role has of that name. A credential's own variables win.
+  const unsaid = (n: string) => secret.has(n) || (config.credentials.length > 0 && SIGN_IN.test(n));
   const stepDevices = await stepDevicesOf({
     doc: flow.doc,
-    inputs: Object.fromEntries(
-      [
-        // An input not given runs with the flow's own default.
-        ...Object.entries(flow.doc.flow.inputs ?? {}).map(([n, f]) => [n, f?.default] as const),
-        ...Object.entries(read.inputs),
-      ].filter(([n, v]) => !secret.has(n) && v !== undefined),
-    ),
+    inputs: Object.fromEntries(Object.entries(read.inputs).filter(([n]) => !unsaid(n))),
+    hidden: [...Object.keys(read.inputs), ...Object.keys(stored)].filter(unsaid),
     inventory: namesOf,
-    ...(scoped ? { read: readText, files, sets } : {}),
+    ...(scoped
+      ? {
+          read: readText,
+          files,
+          sets,
+          stats,
+          reading: async () =>
+            readInventoryVars(
+              deps.git,
+              project.id,
+              commit,
+              await treeOf(),
+              kept
+                ? { own: (await inventoryFs(kept.text).read(INVENTORY_FILE)) ?? '' }
+                : { inventory: inventory ?? '' },
+              await namesOf(),
+            ),
+        }
+      : {}),
   });
   if (asked && !playbooks.length) {
     const names = await namesOf();

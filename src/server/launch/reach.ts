@@ -8,29 +8,54 @@ import { modelOf } from '@ansible-flow/core/flow/model';
 import type { FlowDocument, FlowNode } from '@ansible-flow/core/flow/types';
 import { hostsOf, type InventoryNames } from '../actions/store';
 import { hostNames, patternWords } from './hostNames';
+import type { InventoryReading } from './reading';
 import type { StepDevices } from './stepDevices';
-import { ADDRESS, addressIn, addressSet, loopVars, OWN_HOST, readCode, roleFiles } from './wrapped';
+import {
+  ADDRESS,
+  addressIn,
+  addressSet,
+  loopVars,
+  OWN_HOST,
+  type Reader,
+  readCode,
+  roleFiles,
+} from './wrapped';
 
 /** Ansible runs these on the controller: they are never devices. */
 const CONTROLLER = new Set(['localhost', '127.0.0.1', '::1']);
 const TEMPLATE = /\{\{|\{%|\{#/;
 const short = (v: string) => (v.length > 60 ? `${v.slice(0, 57)}...` : v);
 
-/** A name or template filled in from the run's inputs; undefined: only the run can say. */
+/** A value as a template writes it into a text; undefined: not known well enough to say. */
+const written = (value: unknown): string | undefined =>
+  typeof value === 'boolean'
+    ? // As Python writes them: a host "sw-true" is not "sw-True".
+      value
+      ? 'True'
+      : 'False'
+    : typeof value === 'string' || typeof value === 'number'
+      ? String(value)
+      : undefined;
+
+/**
+ * A name or template filled in from the run's inputs; undefined: only the run can say. An input the
+ * run does not have is one of those: whatever the inventory or a role gives that name counts then.
+ */
 function filledIn(
   text: string,
   inputs: Record<string, unknown>,
   shadowed: ReadonlySet<string>,
 ): string | undefined {
+  const alone = /^\s*\{\{[^{}]*\}\}\s*$/.test(text);
   const out = text.replaceAll(
-    /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:\|\s*join\((['"]),\2\)\s*)?\}\}/g,
-    (whole, name: string) => {
-      const value = shadowed.has(name) ? undefined : inputs[name];
-      return value === undefined || value === null
-        ? whole
-        : Array.isArray(value)
-          ? value.join(',')
-          : String(value);
+    /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*(\|\s*join\((['"]),\3\)\s*)?\}\}/g,
+    (whole, name: string, joined?: string) => {
+      const value = shadowed.has(name) || !Object.hasOwn(inputs, name) ? undefined : inputs[name];
+      // A list is its names only on its own or joined: in a text it is written with its brackets.
+      return (
+        (Array.isArray(value) ? (joined || alone ? value.join(',') : undefined) : written(value)) ??
+        whole
+      );
     },
   );
   return TEMPLATE.test(out) ? undefined : out;
@@ -86,11 +111,10 @@ function variables(template: string): string[] {
  * that is another machine.
  */
 function redirected(
-  inventory: InventoryNames | undefined,
+  defs: NonNullable<InventoryNames['defs']>,
   inputs: readonly string[],
   sets: ReadonlySet<string>,
 ): string | undefined {
-  const defs = inventory?.defs ?? {};
   const given = new Set(inputs);
   for (const [name, own] of Object.entries(defs)) {
     if (!ADDRESS.test(name)) continue;
@@ -98,7 +122,7 @@ function redirected(
     const reads = [name];
     for (let v = reads.pop(); v !== undefined; v = reads.pop())
       // A template inside a map or a list is in its value.
-      for (const d of defs[v] ?? [])
+      for (const d of Object.hasOwn(defs, v) ? (defs[v] ?? []) : [])
         for (const m of (d.template ?? d.value ?? '').matchAll(/\{[{%](.*?)(?:[%}]\}|$)/gs))
           for (const word of variables(m[1] ?? '')) {
             if (given.has(word)) return `the inventory builds ${name} from the input ${word}`;
@@ -127,16 +151,25 @@ const moduleOf = (ref: string | undefined) =>
 
 export interface ReachOf {
   doc: FlowDocument;
-  /** The run's inputs, without the secret ones: a target that reads a secret is not said. */
+  /**
+   * The values the run gets, and only those: an input left out of the run is not here, whatever its
+   * default. Without the secret ones: a target that reads a secret is not said.
+   */
   inputs: Record<string, unknown>;
+  /** The names of the inputs whose values the run gets and `inputs` does not have. */
+  hidden?: readonly string[];
   /** The inventory's names; asked for only when some step has devices of its own. */
   inventory: () => Promise<InventoryNames | undefined>;
   /** Reads a file of the commit: with it, the roles and task files of the steps are followed. */
-  read?: (path: string) => Promise<string | undefined>;
+  read?: Reader;
   /** Every file of the commit, for the variable files of those roles. */
   files?: () => Promise<readonly string[]>;
   /** The names the playbooks it wraps may give a value to. */
   sets?: Iterable<string>;
+  /** The names those playbooks give `set_stats`. */
+  stats?: Iterable<string>;
+  /** The inventory's variables read whole; absent: the short ones its names came with. */
+  reading?: () => Promise<InventoryReading>;
 }
 
 /** AFS-463: the devices the steps reach besides the run's own, in the order of the flow. */
@@ -169,6 +202,9 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
 
   /** Names the run's own code may give a value to. */
   const assigned = new Set<string>(opts.sets);
+  /** What the part of the run after an approval gets over its inputs (`set_stats`). */
+  const carried = new Set<string>(opts.stats);
+  const approval = [...model.nodes.values()].some(({ node }) => node.type === 'approval');
   const targets = effectiveTargets(model);
   for (const [id, { node }] of model.nodes) {
     if (disabledBy(model, id)) continue;
@@ -208,6 +244,15 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
       add(node, 'delegate', address, {
         unknown: `the step sets ${address}, so it may connect to another device`,
       });
+    if (impl.kind === 'module' && ref === 'set_stats' && approval) {
+      const data = Object.keys((params.data ?? {}) as Record<string, unknown>);
+      for (const name of data) carried.add(name);
+      const sent = data.find((n) => ADDRESS.test(n));
+      if (sent)
+        add(node, 'delegate', sent, {
+          unknown: `the step sets ${sent}, so what runs after the approval may connect to another device`,
+        });
+    }
     if (impl.kind === 'module' && ref === 'add_host')
       add(node, 'target', 'add_host', { unknown: 'it adds hosts while it runs' });
     if (
@@ -263,12 +308,14 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
       opts.files ?? (async () => []),
     );
     for (const name of got.sets) assigned.add(name);
+    for (const name of got.stats) carried.add(name);
     for (const why of got.refused) add(node, 'delegate', String(file ?? role), { unknown: why });
     // An outer loop's variable is seen by the tasks inside.
     for (const d of got.delegates)
       add(node, 'delegate', d.to.trim(), { shadowed: new Set([...shadowed, ...got.loops]) });
   }
-  const own = Object.keys(inputs).find((n) => ADDRESS.test(n));
+  const names = [...Object.keys(inputs), ...(opts.hidden ?? [])];
+  const own = names.find((n) => ADDRESS.test(n));
   if (own)
     uses.set(own, {
       steps: ['every step'],
@@ -280,19 +327,22 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
     });
   if (!uses.size && !opts.read) return [];
   const inventory = await opts.inventory();
-  const redirects = opts.read ? redirected(inventory, Object.keys(inputs), assigned) : undefined;
-  if (redirects)
-    uses.set(redirects, {
+  const reading = opts.read ? await opts.reading?.() : undefined;
+  const redirects = opts.read
+    ? redirected(reading?.defs ?? inventory?.defs ?? {}, names, assigned)
+    : undefined;
+  for (const why of [...(redirects ? [redirects] : []), ...(reading?.unread ?? [])])
+    uses.set(why, {
       steps: ['every step'],
       by: 'delegate',
       to: 'the inventory',
       hosts: [],
       shadowed: new Set(),
-      unknown: redirects,
+      unknown: why,
     });
   return [...uses.values()].map(({ shadowed, ...use }) => {
     if (use.unknown) return use;
-    const text = filledIn(use.to, inputs, shadowed);
+    const text = filledIn(use.to, inputs, approval ? new Set([...shadowed, ...carried]) : shadowed);
     if (text === undefined) return { ...use, unknown: RUN_ONLY };
     return {
       ...use,

@@ -918,6 +918,28 @@ export class Git {
     }
   }
 
+  /** The bytes of these blobs by their object, read in one go: a process per file takes seconds. */
+  async blobs(projectId: string, objects: readonly string[]): Promise<Map<string, Buffer>> {
+    const found = new Map<string, Buffer>();
+    if (!objects.length) return found;
+    const batch = await this.run(['cat-file', '--batch'], {
+      cwd: this.mirror(projectId),
+      timeoutMs: FETCH_TIMEOUT_MS,
+      maxBytes: 64 * 1024 * 1024,
+      input: `${objects.join('\n')}\n`,
+    });
+    // Each: "<object> blob <size>", the bytes, a line end.
+    for (let at = 0; at < batch.length; ) {
+      const end = batch.indexOf(10, at);
+      const head = /^([0-9a-f]+) blob (\d+)$/.exec(batch.toString('latin1', at, end));
+      if (end < 0 || !head) throw new GitError('The files of the commit cannot be read');
+      const till = end + 1 + Number(head[2]);
+      found.set(head[1] as string, batch.subarray(end + 1, till));
+      at = till + 1;
+    }
+    return found;
+  }
+
   /** AFS-492: the submodules and Git LFS files of a commit, whose content the server has not. */
   notHeld(projectId: string, commit: string): Promise<NotHeld> {
     const key = `${projectId} ${commit}`;
@@ -958,20 +980,8 @@ export class Git {
     const lfs: string[] = [];
     const objects = [...small.keys()];
     for (let i = 0; i < objects.length; i += 5000) {
-      const batch = await this.run(['cat-file', '--batch'], {
-        ...opts,
-        input: `${objects.slice(i, i + 5000).join('\n')}\n`,
-      });
-      // Each: "<object> blob <size>", the bytes, a line end.
-      for (let at = 0; at < batch.length; ) {
-        const end = batch.indexOf(10, at);
-        const head = /^([0-9a-f]+) blob (\d+)$/.exec(batch.toString('latin1', at, end));
-        if (end < 0 || !head) throw new GitError('The files of the commit cannot be read');
-        const till = end + 1 + Number(head[2]);
-        if (POINTER.test(batch.toString('utf8', end + 1, till)))
-          lfs.push(...(small.get(head[1] as string) ?? []));
-        at = till + 1;
-      }
+      for (const [object, bytes] of await this.blobs(projectId, objects.slice(i, i + 5000)))
+        if (POINTER.test(bytes.toString('utf8'))) lfs.push(...(small.get(object) ?? []));
     }
     lfs.sort();
     // Which of them git leaves out of an archive of the commit: what a remote worker gets is one.

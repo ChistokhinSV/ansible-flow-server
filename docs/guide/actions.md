@@ -89,7 +89,11 @@ main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when i
   tell (a template that is not one of the inputs, a pattern, a group of a dynamic inventory, a role
   the repository does not have, `add_host`, `include_vars` of a file named by anything but the
   host's facts, variable files of a role encrypted as a whole) is refused with the reason: name the host in the flow or
-  in an input. The controller (`localhost`) is not a device. What a script or a shell command
+  in an input. An input that a run leaves out counts as one of those: the inventory may have a
+  variable of that name. A file of the repository that was not read (an inventory, `group_vars`,
+  `host_vars`, a role or a task file that is a link, over the size limit or not text) is refused
+  too, and named. A `group_vars` or `host_vars` file encrypted as a whole with Ansible Vault is not
+  read and not refused: do not set addresses in one. The controller (`localhost`) is not a device. What a script or a shell command
   connects to by itself cannot be seen. No confirmation gets past it. A schedule outside it cannot be saved, and a fire outside
   it (after the scope changed) is refused and says why. Someone who may change the operation can
   still run outside it on purpose from the API (`engineering: true` on a launch); the audit log

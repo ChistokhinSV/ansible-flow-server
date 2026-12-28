@@ -590,6 +590,44 @@ for (const [name, config] of databases) {
       });
     });
 
+    it('the plan reads the values the run gets, not a default that does not run (R2T2-4)', async () => {
+      source.commit(
+        {
+          'own.ini': '[edge]\nfw-edge-01\nfw-edge-02\nfw-edge-05\n\n[edge:vars]\nn=5\n',
+          'own.flow.yaml': fixture('hello.flow.yaml')
+            .replace('    devices:', '    n: {type: integer, default: 2}\n    devices:')
+            .replace(
+              '    ref: ansible.builtin.ping\n',
+              '    ref: ansible.builtin.ping\n    keywords:\n      delegate_to: "fw-edge-0{{ n }}"\n',
+            ),
+        },
+        'A step with a device of its own',
+      );
+      await sync.sync(project.id);
+      const config = await configs.create(project.id, {
+        name: 'With an own device',
+        flowFile: 'own.flow.yaml',
+        inventory: 'own.ini',
+        inputs: { devices: ['fw-edge-01'] },
+      });
+      const plan = async (request: Parameters<typeof prepareLaunch>[2]) => {
+        const got = await prepareLaunch(deps(), config, request);
+        if (!got.ok) throw new Error(JSON.stringify(got.problems));
+        return { n: got.launch.inputs.n, steps: got.launch.stepDevices };
+      };
+      // Emptied: the default runs, and is what the plan names.
+      for (const n of [undefined, ''])
+        expect(await plan({ inputs: n === undefined ? {} : { n } })).toMatchObject({
+          n: 2,
+          steps: [{ hosts: ['fw-edge-02'] }],
+        });
+      // Run again of a run without it: the inventory's n=5 counts, so no device is promised.
+      expect(await plan({ inputs: { devices: 'fw-edge-01' }, exact: true })).toMatchObject({
+        n: undefined,
+        steps: [{ hosts: [], unknown: 'its value is known only when it runs' }],
+      });
+    });
+
     it('lists everything that stands in the way of a launch', async () => {
       const [config] = await configs.list(project.id);
       const why = async (request: Parameters<typeof prepareLaunch>[2]) => {
