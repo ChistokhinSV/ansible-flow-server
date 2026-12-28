@@ -457,6 +457,53 @@ describe('home, the inbox', () => {
     expect(screen.queryByRole('button', { name: /^(Step|Continue):/ })).toBeNull();
   });
 
+  it('R3T7-2: a schedule and a signed link that launched nothing say why, and open their page', async () => {
+    const place = { workspace: lab, project: { id: 'p2', key: 'core', name: 'Core' } };
+    const of = (by: 'schedule' | 'link', name: string, times: number) => ({
+      kind: 'not-launched',
+      id: `${name}.1`,
+      ...place,
+      title: `${name} did not run`,
+      since: minutesAgo(180),
+      verbs: ['open'],
+      notLaunched: {
+        by,
+        id: name,
+        name,
+        operation: { id: 'op1', name: 'Nightly backup' },
+        why: 'The flow has 1 error',
+        times,
+      },
+    });
+    routes = {
+      ...PROJECTS,
+      'GET /session': () => ({ body: dana }),
+      'GET /runs?limit=100': () => ({ body: [] }),
+      'GET /approvals': () => ({ body: [] }),
+      'GET /inbox': () => ({
+        body: inbox([of('schedule', 'At three', 4), of('link', 'Zabbix', 1)]),
+      }),
+    };
+    render(<App />);
+    const row = async (name: string) =>
+      (await screen.findByRole('link', { name: `Open: ${name} did not run` })).closest(
+        'li',
+      ) as HTMLElement;
+    const schedule = await row('At three');
+    expect(schedule.textContent).toMatch(
+      /schedule of Nightly backup · The flow has 1 error · refused 4 times, first /,
+    );
+    expect(within(schedule).getByRole('link').getAttribute('href')).toBe(
+      '/w/lab/core/launch/op1/schedules',
+    );
+    expect(within(schedule).getByRole('checkbox')).toBeTruthy();
+    const link = await row('Zabbix');
+    expect(link.textContent).toMatch(/signed link of Nightly backup/);
+    expect(within(link).getByRole('link').getAttribute('href')).toBe(
+      '/w/lab/core/launch/op1/settings',
+    );
+  });
+
   it('AFS-363: a paused run whose row leaves Needs you after Continue leaves the focus in the list', async () => {
     let shown = ITEMS;
     let continued = false;

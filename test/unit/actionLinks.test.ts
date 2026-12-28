@@ -107,6 +107,7 @@ function fakeSystem(answer: (path: string, body: string) => { status: number; bo
 describe('links to actions on SQLite', () => {
   let database: Database;
   let app: FastifyInstance;
+  let notifier: Notifier;
   let source: TestRepo;
   let core: Project;
   let lb: string;
@@ -144,6 +145,7 @@ describe('links to actions on SQLite', () => {
     const git = new Git({ reposDir: join(root, 'repos'), allowLocal: true });
     const sync = new ProjectSync(db(), git, log);
     const queue = new RunQueue(db(), database.kind, key);
+    notifier = new Notifier(db(), [], log, { keepDays: 30 });
     app = buildApp({
       log,
       database,
@@ -151,6 +153,7 @@ describe('links to actions on SQLite', () => {
       masterKey: key,
       runs: queue,
       projects: { git, sync, allowLocal: true },
+      notifier,
     });
     const net = await createWorkspace(db(), { key: 'net', name: 'Network' });
     const made = await createProject(
@@ -617,6 +620,67 @@ describe('links to actions on SQLite', () => {
     } finally {
       await put('check');
     }
+  });
+
+  it('R3T7-2: a refused signed link tells people, once for a reason, until it runs', async () => {
+    const auth = { authorization: `Bearer ${signed}` };
+    await db()
+      .updateTable('user_account')
+      .set({ email: 'wanda@example.com' })
+      .where('login', '=', 'wanda')
+      .execute();
+    const run = async (inputs: object) => {
+      const r = await call(
+        'none',
+        'POST',
+        `/api/v2/operations/published/${lb}/run`,
+        { inputs },
+        auth,
+      );
+      await notifier.idle();
+      return r.status;
+    };
+    const told = async () =>
+      (
+        await db()
+          .selectFrom('notification')
+          .selectAll()
+          .where('event', '=', 'link.refused')
+          .execute()
+      ).map((n) => `${n.recipient}: ${JSON.parse(n.message_json).text.split('\n')[1]}`);
+    const waits = async () =>
+      (
+        (await call('wanda', 'GET', '/api/v2/inbox')).body.items as {
+          kind: string;
+          title: string;
+        }[]
+      )
+        .filter((i) => i.kind === 'not-launched')
+        .map((i) => i.title);
+    // The system that calls it leaves a value out; then the device is not in the group.
+    expect(await run({ devices: 'sw-edge-01' })).toBe(422);
+    expect(await run({ devices: 'sw-edge-01' })).toBe(422);
+    expect(await told()).toEqual(['wanda: Why: Device is needed.']);
+    expect(await waits()).toEqual([
+      'The signed link Zabbix action did not run Provision: Device is needed',
+    ]);
+    expect(await run({ device: 'x', devices: 'sw-core-01' })).toBe(400);
+    expect(await run({ device: 'x', devices: 'sw-core-02' })).toBe(400);
+    expect(await told()).toHaveLength(2);
+    // It runs: nothing waits any more.
+    expect(await run({ device: 'x', devices: 'sw-edge-01' })).toBe(201);
+    expect(await waits()).toEqual([]);
+    // Its maker is disabled: the link stops, and the administrators hear of it.
+    await db()
+      .updateTable('user_account')
+      .set({ email: 'dana@example.com' })
+      .where('login', '=', 'dana')
+      .execute();
+    const maker = db().updateTable('user_account').where('login', '=', 'wanda');
+    await maker.set({ disabled: 1 }).execute();
+    expect(await run({ device: 'x', devices: 'sw-edge-01' })).toBe(401);
+    expect((await told()).at(-1)).toBe('dana: Why: wanda, who made it, is disabled.');
+    await maker.set({ disabled: 0 }).execute();
   });
 
   it('a revoked signed link stops at once; making and revoking are audited', async () => {

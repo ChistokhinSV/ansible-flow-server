@@ -660,8 +660,7 @@ async function startHeld(
       log,
       mayFire: holds,
       scenarios,
-      scenariosRefused: (schedule, why, commit, page) =>
-        notify.scheduleRefused(schedule, why, commit, page),
+      notLaunched: (told) => notify.notLaunched(told),
     });
     // AFS-37: what Prometheus reads; the certificate in use changes when one is installed.
     metrics = new Metrics({

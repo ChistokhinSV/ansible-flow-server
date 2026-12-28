@@ -173,6 +173,7 @@ from ansible_collections.chistokhinsv.ansible_flow.plugins.module_utils.afs impo
     ensure_absent,
     ensure_present,
     input_texts,
+    kept_text,
     seg,
 )
 
@@ -222,7 +223,7 @@ def main():
         base = "/operations/%s/schedules" % seg(config["id"])
         current = None
         for s in client.get(base) or []:
-            if p["name"] in (s.get("name"), s.get("id")):
+            if s.get("id") == p["name"] or kept_text(s.get("name") or "") == kept_text(p["name"]):
                 current = s
                 break
         if p["state"] == "absent":

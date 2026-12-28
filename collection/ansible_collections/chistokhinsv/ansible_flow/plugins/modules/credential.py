@@ -135,6 +135,8 @@ credential:
     usedBy: 2
 """
 
+import re
+
 from ansible.module_utils.basic import AnsibleModule
 
 from ansible_collections.chistokhinsv.ansible_flow.plugins.module_utils.afs import (
@@ -144,10 +146,20 @@ from ansible_collections.chistokhinsv.ansible_flow.plugins.module_utils.afs impo
     end_refused,
     ensure_absent,
     ensure_present,
+    kept_text,
     seg,
 )
 
 KINDS = ["ssh_key", "login", "become", "vault", "git_token", "registry", "env"]
+
+
+def _kept(fields):
+    """The public fields as the server keeps them: no blanks around, an empty one left out, and a
+    registry given by its address as its host."""
+    kept = dict((k, kept_text(v)) for k, v in fields.items())
+    if kept.get("host"):
+        kept["host"] = re.sub(r"^https?://", "", kept["host"], flags=re.IGNORECASE).rstrip("/")
+    return dict((k, v) for k, v in kept.items() if v)
 
 
 def _texts(values):
@@ -187,7 +199,7 @@ def main():
                 p["name"], current.get("kind")))
 
         wanted = dict(name=p["name"], kind=p["kind"] if current is None else None,
-                      description=p["description"], fields=fields)
+                      description=p["description"], fields=None if fields is None else _kept(fields))
         force = None
         if current is not None and p["update_secret"] == "always" and secret is not None:
             force = dict(secret=secret)

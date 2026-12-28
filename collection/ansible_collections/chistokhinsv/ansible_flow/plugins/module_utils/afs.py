@@ -11,7 +11,9 @@ Python standard library and ansible-core only.
 from __future__ import annotations
 
 import json
+import re
 import socket
+import ssl
 import time
 import uuid
 
@@ -100,6 +102,12 @@ class AFSClient(object):
         self._token = token
         self.validate_certs = validate_certs
         self.ca_path = ca_path
+        if ca_path and validate_certs and self.base.lower().startswith("https:"):
+            try:
+                ssl.create_default_context(cafile=ca_path)
+            except (OSError, ValueError) as e:
+                raise AFSError("ca_path %s cannot be used: %s" % (
+                    ca_path, getattr(e, "strerror", None) or to_text(e)))
         self.timeout = timeout
         self.retries = retries
         self.retry_delay = retry_delay
@@ -296,7 +304,7 @@ class AFSClient(object):
 
     def operation(self, project_id, name_or_id):
         for c in self.get("/projects/%s/operations" % seg(project_id)) or []:
-            if name_or_id in (c.get("name"), c.get("id")):
+            if _named(c, name_or_id):
                 return c
         return None
 
@@ -309,7 +317,7 @@ class AFSClient(object):
 
     def credential(self, workspace, name_or_id):
         for c in self.get("/workspaces/%s/credentials" % seg(workspace)) or []:
-            if name_or_id in (c.get("name"), c.get("id")):
+            if _named(c, name_or_id):
                 return c
         return None
 
@@ -322,7 +330,7 @@ class AFSClient(object):
 
     def environment_id(self, workspace, name_or_id):
         for env in self.get("/workspaces/%s/environments" % seg(workspace)) or []:
-            if name_or_id in (env.get("name"), env.get("id")):
+            if _named(env, name_or_id):
                 return env["id"]
         raise AFSError("Workspace %s has no execution environment %s" % (workspace, name_or_id), status=404,
                        error="not_found")
@@ -404,6 +412,29 @@ def end_refused(module, e, result):
 
 # --- compare and patch
 
+_SHORT_COMMIT = re.compile(r"^[0-9a-f]{7,40}$")
+
+
+def kept_text(value):
+    """A text as the server keeps it: it takes the blanks and line ends around one away."""
+    return to_text(value).strip()
+
+
+def _named(thing, name_or_id):
+    return name_or_id == thing.get("id") or kept_text(name_or_id) == kept_text(thing.get("name") or "")
+
+
+def _same_field(field, have, want, unordered):
+    """``_same`` for one field of an object. Both sides are read as the server keeps texts, so one
+    that kept the blanks compares right too. Only a field's own text: a start value keeps its own."""
+    if not isinstance(want, str):
+        return _same(have, want, unordered)
+    have, want = kept_text(have or ""), kept_text(want)
+    # A short commit is kept as its full id.
+    if field == "commit" and _SHORT_COMMIT.match(want.lower()):
+        return have.lower().startswith(want.lower())
+    return have == want
+
 
 def _same(have, want, unordered=False):
     if isinstance(want, dict):
@@ -433,11 +464,11 @@ def changes_between(current, wanted, nullable=(), unordered=()):
         if want is None:
             continue
         have = current.get(field)
-        if field in nullable and want == "":
+        if field in nullable and isinstance(want, str) and not kept_text(want):
             if have not in (None, ""):
                 out[field] = None
             continue
-        if not _same(have, want, field in unordered):
+        if not _same_field(field, have, want, field in unordered):
             out[field] = want
     return out
 
@@ -480,7 +511,17 @@ def ensure_present(check_mode, current, wanted, create, update, nullable=(), uno
         after = dict(current)
         after.update(dict((k, v) for k, v in changes.items() if k not in hidden))
         return True, after, diff
-    return True, update(changes), diff
+    after = update(changes)
+    if _unmoved(current, after, changes, hidden):
+        return False, after, dict(before={}, after={})
+    return True, after, diff
+
+
+def _unmoved(before, after, changes, hidden):
+    """Whether the server, asked for ``changes``, answers with what it had: it writes them its way."""
+    if not isinstance(after, dict) or any(f in hidden or f not in after for f in changes):
+        return False
+    return all(_same(before.get(f), after[f]) for f in changes)
 
 
 def ensure_absent(check_mode, current, delete):

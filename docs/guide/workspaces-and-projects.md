@@ -188,7 +188,8 @@ branch**, a line says what happened and takes the focus.
   repository copy** (hosted repositories are archived under `data/repos/deleted`; external upstream
   repositories are untouched), and **is refused while any run of the project is active**.
 - Administrators delete a workspace at the bottom of **Access**; deletion is refused while the
-  workspace still holds projects or [execution environments](environments.md).
+  workspace still holds projects, [execution environments](environments.md) or credentials. The
+  refusal names the credentials; the workspace's inventories go with it.
 
 The [API reference](/docs/api) lists every workspace, project, file, commit, branch and webhook call
 and who may make it.

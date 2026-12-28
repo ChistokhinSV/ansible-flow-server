@@ -146,6 +146,8 @@ const INBOX_KINDS = [
   'twice',
   // AFS-426: a dynamic workspace inventory whose newest read failed.
   'inventory',
+  // R3T7-2: a schedule or a signed link that launched nothing.
+  'not-launched',
 ];
 
 /** An object: the fields it always has, and those it may have. */
@@ -977,6 +979,17 @@ export const SCHEMAS = {
             certificate: obj({ notAfter: time, daysLeft: int, names: strings }),
             setting: obj({ refused: listOf(obj({ name: str, label: str, why: str })) }, {}),
             inventory: obj({ id: str, name: str, error: str }, { lastGood: time }),
+            notLaunched: obj(
+              {
+                by: of('schedule', 'link'),
+                id: str,
+                name: str,
+                operation: obj({ id: str, name: str }),
+                why: str,
+                times: int,
+              },
+              { off: { const: true } },
+            ),
           },
         ),
       ),

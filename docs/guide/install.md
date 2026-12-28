@@ -37,7 +37,8 @@ docker compose logs server | grep -i "setup code"
   `AFS_PORT=8443` explicitly, so the Compose container continues listening on plain HTTP port `8443`
   unless you change `AFS_PORT` / `AFS_PUBLISH_PORT` (see [HTTPS and the certificate](certificates.md)).
 - **Upgrade**: update `AFS_VERSION` **in `.env`**, then run `docker compose pull && docker compose up
-  -d` (see [Operations](operations.md)).
+  -d` (see [Operations](operations.md), also for
+  [jobs of 1.x that may be refused](operations.md#from-1x-jobs-that-ran-before-and-may-be-refused)).
 
 ## Install as a Linux service
 

@@ -214,6 +214,18 @@ def test_problems_of_a_refused_launch_are_listed(calls):
     assert "devices is required" in str(e.value) and "No inventory" in str(e.value)
 
 
+def test_a_wrong_ca_path_is_named(tmp_path):
+    missing = tmp_path / "no-such-ca.pem"
+    with pytest.raises(AFSError) as e:
+        client(ca_path=str(missing))
+    assert "ca_path %s cannot be used: No such file" % missing in e.value.message
+    other = tmp_path / "notes.txt"
+    other.write_text(u"not a certificate")
+    with pytest.raises(AFSError) as e:
+        client(ca_path=str(other))
+    assert str(other) in e.value.message
+
+
 def test_no_token_is_refused_before_any_request():
     with pytest.raises(AFSError) as e:
         AFSClient(URL, "")
@@ -249,6 +261,45 @@ def test_empty_string_clears_a_nullable_field():
     assert changes_between({"limit": "edge-r1"}, {"limit": ""}, nullable=("limit",)) == {"limit": None}
     # Already empty (absent on the server): nothing to send.
     assert changes_between({}, {"limit": ""}, nullable=("limit",)) == {}
+
+
+@pytest.mark.parametrize("have, want", [
+    ("The core network", "The core network\n"),
+    ("Hello", " Hello "),
+    # A server that kept the blanks (an older or a newer one) has them too, or not.
+    ("Hello\n", "Hello\n"),
+    ("Hello\n", "Hello"),
+])
+def test_a_text_is_compared_as_the_server_keeps_it(have, want):
+    for field in ("name", "description", "gitUrl", "gitRef", "cron", "timezone", "flowFile", "limit"):
+        assert changes_between({field: have}, {field: want}, nullable=("description",)) == {}
+    assert changes_between({"name": "Hello"}, {"name": "Hello there\n"}) == {"name": "Hello there\n"}
+
+
+def test_blanks_alone_clear_and_a_short_commit_is_its_full_one():
+    assert changes_between({}, {"description": " \n"}, nullable=("description",)) == {}
+    assert changes_between({"description": "x"}, {"description": "\n"}, nullable=("description",)) == {
+        "description": None}
+    full = {"commit": "c300821e56a6" + "0" * 28}
+    assert changes_between(full, {"commit": "C300821"}) == {}
+    assert changes_between(full, {"commit": "c300822"}) == {"commit": "c300822"}
+    # Start values keep their blanks on the server.
+    assert changes_between({"inputs": {"motd": "hi"}}, {"inputs": {"motd": "hi\n"}}) != {}
+
+
+def test_what_the_server_answers_as_it_was_is_no_change():
+    current = {"id": "s1", "timezone": "UTC"}
+    changed, obj, diff = ensure_present(False, current, {"timezone": ""}, None, lambda c: dict(current))
+    assert (changed, diff) == (False, {"before": {}, "after": {}})
+    # A secret is never answered: sending it is a change.
+    changed, obj, diff = ensure_present(False, current, {}, None, lambda c: dict(current),
+                                        hidden=("secret",), force={"secret": {"token": "x"}})
+    assert changed
+
+
+def test_a_name_with_blanks_finds_its_object(calls):
+    calls["answers"].append((200, [{"id": "c1", "name": "Nightly backup"}]))
+    assert client().operation("p1", " Nightly backup\n")["id"] == "c1"
 
 
 def test_unordered_lists_and_nested_dicts():

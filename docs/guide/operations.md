@@ -190,5 +190,39 @@ when it connects: let such runs end before you restore, when you can.
    - look at the devices of those runs, then start the server without that setting, start the
      workers, and turn the schedules on that you still want.
 
+### From 1.x: jobs that ran before and may be refused
+
+Version 2 stops before Ansible starts where a run could reach another device than you meant, say it
+went well when it did not, or lose something without a word. A schedule or a signed link that is
+refused for this [tells its people](notifications.md). After the upgrade, open each operation once and
+press **Launch** as far as its check, or run it in check mode, to see which of these it meets:
+
+- **Flows that run a playbook** ([what the server holds them to](import-playbooks.md)): the playbook
+  works on the controller (`localhost`, `delegate_to: localhost`, `local_action`): turn on **Its playbooks
+  may work on the controller**. It delegates to another device, uses `add_host` or `refresh_inventory`,
+  or names an include or a role only when it runs: take that out, or draw those tasks as steps of the
+  flow. It asks for a value (`vars_prompt`) without a default: add an input of that name. The operation
+  picks its devices by a pattern, or by a group of a dynamic inventory: name the devices. A schedule or
+  a signed link picks a device that is not in the inventory or outside the limit: take it out of the pick.
+- **Limits and host lists**: a limit with blanks that can be read in two ways, or a host list with a
+  pattern in it: write the names with commas between them.
+- **Inventories**: a file in the inventory folder that Ansible cannot read to its end (move it out, or
+  give it an ending Ansible skips, such as `.bak`); a host name that YAML reads as a number, a date or
+  yes/no (put it in quotes); a host range Ansible cannot read.
+- **Repository files**: the commit names files of a submodule or of Git LFS, which the server does not
+  have: bring them into the repository, or mark those that no run needs `export-ignore` in
+  `.gitattributes`.
+- **Flows**: a step carries a keyword that is not run and whose loss changes the run (`when`, `loop`,
+  `delegate_to`, `check_mode`, `no_log`, `until` and the like), or a join that holds back healthy hosts.
+  Open the flow: **Problems** names the step and the way out. A recovery wired to a playbook step's
+  failure ports is a warning only: no host ever gets there, the run stops and fails.
+- **Credentials**: more than one vault credential on an operation, or one that was deleted or cannot be
+  read any more: choose one that is there.
+- **Workers**: the operation asks for a worker that nobody registered.
+- **The API**: a real run started with a token at `/api/v2` sends the fingerprint of its plan
+  ([API](api-and-mcp.md)). Scripts at `/api/v1` and signed links need no change for this.
+- **Settings**: `AFS_GALAXY_URL` that is no address or has a password in it, and `AFS_CA_FILE` without a
+  certificate, stop the server's start and say so.
+
 The [API reference](/docs/api) lists every operational and administrative endpoint and who may call
 it.

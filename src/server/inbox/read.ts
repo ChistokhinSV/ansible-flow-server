@@ -9,8 +9,8 @@ type Db = Kysely<Schema>;
 const DAY_MS = 86_400_000;
 
 /** The kinds that may be marked read. */
-export const READABLE: readonly InboxKind[] = ['failed', 'draft', 'certificate', 'twice'];
-export const isReadable = (kind: string): kind is 'failed' | 'draft' | 'certificate' | 'twice' =>
+export const READABLE = ['failed', 'draft', 'certificate', 'twice', 'not-launched'] as const;
+export const isReadable = (kind: string): kind is (typeof READABLE)[number] & InboxKind =>
   (READABLE as readonly string[]).includes(kind);
 
 /** When each of a person's items was read, by `<kind> <id>`. */
@@ -126,5 +126,14 @@ export async function pruneInboxReads(db: Db, now = new Date()): Promise<number>
     .where('kind', '=', 'twice')
     .where('read_at', '<', before(30 + KEEP_DAYS))
     .executeTakeFirst();
-  return [failed, drafts, certificates, twice].reduce((n, r) => n + Number(r.numDeletedRows), 0);
+  // Still refused for the same reason long after it was read, it is said once more.
+  const notLaunched = await db
+    .deleteFrom('inbox_read')
+    .where('kind', '=', 'not-launched')
+    .where('read_at', '<', before(3 * KEEP_DAYS))
+    .executeTakeFirst();
+  return [failed, drafts, certificates, twice, notLaunched].reduce(
+    (n, r) => n + Number(r.numDeletedRows),
+    0,
+  );
 }

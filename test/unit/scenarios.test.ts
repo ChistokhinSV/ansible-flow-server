@@ -24,6 +24,7 @@ import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
 import { LaunchConfigs } from '../../src/server/launch/configs';
 import { createLogger } from '../../src/server/log';
+import type { NotLaunched } from '../../src/server/notify/notLaunched';
 import { Git } from '../../src/server/projects/git';
 import { createProject, createWorkspace, getProject } from '../../src/server/projects/store';
 import { ProjectSync } from '../../src/server/projects/sync';
@@ -92,7 +93,7 @@ for (const [name, config] of databases) {
     let configId: string;
     let first: string;
     let onPush = true;
-    const told: { owner: string; why: string; page: string }[] = [];
+    const told: NotLaunched[] = [];
     const tokens: Record<string, string> = {};
     const ids: Record<string, string> = {};
     const db = () => database.db;
@@ -210,7 +211,7 @@ for (const [name, config] of databases) {
         queue,
         log,
         scenarios,
-        scenariosRefused: (s, why, _commit, page) => told.push({ owner: s.owner, why, page }),
+        notLaunched: (t) => told.push(t),
       });
       app = buildApp({
         log,
@@ -527,8 +528,8 @@ for (const [name, config] of databases) {
       expect(s.last_result).toBe('refused');
       expect(told).toEqual([
         expect.objectContaining({
-          owner: ids.omar,
-          page: `/w/net/edge/launch/${other.id}/schedules`,
+          schedule: s.id,
+          commit: expect.stringMatching(/^[0-9a-f]{40}$/),
         }),
       ]);
       expect(told[0]?.why).toMatch(/has no scenarios/);

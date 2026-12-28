@@ -4,16 +4,24 @@
 
 The server sends notifications by **email** and **webhook** whenever action or attention is needed:
 
-| Event                                                  | Recipients                                                                                  |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
-| Run waiting at an [approval](approvals.md)             | Named approvers (or `approve` holders on the flow/workspace) + `notify` list                |
-| Approval decided or timed out                          | Run launcher + the approval's `notify` list                                                 |
-| Run ended                                              | Configured `notify` recipients on the [operation](runs.md#operations) (`failed` or `ended`) |
-| TLS certificate expiring (30/14/7/3/1 d)               | Administrators                                                                              |
-| [Event stream](event-streaming.md) stalled 15 min      | Administrators                                                                              |
-| [Worker](workers.md) offline 10 min                    | Administrators, once per outage                                                             |
-| Run out of contact with its worker                     | Run launcher + the flow's operators, once per run                                           |
-| Schedule refused: [scenarios](scenarios.md) not passed | The schedule's owner, once per commit                                                       |
+| Event                                             | Recipients                                                                                  |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Run waiting at an [approval](approvals.md)        | Named approvers (or `approve` holders on the flow/workspace) + `notify` list                |
+| Approval decided or timed out                     | Run launcher + the approval's `notify` list                                                 |
+| Run ended                                         | Configured `notify` recipients on the [operation](runs.md#operations) (`failed` or `ended`) |
+| TLS certificate expiring (30/14/7/3/1 d)          | Administrators                                                                              |
+| [Event stream](event-streaming.md) stalled 15 min | Administrators                                                                              |
+| [Worker](workers.md) offline 10 min               | Administrators, once per outage                                                             |
+| Run out of contact with its worker                | Run launcher + the flow's operators, once per run                                           |
+| [Schedule](schedules.md) launched nothing         | Its owner + the operation's `notify` recipients, once for a reason (see below)              |
+| [Signed link](actions.md) launched nothing        | Who made it + the operation's `notify` recipients, once for a reason (see below)            |
+
+**When a schedule or a signed link launches nothing** (the flow has errors, the owner may no longer
+launch it, a device is gone from the inventory, a value is missing or wrong), nobody sits in front of it.
+The message says why. The same reason is told once, not at every try, until it has launched again or
+the schedule was changed; scenarios that did not pass are told once for each commit. When none of those
+people has an address, the flow's operators are told, then the administrators. A time skipped because
+the schedule says so (**skip** after downtime or while its run goes) is not told.
 
 ## Email, webhooks and signing
 

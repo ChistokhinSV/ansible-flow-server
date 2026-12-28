@@ -19,6 +19,8 @@ import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
 import { LaunchConfigs } from '../../src/server/launch/configs';
 import { createLogger, type Logger } from '../../src/server/log';
+import { Notifier } from '../../src/server/notify/notifier';
+import type { NotLaunched } from '../../src/server/notify/notLaunched';
 import { Git } from '../../src/server/projects/git';
 import { createProject, createWorkspace, getProject } from '../../src/server/projects/store';
 import { ProjectSync } from '../../src/server/projects/sync';
@@ -60,6 +62,7 @@ for (const [name, config] of databases) {
     let log: Logger;
     let git: Git;
     let queue: RunQueue;
+    let notifier: Notifier;
     const db = () => database.db;
     const call = (
       who: string,
@@ -146,7 +149,13 @@ for (const [name, config] of databases) {
         tokens[u.login] = (await createToken(db(), u.id, { name: 't' })).token;
       }
       queue = new RunQueue(db(), database.kind, key, { maxRuns: 4, perProject: 4 });
-      schedules = new Schedules({ db: db(), git, sync, queue, log });
+      // Its messages stay in the outbox: nothing is sent.
+      notifier = new Notifier(db(), [], log, {
+        publicUrl: 'https://flows.example.com',
+        keepDays: 30,
+      });
+      const notLaunched = (told: NotLaunched) => notifier.notLaunched(told);
+      schedules = new Schedules({ db: db(), git, sync, queue, log, notLaunched });
       app = buildApp({
         log,
         database,
@@ -155,6 +164,7 @@ for (const [name, config] of databases) {
         runs: queue,
         projects: { git, sync, allowLocal: true },
         schedules,
+        notifier,
       });
     });
     afterAll(async () => {
@@ -653,6 +663,115 @@ for (const [name, config] of databases) {
       expect(fixed.last).toMatchObject({ result: 'ok' });
       expect(fixed.last.errors).toBeUndefined();
       expect((await call('rita', 'DELETE', at(`/${s.id}`))).statusCode).toBe(204);
+    });
+
+    // R3T7-2: nobody looks at a schedule's page when it launches nothing.
+    it('a schedule that launches nothing is told once for a reason, until it launches', async () => {
+      const mail = (login: string, email: string | null) =>
+        db().updateTable('user_account').set({ email }).where('login', '=', login).execute();
+      for (const login of ['rita', 'omar', 'dana']) await mail(login, `${login}@example.com`);
+      await call('rita', 'PATCH', `/operations/${configId}`, {
+        notify: { when: 'failed', to: ['omar'] },
+      });
+      const s = (
+        await call('rita', 'POST', at(), {
+          name: 'Nightly check',
+          kind: 'cron',
+          cron: '30 3 * * *',
+          timezone: 'UTC',
+          mode: 'check',
+        })
+      ).json();
+      await db().deleteFrom('notification').execute();
+      const fire = async () => {
+        await due(s.id);
+        await schedules.tick();
+        await notifier.idle();
+      };
+      const told = async () =>
+        (await db().selectFrom('notification').selectAll().orderBy('created_at').execute()).map(
+          (n) => `${n.event} ${n.recipient} ${JSON.parse(n.message_json).subject}`,
+        );
+      const waits = async (who: string, read = '') =>
+        (await call(who, 'GET', `/inbox${read}`))
+          .json()
+          .items.filter((i: { notLaunched?: { id: string } }) => i.notLaunched?.id === s.id);
+      const broken = HELLO.replace('key: facts', 'key: ping');
+
+      source.commit({ 'flows/hello.flow.yaml': broken }, 'Two steps with one key');
+      await fire();
+      const once = ['omar', 'rita'].map(
+        (l) => `schedule.refused ${l} Schedule "Nightly check" did not run`,
+      );
+      expect((await told()).sort()).toEqual(once);
+      // The next fires, also of a newer commit, are refused for the same reason: said once.
+      source.commit({ 'flows/hello.flow.yaml': `${broken}\n` }, 'Still two');
+      await fire();
+      await fire();
+      expect((await told()).sort()).toEqual(once);
+      for (const who of ['rita', 'omar'])
+        expect(await waits(who)).toEqual([
+          expect.objectContaining({
+            kind: 'not-launched',
+            title: expect.stringMatching(/^The schedule Nightly check did not run: The flow has/),
+            notLaunched: expect.objectContaining({ by: 'schedule', times: 3 }),
+          }),
+        ]);
+      // dana administers, and is not among those told of a failed run.
+      expect(await waits('dana')).toEqual([]);
+      // Read by one person, it waits for the other; it says nothing new while the reason stays.
+      const [item] = await waits('rita');
+      await call('rita', 'POST', '/inbox/read', { items: [{ kind: item.kind, id: item.id }] });
+      await fire();
+      expect(await waits('rita')).toEqual([]);
+      expect(await waits('rita', '?read=1')).toHaveLength(1);
+      expect(await waits('omar')).toHaveLength(1);
+
+      // It launches: nothing waits. Refused again later, it is told again.
+      source.commit({ 'flows/hello.flow.yaml': HELLO }, 'One key each');
+      await fire();
+      expect((await runsOf(s.id)).length).toBe(1);
+      expect(await waits('omar')).toEqual([]);
+      source.commit({ 'flows/hello.flow.yaml': broken }, 'Two again');
+      await db().updateTable('run').set({ state: 'succeeded' }).execute();
+      await fire();
+      expect(await told()).toHaveLength(4);
+      expect(await waits('rita')).toHaveLength(1);
+
+      // Skipped as it asks to be: nobody is told, and what stands is not hidden by it.
+      await call('rita', 'PATCH', at(`/${s.id}`), { missed: 'skip' });
+      await due(s.id, 30);
+      await schedules.tick();
+      await notifier.idle();
+      expect(await told()).toHaveLength(4);
+      expect(await waits('omar')).toHaveLength(1);
+
+      // Its owner is gone and nobody is named: the flow's operators, then the administrators.
+      await db().deleteFrom('notification').execute();
+      await call('rita', 'PATCH', `/operations/${configId}`, { notify: null });
+      await db()
+        .updateTable('user_account')
+        .set({ disabled: 1 })
+        .where('login', '=', 'rita')
+        .execute();
+      await fire();
+      expect(await told()).toEqual(['schedule.refused omar Schedule "Nightly check" did not run']);
+      expect((await waits('omar'))[0]?.notLaunched.why).toBe('Its owner rita is disabled');
+      expect(await waits('dana')).toHaveLength(1);
+      await mail('omar', null);
+      await db().deleteFrom('notification').execute();
+      await fire();
+      expect(await told()).toEqual(['schedule.refused dana Schedule "Nightly check" did not run']);
+
+      await db()
+        .updateTable('user_account')
+        .set({ disabled: 0 })
+        .where('login', '=', 'rita')
+        .execute();
+      source.commit({ 'flows/hello.flow.yaml': HELLO }, 'One key each again');
+      await sync.sync(project);
+      expect((await call('rita', 'DELETE', at(`/${s.id}`))).statusCode).toBe(204);
+      expect(await waits('dana')).toEqual([]);
     });
 
     it('AFS-150: a schedule whose flow is gone is turned off at its fire, saying why', async () => {

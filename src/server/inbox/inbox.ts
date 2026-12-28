@@ -15,6 +15,7 @@ import type { RunQueue } from '../runs/queue';
 import { pauseTitle } from '../runs/words';
 import type { CertificateInfo } from '../tls/types';
 import { contactItems } from './contact';
+import { notLaunchedItems } from './notLaunched';
 import { certificateRead, type Reads, readKey, readsOf } from './read';
 import type {
   Inbox,
@@ -281,6 +282,9 @@ export async function inboxFor(
   // AFS-332: runs out of contact, and hosts changed by both a lost run and its run again.
   items.push(...(await contactItems(db, who, now, places, levelOn, runOf, reads)));
 
+  // R3T7-2: schedules and signed links whose newest try launched nothing.
+  items.push(...(await notLaunchedItems(db, who, now, places, levelOn, reads)));
+
   // Drafts the asker changed and nobody saved, and whether their flow moved on since.
   const drafts = await draftsOf(deps, who, places, levelOn, reads);
   items.push(...drafts.items);
@@ -377,6 +381,7 @@ export async function inboxFor(
     'twice',
     'contact',
     'failed',
+    'not-launched',
     'inventory',
     'certificate',
     'setting',
