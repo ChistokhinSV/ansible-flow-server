@@ -234,6 +234,9 @@ const filterOf = (c: Choices): AuditFilter => ({
   ...(c.until ? { to: dayAfter(c.until) } : {}),
 });
 
+const EXPORTED =
+  'The newest 50,000 entries of this filter at most: with more, the file’s name says of how many';
+
 export function AuditPage() {
   const [choices, setChoices] = useState<Choices>(choicesInAddress);
   const filter = filterOf(choices);
@@ -299,10 +302,20 @@ export function AuditPage() {
         <Link className="button" to="/admin/settings#retention">
           Retention
         </Link>
-        <a className="button" href={auditExport({ ...filter, format: 'csv' })} download>
+        <a
+          className="button"
+          href={auditExport({ ...filter, format: 'csv' })}
+          title={EXPORTED}
+          download
+        >
           Export CSV
         </a>
-        <a className="button" href={auditExport({ ...filter, format: 'json' })} download>
+        <a
+          className="button"
+          href={auditExport({ ...filter, format: 'json' })}
+          title={EXPORTED}
+          download
+        >
           Export JSON
         </a>
       </PageHead>

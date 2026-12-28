@@ -330,6 +330,27 @@ for (const [name, config] of databases) {
       });
     });
 
+    it('an export cut at its limit says of how many, in its name, a header and the log', async () => {
+      const all = await app.inject({
+        method: 'GET',
+        url: '/api/v2/audit/export?format=json&action=workspace',
+        headers: { cookie: admin },
+      });
+      const total = (all.json() as AuditEntry[]).length;
+      expect(total).toBeGreaterThan(1);
+      expect(all.headers['content-disposition']).not.toContain('newest');
+      expect(all.headers['x-total-count']).toBe(String(total));
+      const cut = await app.inject({
+        method: 'GET',
+        url: '/api/v2/audit/export?format=json&action=workspace&limit=1',
+        headers: { cookie: admin },
+      });
+      expect(cut.json()).toHaveLength(1);
+      expect(cut.headers['content-disposition']).toContain(`-newest-1-of-${total}.json"`);
+      expect(cut.headers['x-total-count']).toBe(String(total));
+      expect(await newest('audit.export')).toMatchObject({ detail: { entries: 1, of: total } });
+    });
+
     it('names what a page mentions by id while it exists (AFS-106)', async () => {
       const made = await app.inject({
         method: 'POST',

@@ -119,13 +119,12 @@ export interface AuditFilter {
   limit?: number;
 }
 
-/** A page of entries, the newest first, and the cursor of the page after it. */
-export async function listAudit(
-  db: Kysely<Schema>,
-  filter: AuditFilter = {},
-): Promise<{ entries: AuditEntry[]; next?: string }> {
-  const limit = Math.min(Math.max(filter.limit ?? 100, 1), 50_000);
-  let query = db.selectFrom('audit_entry').selectAll();
+/** The most entries one page or one export has. */
+export const MOST_ENTRIES = 50_000;
+
+/** The entries a filter takes, whatever the page. */
+function matching(db: Kysely<Schema>, filter: AuditFilter) {
+  let query = db.selectFrom('audit_entry');
   if (filter.actor?.trim()) {
     // The typed text as itself: LIKE's own characters escaped with "!".
     const typed = filter.actor
@@ -160,6 +159,24 @@ export async function listAudit(
   if (filter.source) query = query.where('source', '=', filter.source);
   if (filter.from) query = query.where('at', '>=', filter.from);
   if (filter.to) query = query.where('at', '<', filter.to);
+  return query;
+}
+
+/** How many entries a filter takes: an export that is cut says of how many. */
+export async function countAudit(db: Kysely<Schema>, filter: AuditFilter = {}): Promise<number> {
+  const row = await matching(db, filter)
+    .select((eb) => eb.fn.countAll<number>().as('n'))
+    .executeTakeFirst();
+  return Number(row?.n ?? 0);
+}
+
+/** A page of entries, the newest first, and the cursor of the page after it. */
+export async function listAudit(
+  db: Kysely<Schema>,
+  filter: AuditFilter = {},
+): Promise<{ entries: AuditEntry[]; next?: string }> {
+  const limit = Math.min(Math.max(filter.limit ?? 100, 1), MOST_ENTRIES);
+  let query = matching(db, filter).selectAll();
   // Entries of one millisecond are told apart by their id: the cursor is both.
   const cursor = filter.before ? cursorOf(filter.before) : undefined;
   if (cursor)
