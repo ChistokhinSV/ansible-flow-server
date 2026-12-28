@@ -164,3 +164,70 @@ it('an inventory Ansible refuses is not said to name no hosts', async () => {
     'A run will not start: Ansible stops reading the inventory at hosts.ini, line 1',
   );
 });
+
+describe('files beside the inventories of a folder', () => {
+  const HOSTS_YML = 'all:\n  children:\n    edge:\n      hosts:\n        fw-01:\n        fw-02:\n';
+  /** The ones the run's own check passes over (inventoryCheckDocker.test.ts). */
+  const PAPERS = {
+    README: 'Inventory of the Oslo site\n\nEdit hosts.yml and push. Ask Dana.\n',
+    LICENSE: 'MIT License\n\nPermission is hereby granted, free of charge\n',
+    Makefile: 'all:\n\tansible-inventory -i . --graph\n',
+    'hosts.j2': '[access]\n{% for h in access %}\n{{ h }}\n{% endfor %}\n',
+    'export.csv': 'name;address;rack one\nsw-edge-01;192.0.2.1;row two\n',
+    'hosts.example': '[access]\nsw-old-01 here goes the address\n',
+    'hosts.yml.orig': 'all: [unclosed\n',
+    'requirements.yml': '- name: community.general\n',
+    keep: '',
+    notes: 'Racks in Oslo\nAsk Dana for the key of room two.\n',
+  };
+  const at = (files: Record<string, string>) =>
+    Object.fromEntries(Object.entries(files).map(([name, text]) => [`site/${name}`, text]));
+
+  it('that are no inventory stop nothing before the launch either, and give no hosts (R3T2-1)', async () => {
+    const { index, answer, refused, overlay } = await read(
+      at({ 'hosts.yml': HOSTS_YML, ...PAPERS }),
+      'site',
+    );
+    expect(refused).toBeUndefined();
+    expect(answer.stops).toBeUndefined();
+    expect(index?.hosts).toEqual(['fw-01', 'fw-02']);
+    // The Inventory tab names them as notes, not as lines Ansible refuses.
+    const { read: data, strict } = await readNamed(overlay.fs(), 'site');
+    const shown = asShown(data, strict);
+    expect(shown.problems.filter((p) => !p.goesOn)).toEqual([]);
+    expect(shown.problems.map((p) => p.file)).toContain('site/Makefile');
+  });
+
+  it('count as far as Ansible reads them, as on a run', async () => {
+    // Compared with ansible-inventory 2.19 and 2.21: one, two and sw-old-00 are hosts there.
+    const { index, refused } = await read(
+      at({
+        'hosts.yml': HOSTS_YML,
+        notes: 'one\ntwo\nthree four\nfive\nsix seven\neight nine\n',
+        'hosts.example': '[access]\nsw-old-00\nsw-old-01 here goes the address\nsw-old-02\n',
+      }),
+      'site',
+    );
+    expect(refused).toBeUndefined();
+    expect([...(index?.hosts ?? [])].sort()).toEqual(['fw-01', 'fw-02', 'one', 'sw-old-00', 'two']);
+  });
+
+  it.each([
+    ['another YAML file', { 'more.yml': 'all: [unclosed\n' }, 'site/more.yml, line 2'],
+    [
+      'a flat list',
+      { switches: 'sw-01 rack=A1\nsw-02 rack A2\nsw-03 rack=A3\n' },
+      'site/switches, line 2',
+    ],
+    ['an INI file without an ending', { more: '[edge]\nfw-03\nfw-04:\n' }, 'site/more, line 3'],
+  ])('that may hold hosts still stop it: %s', async (_, more, where) => {
+    const { answer, refused } = await read(at({ 'hosts.yml': HOSTS_YML, ...more }), 'site');
+    expect(refused).toContain(where);
+    expect(answer.stops).toBe(where);
+  });
+
+  it('is an inventory when it is the one that was chosen', async () => {
+    const { refused } = await read({ Makefile: 'all:\n\tone two\n' }, 'Makefile');
+    expect(refused).toContain('Makefile, line');
+  });
+});

@@ -35,6 +35,8 @@ function firstRange(name: string): { why: string } | { next: string } | undefine
 }
 
 export function rangeProblem(name: string): string | undefined {
+  if (name.endsWith(':'))
+    return `${name} ends with a colon, which Ansible keeps for a port, so it stops there, without the hosts after it. Write ${name.replace(/:+$/, '')}`;
   // The brackets of `[192.0.2.7]:22` are no range.
   let left = hostWord(name).name;
   for (let n = 0; n < 20; n++) {
@@ -49,6 +51,8 @@ export function rangeProblem(name: string): string | undefined {
 
 interface Text {
   path: string;
+  /** What reads it, when that is known: ini or yaml. */
+  kind?: string;
   text: string;
 }
 interface Found {
@@ -58,10 +62,13 @@ interface Found {
 }
 
 /** The host names written in an inventory's file, each with the character or line it is at. */
-function namesIn({ path, text }: Text): { name: string; line: number }[] {
-  if (!text.includes('[')) return [];
+function namesIn({ path, text, kind }: Text): { name: string; line: number }[] {
+  if (!text.includes('[') && !/^\s*\S*:(\s|$)/m.test(text)) return [];
   const yaml =
-    /\.(ya?ml|json)$/i.test(path) || (!/\.ini$/i.test(path) && /^(---|[\w-]+:\s*$)/m.test(text));
+    kind === 'yaml' ||
+    (kind !== 'ini' &&
+      (/\.(ya?ml|json)$/i.test(path) ||
+        (!/\.ini$/i.test(path) && /^(---|[\w-]+:\s*$)/m.test(text))));
   if (!yaml) {
     let vars = false;
     return text.split(/\r?\n/).flatMap((raw, line) => {

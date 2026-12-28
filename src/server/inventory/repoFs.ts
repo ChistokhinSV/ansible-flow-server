@@ -10,7 +10,7 @@ export interface RepoFs extends InventoryFs {
 }
 
 export const LINK = '120000';
-const HOPS = 10;
+const HOPS = 40;
 const VARS = /(^|\/)(host|group)_vars\//;
 const isVault = (text: string) => /^\s*\$ANSIBLE_VAULT;/.test(text);
 const size = (bytes: number) =>

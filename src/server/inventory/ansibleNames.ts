@@ -29,6 +29,7 @@ import { buildVarIndex, type VarIndex } from '@ansible-flow/core/inventory/varIn
 import { ansibleScalar, nodeOf, pairsOf, parseAnsible } from '@ansible-flow/core/yaml/ansible';
 import { isMap, isScalar } from 'yaml';
 import { hostWord, iniHost, nameProblem, renamedWord } from './hostName';
+import { isPaper, paperText, withoutPapers } from './papers';
 import { rangeProblems } from './ranges';
 import {
   fitting,
@@ -210,8 +211,12 @@ const refusedNames = (path: string, kind: string, text: string): InventoryProble
 export type NamedData = Omit<InventoryData, 'problems'> & { problems: Said[] };
 
 /** What `asAnsible` gives, to be shown only: of a variable in two files, with the value a run uses. */
-export function asShown(data: InventoryData, strict = false): NamedData {
-  const named = asAnsible(data, strict);
+export function asShown(given: InventoryData, strict = false): NamedData {
+  const { data, notes } = withoutPapers(given);
+  const read = asAnsible(data, strict);
+  // A group such a file only names stops Ansible in that file alone.
+  const problems = read.problems.filter((p) => !notes.some((n) => n.file === p.file));
+  const named = notes.length ? { ...read, problems: [...problems, ...notes] } : read;
   return LAST_WINS ? named : { ...named, texts: named.texts.toReversed() };
 }
 
@@ -311,20 +316,15 @@ export function unreadSource(fs: InventoryFs, read: InventoryData): string | und
 
 /**
  * The first line at which Ansible stops reading one of the files, leaving out the hosts after it.
- * In a folder a file that holds no host is no reason (a README, a requirements file), as in the
- * run's own check.
+ * In a folder a file that is no inventory is no reason (a README, a Makefile, a requirements
+ * file), as in the run's own check.
  */
 export function stopsAt({ read, strict }: { read: InventoryData; strict: boolean }) {
   const data = asAnsible(read, strict);
   const named = new Set(data.named.map(cleaned));
-  const holds = (file: string) => {
-    if (named.has(file)) return true;
-    if (!data.entries.some((e) => e.file === file)) return false;
-    if (/\.(ya?ml|json|ini)$/i.test(file)) return true;
-    const text = data.texts.find((t) => t.path === file)?.text ?? '';
-    return !/\.\w+$/.test(file) && /^\s*\[[^\]\s]+\]|^[\w-]+:\s*$/m.test(text);
-  };
-  const ofHosts = new Set(data.texts.map((t) => t.path).filter(holds));
+  const ofHosts = new Set(
+    read.texts.filter((t) => named.has(t.path) || !isPaper(t.path, t.text)).map((t) => t.path),
+  );
   return [...data.problems, ...rangeProblems(data.texts, data.problems)].find(
     (p: Said) => ofHosts.has(p.file) && !p.goesOn,
   );
@@ -347,6 +347,7 @@ function namedFs(
       ))();
     return (await sources).some((s) => path === s || path.startsWith(`${s}/`));
   };
+  const inFolder = async (path: string) => !(await sources)?.includes(path);
   return {
     ...fs,
     read: async (given) => {
@@ -357,6 +358,8 @@ function namedFs(
       if (!(await isSource(path))) return text;
       const kind = sourceKind(path, text);
       if (!isStaticKind(kind)) return text;
+      const paper = (await inFolder(path)) ? paperText(path, kind, text) : undefined;
+      if (paper) return paper.text;
       const plain = readable(path, kind, text).text;
       for (const p of refusedNames(path, kind, plain)) refused(p);
       return READS_NAMES ? plain : withNames(path, kind, plain);
