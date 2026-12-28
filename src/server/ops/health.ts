@@ -15,6 +15,8 @@ export interface Readiness {
     database: { state: CheckState };
     data?: { state: CheckState; freeBytes?: number };
     engine?: { state: CheckState; engine: string };
+    /** Only when this server takes no work: another one works on its database. */
+    work?: { state: CheckState };
   };
   /**
    * AFS-200: settings saved in the pages that wait for a restart, by name. It does not change the
@@ -29,6 +31,8 @@ export interface ReadinessDeps {
   dataDir?: string;
   /** The engine runs use now; undefined: none answers. Without the function: not checked. */
   engine?: () => string | undefined;
+  /** Whether it takes the database's work; without the function: not checked. */
+  works?: () => boolean;
   /** Below this much free space the server is degraded (AFS_MIN_FREE_MB). */
   minFreeBytes?: number;
   /** AFS-200: the settings saved for the next start (settings/settings.ts). */
@@ -82,6 +86,7 @@ export async function readiness(d: ReadinessDeps): Promise<Readiness> {
     const engine = d.engine();
     checks.engine = engine ? { state: 'ok', engine } : { state: 'warn', engine: 'none' };
   }
+  if (d.works?.() === false) checks.work = { state: 'warn' };
   const states = Object.values(checks).map((c) => c.state);
   const restart = d.restartNeeded?.() ?? [];
   return {

@@ -21,6 +21,7 @@ import { type Config, publicHost, withoutPassword } from './config';
 import { openDatabase, SERVER_NAME } from './db/database';
 import { migrate } from './db/migrations';
 import { instanceId } from './db/settings';
+import { WorkHold } from './db/workHold';
 import { Environments } from './environments/environments';
 import { type Galaxy, galaxyClient } from './environments/galaxy';
 import { serverDefault } from './environments/serverDefault';
@@ -306,6 +307,11 @@ async function startHeld(
     warnOfExpiry();
   }
 
+  // A PostgreSQL database can be reached by a second server; a SQLite file is in the data folder.
+  const work =
+    database.kind === 'postgres' ? new WorkHold(database.db, given.dataDir, log) : undefined;
+  const holds = () => work?.holds !== false;
+  let takingOver: Promise<void> | undefined;
   let app: ReturnType<typeof buildApp> | undefined;
   let redirect: Server | undefined;
   let unwatch: (() => void) | undefined;
@@ -583,6 +589,7 @@ async function startHeld(
     if (served) notify.certificate(served.info);
     // A worker that stops answering lets its runs go: back to the queue, or lost (runs/queue.ts).
     leases = setInterval(() => {
+      if (!holds()) return;
       // AFS-28: approvals whose time ran out time out, and their runs go on.
       void timeOutDue(database.db, runs, new Date(), (run, gate) =>
         notify.approvalDecided(run, gate),
@@ -630,10 +637,6 @@ async function startHeld(
       );
     }, 15_000);
     leases.unref();
-    // AFS-517: lost runs an earlier version counted without the devices nobody heard of.
-    void recountLost({ db, git, queue: runs }).catch((e) =>
-      log.warn({ err: e }, 'The hosts of earlier lost runs were not counted again'),
-    );
     projects = new ProjectSync(db, git, log, async (project) => {
       if (!project.gitCredential) return undefined;
       // AFS-241: a part taken from a secret provider is read for this fetch only; what the
@@ -654,6 +657,7 @@ async function startHeld(
       sync: projects,
       queue: runs,
       log,
+      mayFire: holds,
       scenarios,
       scenariosRefused: (schedule, why, commit, page) =>
         notify.scheduleRefused(schedule, why, commit, page),
@@ -740,6 +744,7 @@ async function startHeld(
       readiness: {
         dataDir: config.dataDir,
         engine: () => executor?.engineName,
+        works: holds,
         get minFreeBytes() {
           return (config.minFreeMb ?? 1024) * 1024 * 1024;
         },
@@ -888,7 +893,8 @@ async function startHeld(
         },
       },
     );
-    runs.builtInWaits = () => executor?.notTaking;
+    runs.builtInWaits = () => work?.notTaking ?? executor?.notTaking;
+    runs.mayTake = holds;
     // AFS-31: directories bring their people in step on their own schedule (and disable those
     // they no longer have, signed in or not).
     directories = new DirectorySync(
@@ -906,6 +912,7 @@ async function startHeld(
     };
     stopPruning = () => Promise.allSettled([...pruning]);
     const prune = () => {
+      if (!holds()) return;
       track(
         pruneAudit(database.db, config.auditKeepDays).then(
           (n) => {
@@ -971,7 +978,6 @@ async function startHeld(
         ),
       );
     };
-    prune();
     retention = setInterval(prune, 60 * 60 * 1000);
     retention.unref();
 
@@ -1032,17 +1038,36 @@ async function startHeld(
     // AFS-512: work is taken last, after all that can stop this start (a port that is taken, a
     // folder that cannot be read): a start that fails must not use up a waiting run or a schedule,
     // and with a restart policy one after the other.
-    await environments.start();
-    // From now on the projects' sources are looked at when they are due.
-    projects.start();
-    // Runs are taken when a container engine answers.
-    await executor.start();
-    // AFS-34: schedules fire from here: due ones are looked for every half minute.
-    schedules.start();
-    inventoryReads.start();
-    directories.start();
-
     let stopping: Promise<void> | undefined;
+    const parts = { environments, projects, executor, schedules, inventoryReads, directories };
+    const takeWork = async () => {
+      // AFS-517: lost runs an earlier version counted without the devices nobody heard of.
+      void recountLost({ db, git, queue: runs }).catch((e) =>
+        log.warn({ err: e }, 'The hosts of earlier lost runs were not counted again'),
+      );
+      prune();
+      await parts.environments.start();
+      // From now on the projects' sources are looked at when they are due.
+      parts.projects.start();
+      // Runs are taken when a container engine answers.
+      await parts.executor.start();
+      if (stopping) return;
+      // AFS-34: schedules fire from here: due ones are looked for every half minute.
+      parts.schedules.start();
+      parts.inventoryReads.start();
+      parts.directories.start();
+    };
+    await work?.start();
+    if (holds()) await takeWork();
+    else if (work)
+      work.onHeld = () => {
+        // Once: what is started stays, and takes nothing while the work is not this server's.
+        if (stopping || takingOver) return;
+        takingOver = takeWork().catch((e) =>
+          log.error({ err: e }, 'Taking over the work of the database failed: restart this server'),
+        );
+      };
+
     return {
       url,
       ...(redirectUrl ? { redirectUrl } : {}),
@@ -1059,6 +1084,7 @@ async function startHeld(
           clearInterval(retention);
           redirect?.close();
           redirect?.closeAllConnections();
+          await takingOver;
           // A fetch that is going is waited for: a mirror is not left half written.
           directories?.stop();
           await schedules?.stop();
@@ -1071,6 +1097,7 @@ async function startHeld(
           // Messages being written or sent are finished; the rest wait in the outbox.
           await notifier?.stop();
           await streamer?.stop();
+          await work?.stop();
           await database.close();
           log.info('Stopped');
         })();
@@ -1093,6 +1120,7 @@ async function startHeld(
     await stopPruning();
     await notifier?.stop().catch(() => undefined);
     await streamer?.stop().catch(() => undefined);
+    await work?.stop();
     await database.close().catch(() => undefined);
     throw e;
   }

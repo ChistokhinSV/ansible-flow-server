@@ -118,6 +118,16 @@ for (const [name, config] of databases) {
       expect(told).toEqual([id]);
     });
 
+    it('a server beside another one on its database gives no run out, to any worker', async () => {
+      const q = queue();
+      await fill(q, [a]);
+      q.mayTake = () => false;
+      expect(await q.claim('afs-1', at(10))).toBeUndefined();
+      expect(await q.claim('dc-east-1', at(10), 'w-east')).toBeUndefined();
+      q.mayTake = () => true;
+      expect(await q.claim('afs-1', at(10))).toBeDefined();
+    });
+
     it("a scenario check before the first run leaves it #1, and is not a flow's last run (AFS-343)", async () => {
       const q = queue();
       const check = await q.enqueueScenarios(

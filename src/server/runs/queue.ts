@@ -666,6 +666,9 @@ export class RunQueue {
   /** AFS-464: why the built-in worker of this server takes no run now (its executor says). */
   builtInWaits?: () => string | undefined;
 
+  /** Whether this server may give out runs: not beside another one on its database (serve.ts). */
+  mayTake?: () => boolean;
+
   /** AFS-330: the targeting settings now, with their defaults. */
   private settings(): TargetSettings & { queueWaitMinutes: number } {
     const t = this.targeting;
@@ -1490,6 +1493,7 @@ export class RunQueue {
    * and does not hold back runs of other projects behind it.
    */
   async claim(worker: string, now = new Date(), workerId = BUILT_IN): Promise<Job | undefined> {
+    if (this.mayTake?.() === false) return undefined;
     const job = await this.claimed(worker, now, workerId);
     if (job) this.onStarted?.(job.run.id);
     return job;
