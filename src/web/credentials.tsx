@@ -8,6 +8,7 @@
 
 import { useId, useState } from 'react';
 import {
+  ADDRESS_FIELD,
   BECOME_METHODS,
   type CredentialKind,
   envNameProblem,
@@ -28,6 +29,7 @@ import {
   refProblem,
   type SecretRef,
 } from '../server/secrets/providers/types';
+import { sameServer, secretAgain } from '../server/secrets/sameServer';
 import { api, type Credential } from './api';
 import { useChangedSince, wasOf } from './changedSince';
 import { ask } from './confirm';
@@ -444,13 +446,17 @@ function CredentialForm({
   );
   const choices = providers.data ?? [];
   // A change keeps the secret unless asked to replace it.
-  const [replace, setReplace] = useState(!editing);
+  const [replaceAsked, setReplace] = useState(!editing);
   const kindId = useId();
   const becomeList = useId();
   const spec = SPEC[kind];
   /** Whether any secret part is kept here (not all read from a provider). */
   const storedHere =
     kind === 'env' ? variables.some((v) => !v.ref) : spec.secret.some((f) => !refs[f]);
+  // R2T4-7: a secret given for one server is asked again for another.
+  const at = ADDRESS_FIELD[kind];
+  const moved = !!editing && !!at && storedHere && !sameServer(editing.fields[at], fields[at]);
+  const replace = replaceAsked || moved;
   const secretPart = () =>
     kind === 'env'
       ? Object.fromEntries(
@@ -633,11 +639,21 @@ function CredentialForm({
           without it, so it is not offered when every part comes from a provider. */}
       {editing && (kind === 'env' || storedHere) && (
         <label className="choice">
-          <input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} />
+          <input
+            type="checkbox"
+            checked={replace}
+            disabled={moved}
+            onChange={(e) => setReplace(e.target.checked)}
+          />
           {kind === 'env'
             ? 'Replace the secret (every variable: give them all again)'
             : 'Replace the secret stored here'}
         </label>
+      )}
+      {moved && !replaceAsked && (
+        <p className="notice warn" role="status">
+          {secretAgain(spec.secret.map(inWords).join(' and '))}.
+        </p>
       )}
       {kind === 'env'
         ? replace && (

@@ -5,6 +5,7 @@
 import { type ReactNode, useState } from 'react';
 import type { Mapping, Provider, ProviderInput, SignInMethods } from '../server/auth/oidc/types';
 import type { Group } from '../server/auth/users';
+import { AGAIN_HINT, sameServer } from '../server/secrets/sameServer';
 import { api } from './api';
 import { useChangedSince, wasOf } from './changedSince';
 import { ask } from './confirm';
@@ -205,6 +206,8 @@ function ProviderForm({
 }) {
   const [d, setD] = useState(draft);
   const set = (change: Partial<Draft>) => setD((x) => ({ ...x, ...change }));
+  // R2T4-7: the client secret was given for one issuer: another asks for it again.
+  const moved = !!draft.id && !draft.replaceSecret && !sameServer(draft.issuer, d.issuer);
   const body = (): Partial<ProviderInput> => ({
     key: d.key,
     name: d.name,
@@ -215,7 +218,7 @@ function ProviderForm({
     loginClaim: d.loginClaim,
     enabled: d.enabled,
     mappings: d.mappings?.filter((m) => m.value.trim()),
-    ...(d.replaceSecret ? { clientSecret: d.secretNew || null } : {}),
+    ...(d.replaceSecret || (moved && d.secretNew) ? { clientSecret: d.secretNew || null } : {}),
   });
   const [opened] = useState(() => ({ ...body(), clientSecret: null }));
   const changed = useChangedSince({
@@ -291,14 +294,17 @@ function ProviderForm({
           onChange={(e) => set({ clientId: e.target.value })}
           required
         />
-        {d.replaceSecret ? (
+        {d.replaceSecret || moved ? (
           <Field
             label="Client secret"
+            name="clientSecret"
             type="password"
             autoComplete="off"
             value={d.secretNew}
             onChange={(e) => set({ secretNew: e.target.value })}
-            hint="Kept sealed and never shown again; empty for a public client"
+            hint={
+              moved ? AGAIN_HINT : 'Kept sealed and never shown again; empty for a public client'
+            }
           />
         ) : (
           <p>

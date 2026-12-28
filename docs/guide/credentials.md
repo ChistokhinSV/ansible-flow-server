@@ -13,6 +13,11 @@ change a stored secret, send the whole secret again). Each secret field can be *
 (encrypted with the server's master key) or fetched at run start from an external
 [secret provider](secret-providers.md) (Vault, CyberArk or AWS Secrets Manager).
 
+A kept secret stays with the server it was given for. When the address of a registry, AWX, NetBox or
+Zabbix credential becomes another server (its scheme, host or port), the change has to carry the
+secret again; the form asks for it. Another path on the same server does not. The same goes for a
+secret provider, an OpenID Connect provider, a directory, a stream's headers and the mail server.
+
 ## Credential kinds
 
 | Kind                | Visible fields       | Secret fields              | Used for                                                                                                        |

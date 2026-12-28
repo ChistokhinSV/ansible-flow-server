@@ -10,6 +10,7 @@ import {
   PRESETS,
 } from '../server/auth/ldap/types';
 import type { Group } from '../server/auth/users';
+import { AGAIN_HINT, sameServer } from '../server/secrets/sameServer';
 import { api } from './api';
 import { useChangedSince, wasOf } from './changedSince';
 import { ask } from './confirm';
@@ -97,6 +98,9 @@ function DirectoryForm({
 }) {
   const [d, setD] = useState(draft);
   const set = (change: Partial<Draft>) => setD((x) => ({ ...x, ...change }));
+  // R2T4-7: the password was given for one server: another asks for it again. Left empty, the server
+  // says so; only "Replace it" with nothing typed takes the password away.
+  const moved = !!draft.id && !draft.replacePassword && !sameServer(draft.url, d.url);
   const body = (): Partial<DirectoryInput> => {
     const { id: _id, replacePassword, bindPassword, ...rest } = d;
     return {
@@ -105,7 +109,7 @@ function DirectoryForm({
       groupBase: d.groupMode === 'search' ? d.groupBase || null : null,
       groupFilter: d.groupMode === 'search' ? d.groupFilter || null : null,
       mappings: d.mappings?.filter((m) => m.value.trim()),
-      ...(replacePassword ? { bindPassword: bindPassword || null } : {}),
+      ...(replacePassword || (moved && bindPassword) ? { bindPassword: bindPassword || null } : {}),
     };
   };
   const [opened] = useState(() => ({ ...body(), bindPassword: null }));
@@ -214,14 +218,15 @@ function DirectoryForm({
           'The account that searches; empty: an anonymous search',
           false,
         )}
-        {d.replacePassword ? (
+        {d.replacePassword || moved ? (
           <Field
             label="Service account password"
+            name="bindPassword"
             type="password"
             autoComplete="off"
             value={d.bindPassword ?? ''}
             onChange={(e) => set({ bindPassword: e.target.value })}
-            hint="Kept sealed and never shown again"
+            hint={moved ? AGAIN_HINT : 'Kept sealed and never shown again'}
           />
         ) : (
           <p>

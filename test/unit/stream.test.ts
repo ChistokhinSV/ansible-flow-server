@@ -1536,7 +1536,12 @@ for (const [name, config] of databases) {
           method: 'PATCH',
           url: `/api/v2/admin/streams/${id}`,
           headers: { cookie },
-          payload: { otlp: { endpoint: 'http://127.0.0.1:2/v1' } },
+          payload: {
+            otlp: {
+              endpoint: 'http://127.0.0.1:2/v1',
+              headers: [{ name: 'Authorization', value: 'Bearer example-token-9' }],
+            },
+          },
         });
         expect(moved.statusCode).toBe(200);
         const tested = await app.inject({
