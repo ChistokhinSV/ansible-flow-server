@@ -22,6 +22,15 @@ Environments** (in the menu for administrators and the workspace's managers; edi
   **Pull** fetches and indexes its collections; private registries authenticate with a workspace
   `registry` [credential](credentials.md) on the operation.
 
+## A private collection server
+
+With `AFS_GALAXY_URL` set to a private Galaxy or Automation Hub (the address `ansible-galaxy
+--server` takes, such as `https://hub.example.com/api/galaxy/`), collections, their versions and the
+collections they depend on all come from there, and nothing is asked of the public Galaxy. The
+server has no sign-in for it: the hub must let collections be read without one, and an address with
+a user or password in it is refused. A hub with a certificate of its own needs its authority in the
+environment's extra CA certificates (for the build) and in `AFS_CA_FILE` (for the versions).
+
 ## Pushing built images to a registry
 
 A spec environment can push each good build to a registry, so that remote workers and AWX pull the

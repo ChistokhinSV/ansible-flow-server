@@ -25,6 +25,8 @@ export interface FoundCollection {
 }
 
 export interface Galaxy {
+  /** Its address, where it is not the public Galaxy: builds install from there too. */
+  server?: string;
   /** Every published version, newest first. */
   versions(name: string): Promise<string[]>;
   /** Collections whose name or description has the words, newest versions, not deprecated. */
@@ -36,12 +38,28 @@ export const collectionName = (name: string) => NAME.test(name);
 /** A version given exactly, needing no collection server. */
 export const exactVersion = (version: string) => EXACT.test(version.replace(/^==/, ''));
 
+/**
+ * A collection server's address as a build gives it to ansible-galaxy; undefined for the public
+ * Galaxy, which ansible-galaxy uses by itself. It goes into a shell line and into the image's
+ * history: no user or password, and nothing a shell would read.
+ */
+export function galaxyServer(address: string): string | undefined {
+  const url = new URL(address);
+  for (const part of ['username', 'password', 'search', 'hash'] as const) url[part] = '';
+  const server = url.href.replaceAll("'", '%27').replace(/\/*$/, '/');
+  return server === `${DEFAULT_GALAXY}/` ? undefined : server;
+}
+
 export function galaxyClient(base = DEFAULT_GALAXY, timeoutMs = 20_000): Galaxy {
   const root = base.replace(/\/+$/, '');
+  // An Automation Hub is given as ansible-galaxy takes it, with its API's path (/api/galaxy/).
+  const hub = /\/api(\/|$)/.test(new URL(root).pathname);
+  const api = hub ? root : `${root}/api`;
+  const server = galaxyServer(base);
   const get = async (path: string): Promise<unknown> => {
     let reply: Response;
     try {
-      reply = await fetch(`${root}${path}`, {
+      reply = await fetch(path, {
         headers: { accept: 'application/json' },
         signal: AbortSignal.timeout(timeoutMs),
       });
@@ -49,16 +67,21 @@ export function galaxyClient(base = DEFAULT_GALAXY, timeoutMs = 20_000): Galaxy 
       throw new GalaxyError(`${root} cannot be reached (${(e as Error).message})`);
     }
     if (reply.status === 404) throw new GalaxyError('not found');
+    if (reply.status === 401 || reply.status === 403)
+      throw new GalaxyError(
+        `${root} answered ${reply.status}: it wants a sign-in, and the server has none for it`,
+      );
     if (!reply.ok) throw new GalaxyError(`${root} answered ${reply.status}`);
     return reply.json();
   };
   return {
+    ...(server ? { server } : {}),
     async versions(name) {
       if (!NAME.test(name)) throw new GalaxyError(`"${name}" is not a collection name`);
       const [namespace, collection] = name.split('.');
       const out: string[] = [];
       let path: string | null =
-        `/api/v3/plugin/ansible/content/published/collections/index/${namespace}/${collection}/versions/?limit=100`;
+        `${api}/v3/plugin/ansible/content/published/collections/index/${namespace}/${collection}/versions/?limit=100`;
       // At most five pages: the newest 500 versions are more than any range needs.
       for (let page = 0; path && page < 5; page++) {
         const body = (await get(path).catch((e: GalaxyError) => {
@@ -67,7 +90,9 @@ export function galaxyClient(base = DEFAULT_GALAXY, timeoutMs = 20_000): Galaxy 
             : e;
         })) as { data?: { version: string }[]; links?: { next?: string | null } };
         out.push(...(body.data ?? []).map((v) => v.version));
-        path = body.links?.next ?? null;
+        // From the host's root; a Galaxy behind a path of its own does not know that path.
+        const next = body.links?.next;
+        path = next ? (hub ? new URL(next, root).href : `${root}${next}`) : null;
       }
       return out;
     },
@@ -81,7 +106,7 @@ export function galaxyClient(base = DEFAULT_GALAXY, timeoutMs = 20_000): Galaxy 
           is_deprecated: 'false',
           limit: String(size),
         });
-        const body = (await get(`/api/v3/plugin/ansible/search/collection-versions/?${q}`)) as {
+        const body = (await get(`${api}/v3/plugin/ansible/search/collection-versions/?${q}`)) as {
           data?: {
             collection_version?: {
               namespace?: string;

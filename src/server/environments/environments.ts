@@ -761,10 +761,12 @@ export class Environments {
         }
       } else {
         const spec = JSON.parse(env.spec_json as string) as EnvironmentSpec;
-        log('Settling collection versions…\n');
+        // One server for the versions and the install: the setting may change meanwhile.
+        const galaxy = this.deps.galaxy;
+        log(`Settling collection versions${galaxy.server ? ` from ${galaxy.server}` : ''}…\n`);
         const collections: Record<string, string> = {};
         for (const c of spec.collections) {
-          collections[c.name] = await resolveVersion(this.deps.galaxy, c.name, c.version);
+          collections[c.name] = await resolveVersion(galaxy, c.name, c.version);
           log(`  ${c.name} ${c.version} -> ${collections[c.name]}\n`);
         }
         lock = {
@@ -774,6 +776,7 @@ export class Environments {
           python: spec.python,
           system: spec.system,
           ...(spec.caCertificates ? { caCertificates: spec.caCertificates } : {}),
+          ...(galaxy.server ? { galaxyServer: galaxy.server } : {}),
         };
         const ws = await getWorkspace(this.db, env.workspace_id);
         image = `afs-ee/${slug(ws?.key ?? 'ws')}-${slug(env.name)}:${specHash(lock)}`;
@@ -988,6 +991,7 @@ export class Environments {
       python: spec.python,
       system: spec.system,
       ...(spec.caCertificates ? { caCertificates: spec.caCertificates } : {}),
+      ...(this.deps.galaxy.server ? { galaxyServer: this.deps.galaxy.server } : {}),
     });
   }
 }
