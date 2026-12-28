@@ -651,6 +651,8 @@ export class RunQueue {
 
   /** AFS-515: the flow a run ran, at its commit (the app sets it; the queue has no git). */
   flowOf?: (run: Pick<Run, 'project' | 'commit' | 'flow'>) => Promise<FlowDocument | undefined>;
+  /** The devices a run was for, where it said no word of them itself (the app sets it too). */
+  devicesOf?: (run: Run) => Promise<string[]>;
 
   /**
    * AFS-499: the runs this server's own worker has in hand, each with its lease token. While the

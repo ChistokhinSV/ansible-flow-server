@@ -537,7 +537,9 @@ got…** opens a table of each host's last known place (with a late report, wher
 - A run is also lost when the **server itself stopped** while its built-in worker ran it. It has the
   same **How far it got**, and **Run again…** with **Not finished**, **All** or **Choose** (on any
   worker its targets name, the server's own included). Hosts the server heard nothing of before
-  the end are said to be unknown, never "not reached" as a fact: check them first.
+  the end are said to be unknown, never "not reached" as a fact: check them first. When it stopped
+  (or a worker was killed) before the run said a word of any host, every host the run was for is
+  listed that way, by its launch and its inventory.
 - **Run again on another worker…** runs it again, never on the worker it was lost with:
   **Not finished** (every host that was not at an end of the flow, the default), **All**, or
   **Choose**. A real

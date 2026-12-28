@@ -179,9 +179,9 @@ export async function runResults(
   if (ACTIVE.includes(run.state)) return undefined;
   let v = (view ?? (await deps.queue.view(run.id))) as ViewOfOutcomes | undefined;
   // AFS-469: lost before its first view was kept (the server killed in its first seconds): its
-  // events name the devices, and that is all that is known of them.
+  // events name the devices, else its launch does, and that is all that is known of them.
   const lost = run.state === 'lost' ? ((await lostReportOf(deps.queue, run))?.hosts ?? []) : [];
-  if (run.state === 'lost' && !v?.summary && lost.some((h) => h.place !== 'not-reached'))
+  if (run.state === 'lost' && !v?.summary && lost.length)
     v = {
       ...(v ?? {}),
       summary: {

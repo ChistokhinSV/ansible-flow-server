@@ -20,6 +20,7 @@ import { join } from 'node:path';
 import type { RunView } from '@ansible-flow/core/protocol';
 import type { ScenarioResult } from '@ansible-flow/core/scenario/scenarios';
 import type { Logger } from '../log';
+import { WORKER_RESTARTED } from '../runs/cut';
 import { maskAnswer, maskEvents, maskJson, maskView } from '../runs/hideRun';
 import type { EventItem } from '../workers/jobs';
 
@@ -549,7 +550,7 @@ export class Outbox {
         outcome: 'failed',
         error: names.includes(STARTING_FILE)
           ? NOT_STARTED_RESTART
-          : 'The worker restarted while the run was going: what it said until then was sent, the rest of the run is not known. Hosts may be part-way through a step',
+          : `${WORKER_RESTARTED}: what it said until then was sent, the rest of the run is not known. Hosts may be part-way through a step`,
         endedAt: new Date().toISOString(),
       });
     outbox.release();
