@@ -305,6 +305,7 @@ describe('Run on the canvas', () => {
       status: 422,
       body: { message: 'The project has no commit yet' },
     });
+    await l.check(plan?.token as string, { devices: ['fw-edge-01', 'fw-edge-02'] });
     await l.launch(plan?.token as string, {
       devices: ['fw-edge-01', 'fw-edge-02'],
       api_password: 'S3CR3T',
@@ -319,6 +320,7 @@ describe('Run on the canvas', () => {
     });
 
     routes['POST /operations/c1/launch'] = () => ({ status: 201, body: { id: 'r7' } });
+    await l.check(plan?.token as string, { devices: ['fw-edge-01'] });
     await l.launch(plan?.token as string, { devices: ['fw-edge-01'] });
     expect(sent.at(-1)).toEqual({ type: 'launch', plan: null });
     expect(launched).toEqual(['r7']);
@@ -346,6 +348,24 @@ describe('Run on the canvas', () => {
     expect(again.plan?.fields[0]?.text).toBe('fw-edge-02');
     await l.launch(token, { devices: ['fw-edge-02'] });
     expect(launched).toEqual(['r7']);
+  });
+
+  it('Run for Real before the hosts typed were read: nothing runs, the dialog shows them first', async () => {
+    const { l, sent, launched } = setUp([config('c1', 'Edge')]);
+    routes['POST /operations/c1/launch'] = () => ({ status: 201, body: { id: 'r1' } });
+    await l.run('real');
+    const token = (sent.find((m) => m.type === 'launch') as { plan: { token: string } }).plan.token;
+    await l.launch(token, { devices: ['fw-edge-01', 'fw-edge-02'] });
+    expect(launched).toEqual([]);
+    expect(sent.at(-1)).toMatchObject({
+      type: 'launch',
+      notice: expect.stringContaining('not read yet'),
+      plan: { fields: [{ text: 'fw-edge-01, fw-edge-02' }, {}], facts: { count: 1 } },
+    });
+    expect(asked.at(-1)?.key).toBe('POST /operations/c1/facts');
+    // Seen now: the same launch goes.
+    await l.launch(token, { devices: ['fw-edge-01', 'fw-edge-02'] });
+    expect(launched).toEqual(['r1']);
   });
 
   it('a limit that leaves no host is asked about before Run launches; no reopens the dialog (AFS-191)', async () => {
