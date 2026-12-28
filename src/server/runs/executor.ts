@@ -76,6 +76,7 @@ import type { ProjectSync } from '../projects/sync';
 import type { MasterKey } from '../secrets/masterKey';
 import type { Caller } from '../secrets/providers/clients';
 import { cameToTheEnd, neverAnswered, uncheckedDevices } from './ansibleFacts';
+import { resumedCarry, vetCarried } from './carry';
 import { type CatalogState, ModuleCatalogs } from './catalogs';
 import { containerOutput, type Following, followContainer } from './container';
 import { AGENT_FAILURES } from './credentials';
@@ -83,7 +84,7 @@ import { NO_EVENTS } from './cut';
 import { keepInspected } from './debugStore';
 import { FolderHold } from './folderHold';
 import { hide } from './hide';
-import { type Mask, maskAnswer, maskView, secretTexts } from './hideRun';
+import { type Mask, maskAnswer, maskEvents, maskView, secretTexts } from './hideRun';
 import { hostPaths, rewriteMounts, sameAs, type ToHost } from './hostPaths';
 import type { RunHub } from './hub';
 import { type JobLink, type JobSecrets, LocalLink } from './jobLink';
@@ -2097,7 +2098,10 @@ export class Executor implements Stepper {
       let segment = gate
         ? nextSegment(segments, gate.segment, decision as GateDecision)
         : segments.find((g) => g.name === 'start');
-      let segInputs = gate ? segmentInputs(inputs, gate.carried, decision) : inputs;
+      // An approval that opened before this server looked at what it keeps.
+      const vetted = gate && resumedCarry(doc, gate.segment, gate.carried);
+      if (vetted?.stop) return await finish('failed', vetted.stop);
+      let segInputs = vetted ? segmentInputs(inputs, vetted.carried, decision) : inputs;
       let decidedAgainst: string | undefined;
       // AFS-177: after a decision, a step-by-step run's next segment starts inside the approval.
       let inside = gate ? gate.node.id : undefined;
@@ -2155,7 +2159,13 @@ export class Executor implements Stepper {
         inside = undefined;
         mine.push(folder(runId));
         const text = (await eventsOf([folder(runId)]))[0] ?? '';
-        const outcome = segmentOutcome(current, text);
+        // The pinned engine knows the short secrets, by themselves, and not all of the long ones.
+        const long = hidden.filter((s) => s.length >= 4);
+        const outcome = segmentOutcome(
+          current,
+          maskEvents(text, (t) => hide(t, long)),
+        );
+        const vetted = vetCarried(doc, current.name, outcome.carried, outcome.empty);
         const whole: RunView = {
           ...view,
           summary: segmentsSummary(await allEvents(), code.routes),
@@ -2164,11 +2174,14 @@ export class Executor implements Stepper {
         if (why) return await finish(...stoppedWhy(), whole);
         // AFS-177: stopped at a step boundary: it ends here, before any approval.
         if (whole.step?.stopped) return await ended(whole);
+        // Before anybody is asked: a value a later step reads cannot be kept while the run waits.
+        if (current.gate && (outcome.empty || outcome.waiting) && vetted.stop)
+          return await finish('failed', vetted.stop, { ...whole, stoppedAt: current.gate });
         if (current.gate && outcome.empty) {
           line('No host reached the approval: it is skipped');
           laterPart = true;
           segment = nextSegment(segments, current.name, 'empty');
-          segInputs = segmentInputs(inputs, outcome.carried);
+          segInputs = segmentInputs(inputs, vetted.carried);
           continue;
         }
         if (current.gate && outcome.waiting) {
@@ -2184,7 +2197,7 @@ export class Executor implements Stepper {
             {
               node: { id: current.gate, key: node?.key ?? current.gate, title },
               segment: current.name,
-              carried: outcome.carried,
+              carried: vetted.carried,
               ...(seconds && deadline ? { timeoutSeconds: seconds, deadline } : {}),
               ...gateSummary(
                 outcome.carried,

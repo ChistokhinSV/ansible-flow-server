@@ -515,6 +515,17 @@ describe('run again', () => {
     expect((await post(run.id, { reasons: [] })).status).toBe(400);
   });
 
+  it('R2T4-1: a run whose record has a masked name is not run again by it', async () => {
+    const swap = (v: unknown) => JSON.parse(JSON.stringify(v).replaceAll('fw-a', '********-a'));
+    const run = await ended(swap(VIEW));
+    for (const body of [{ hosts: 'failed' }, { hosts: ['********-a'] }, { reasons: ['failed'] }]) {
+      const refused = await post(run.id, body);
+      expect(refused.status).toBe(422);
+      expect(await refused.text()).toContain('does not have the full name');
+    }
+    expect((await post(run.id, { hosts: ['fw-c'] })).status).toBeLessThan(300);
+  });
+
   it('refuses an empty set, a run that reached no host, and a run still going', async () => {
     const run = await ended();
     const none = await post(run.id, { hosts: 'stopped' });

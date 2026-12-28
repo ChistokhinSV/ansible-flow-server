@@ -11,6 +11,7 @@
 // commit than the configuration names or for a dev run, and its inputs read again as the flow's
 // types. Approvals are asked again: a run's approvals are its own. `{}` is 1.1's Run again.
 
+import { REDACTED } from '@ansible-flow/core/run/redact';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { accessOf, atLeast } from '../access/grants';
 import { scopeRefusal } from '../actions/scope';
@@ -67,6 +68,9 @@ import { BUILT_IN } from './targets';
 
 const text = (max: number, min = 0) => ({ type: 'string', minLength: min, maxLength: max });
 const ID = { params: { type: 'object', properties: { id: text(64, 1) }, required: ['id'] } };
+/** A device by a masked name would not be found, or be another one. */
+const HIDDEN_NAME =
+  'The record of this run does not have the full name of one of these hosts, as it holds the text of a secret: run it again on all hosts, or launch the operation with the hosts you choose';
 const NONE = { error: 'not_found', message: 'No such run' };
 export const RELAUNCH_BODY = {
   type: 'object',
@@ -596,6 +600,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
         );
       if (names.length > MAX_LIMIT_HOSTS)
         return refuse(422, `A run again takes at most ${MAX_LIMIT_HOSTS} hosts`, 'reasons');
+      if (names.some((n) => n.includes(REDACTED))) return refuse(422, HIDDEN_NAME, 'reasons');
       if (names.some((n) => !aHost(n) || /[\n\r\0]/.test(n)))
         return refuse(422, 'A host name of this run cannot be put in a limit', 'reasons');
       relaunchOf = {
@@ -640,6 +645,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
         );
       if (names.length > MAX_LIMIT_HOSTS)
         return refuse(422, `A run again takes at most ${MAX_LIMIT_HOSTS} hosts`, 'hosts');
+      if (names.some((n) => n.includes(REDACTED))) return refuse(422, HIDDEN_NAME, 'hosts');
       if (names.some((n) => /[\n\r\0]/.test(n)))
         return refuse(422, 'A host name of this run cannot be put in a limit', 'hosts');
       relaunchOf = { id: old.id, number: old.number, hosts: 'not-finished', count: names.length };
@@ -691,6 +697,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
         );
       if (names.length > MAX_LIMIT_HOSTS)
         return refuse(422, `A run again takes at most ${MAX_LIMIT_HOSTS} hosts`, 'hosts');
+      if (names.some((n) => n.includes(REDACTED))) return refuse(422, HIDDEN_NAME, 'hosts');
       if (names.some((n) => !aHost(n) || /[\n\r\0]/.test(n)))
         return refuse(422, 'A host name of this run cannot be put in a limit', 'hosts');
       relaunchOf = {

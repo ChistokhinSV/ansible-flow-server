@@ -4,6 +4,7 @@
 // flow would no longer read as what it is, and a failure could read as something else.
 
 import { REDACTED } from '@ansible-flow/core/run/redact';
+import { without } from './carry';
 
 /** A text without the run's secrets (`hide` with the run's list). */
 export type Mask = (text: string) => string;
@@ -39,6 +40,27 @@ function deep(value: unknown, mask: Mask, keys = 0): unknown {
 /** Any JSON value with every text in it masked. */
 export const maskJson = <T>(value: T, mask: Mask): T => deep(value, mask) as T;
 
+/** An answer about an inventory (launch/facts): the hosts, groups and patterns in it. */
+const INVENTORY = new Set([
+  ...['hosts', 'unknown', 'prod', 'groups', 'groupHosts', 'limited', 'uses'],
+  ...['environment', 'worker'],
+]);
+
+/**
+ * What an inventory holds, with its words masked. A launch goes on with the names in it: a device
+ * whose name holds the text of a secret would not be found by a masked one.
+ */
+export function maskInventory<T>(answer: T, mask: Mask): T {
+  const walk = (v: unknown): unknown => {
+    if (!v || typeof v !== 'object') return deep(v, mask);
+    if (Array.isArray(v)) return v.map(walk);
+    return Object.fromEntries(
+      Object.entries(v).map(([k, x]) => [k, INVENTORY.has(k) ? x : walk(x)]),
+    );
+  };
+  return walk(answer) as T;
+}
+
 /** Where a run's events and view hold words and values of the run, and the levels of names there. */
 const WORDS: Record<string, number> = {
   msg: 0,
@@ -61,14 +83,60 @@ const WORDS: Record<string, number> = {
   messages: 1,
 };
 
+/**
+ * The same, of an engine that left the values with a secret out and says where: those that hold
+ * one it was not told of (a variable of an environment credential) are left out as well. Masked,
+ * they would read as what a device said.
+ */
+function leftOut(custom: Record<string, unknown>, mask: Mask): Record<string, unknown> {
+  const told = (custom.afd_held ?? {}) as { carried?: unknown[]; stats?: unknown[] };
+  const held: string[][] = [];
+  const stats: string[] = [];
+  const secret = (text: string) => mask(text) !== text;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(custom)) {
+    if (k === 'afd_held') continue;
+    if (k === 'afd_hostsets' || k === 'afd_gate_empty' || k === 'afd_stopped_all') out[k] = v;
+    else if (k === 'afd_outputs') out[k] = deep(v, mask, 2);
+    else if (k === 'afd_summaries' || k === 'afd_messages') out[k] = deep(v, mask, 1);
+    else if (k === 'afd_carried' && v && typeof v === 'object')
+      out[k] = Object.fromEntries(
+        Object.entries(v).map(([host, vars]) => [
+          host,
+          Object.fromEntries(
+            Object.entries((vars ?? {}) as object).flatMap(([name, value]) => {
+              const kept = without(value, [host, name], held, secret);
+              if (kept !== undefined) return [[name, kept]];
+              held.push([host, name]);
+              return [];
+            }),
+          ),
+        ]),
+      );
+    else {
+      const inside: string[][] = [];
+      const kept = without(v, [], inside, secret);
+      if (kept === undefined || inside.length) stats.push(k);
+      else out[k] = v;
+    }
+  }
+  out.afd_held = {
+    ...told,
+    carried: [...(told.carried ?? []), ...held],
+    stats: [...(told.stats ?? []), ...stats],
+  };
+  return out;
+}
+
 /** What the engine carries to the next part of a run in its stats: read by name. */
 function carried(custom: unknown, mask: Mask): unknown {
   if (!custom || typeof custom !== 'object' || Array.isArray(custom)) return deep(custom, mask);
+  if ('afd_held' in custom) return leftOut(custom as Record<string, unknown>, mask);
   return Object.fromEntries(
     Object.entries(custom).map(([k, v]) => [
       k,
       // Groups and the devices in them.
-      k === 'afd_hostsets' ? v : deep(v, mask, k === 'afd_outputs' ? 2 : 1),
+      k === 'afd_hostsets' ? v : deep(v, mask, k === 'afd_outputs' || k === 'afd_carried' ? 2 : 1),
     ]),
   );
 }

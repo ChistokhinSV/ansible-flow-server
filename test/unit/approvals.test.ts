@@ -56,6 +56,8 @@ const root = mkdtempSync(join(tmpdir(), 'afs-approvals-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 const carried = { afd_hostsets: { flow_gate_waiting: ['fw-edge-01'] }, afd_gate_empty: false };
+/** What the start segment ends with, when a test says something else than `carried`. */
+let startsWith: Record<string, unknown> | undefined;
 const stats = (custom: Record<string, unknown>) =>
   `${JSON.stringify({ event: 'stats', hosts: {}, custom })}\n`;
 
@@ -207,7 +209,7 @@ function executor(dataDir: string, follow?: ExecutorOptions['follow']) {
         }
         writeFileSync(
           join(dir, 'events.jsonl'),
-          request.playbook.endsWith('seg_start.yml') ? stats(carried) : stats({}),
+          request.playbook.endsWith('seg_start.yml') ? stats(startsWith ?? carried) : stats({}),
         );
         return {
           id: request.id,
@@ -453,6 +455,38 @@ describe('a run of a flow with an approval', () => {
       mayDecide: false,
       gate: { status: 'approved', decidedBy: 'omar', comment: 'Window confirmed with the NOC' },
     });
+  });
+
+  it('asks nobody when a waiting device has a masked name: nothing runs on made-up devices (R2T1-1)', async () => {
+    const masked = { ...carried, afd_hostsets: { flow_gate_waiting: ['********-edge-01'] } };
+    ran.length = 0;
+    const ex = executor(join(root, 'data-masked'));
+    await ex.start();
+    try {
+      startsWith = masked;
+      const run = await launch();
+      await stateIs(run.id, 'failed');
+      expect((await queue.get(run.id))?.error).toContain('before the approval');
+      expect(await gatesOf(database.db, run.id)).toEqual([]);
+      startsWith = undefined;
+      // One that opened with such a name, on a server before this check.
+      const old = await launch();
+      await stateIs(old.id, 'waiting');
+      await database.db
+        .updateTable('run_gate')
+        .set({ carried_json: JSON.stringify(masked) })
+        .where('run_id', '=', old.id)
+        .execute();
+      await call('omar', 'POST', `/api/v2/runs/${old.id}/approvals/${GATE}`, {
+        decision: 'approved',
+      });
+      await stateIs(old.id, 'failed');
+      expect((await queue.get(old.id))?.error).toContain('after the approval');
+      expect(ran.map((r) => segmentOf(r.playbook))).toEqual(['start', 'start']);
+    } finally {
+      startsWith = undefined;
+      await ex.stop();
+    }
   });
 
   it('refuses a rejection without a comment, names who may decide and people by name (AFS-146)', async () => {
