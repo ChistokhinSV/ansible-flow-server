@@ -58,6 +58,8 @@ export class Metrics implements MetricsSink {
         const rows = await db
           .selectFrom('run')
           .select(['state', db.fn.countAll<number>().as('n')])
+          // A scenario check's job is no run: it is in no list of runs, and no success rate.
+          .where('kind', '=', 'flow')
           .groupBy('state')
           .execute();
         for (const state of RUN_STATES)
@@ -73,6 +75,7 @@ export class Metrics implements MetricsSink {
           .selectFrom('run')
           .select(db.fn.countAll<number>().as('n'))
           .where('state', '=', 'queued')
+          .where('kind', '=', 'flow')
           .executeTakeFirst();
         this.set(Number(row?.n ?? 0));
       },

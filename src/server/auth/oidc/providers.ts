@@ -36,6 +36,7 @@ export function issuerProblem(issuer: string): string | undefined {
   } catch {
     return "The issuer is the provider's address, such as https://login.example.net/realms/net";
   }
+  if (url.username || url.password) return 'The issuer has no user or password in it';
   if (url.protocol === 'https:') return undefined;
   if (url.protocol === 'http:' && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(url.hostname))
     return undefined;

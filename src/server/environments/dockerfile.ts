@@ -64,6 +64,8 @@ export interface Resolved {
   python: string[];
   system: string[];
   caCertificates?: string;
+  /** The collection server they are installed from (galaxyServer); absent: the public Galaxy. */
+  galaxyServer?: string;
 }
 
 /** The image's tag: the same resolved inputs make the same tag. */
@@ -105,7 +107,7 @@ export function dockerfile(r: Resolved): string {
     `RUN pip install --no-cache-dir "ansible-core==${core}"${r.python.map((p) => ` "${p.trim()}"`).join('')} \\`,
     ...(collections.length
       ? [
-          `    && ansible-galaxy collection install --collections-path /usr/share/ansible/collections ${collections.join(' ')} \\`,
+          `    && ansible-galaxy collection install${r.galaxyServer ? ` --server '${r.galaxyServer}'` : ''} --collections-path /usr/share/ansible/collections ${collections.join(' ')} \\`,
         ]
       : []),
     '    && useradd --create-home --uid 1000 ansible',
@@ -137,9 +139,11 @@ export function builderFile(r: Resolved): string {
       ansible_core: { package_pip: `ansible-core==${core}` },
       ansible_runner: { package_pip: 'ansible-runner' },
       galaxy: {
-        collections: Object.entries(r.collections).map(([name, version]) =>
-          version && version !== 'latest' && version !== '*' ? { name, version } : { name },
-        ),
+        collections: Object.entries(r.collections).map(([name, version]) => ({
+          name,
+          ...(version && version !== 'latest' && version !== '*' ? { version } : {}),
+          ...(r.galaxyServer ? { source: r.galaxyServer } : {}),
+        })),
       },
       ...(r.python.length ? { python: r.python.map((p) => p.trim()) } : {}),
     },

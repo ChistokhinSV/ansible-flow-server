@@ -17,7 +17,9 @@ import {
   type AuditResult,
   type AuditSource,
   auditCsv,
+  countAudit,
   listAudit,
+  MOST_ENTRIES,
   RESULTS,
   recordAudit,
   SOURCES,
@@ -1032,7 +1034,7 @@ export function registerAudit(app: FastifyInstance, deps: AuditDeps): void {
           properties: {
             ...FILTER.properties,
             format: { type: 'string', enum: ['csv', 'json'] },
-            limit: { type: 'integer', minimum: 1, maximum: 50_000 },
+            limit: { type: 'integer', minimum: 1, maximum: MOST_ENTRIES },
           },
         },
       },
@@ -1043,7 +1045,13 @@ export function registerAudit(app: FastifyInstance, deps: AuditDeps): void {
       const { format = 'csv', ...query } = request.query;
       const filter = filterOf(query, reply);
       if (!filter) return reply;
-      const { entries } = await listAudit(db, { ...filter, limit: filter.limit ?? 50_000 });
+      const { entries, next } = await listAudit(db, {
+        ...filter,
+        limit: filter.limit ?? MOST_ENTRIES,
+      });
+      // A file that ends at the limit reads as the whole log: its name, a header and the entry of
+      // the export say what it is a part of.
+      const total = next ? Math.max(await countAudit(db, filter), entries.length) : entries.length;
       // Who took a copy of the log is in the log.
       await recordAudit(db, {
         actor: { id: me.id, login: me.login },
@@ -1055,10 +1063,17 @@ export function registerAudit(app: FastifyInstance, deps: AuditDeps): void {
         status: 200,
         ip: request.ip,
         request: request.id,
-        detail: { format, entries: entries.length, ...without(query, ['limit']) },
+        detail: {
+          format,
+          entries: entries.length,
+          ...(next ? { of: total } : {}),
+          ...without(query, ['limit']),
+        },
       });
       const stamp = new Date().toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '-');
-      reply.header('content-disposition', `attachment; filename="audit-${stamp}.${format}"`);
+      const part = next ? `-newest-${entries.length}-of-${total}` : '';
+      reply.header('x-total-count', String(total));
+      reply.header('content-disposition', `attachment; filename="audit-${stamp}${part}.${format}"`);
       if (format === 'json') return reply.type('application/json').send(JSON.stringify(entries));
       return reply.type('text/csv; charset=utf-8').send(auditCsv(entries));
     },

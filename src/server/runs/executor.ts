@@ -107,6 +107,7 @@ import {
   type Stepper,
 } from './stepping';
 import { maskSummaries, recordedSummaries } from './summaries';
+import { minutesOf } from './targets';
 import {
   failedWhy,
   NO_HOSTS,
@@ -1221,7 +1222,7 @@ export class Executor implements Stepper {
         return await finish(
           why === 'timeout' ? 'failed' : 'cancelled',
           why === 'timeout'
-            ? `Stopped: the check took longer than ${Math.round(timeoutMs / 60_000)} minutes`
+            ? `Stopped: the check took longer than ${minutesOf(timeoutMs)}`
             : 'Stopped',
         );
       const failed = results.filter((x) => !x.passed).length;
@@ -1443,10 +1444,7 @@ export class Executor implements Stepper {
           ),
         ];
       if (why === 'timeout')
-        return [
-          'failed',
-          `Stopped: the run took longer than ${Math.round(timeoutMs / 60_000)} minutes`,
-        ];
+        return ['failed', `Stopped: the run took longer than ${minutesOf(timeoutMs)}`];
       // AFS-331: a remote worker that stops says so (the server goes on).
       return ['failed', `The ${link.local ? 'server' : 'worker'} stopped during the run`];
     };

@@ -196,6 +196,8 @@ const WAS: Record<Condition, string> = {
 };
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/** A time limit in words: `1 minute`, `90 minutes`. */
+export const minutesOf = (ms: number): string => plural(Math.round(ms / 60_000), 'minute');
 
 /** The last resort setting read: a worker by its name, tags, or none. */
 export function parseLastResort(text: string): { worker: string } | { tags: string[] } | undefined {

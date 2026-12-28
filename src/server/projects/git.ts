@@ -568,7 +568,13 @@ export class Git {
         : process.env.GIT_SSL_CAINFO
           ? { GIT_SSL_CAINFO: process.env.GIT_SSL_CAINFO }
           : {}),
-      ...(process.env.HTTPS_PROXY ? { HTTPS_PROXY: process.env.HTTPS_PROXY } : {}),
+      // Which hosts go round the proxy with it, in both spellings: the proxy alone sent an internal
+      // git server's address to it.
+      ...Object.fromEntries(
+        ['HTTPS_PROXY', 'https_proxy', 'NO_PROXY', 'no_proxy'].flatMap((name) =>
+          process.env[name] ? [[name, process.env[name]]] : [],
+        ),
+      ),
       GIT_CONFIG_NOSYSTEM: '1',
       GIT_CONFIG_GLOBAL: this.emptyConfig,
       // Never wait for someone to type: a fetch that needs a password fails at once.

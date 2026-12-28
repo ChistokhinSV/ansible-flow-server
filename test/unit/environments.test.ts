@@ -327,6 +327,31 @@ for (const [name, config] of databases) {
       ).toBe(b.image);
     });
 
+    it('installs from the collection server the versions came from, and from Galaxy by default', async () => {
+      const env = (await call('omar', 'GET', '/workspaces/net/environments')).json()[0];
+      const usual = (await build(env.id)).image;
+      expect(dockerfiles.at(-1)).toContain('ansible-galaxy collection install --collections-path');
+      galaxy.server = 'https://hub.example.com/api/galaxy/';
+      try {
+        const b = await build(env.id);
+        expect(b.state).toBe('done');
+        expect(dockerfiles.at(-1)).toContain(
+          "ansible-galaxy collection install --server 'https://hub.example.com/api/galaxy/' --collections-path",
+        );
+        // Another server is another image: its collections may be others under the same versions.
+        expect(b.image).not.toBe(usual);
+        const yml = await call('omar', 'GET', `/environments/${env.id}/execution-environment.yml`);
+        expect(parse(yml.body).dependencies.galaxy.collections).toContainEqual({
+          name: 'cisco.ios',
+          version: '11.7.0',
+          source: 'https://hub.example.com/api/galaxy/',
+        });
+      } finally {
+        delete galaxy.server;
+        await build(env.id);
+      }
+    });
+
     it('fails what it cannot do, with why', async () => {
       const env = (await call('omar', 'GET', '/workspaces/net/environments')).json()[0];
       offline = true;

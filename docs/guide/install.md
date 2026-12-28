@@ -48,7 +48,7 @@ Podman (default) or Docker (tested on Ubuntu 24.04 and Rocky Linux 10 with SELin
 # Debian / Ubuntu: sudo apt install podman uidmap git
 # RHEL / Rocky / Alma: sudo dnf install podman git policycoreutils-python-utils
 
-V=1.2.0; A=x64
+V=2.0.0; A=x64   # the release you install, and x64 or arm64
 curl -fsSLO https://github.com/ChistokhinSV/ansible-flow-server/releases/download/v$V/ansible-flow-server-$V-linux-$A.tar.gz
 curl -fsSLO https://github.com/ChistokhinSV/ansible-flow-server/releases/download/v$V/ansible-flow-server-$V-linux-$A.tar.gz.sha256
 sha256sum -c ansible-flow-server-$V-linux-$A.tar.gz.sha256

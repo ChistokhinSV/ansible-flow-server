@@ -3,6 +3,7 @@
 // mail server, the key webhooks are signed with) and a test message. The log comes first: it is
 // what is looked at day to day; the settings are made once (AFS-88).
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { deliveryCursor } from '../server/notify/types';
 import { api, type Delivery, type NotifySettings, type SmtpSecurity } from './api';
 import { ask } from './confirm';
 import { Link } from './router';
@@ -258,6 +259,21 @@ function DeliveryLog({
     setOlder([]);
     setMore(true);
   }, [status]);
+  // The newest page is read again on a timer: what new messages push off its end stays shown, once
+  // older ones are. It would be on neither page.
+  const shown = useRef<Delivery[]>([]);
+  useEffect(() => {
+    const before = shown.current;
+    shown.current = newest ?? [];
+    setOlder((kept) =>
+      kept.length
+        ? [
+            ...before.filter((b) => ![...(newest ?? []), ...kept].some((n) => n.id === b.id)),
+            ...kept,
+          ]
+        : kept,
+    );
+  }, [newest]);
   const list = newest && [...newest, ...older.filter((o) => !newest.some((n) => n.id === o.id))];
   const last = list?.at(-1);
   // AFS-485: Show older goes with the last page: the focus stays on the line it was in.
@@ -267,7 +283,10 @@ function DeliveryLog({
     if (!last) return;
     setOlderError(undefined);
     try {
-      const page = await api.deliveries({ ...(status ? { status } : {}), before: last.createdAt });
+      const page = await api.deliveries({
+        ...(status ? { status } : {}),
+        before: deliveryCursor(last),
+      });
       setOlder([...older, ...page]);
       setMore(page.length >= LOG_PAGE);
     } catch (e) {

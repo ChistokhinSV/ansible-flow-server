@@ -4,7 +4,10 @@
 //   syslog: no acknowledgement, so rows written on a socket stay `inflight` until the connection
 //           stayed up for the window (3 s) with its buffer drained; when it is lost first, they
 //           are written again on the next one. Receivers remove the repeats by audit id.
-//   OTLP:   one POST per batch; 2xx sent, 408/429/5xx and network errors later, others dropped.
+//   OTLP:   one POST per batch; 2xx sent. A batch refused in a way that may be about what is in it
+//           (400, 413, 422, 500) is sent in parts until the rows refused stand alone; a row is
+//           dropped only while the collector takes others. Anything else is the destination's
+//           fault (an expired token, a wrong path, down): every row waits.
 // Retries never give up while the backlog is within its bounds; past them the oldest rows go,
 // counted. A destination failing for 15 minutes is told to the administrators (stream.failing).
 // AFS-248: a destination that cannot take anything waits as a whole (5 s doubling to a minute),
@@ -30,6 +33,7 @@ import {
 import {
   claimDroppedNotice,
   claimFailingNotice,
+  countDropped,
   type DeliveryKind,
   enforceBounds,
   enqueueDeliveries,
@@ -79,6 +83,15 @@ export const FAILING_AFTER_MS = 15 * 60_000;
  */
 const STALE_INFLIGHT_MS = 2 * 60_000;
 const BOUNDS_EVERY_MS = 60_000;
+/** The most requests one batch may take, while the rows refused are looked for. */
+const MOST_PARTS = 200;
+/**
+ * A row answered with 500 on its own, while others were taken, is tried again after these times,
+ * then dropped: a 500 may also be a moment of the collector's.
+ */
+const ALONE_AGAIN_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000];
+/** Rows named in the audit entry about rows dropped. */
+const NAMED_DROPPED = 20;
 
 export interface StreamerOptions {
   db: Db;
@@ -126,6 +139,11 @@ export class Streamer {
   private readonly sending = new Map<string, AbortController>();
   /** When each destination was last changed: a round that read it before skips it. */
   private readonly changedAt = new Map<string, number>();
+  /**
+   * Rows refused on their own, by destination: how often while others were taken, and when last.
+   * In memory: after a restart they get their tries again.
+   */
+  private readonly refusedAlone = new Map<string, Map<string, { times: number; at: number }>>();
   private readonly host: string;
 
   constructor(private readonly o: StreamerOptions) {
@@ -176,6 +194,7 @@ export class Streamer {
    */
   changed(id: string): void {
     this.changedAt.set(id, Date.now());
+    this.refusedAlone.delete(id);
     this.sending.get(id)?.abort();
     const state = this.links.get(id);
     if (state) {
@@ -566,21 +585,26 @@ export class Streamer {
         const gone = logs.filter((t) => !found.has(t.ref));
         if (gone.length) await markDropped(db, sink.id, gone, 'What it was about is gone');
         const keys = logs.filter((t) => found.has(t.ref));
-        if (entries.length) {
-          const sent = await post(
+        const byId = new Map(entries.map((e) => [e.id, e]));
+        const send = (part: Taken[]) =>
+          post(
             o.endpoint,
             '/v1/logs',
             logsPayload(
-              entries.map((e) => auditRecord(e)),
+              part.flatMap((t) => {
+                const entry = byId.get(t.ref);
+                return entry ? [auditRecord(entry)] : [];
+              }),
               resource,
             ),
             options,
           );
-          if (!(await this.posted(sink, keys, sent, signal))) {
-            // The traces taken with them wait too, due.
-            await markRetry(db, sink.id, traces, undefined, 0);
-            return false;
-          }
+        // An entry about dropped rows that is dropped itself makes no other: that would not end.
+        const quiet = (t: Taken) => byId.get(t.ref)?.action === 'stream.dropped';
+        if (keys.length && !(await this.sendRows(sink, keys, send, signal, quiet))) {
+          // The traces taken with them wait too, due.
+          await markRetry(db, sink.id, traces, undefined, 0);
+          return false;
         }
       }
       if (traces.length) {
@@ -588,31 +612,27 @@ export class Streamer {
         const found = new Set(runs.map((r) => r.id));
         const gone = traces.filter((t) => !found.has(t.ref));
         if (gone.length) await markDropped(db, sink.id, gone, 'What it was about is gone');
-        const spans = [];
+        const spans = new Map<string, unknown[]>();
         for (const run of runs)
-          spans.push(
-            ...runSpans(run, await this.steps(run), {
+          spans.set(
+            run.id,
+            runSpans(run, await this.steps(run), {
               hostNames: o.hostNames,
               maxHostEvents: o.maxHostEvents,
             }),
           );
-        if (spans.length) {
-          const sent = await post(
+        const send = (part: Taken[]) =>
+          post(
             o.endpoint,
             '/v1/traces',
-            tracesPayload(spans, resource),
+            tracesPayload(
+              part.flatMap((t) => spans.get(t.ref) ?? []),
+              resource,
+            ),
             options,
           );
-          if (
-            !(await this.posted(
-              sink,
-              traces.filter((t) => found.has(t.ref)),
-              sent,
-              signal,
-            ))
-          )
-            return false;
-        }
+        const keys = traces.filter((t) => found.has(t.ref));
+        if (keys.length && !(await this.sendRows(sink, keys, send, signal))) return false;
       }
       if (logs.length < AUDIT_BATCH && traces.length < RUN_BATCH) return false;
     }
@@ -626,38 +646,153 @@ export class Streamer {
       .catch(() => ({}));
   }
 
-  /** Marks the rows by how the POST went; false when the destination failed. */
-  private async posted(
+  /**
+   * Sends rows in one request; refused in a way that may be about one of them, in halves, until
+   * the rows refused stand alone. False when the destination takes nothing now: its rows wait.
+   *
+   * A refusal alone does not say whose fault it is (a proxy may answer 400 or 500 to all), so a
+   * row is held against only when the collector took another one since. Until then it waits like
+   * the rest; the next entry that comes settles it, so a bad one cannot hold the queue for ever.
+   */
+  private async sendRows(
     sink: SinkForSending,
-    taken: Taken[],
-    sent: Awaited<ReturnType<typeof post>>,
+    rows: Taken[],
+    send: (part: Taken[]) => ReturnType<typeof post>,
     signal: AbortSignal,
+    quiet: (t: Taken) => boolean = () => false,
   ): Promise<boolean> {
     const db = this.o.db;
-    const keys = taken.map((t) => ({ kind: t.kind, ref: t.ref }));
-    if (sent.ok) {
-      await markSent(db, sink.id, keys);
+    const alone =
+      this.refusedAlone.get(sink.id) ?? new Map<string, { times: number; at: number }>();
+    const keyOf = (t: Taken) => `${t.kind}:${t.ref}`;
+    const refused: { row: Taken; error: string; status?: number }[] = [];
+    // What is still to be sent, the oldest last.
+    const parts: Taken[][] = [rows];
+    let took = false;
+    let requests = 0;
+    const one = async (part: Taken[]) => {
+      requests++;
+      const sent = await send(part);
+      if (!sent.ok) return sent;
+      took = true;
+      for (const t of part) alone.delete(keyOf(t));
+      await markSent(db, sink.id, part);
       await sinkSucceeded(db, sink.id);
-      if (sent.rejected)
-        this.o.log.warn(
-          { sink: sink.id, rejected: sent.rejected },
-          'A collector refused part of a batch',
-        );
-      return true;
+      if (sent.rejected) await this.partlyRefused(sink, sent.rejected, sent.rejectedCount ?? 1);
+      return sent;
+    };
+    /** The destination takes nothing: these rows and all others wait. */
+    const wait = async (error: string) => {
+      const left = [...refused.map((r) => r.row), ...parts.flat()];
+      await this.failed(sink.id, left, error, signal);
+      return false;
+    };
+    while (parts.length && requests < MOST_PARTS) {
+      const part = parts.pop() as Taken[];
+      const sent = await one(part);
+      if (sent.ok) continue;
+      const error = sent.error ?? 'Not sent';
+      if (sent.retry || signal.aborted) {
+        parts.push(part);
+        return wait(error);
+      }
+      if (part.length > 1) {
+        const half = Math.ceil(part.length / 2);
+        parts.push(part.slice(half), part.slice(0, half));
+        continue;
+      }
+      refused.push({
+        row: part[0] as Taken,
+        error,
+        ...(sent.status ? { status: sent.status } : {}),
+      });
+      const newest = parts[0]?.at(-1);
+      if (took || !newest) continue;
+      // Nothing was taken yet: does it take anything? The newest row says, in one request.
+      const probe = await one([newest]);
+      if (!probe.ok) return wait(probe.error ?? error);
+      parts[0] = (parts[0] as Taken[]).slice(0, -1);
+      if (!parts[0].length) parts.shift();
     }
-    const error = sent.error ?? 'Not sent';
-    if (sent.retry || signal.aborted) await this.failed(sink.id, keys, error, signal);
-    else {
-      // A payload the collector refuses is refused again: a bug of ours, kept in the log.
+    // Too many requests for one batch: the rest goes next time.
+    if (parts.length) await markRetry(db, sink.id, parts.flat(), undefined, 0);
+
+    const drop: typeof refused = [];
+    let waits: string | undefined;
+    for (const r of refused) {
+      const key = keyOf(r.row);
+      const before = alone.get(key);
+      const tookSince =
+        took || (!!before && Date.parse(sink.status.lastSuccessAt ?? '') > before.at);
+      const times = (before?.times ?? 0) + (tookSince ? 1 : 0);
+      alone.set(key, { times, at: Date.now() });
+      if (!tookSince) {
+        await markRetry(db, sink.id, [r.row], r.error, 0);
+        waits = r.error;
+      } else if (r.status !== 500 || times > ALONE_AGAIN_MS.length) {
+        alone.delete(key);
+        drop.push(r);
+      } else await markRetry(db, sink.id, [r.row], r.error, ALONE_AGAIN_MS[times - 1] as number);
+    }
+    if (alone.size) this.refusedAlone.set(sink.id, alone);
+    else this.refusedAlone.delete(sink.id);
+    if (drop.length) await this.refusedRows(sink, drop, quiet);
+    if (waits) {
+      await sinkFailed(db, sink.id, waits);
+      return false;
+    }
+    // Its last error, but no failing spell: it takes the others.
+    const last = refused.at(-1);
+    if (last) await sinkFailed(db, sink.id, last.error, new Date(), false, false);
+    return true;
+  }
+
+  /** Rows the collector refuses while it takes others: dropped, counted, and in the audit log. */
+  private async refusedRows(
+    sink: SinkForSending,
+    rows: { row: Taken; error: string; status?: number }[],
+    quiet: (t: Taken) => boolean,
+  ): Promise<void> {
+    for (const { row, error } of rows) {
       this.o.log.error(
-        { sink: sink.id, status: sent.status, why: error },
-        'A collector refused a batch',
+        { sink: sink.id, kind: row.kind, ref: row.ref, why: error },
+        'A collector refused a row: it is dropped',
       );
-      await markDropped(db, sink.id, keys, error);
-      // The collector answers: the rest is tried now, not after a wait.
-      await sinkFailed(db, sink.id, error, new Date(), false);
+      await markDropped(this.o.db, sink.id, [row], error);
     }
-    return false;
+    const told = rows.filter((r) => !quiet(r.row));
+    if (!told.length) return;
+    const refs = (audit: boolean) =>
+      told.filter((r) => (r.row.kind === 'audit') === audit).map((r) => r.row.ref);
+    const [entries, runs] = [refs(true), refs(false)];
+    await recordAudit(this.o.db, {
+      actor: null,
+      source: 'server',
+      action: 'stream.dropped',
+      object: { type: 'stream', id: sink.id, name: sink.name },
+      result: 'failed',
+      detail: {
+        dropped: told.length,
+        why: told.at(-1)?.error ?? '',
+        ...(entries.length ? { entries: entries.slice(0, NAMED_DROPPED) } : {}),
+        ...(runs.length ? { runs: runs.slice(0, NAMED_DROPPED) } : {}),
+      },
+    });
+  }
+
+  /** It took the request and refused some of it, without saying which: counted, and said hourly. */
+  private async partlyRefused(sink: SinkForSending, why: string, dropped: number): Promise<void> {
+    this.o.log.warn({ sink: sink.id, rejected: why }, 'A collector refused part of a batch');
+    await countDropped(this.o.db, sink.id, dropped);
+    if (await claimDroppedNotice(this.o.db, sink.id))
+      await recordAudit(this.o.db, {
+        actor: null,
+        source: 'server',
+        action: 'stream.dropped',
+        object: { type: 'stream', id: sink.id, name: sink.name },
+        result: 'failed',
+        detail: { dropped, why },
+      });
   }
 
   // --- a test from the page

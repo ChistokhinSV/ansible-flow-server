@@ -65,7 +65,8 @@ function addressProblem(address: string): string | undefined {
   }
   if (url.protocol !== 'https:' && url.protocol !== 'http:')
     return 'An address starts with https:// (or http://)';
-  if (url.search || url.hash || url.username) return 'An address has no query, user or #part';
+  if (url.search || url.hash || url.username || url.password)
+    return 'An address has no query, user or #part';
   return undefined;
 }
 

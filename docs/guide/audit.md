@@ -16,7 +16,9 @@ audit log:
 - **Viewing and exporting**: administrators browse entries grouped by day under **Govern › Audit
   log** (`/admin/audit`), filter by actor, category, outcome, source or date range (a **Since**
   after **Until** is said, not shown as an empty log), and export up to 50,000 matching entries as
-  **CSV** or **JSON** (`/api/v2/audit/export`).
+  **CSV** or **JSON** (`/api/v2/audit/export`). With more, the newest are taken and the file's name
+  says so (`audit-20261118-0904-newest-50000-of-120227.csv`; also the `X-Total-Count` header):
+  export the rest with **Until**.
 - **Retention**: entries older than `AFS_AUDIT_KEEP_DAYS` (`365` by default; `0` keeps forever) are
   pruned hourly. For continuous forwarding to a SIEM, see [Event streaming](event-streaming.md).
 

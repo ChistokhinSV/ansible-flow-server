@@ -189,7 +189,7 @@ describe('the Notifications page, round 1', () => {
       'GET /session': () => ({ body: dana }),
       'GET /notifications/settings': () => ({ body: { webhookKey: false } }),
       'GET /notifications?': () => ({ body: newest }),
-      [`GET /notifications?before=${encodeURIComponent(newest[49]?.createdAt as string)}`]: () => ({
+      [`GET /notifications?before=${encodeURIComponent(`${newest[49]?.createdAt},d51`)}`]: () => ({
         body: older,
       }),
     };
@@ -206,6 +206,33 @@ describe('the Notifications page, round 1', () => {
     expect(screen.queryByRole('button', { name: 'Show older' })).toBeNull();
     // AFS-485: the button is gone, the focus is on its line.
     await waitFor(() => expect(document.activeElement?.hasAttribute('data-log-count')).toBe(true));
+  });
+
+  it('keeps a message that new ones push off the newest page, once older ones are shown', async () => {
+    const newest = Array.from({ length: 50 }, (_, i) => message(100 - i));
+    routes = {
+      'GET /session': () => ({ body: dana }),
+      'GET /notifications/settings': () => ({ body: { webhookKey: false } }),
+      'GET /notifications?': () => ({ body: newest }),
+      [`GET /notifications?before=${encodeURIComponent(`${newest[49]?.createdAt},d51`)}`]: () => ({
+        body: [message(50)],
+      }),
+    };
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      render(<NotificationsPage tab="log" />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Show older' }));
+      await screen.findByText('Run 50 ended');
+      routes['GET /notifications?'] = () => ({
+        body: [message(102), message(101), ...newest.slice(0, 48)],
+      });
+      await vi.advanceTimersByTimeAsync(15_000);
+      await screen.findByText('Run 102 ended');
+      await screen.findByText('Run 52 ended');
+      expect(screen.getByText('Run 51 ended')).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('AFS-307: a test of today given up on does not mark the Delivery log', async () => {

@@ -19,7 +19,12 @@ import { Git } from '../../src/server/projects/git';
 import { createProject, createWorkspace, type Project } from '../../src/server/projects/store';
 import { ProjectSync } from '../../src/server/projects/sync';
 import { type QueueLimits, RunQueue } from '../../src/server/runs/queue';
-import { DEFAULT_SETTINGS, resolveTargets, type TargetSpec } from '../../src/server/runs/targets';
+import {
+  DEFAULT_SETTINGS,
+  minutesOf,
+  resolveTargets,
+  type TargetSpec,
+} from '../../src/server/runs/targets';
 import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
 import { WorkerRegistry } from '../../src/server/workers/registry';
 import { emptyPeople, emptyWorkspaces } from './helpers/clean';
@@ -34,6 +39,10 @@ const T0 = new Date('2026-12-05T09:00:00.000Z');
 const min = (m: number) => new Date(T0.getTime() + m * 60_000);
 const DANA = { id: 'u-dana', login: 'dana' };
 const WORKERS = [{ id: 'server', name: 'server' }];
+
+it('says a time limit in words', () => {
+  expect([60_000, 90 * 60_000].map(minutesOf)).toEqual(['1 minute', '90 minutes']);
+});
 
 describe('resolving targets', () => {
   it('a configuration with none: the default tags, then the last resort', () => {

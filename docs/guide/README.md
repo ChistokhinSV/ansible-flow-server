@@ -52,7 +52,7 @@ Start with the tasks you use every day:
 
 | Guide                                       | What it covers                                                                             |
 | ------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| [API reference](/docs/api)                  | Every `/api/v1` endpoint from the OpenAPI document, with live **Test Request** in the page |
+| [API reference](/docs/api)                  | Every `/api/v2` endpoint from the OpenAPI document, with live **Test Request** in the page |
 | [REST API and agents (MCP)](api-and-mcp.md) | Access tokens, SSE streams, and connecting Claude Code, Codex or Cursor over `/mcp`        |
 | [Ansible collection](collection.md)         | `chistokhinsv.ansible_flow`: launch and gate on runs, and manage server resources as code  |
 
