@@ -152,6 +152,7 @@ describe('credentials on inventory groups and hosts', () => {
       ansible_private_key_file: '',
       ansible_ssh_private_key_file: '',
       ansible_become_password: '',
+      ansible_become_method: null,
     });
     expect(branch.hosts['sw-edge-02'].afs_credential).toBeUndefined();
     expect(readFileSync(join(dir, 'inventory-key-1'), 'utf8')).toBe(`${SSH}\n`);
@@ -191,6 +192,7 @@ describe('credentials on inventory groups and hosts', () => {
       ansible_private_key_file: '',
       ansible_ssh_private_key_file: '',
       ansible_become_password: '',
+      ansible_become_method: null,
     });
     // The host that has them keeps them, and the rest of the text is as it was.
     expect(all.children.edge.vars.ansible_become_password).toBe('b3come-lab');
@@ -217,6 +219,7 @@ describe('credentials on inventory groups and hosts', () => {
     expect(back.all.children.edge.hosts['sw-02']).toEqual({
       ansible_user: 'ops',
       ansible_become_password: 'op3rator-sudo',
+      ansible_become_method: null,
       ansible_private_key_file: `${CREDENTIAL_DIR}/ssh_key`,
       ansible_ssh_private_key_file: `${CREDENTIAL_DIR}/ssh_key`,
     });
@@ -352,6 +355,162 @@ describe('credentials on inventory groups and hosts', () => {
       { via: ['fw-login'], count: 1, hosts: ['fw-02'] },
     ]);
     expect((await runOf(many)).all.hosts['fw-02'].ansible_user).toBe('fwadmin');
+  });
+
+  describe('becoming is one credential, whole: password, method and user', () => {
+    const SVC = { password: 'svc-pw-1', method: 'su', user: 'svc-backup' };
+    const ROOT = { password: 'root-pw-1' };
+    const OPS = { password: 'ops-pw-1', method: 'doas', user: 'ops-admin' };
+    type Become = { password?: string; method?: string; user?: string };
+    beforeAll(async () => {
+      for (const [name, b] of Object.entries({ 'as-svc': SVC, 'as-root': ROOT } as const))
+        await createCredential(db(), key, workspace, {
+          name,
+          kind: 'become',
+          fields: 'user' in b ? { method: b.method, username: b.user } : {},
+          secret: { password: b.password },
+        } as never);
+    });
+    const operationWith = (b: Become): Revealed[] => [
+      {
+        kind: 'become',
+        name: 'ops-become',
+        fields: {
+          ...(b.method ? { method: b.method } : {}),
+          ...(b.user ? { username: b.user } : {}),
+        },
+        secret: { password: b.password as string },
+      },
+    ];
+    /** What Ansible takes: a null is as if it was not set, and '' is no password. */
+    const becomeOf = (...layers: (Record<string, unknown> | undefined)[]): Become => {
+      const v = Object.assign({}, ...layers);
+      return {
+        ...(v.ansible_become_password ? { password: v.ansible_become_password } : {}),
+        ...(v.ansible_become_method ? { method: v.ansible_become_method } : {}),
+        ...(v.ansible_become_user ? { user: v.ansible_become_user } : {}),
+      };
+    };
+
+    it('in every combination of the host, its group and the operation', async () => {
+      const named: [string | undefined, Become | 'operation' | undefined][] = [
+        [undefined, undefined],
+        ['[]', 'operation'],
+        ['as-svc', SVC],
+        ['as-root', ROOT],
+        ['fw-login', {}],
+        ['[fw-login, as-root]', ROOT],
+        ['[lab-ssh, as-svc]', SVC],
+      ];
+      for (const ofOperation of [undefined, ROOT, OPS])
+        for (const [onAll, all] of [named[0], named[2], named[3], named[4]] as typeof named) {
+          // One inventory with a group for each way to name one, and in it a host for each.
+          const at = (n?: string) => `{${n ? `afs_credential: ${n}` : 'rack: 7'}}`;
+          const text = `all:\n  vars: ${at(onAll)}\n  children:\n${named
+            .map(
+              ([onGroup], g) =>
+                `    g${g}:\n      vars: ${at(onGroup)}\n      hosts:\n${named
+                  .map(([onHost], h) => `        fw-${g}${h}: ${at(onHost)}\n`)
+                  .join('')}`,
+            )
+            .join('')}`;
+          const { all: run } = await runOf(text, ofOperation ? operationWith(ofOperation) : []);
+          named.forEach(([onGroup, group], g) => {
+            named.forEach(([onHost, host], h) => {
+              const { vars, hosts } = run.children[`g${g}`];
+              const want = host ?? group ?? all ?? 'operation';
+              expect(
+                becomeOf(run.vars, vars, hosts[`fw-${g}${h}`]),
+                `all ${onAll}, group ${onGroup}, host ${onHost}, operation ${JSON.stringify(ofOperation)}`,
+              ).toEqual(want === 'operation' ? (ofOperation ?? {}) : want);
+            });
+          });
+        }
+    });
+
+    it("leaves what the inventory's author wrote, and the step's own become_user", async () => {
+      // Written by hand: under every credential that says none.
+      const own = await runOf(
+        'all:\n  vars: {ansible_become_user: netadmin}\n  hosts:\n    fw-01: {afs_credential: as-root}\n',
+        operationWith(ROOT),
+      );
+      expect(own.all.hosts['fw-01']).toEqual({ ansible_become_password: 'root-pw-1' });
+      expect(own.all.vars.ansible_become_user).toBe('netadmin');
+
+      // Also when an operation's or a nearer group's credential would have hidden it.
+      const under = await runOf(
+        `all:
+  vars: {ansible_become_user: "{{ admin }}"}
+  children:
+    edge:
+      vars: {afs_credential: as-svc}
+      hosts:
+        fw-01: {afs_credential: as-root}
+        fw-02: {}
+`,
+        operationWith(OPS),
+      );
+      expect(becomeOf(under.all.children.edge.hosts['fw-01'])).toEqual({
+        password: 'root-pw-1',
+        user: '{{ admin }}',
+      });
+      expect(under.written).not.toContain('!unsafe');
+      expect(under.all.children.edge.vars.ansible_become_user).toBe('svc-backup');
+
+      // null, never '': an empty text would win over a step's own become_user.
+      const text = (more = '') => `all:
+  children:
+    db:
+      vars: {ansible_become_user: oracle}
+      hosts: {fw-01: {}${more}}
+    prod:
+      vars: {afs_credential: as-root}
+      hosts:
+        fw-01:
+        fw-02:
+          rack: 7
+`;
+      const { all, notes, written } = await runOf(text(), operationWith(OPS));
+      const { db: hand, prod } = all.children;
+      // fw-01 has a user of another group of its own, which stays; fw-02 would get the operation's.
+      expect(prod.vars).toEqual({
+        ansible_become_password: 'root-pw-1',
+        ansible_become_method: null,
+      });
+      expect(becomeOf(all.vars, hand.vars, prod.vars, prod.hosts['fw-01'])).toEqual({
+        password: 'root-pw-1',
+        user: 'oracle',
+      });
+      expect(prod.hosts['fw-02']).toEqual({ rack: 7, ansible_become_user: null });
+      expect(written).toMatch(/ansible_become_user: null/);
+      expect(notes).toContain(
+        "inventory: no become user for 1 host: the credentials named for them have none, and another's is not used",
+      );
+      // Hosts of one line cannot be told apart: refused, with what to do.
+      await expect(
+        runOf(
+          text().replace('fw-01:\n        fw-02:\n          rack: 7', 'fw-[01:02]:'),
+          operationWith(OPS),
+        ),
+      ).rejects.toThrow(/credentials named for fw-02 say no become user.*give one of them/);
+    });
+
+    it("in a dynamic inventory's answer too", async () => {
+      const answer = answerText(
+        JSON.stringify({
+          _meta: { hostvars: { 'fw-01': { afs_credential: 'as-root' }, 'fw-02': {} } },
+          all: { children: ['edge'] },
+          edge: { hosts: ['fw-01', 'fw-02'], vars: { afs_credential: 'as-svc' } },
+        }),
+      ).text;
+      const { all } = await runOf(answer, operationWith(OPS));
+      expect(all.hosts['fw-01']).toEqual({
+        ansible_become_password: 'root-pw-1',
+        ansible_become_method: null,
+        ansible_become_user: null,
+      });
+      expect(becomeOf(all.vars, all.children.edge.vars, all.hosts['fw-02'])).toEqual(SVC);
+    });
   });
 
   it('AFS-498: a credential with a template sign in it is data, and only that value is marked', async () => {
