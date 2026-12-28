@@ -172,9 +172,9 @@ describe('a query that gets no answer', () => {
     fake.close();
     await database?.close();
   });
-  const waiting = async () => {
+  const waiting = async (not?: number) => {
     for (let i = 0; i < 200; i++) {
-      const pid = [...fake.open].find(([, o]) => o.query)?.[0];
+      const pid = [...fake.open].find(([p, o]) => o.query && p !== not)?.[0];
       if (pid) return pid;
       await new Promise((r) => setTimeout(r, 10));
     }
@@ -228,7 +228,7 @@ describe('a query that gets no answer', () => {
     expect(await within(asked, 3_000)).toBeInstanceOf(Error);
     expect(fake.cancelled).toEqual([pid]);
     const slow = atLeisure(() => sql`select 2 as n`.execute(db));
-    const other = await waiting();
+    const other = await waiting(pid);
     expect(await within(slow, 1_500)).toBe('waits');
     fake.answer(other);
     await slow;

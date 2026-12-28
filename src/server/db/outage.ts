@@ -83,6 +83,10 @@ export const databaseAway = (e: unknown): boolean =>
       (typeof message === 'string' && /disk is full|disk I\/O/i.test(message)),
   );
 
+/** Its words may be those of another program that is away: a secret store, a Git server. */
+export const maybeAnother = (e: unknown): boolean =>
+  anyOf(e, ({ code }) => typeof code === 'string' && NETWORK.test(code));
+
 export function isOutage(e: unknown): boolean {
   return anyOf(
     e,
