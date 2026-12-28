@@ -45,6 +45,7 @@ import type { Logger } from './log';
 import { registerMcp } from './mcp/routes';
 import { type ServerMeta, serverMeta } from './meta';
 import type { Notifier } from './notify/notifier';
+import type { NotLaunched } from './notify/notLaunched';
 import { registerNotifications } from './notify/routes';
 import { type ReadinessDeps, readiness } from './ops/health';
 import type { Metrics } from './ops/metrics';
@@ -295,7 +296,11 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       ...(deps.masterKey ? { masterKey: deps.masterKey } : {}),
     });
     // AFS-78: the project's files in the pages.
-    registerFiles(app, { db: deps.database.db, ...deps.projects });
+    const { notifier: teller } = deps;
+    const notLaunched = teller && {
+      notLaunched: (told: NotLaunched) => teller.notLaunched(told),
+    };
+    registerFiles(app, { db: deps.database.db, ...deps.projects, ...notLaunched });
     registerVars(app, { db: deps.database.db, git: deps.projects.git, vars });
     // AFS-225: the project's inventory, read and changed with the designer's code.
     registerInventory(app, { db: deps.database.db, ...deps.projects });
@@ -407,6 +412,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       ...(deps.runs ? { queue: deps.runs } : {}),
       ...(deps.hub ? { hub: deps.hub } : {}),
       scenarios,
+      ...notLaunched,
     });
   }
 

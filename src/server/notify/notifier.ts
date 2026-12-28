@@ -25,6 +25,7 @@ import { summaryPlain } from '../runs/summaries';
 import { STATE_WORDS } from '../runs/words';
 import type { CertificateInfo } from '../tls/certificates';
 import type { Channel, Message } from './channels';
+import { type NotLaunched, tellNotLaunched } from './notLaunched';
 import {
   adminContacts,
   approverContacts,
@@ -868,40 +869,16 @@ export class Notifier {
     });
   }
 
-  /**
-   * AFS-45 (ADR-0041 §5): a schedule's real run was refused because its configuration needs
-   * passing scenarios and the flow's did not pass: the schedule's owner is told, once per commit.
-   */
-  scheduleRefused(
-    schedule: { id: string; name: string; owner: string },
-    why: string,
-    commit: string,
-    page: string,
-  ): void {
-    this.track('schedule.refused', async () => {
-      const link = this.link(page);
-      const subject = `Schedule "${schedule.name}" did not run: scenarios have not passed`;
-      const lines = [`${why}.`, ...(link ? [link] : [])];
-      const message: Message = {
-        subject,
-        text: lines.join('\n'),
-        payload: this.envelope('schedule.refused', {
-          schedule: { id: schedule.id, name: schedule.name },
-          commit,
-          why,
-          ...(link ? { link } : {}),
-        }),
-      };
-      await enqueue(
+  /** R3T7-2: a schedule or a signed link launched nothing (notLaunched.ts). */
+  notLaunched(told: NotLaunched): void {
+    this.track(told.link ? 'link.refused' : 'schedule.refused', () =>
+      tellNotLaunched(
         this.db,
-        {
-          kind: 'schedule.refused',
-          message,
-          dedupe: `schedule-refused:${schedule.id}:${commit}`,
-        },
-        placesOf(await launcherContacts(this.db, schedule.owner)),
-      );
-    });
+        told,
+        (path) => this.link(path),
+        (kind, extra) => this.envelope(kind, extra),
+      ),
+    );
   }
 
   workerOffline(worker: { id: string; name: string; lastSeenAt?: string; tags: string[] }): void {

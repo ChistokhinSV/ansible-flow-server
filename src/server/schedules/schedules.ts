@@ -37,10 +37,12 @@ import {
   prepareLaunch,
   withoutSecrets,
 } from '../launch/prepare';
+import { askedToSkip } from '../launch/standing';
 import type { Logger } from '../log';
+import type { NotLaunched } from '../notify/notLaunched';
 import { whereAfter } from '../projects/changeWords';
 import type { FileChange } from '../projects/files';
-import { getProject, getWorkspace } from '../projects/store';
+import { getProject } from '../projects/store';
 import { ACTIVE, type RunQueue } from '../runs/queue';
 import { JumpWatch } from '../runs/silence';
 
@@ -366,15 +368,10 @@ export interface ScheduleDeps extends PrepareDeps {
   /** Whether this server fires them: not beside another one on its database. */
   mayFire?: () => boolean;
   /**
-   * AFS-45: a fire refused because the configuration needs passing scenarios: its owner is told
-   * (a notification), with the configuration's page.
+   * R3T7-2: a fire launched nothing, and its schedule did not ask for that: people are told
+   * (notify/notLaunched.ts). AFS-45: for scenarios that did not pass, once per commit.
    */
-  scenariosRefused?: (
-    schedule: { id: string; name: string; owner: string },
-    why: string,
-    commit: string,
-    page: string,
-  ) => void;
+  notLaunched?: (told: NotLaunched) => void;
 }
 
 /**
@@ -1047,15 +1044,10 @@ export class Schedules {
       const why = prepared.problems[0]?.message ?? 'The launch is not ready';
       // AFS-45: "Real runs need passing scenarios": refused, and its owner told why.
       if (prepared.status === 409) {
-        const commit = prepared.form?.commit ?? '';
-        const ws = await getWorkspace(this.db, project.workspace);
-        this.deps.scenariosRefused?.(
-          { id: row.id, name: row.name, owner: row.owner_id },
-          why,
-          commit,
-          `/w/${encodeURIComponent(ws?.key ?? project.workspace)}/${encodeURIComponent(project.key)}/launch/${encodeURIComponent(config.id)}/schedules`,
-        );
-        return this.settle(row, now, 'refused', why);
+        const commit = prepared.form?.commit;
+        return this.settle(row, now, 'refused', why, undefined, undefined, {
+          ...(commit ? { commit } : {}),
+        });
       }
       // AFS-150: its flow is gone (deleted on the branch): the schedule is turned off instead of
       // failing at every fire, and says why.
@@ -1070,6 +1062,9 @@ export class Schedules {
           now,
           'failed',
           `${why}: the schedule is turned off. Turn it on again once the flow is back.`,
+          undefined,
+          undefined,
+          { off: true },
         );
       }
       // AFS-170: the flow's errors are kept, for the page to link each to its step.
@@ -1126,6 +1121,7 @@ export class Schedules {
     detail: string,
     run?: string,
     errors?: FlowError[],
+    told: Pick<NotLaunched, 'commit' | 'off'> = {},
   ) {
     const going = this.firing;
     if (going?.row.id === row.id) {
@@ -1165,5 +1161,7 @@ export class Schedules {
       result: result === 'ok' ? 'ok' : result === 'failed' ? 'failed' : 'refused',
       detail: { outcome: result, why: detail, ...(run ? { run } : {}) },
     });
+    if (result !== 'ok' && !askedToSkip(result, detail))
+      this.deps.notLaunched?.({ schedule: row.id, why: detail, ...told });
   }
 }

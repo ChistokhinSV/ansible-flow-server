@@ -5,6 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Kysely } from 'kysely';
 import { signedIn } from '../auth/guards';
 import type { Schema } from '../db/schema';
+import type { NotLaunched } from '../notify/notLaunched';
 import { type GoneFlows, turnOffGoneFlows } from '../schedules/schedules';
 import {
   type FileChange,
@@ -24,6 +25,8 @@ export interface FilesRouteDeps {
   sync: ProjectSync;
   /** An archive unpacked into a folder: at most this (the start's limit, default 50 MB). */
   archiveMaxBytes?: number;
+  /** Told of a schedule that a deleted or moved flow turned off. */
+  notLaunched?: (told: NotLaunched) => void;
 }
 
 const STATUS = { invalid: 422, not_found: 404, conflict: 409, replaces: 409 } as const;
@@ -207,6 +210,7 @@ export function registerFiles(app: FastifyInstance, deps: FilesRouteDeps): void 
               { by: me.login, project: project.key, schedules: gone.off.map((o) => o.name) },
               'Schedules turned off: their flow was moved or deleted',
             );
+          for (const o of gone.off) deps.notLaunched?.({ schedule: o.id, why: o.why, off: true });
         }
         if (!saved.unchanged)
           request.log.info(

@@ -139,7 +139,8 @@ function KindGlyph({ item }: { item: InboxItem }) {
   if (item.kind === 'contact') return <StateGlyph state="out-of-contact" />;
   if (item.kind === 'twice') return <StateGlyph state="failed" />;
   // AFS-426: a failed read of an inventory is a failure.
-  if (item.kind === 'inventory') return <StateGlyph state="failed" />;
+  if (item.kind === 'inventory' || item.kind === 'not-launched')
+    return <StateGlyph state="failed" />;
   // A draft: a pen; the certificate: a padlock.
   return (
     <svg
@@ -264,6 +265,24 @@ function itemWords(item: InboxItem): { what: ReactNode; facts: string[] } {
           'check these devices',
         ],
       };
+    case 'not-launched': {
+      const n = item.notLaunched;
+      return {
+        what: (
+          <>
+            <strong>{n?.name}</strong> {n?.off ? 'is turned off' : 'did not run'}
+          </>
+        ),
+        facts: [
+          place,
+          `${n?.by === 'link' ? 'signed link' : 'schedule'} of ${n?.operation.name}`,
+          n?.why ?? '',
+          (n?.times ?? 1) > 1
+            ? `refused ${n?.times} times, first ${ago(item.since)}`
+            : ago(item.since),
+        ],
+      };
+    }
     case 'draft':
       return {
         what: (
@@ -315,6 +334,7 @@ export const readable = (item: InboxItem) =>
   item.kind === 'failed' ||
   item.kind === 'draft' ||
   item.kind === 'certificate' ||
+  item.kind === 'not-launched' ||
   item.kind === 'twice';
 const pickKey = (item: InboxItem) => `${item.kind} ${item.id}`;
 
@@ -407,10 +427,12 @@ function InboxRow({
             ? '/admin/settings'
             : item.inventory && item.workspace
               ? `/w/${item.workspace.key}/inventories/${item.inventory.id}`
-              : run
-                ? // Run again opens the run's own Run again menu: its choices and questions live there.
-                  `${runAddress(run)}${v === 'runAgain' ? '?again=1' : ''}`
-                : '/';
+              : item.notLaunched && item.workspace && item.project
+                ? `/w/${item.workspace.key}/${item.project.key}/launch/${item.notLaunched.operation.id}/${item.notLaunched.by === 'schedule' ? 'schedules' : 'settings'}`
+                : run
+                  ? // Run again opens the run's own Run again menu: its choices and questions live there.
+                    `${runAddress(run)}${v === 'runAgain' ? '?again=1' : ''}`
+                  : '/';
     return (
       <Link key={v} to={to} className={className} aria-label={label}>
         {VERB_WORDS[v]}

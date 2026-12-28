@@ -75,6 +75,9 @@ top right to narrow to one workspace via `?workspace=<key>`):
   - **Failed runs** of yours from the last 7 days until that operation or flow runs again
     (**Open**, **Run again**). A run lost with its worker stays until read, also after a later
     run, with its worker and the hosts that were part-way through a step.
+  - **Schedules and signed links that did not run**: yours, and those of operations that tell you of
+    failed runs, with the reason and since when (**Open**). The flow's operators see them when the
+    owner is gone or a service account. They leave when it launches again.
   - **Runs out of contact** you launched, or of flows you operate, while their worker is silent.
   - **Hosts changed twice** by a lost run's late report and its run again, for who launched either
     run and the flow's operators, until read.
@@ -87,7 +90,7 @@ top right to narrow to one workspace via `?workspace=<key>`):
 
 ### Marking items read
 
-Failed runs, hosts changed twice, drafts and the certificate notice wait for no one, so they can
+Failed runs, schedules and signed links that did not run, hosts changed twice, drafts and the certificate notice wait for no one, so they can
 be marked read. Read
 items leave **Needs you** and the menu's count at once, on every device you sign in on.
 
@@ -105,7 +108,8 @@ items leave **Needs you** and the menu's count at once, on every device you sign
   **Menu** button, where the dot shows.
 - Approvals for you and your paused runs have no checkbox: they leave when they are decided or
   continued.
-- A new failure of the same operation is a new item. A draft comes back when someone
+- A new failure of the same operation is a new item. A schedule or a signed link comes back when it is
+  refused for another reason. A draft comes back when someone
   changes it again. The certificate notice comes back when fewer days are left than when you read
   it: read at 30 days, it is back at 7 and at 1.
 

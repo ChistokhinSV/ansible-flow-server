@@ -58,6 +58,7 @@ import {
 import { withinLimit } from '../launch/reach';
 import { stepDevicesWords } from '../launch/stepDevices';
 import { valueText } from '../launch/values';
+import type { NotLaunched } from '../notify/notLaunched';
 import { getProject, getWorkspace } from '../projects/store';
 import type { VarIndexes } from '../projects/vars';
 import type { RunHub } from '../runs/hub';
@@ -273,6 +274,8 @@ export interface ActionDeps extends PrepareDeps {
   queue?: RunQueue;
   hub?: RunHub;
   vars?: VarIndexes;
+  /** Told of a signed link's request that launched nothing: its caller is a program. */
+  notLaunched?: (told: NotLaunched) => void;
 }
 
 /**
@@ -762,6 +765,8 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
             .where('id', '=', found.by)
             .executeTakeFirst()
         : undefined;
+      if (found && maker?.disabled === 1)
+        deps.notLaunched?.({ link: found.id, why: `${maker.login}, who made it, is disabled` });
       if (!found || !maker || maker.disabled === 1) {
         if (tooMany()) return undefined;
         wrongTokens.fail(address);
@@ -1002,9 +1007,25 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         return { plan: runnerPlan(plan), expect: fingerprintOf(plan) };
       },
     );
+    /** R3T7-2: a refused signed link is told to people too, not to its caller only. */
+    const linkRefused = async (request: FastifyRequest, reply: FastifyReply, payload: unknown) => {
+      const link = /^action-token:(.+)$/.exec(request.user?.session ?? '')?.[1];
+      if (!link || reply.statusCode < 400 || !deps.notLaunched) return payload;
+      let said: { error?: string; message?: string; field?: string } = {};
+      try {
+        said = JSON.parse(String(payload));
+      } catch {}
+      deps.notLaunched({
+        link,
+        why: said.message ?? `The server answered ${reply.statusCode}`,
+        // A wrong value differs from call to call: the field it is wrong in is the reason.
+        ...(reply.statusCode === 400 ? { cause: `${said.error} ${said.field ?? ''}` } : {}),
+      });
+      return payload;
+    };
     app.post<WithId & { Body: RunBody }>(
       '/api/v1/operations/published/:id/run',
-      runSchema,
+      { ...runSchema, onSend: linkRefused },
       async (request, reply) => {
         const got = await settleRun(request, reply);
         if (!got) return reply;

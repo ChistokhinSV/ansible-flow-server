@@ -13,6 +13,7 @@ import { createUser } from '../../src/server/auth/users';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
 import { createLogger } from '../../src/server/log';
+import { Notifier } from '../../src/server/notify/notifier';
 import { Git } from '../../src/server/projects/git';
 import { getProject, listPushes } from '../../src/server/projects/store';
 import { ProjectSync } from '../../src/server/projects/sync';
@@ -24,6 +25,7 @@ const PASSWORD = 'correct horse battery staple';
 
 let database: Database;
 let app: FastifyInstance;
+let notifier: Notifier;
 let git: Git;
 let dana: string;
 let omar: string;
@@ -36,7 +38,14 @@ beforeAll(async () => {
   const log = createLogger({ level: 'error', format: 'json', write: () => undefined });
   git = new Git({ reposDir: join(root, 'repos'), allowLocal: true });
   const sync = new ProjectSync(database.db, git, log);
-  app = buildApp({ log, database, instance: 'test', projects: { git, sync, allowLocal: true } });
+  notifier = new Notifier(database.db, [], log, { keepDays: 30 });
+  app = buildApp({
+    log,
+    database,
+    instance: 'test',
+    projects: { git, sync, allowLocal: true },
+    notifier,
+  });
   const signIn = async (login: string, admin: boolean) => {
     await createUser(database.db, { login, name: login, password: PASSWORD, admin });
     const reply = await app.inject({
@@ -555,6 +564,7 @@ describe('the files of a project', () => {
     });
 
     // Renamed without repoint: the configuration stays, its schedule is turned off and says why.
+    await database.db.updateTable('user_account').set({ email: 'team@example.com' }).execute();
     const left = await save(omar, {
       changes: [
         { op: 'move', from: 'flows/motd-x/motd.flow.yaml', to: 'flows/motd-x/b.flow.yaml' },
@@ -562,6 +572,13 @@ describe('the files of a project', () => {
     });
     expect(left.statusCode, left.body).toBe(201);
     const why = 'Its flow flows/motd-x/motd.flow.yaml was moved to flows/motd-x/b.flow.yaml';
+    // R3T7-2: who saved reads it in the answer; the schedule's people are told.
+    await notifier.idle();
+    const told = await database.db.selectFrom('notification').select('message_json').execute();
+    expect(told.map((t) => JSON.parse(t.message_json).subject)).toEqual([
+      'Schedule "motd at three" is turned off',
+    ]);
+    await database.db.updateTable('user_account').set({ email: null }).execute();
     expect(left.json().turnedOff).toEqual([{ id: 'motd-schedule', name: 'motd at three', why }]);
     expect(await state()).toEqual({
       flow: 'flows/motd-x/motd.flow.yaml',

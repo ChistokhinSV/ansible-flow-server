@@ -480,6 +480,8 @@ function itemPath(item: InboxItem): string {
   if (item.kind === 'certificate') return '/admin/certificate';
   if (item.kind === 'draft' && item.draft && item.workspace && item.project)
     return `/w/${encodeURIComponent(item.workspace.key)}/${encodeURIComponent(item.project.key)}/flow/${item.draft.file}?edit=1`;
+  if (item.notLaunched && item.workspace && item.project)
+    return `/w/${encodeURIComponent(item.workspace.key)}/${encodeURIComponent(item.project.key)}/launch/${encodeURIComponent(item.notLaunched.operation.id)}/${item.notLaunched.by === 'schedule' ? 'schedules' : 'settings'}`;
   if (item.run)
     return item.run.asRunner
       ? `/operations/runs/${encodeURIComponent(item.run.id)}`

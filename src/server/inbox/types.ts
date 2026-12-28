@@ -13,7 +13,9 @@ export type InboxKind =
   | 'contact'
   | 'twice'
   // AFS-426: a dynamic workspace inventory whose newest read failed (to who may change it).
-  | 'inventory';
+  | 'inventory'
+  // R3T7-2: a schedule, or a signed link's caller, whose newest try launched nothing.
+  | 'not-launched';
 export type InboxVerb =
   | 'review'
   | 'open'
@@ -90,6 +92,17 @@ export interface InboxItem {
   setting?: { refused: { name: string; label: string; why: string }[] };
   /** AFS-426: the inventory, why its newest read failed, and when its last good one was. */
   inventory?: { id: string; name: string; error: string; lastGood?: string };
+  /** R3T7-2: which schedule or signed link, why, and how many tries were refused for it. */
+  notLaunched?: {
+    by: 'schedule' | 'link';
+    id: string;
+    name: string;
+    operation: { id: string; name: string };
+    why: string;
+    times: number;
+    /** The schedule was turned off with it. */
+    off?: true;
+  };
 }
 
 export interface InboxDay {

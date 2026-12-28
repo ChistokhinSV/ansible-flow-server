@@ -30,7 +30,11 @@ outcomes; editors (`rw` on the flow) add, edit, pause and delete schedules, and 
   does not decide the approvals of its runs, as if they had launched them (see
   [Who may decide](approvals.md#who-may-decide)).
 - **Scenarios**: when its operation says **Real runs need passing scenarios**, a real fire whose
-  commit's [scenarios](scenarios.md) did not pass in Ansible is refused, and the owner is told.
+  commit's [scenarios](scenarios.md) did not pass in Ansible is refused.
+- **When it launches nothing**: a schedule that is refused, fails to launch or is turned off is told
+  to its owner and to those the operation tells of a failed run, once for a reason
+  ([notifications](notifications.md)), and stays in their [inbox](inbox-and-navigation.md) until it
+  launches again.
 - **Overrides**: a schedule can override the operation's mode (`check` or `real`), non-secret
   inputs, and pinned commit. An input field left empty takes the operation's start value (one the schedule was given empty stays
   empty until you type in it); over the
