@@ -1944,6 +1944,44 @@ describe('Problems at a failure pause', () => {
       }),
     ]);
   });
+
+  it('R1T7-3: a host that failed a step reads so while the run goes on, not in progress', () => {
+    const view = {
+      id: 'x',
+      mode: 'real',
+      state: 'running',
+      summary: {
+        hosts: ['fw-01', 'fw-02', 'fw-03'],
+        nodes: {},
+        outcome: {},
+        failures: [],
+        unreachable: [],
+        problems: {
+          n10: { 'fw-02': { status: 'failed', task: '[push] Push baseline', msg: 'no space' } },
+          n20: { 'fw-03': { status: 'unreachable', task: '[reload] Reload', msg: 'timed out' } },
+        },
+      },
+      step: {
+        every: true,
+        points: [],
+        pauses: 1,
+        paused: { id: 'p-1', hosts: ['fw-01', 'fw-02'] },
+      },
+    } as unknown as Parameters<typeof hostLines>[0];
+    const said = (state: 'running' | 'waiting' | 'succeeded') =>
+      hostLines(view, state).map((l) => [l.host, l.words, l.tone, l.why?.msg]);
+    const live = [
+      ['fw-02', 'failed at a step, waiting for Step or Continue', 'bad-text', 'no space'],
+      ['fw-03', 'not reachable at a step', 'bad-text', 'timed out'],
+    ];
+    expect(said('running')).toEqual([
+      ...live,
+      ['fw-01', 'waiting for Step or Continue', 'muted', undefined],
+    ]);
+    expect(said('waiting').slice(0, 2)).toEqual(live);
+    // At the end the run says how each host went: a failure the flow handled is none.
+    expect(said('succeeded').map((l) => l[2])).toEqual(['ok-text', 'ok-text', 'ok-text']);
+  });
 });
 
 // Round 1 of the 1.2 exploration (AFS-249, AFS-250).

@@ -284,6 +284,10 @@ were shown. The MCP tool `run_status` says why a queued run waits
   started read "scheduled".
 - **The status line** under the workbench uses the header's word: a run whose approval was rejected
   reads "rejected" there too, not "failed".
+- **While a run goes on**, a host that failed a step reads **failed at a step** (or **not reachable
+  at a step**), counts as **with a problem** beside the state, and is in **Problems** with why, also
+  when a fail wire took it on. Whether the flow handled it is known at the end, which says how each
+  host went.
 - **Problems** names the step a host failed at, as its host line does, then the task inside it
   (`At "Push baseline", task "Apply role"`). Its reason is the line the host's card, the report
   and the CSV export say, and **Show fw-01 in the output** opens the Terminal at that host's error

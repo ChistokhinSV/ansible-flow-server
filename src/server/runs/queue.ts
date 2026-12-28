@@ -2247,7 +2247,7 @@ export class RunQueue {
       .updateTable('run')
       .set({
         view_json: JSON.stringify(view),
-        ...hostCounts(view),
+        ...hostCounts(view, true),
         outcome_counts_json: null,
         updated_at: iso(now),
       })
