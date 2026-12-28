@@ -347,11 +347,11 @@ describe('the panel', () => {
     );
     // Retry asks first, then reaches the run.
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    await waitFor(() => expect(commands).toEqual([{ command: 'retry' }]));
+    await waitFor(() => expect(commands).toEqual([{ command: 'retry', pause: 'p-1' }]));
     expect(confirm.mock.calls[0]?.[0]).toContain('Changes it made on them are not undone');
     // F8 continues.
     fireEvent.keyDown(document, { key: 'F8' });
-    await waitFor(() => expect(commands.at(-1)).toEqual({ command: 'continue' }));
+    await waitFor(() => expect(commands.at(-1)).toEqual({ command: 'continue', pause: 'p-1' }));
   });
 
   it('others watching see the reason line and who drives it, nothing else', () => {
@@ -462,6 +462,28 @@ describe('AFS-249: the panel words', () => {
         unreachableAt(APPLY, new Map(), problems),
       ),
     ).toBe('Stopped after Apply config · 1 host failed, 1 unreachable, 2 stopped after it');
+  });
+
+  it('R1T7-1: Retry answers the pause it was asked about, also when the run went on meanwhile', async () => {
+    const props = {
+      run,
+      mayDrive: true,
+      launcher: 'Dana',
+      onRun: () => undefined,
+      onError: () => undefined,
+    };
+    const page = render(<DebugPanel {...props} step={step} />);
+    const later = { ...pause, id: 'p-2', play: '[reload] Reload the firewall' };
+    // While the question stays open an administrator goes on, to another failure pause.
+    const confirm = vi.spyOn(window, 'confirm').mockImplementation(() => {
+      page.rerender(<DebugPanel {...props} step={{ ...step, paused: later } as ShownStep} />);
+      return true;
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(commands).toEqual([{ command: 'retry', pause: 'p-1' }]));
+    expect(confirm.mock.calls[0]?.[0]).toContain('Retry Apply config');
+    // The step named is the shown pause's own, also while the run's record is of the one before.
+    expect(screen.getByRole('status').textContent).toContain('Paused after Reload the firewall');
   });
 
   it('after a Retry the pause still counts all the hosts it holds', () => {
@@ -648,7 +670,7 @@ describe('AFS-250, AFS-253: watches per person, keys, Stop for an operator, log 
     const box = screen.getByLabelText('Jinja expression to evaluate');
     box.focus();
     fireEvent.keyDown(box, { key: 'F10' });
-    await waitFor(() => expect(commands).toEqual([{ command: 'step' }]));
+    await waitFor(() => expect(commands).toEqual([{ command: 'step', pause: 'p-1' }]));
   });
 
   it('an operator who does not drive it has Stop, asked first, and nothing else', async () => {

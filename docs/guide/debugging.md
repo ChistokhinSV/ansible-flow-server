@@ -64,6 +64,8 @@ Console** tabs on a phone):
   **Run again ▾** instead). It steps aside while a dialog is open on the
   canvas, such as **Edit Pause Point…**. In full screen, **Exit full screen** sits at the end of
   the status line.
+  - **Continue**, **Step** and **Retry** answer the pause you see. If someone else drove the run to
+    another pause in the meantime, nothing is sent, and the page says where the run waits now.
 - **Left side bar (`Run and Debug`, `Ctrl+B` / `Ctrl+Shift+D`)**:
   - **Variables**: inspect the selected host's **Step inputs**, **Host variables** (inventory,
     `set_fact`, registered results), **Flow data** (extra vars) and **Facts** (loaded on demand;

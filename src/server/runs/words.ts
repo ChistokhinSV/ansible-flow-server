@@ -43,6 +43,20 @@ export function pathOf(nodes: readonly Titled[], id: string | undefined): string
   return undefined;
 }
 
+/** A step's title from its play's name ("[key] Title"). */
+export const playTitle = (play: string): string => play.replace(/^\[[^\]]*\]\s*/, '') || play;
+
+/**
+ * The step a pause is at: by its path as the run's record keeps it ("Pre-checks › Read facts")
+ * when the record is of this pause. The record and the pause come apart: a record of the pause
+ * before must not name its step for this one, where the answer would run another.
+ */
+export function pauseTitle(play: string | undefined, kept: string | undefined): string {
+  const title = play ? playTitle(play) : '';
+  if (!title) return kept ?? '';
+  return kept === title || kept?.endsWith(` › ${title}`) ? kept : title;
+}
+
 /**
  * AFS-205: a step-by-step run's own lines in its output, in the pages' words. The designer before
  * 1.1.0 wrote "AFD: paused before [key] Title (2 host(s)); waiting for the driver"; later ones

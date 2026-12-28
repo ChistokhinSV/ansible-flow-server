@@ -33,12 +33,13 @@ import {
   useRef,
   useState,
 } from 'react';
+import { pauseTitle } from '../server/runs/words';
 import { ApiError, api, type Run } from './api';
 import { ask } from './confirm';
 import { refusedNow } from './refused';
 import { type ShownStep, stepKey, stepLine, stepName, stopsIn } from './stepBar';
 import { Icon, Time } from './ui';
-import { debugStopQuestion } from './viewerRuns';
+import { debugStopQuestion, stepAsk } from './viewerRuns';
 
 /** A masked value's reason in words (never its size). */
 export const MASK_WORDS: Record<MaskKind, string> = {
@@ -724,7 +725,7 @@ export function useDebugSession({
     setKept(next);
   };
   // AFS-310: a failure pause's record names the step as pausedAfter (a server before it: before).
-  const title = pause ? run.pausedBefore || run.pausedAfter || stepName(pause.play) : '';
+  const title = pause ? pauseTitle(pause.play, run.pausedBefore || run.pausedAfter) : '';
   // AFS-249: the hosts each step's pauses held: after a Retry the run names only the retried
   // hosts, but the others still wait there.
   const held = useRef(new Map<string, string[]>());
@@ -851,6 +852,10 @@ export function useDebugSession({
 
   const send = async (command: StepCommand) => {
     if (busy) return;
+    // The pause on screen as it was pressed: the question may stay open while the run goes on to
+    // another, which must not get this answer.
+    const asked = stepAsk(command, pauseId);
+    if ('error' in asked) return onError(asked.error);
     if (!mayDrive && !(command === 'stop' && mayStop)) return;
     // AFS-253: an operator stopping someone else's debug run is asked first, naming whose.
     if (
@@ -876,7 +881,7 @@ export function useDebugSession({
       return;
     setBusy(true);
     try {
-      onRun(await api.stepRun(run.id, { command }));
+      onRun(await api.stepRun(run.id, asked));
       onError(undefined);
     } catch (e) {
       onError((e as Error).message);

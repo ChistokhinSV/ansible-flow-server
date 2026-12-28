@@ -48,6 +48,7 @@ import {
   type RunRecord,
   runnerOf,
   runToShow,
+  stepAsk,
   stepTitle,
   watchesOnly,
   whoDebugs,
@@ -219,7 +220,12 @@ export function withPoint(
 /** What a run's view says, as far as this page reads it. */
 type RunViewSeen = {
   summary?: { running?: string };
-  step?: { debug?: boolean; points?: string[]; settings?: PausePoint[] };
+  step?: {
+    debug?: boolean;
+    points?: string[];
+    settings?: PausePoint[];
+    paused?: { id: string };
+  };
   approvals?: Record<string, { status: string; mayDecide?: boolean }>;
 } & Record<string, unknown>;
 
@@ -424,6 +430,8 @@ async function start(): Promise<void> {
   let shown = runId;
   /** AFS-185: the step it was last seen in, for Stop's question. */
   let lastRunning: string | undefined;
+  /** The pause of the run on the canvas, as last drawn: Step, Continue and Retry there answer it. */
+  let pausedShown: string | undefined;
   /** AFS-314: the shown run's record as its events last said, for Stop's question at once. */
   let heard: { id: string; record: RunRecord | undefined } | undefined;
   let stream: LiveStream | undefined;
@@ -442,6 +450,7 @@ async function start(): Promise<void> {
   /** Shows a run on the canvas: live while it goes, from its record once it ended. */
   const showRun = (id: string, past: boolean) => {
     shown = id;
+    pausedShown = undefined;
     stream?.close();
     stream = undefined;
     runPointsNow.reset();
@@ -500,7 +509,8 @@ async function start(): Promise<void> {
             : whoGoesOn(record)
           : undefined;
       const view = who ? { ...seen, step: { ...seen.step, who } } : seen;
-      void decidable(id, view).then((approvals) =>
+      void decidable(id, view).then((approvals) => {
+        if (shown === id) pausedShown = seen?.step?.paused?.id;
         // Named by the server's run id, as the run list names it, so the canvas knows it there.
         send({
           type: 'run',
@@ -511,8 +521,8 @@ async function start(): Promise<void> {
             ...(approvals ? { approvals } : {}),
             ...(past ? { past: true } : {}),
           },
-        } as HostMessage),
-      );
+        } as HostMessage);
+      });
     };
     const onEnd = () => {
       // AFS-139: a run that ended while shown: the run list and the page's Latest runs say how.
@@ -1060,11 +1070,16 @@ async function start(): Promise<void> {
             // AFS-177: Step, Continue, Pause, Stop of the step-by-step run on the canvas.
             const id = shown;
             if (!id) return;
+            const asked = stepAsk(message.command, pausedShown);
+            if ('error' in asked) {
+              send({ type: 'notify', level: 'error', text: asked.error });
+              return;
+            }
             void fetch(`/api/v2/runs/${encodeURIComponent(id)}/step`, {
               method: 'POST',
               credentials: 'same-origin',
               headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ command: message.command }),
+              body: JSON.stringify(asked),
             }).then(
               async (reply) => {
                 if (reply.ok) return;

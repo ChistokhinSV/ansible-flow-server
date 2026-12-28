@@ -67,7 +67,8 @@ top right to narrow to one workspace via `?workspace=<key>`):
   runs made since the start of your day, as the count has them; **Any date** there shows the
   rest.
 - **Paused runs** show **Stepping…** or **Continuing…** after **Step** or **Continue** until the run
-  moves on, and the button keeps the keyboard's focus.
+  moves on, and the button keeps the keyboard's focus. They answer the pause the row shows: at
+  another one by then, nothing is sent and the row says so.
 - **Needs you**:
   - **Approvals** you may decide (**Review**).
   - **Paused runs** you started (**Continue**, **Step**, **Open**).

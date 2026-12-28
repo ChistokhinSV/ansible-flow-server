@@ -72,6 +72,7 @@ const ITEMS = [
     verbs: ['open', 'step', 'continue'],
     run: { id: 'r5', number: 5, flow, mode: 'check' },
     pause: {
+      id: 'p-1',
       before: 'Push baseline',
       stopsAt: new Date(now.getTime() + 59 * 60_000).toISOString(),
     },
@@ -253,7 +254,7 @@ describe('home, the inbox', () => {
     const stepButton = within(paused).getByRole('button', { name: /^Step:/ });
     stepButton.focus();
     fireEvent.click(stepButton);
-    await vi.waitFor(() => expect(stepped).toEqual([{ command: 'step' }]));
+    await vi.waitFor(() => expect(stepped).toEqual([{ command: 'step', pause: 'p-1' }]));
     // AFS-356 (R1E1-2): the run takes a moment to move on: the row says it was asked, and the
     // button keeps the keyboard's focus.
     expect(stepButton.textContent).toBe('Stepping…');
@@ -417,6 +418,43 @@ describe('home, the inbox', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('R1T7-1: Step answers the pause the row shows; refused at another, the row is read again', async () => {
+    const item = ITEMS.find((i) => i.kind === 'paused') as (typeof ITEMS)[number];
+    let shown: object[] = [item];
+    const stepped: unknown[] = [];
+    routes = {
+      ...PROJECTS,
+      'GET /session': () => ({ body: dana }),
+      'GET /runs?limit=100': () => ({ body: [] }),
+      'GET /approvals': () => ({ body: [] }),
+      'GET /inbox': () => ({ body: inbox(shown) }),
+      'POST /runs/r5/step': (body) => {
+        stepped.push(body);
+        shown = [{ ...item, pause: { before: 'Reload the firewall', id: 'p-2' } }];
+        return {
+          status: 409,
+          body: {
+            error: 'conflict',
+            message: 'Nothing was sent: the run waits at another pause now',
+          },
+        };
+      },
+    };
+    render(<App />);
+    const go = await screen.findByRole('button', { name: /^Step:/ });
+    go.focus();
+    fireEvent.click(go);
+    expect((await screen.findByText(/another pause now/)).getAttribute('role')).toBe('alert');
+    expect(stepped).toEqual([{ command: 'step', pause: 'p-1' }]);
+    await screen.findByText(/Reload the firewall/);
+    // A row that cannot name its pause offers its page only.
+    cleanup();
+    shown = [{ ...item, pause: { before: 'Push baseline' } }];
+    render(<App />);
+    await screen.findByText(/Push baseline/);
+    expect(screen.queryByRole('button', { name: /^(Step|Continue):/ })).toBeNull();
   });
 
   it('AFS-363: a paused run whose row leaves Needs you after Continue leaves the focus in the list', async () => {

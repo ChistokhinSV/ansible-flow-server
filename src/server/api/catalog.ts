@@ -1167,7 +1167,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrators',
     R,
   )(
-    'Drive a step-by-step run: `command` step (run the next step, pause again), continue (run on to a pause point), pause (pause before the next step), stop (end before the next step), retry (a debug run paused where hosts failed: run the step again on them; changes on hosts are not undone); `points`: new pause points (step ids, or a step key when only one step has it; in a debug run also {node, condition, hits, log}; a point on no step of the flow of the run: 422); `failures` {failed, unreachable}: which failures pause a debug run. A debug run is driven by who launched it and administrators (Stop: operators too)',
+    'Drive a step-by-step run: `command` step (run the next step, pause again), continue (run on to a pause point), pause (pause before the next step), stop (end before the next step), retry (a debug run paused where hosts failed: run the step again on them; changes on hosts are not undone); `pause`: the pause that step, continue or retry answers, its id as GET /runs/:id/view has it (`step.paused.id`; also in the inbox): 409 when the run waits at another pause by then or went on, so nothing runs that was not looked at (send it always; without it the command answers whichever pause is current); `points`: new pause points (step ids, or a step key when only one step has it; in a debug run also {node, condition, hits, log}; a point on no step of the flow of the run: 422); `failures` {failed, unreachable}: which failures pause a debug run. A debug run is driven by who launched it and administrators (Stop: operators too)',
     one('Run', 202),
   ),
   'POST /api/v1/runs/:id/inspect': S(

@@ -12,6 +12,7 @@ import { summarizeFlow } from '../flows';
 import type { Git } from '../projects/git';
 import { contactOf, type LostReason, partWayHosts } from '../runs/contact';
 import type { RunQueue } from '../runs/queue';
+import { pauseTitle } from '../runs/words';
 import type { CertificateInfo } from '../tls/types';
 import { contactItems } from './contact';
 import { certificateRead, type Reads, readKey, readsOf } from './read';
@@ -238,34 +239,41 @@ export async function inboxFor(
       ? (
           await db
             .selectFrom('run')
-            .select(['id', 'view_json'])
+            .select(['id', 'view_json', 'step_paused', 'step_paused_after'])
             .where(
               'id',
               'in',
               shownPaused.slice(0, MOST).map((r) => r.id),
             )
             .execute()
-        ).map((v) => [v.id, v.view_json] as const)
+        ).map((v) => [v.id, v] as const)
       : [],
   );
   for (const r of shownPaused) {
     const reached = reach(r.project_id, r.flow_file, r.config_id);
     if (!reached) continue;
-    const pause = pauseOf(views.get(r.id) ?? null);
+    // Read together: the step named is the one of the pause that Step and Continue will answer.
+    const kept = views.get(r.id);
+    const pause = pauseOf(kept?.view_json ?? null);
+    const step = pauseTitle(pause?.play, kept?.step_paused ?? r.step_paused ?? undefined);
+    const after = pause?.kind
+      ? pause.kind === 'failure'
+      : !!(kept ? kept.step_paused_after : r.step_paused_after);
     const operator = atLeast(levelOn(reached.place, r.flow_file) || undefined, 'operator');
     items.push({
       kind: 'paused',
       id: r.id,
       ...reached.place,
       // AFS-310: a debug run's failure pause waits after the step that failed.
-      title: `Your run ${r.flow_name} #${r.number} is paused ${r.step_paused_after ? 'after' : 'before'} ${r.step_paused}`,
+      title: `Your run ${r.flow_name} #${r.number} is paused ${after ? 'after' : 'before'} ${step}`,
       since: pause?.since ?? r.created_at,
       verbs: operator ? ['open', 'step', 'continue'] : ['open'],
       run: runOf(r, reached.asRunner),
       pause: {
-        before: r.step_paused ?? '',
-        ...(r.step_paused_after ? { after: true as const } : {}),
+        before: step,
+        ...(after ? { after: true as const } : {}),
         ...(pause?.stopsAt ? { stopsAt: pause.stopsAt } : {}),
+        ...(pause?.id ? { id: pause.id } : {}),
       },
     });
   }
@@ -568,16 +576,30 @@ function trimmed(items: InboxItem[]): InboxItem[] {
 }
 
 /** When a paused run paused, and when it stops by itself: from its view (seconds). */
-function pauseOf(view: string | null): { since: string; stopsAt: string } | undefined {
+function pauseOf(
+  view: string | null,
+): { since?: string; stopsAt?: string; id?: string; play?: string; kind?: string } | undefined {
   if (!view) return undefined;
   try {
     const paused = (
-      JSON.parse(view) as { step?: { paused?: { since?: number; timeout?: number } } }
+      JSON.parse(view) as {
+        step?: {
+          paused?: { since?: number; timeout?: number; id?: string; play?: string; kind?: string };
+        };
+      }
     ).step?.paused;
-    if (typeof paused?.since !== 'number' || typeof paused.timeout !== 'number') return undefined;
+    if (!paused) return undefined;
+    const { id, play, kind } = paused;
     return {
-      since: new Date(paused.since * 1000).toISOString(),
-      stopsAt: new Date((paused.since + paused.timeout) * 1000).toISOString(),
+      ...(typeof paused.since === 'number' && typeof paused.timeout === 'number'
+        ? {
+            since: new Date(paused.since * 1000).toISOString(),
+            stopsAt: new Date((paused.since + paused.timeout) * 1000).toISOString(),
+          }
+        : {}),
+      ...(id ? { id } : {}),
+      ...(play ? { play } : {}),
+      ...(kind ? { kind } : {}),
     };
   } catch {
     return undefined;
