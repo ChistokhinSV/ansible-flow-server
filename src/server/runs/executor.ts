@@ -80,7 +80,7 @@ import { resumedCarry, vetCarried } from './carry';
 import { type CatalogState, ModuleCatalogs } from './catalogs';
 import { containerOutput, type Following, followContainer } from './container';
 import { AGENT_FAILURES } from './credentials';
-import { NO_EVENTS } from './cut';
+import { NO_EVENTS, neverRan } from './cut';
 import { keepInspected } from './debugStore';
 import { FolderHold } from './folderHold';
 import { hide } from './hide';
@@ -123,13 +123,16 @@ import { recordedSummaries } from './summaries';
 import { minutesOf } from './targets';
 import {
   failedWhy,
+  LOST_WIRE,
   NO_HOSTS,
   noHostWhy,
   notBegun,
+  PLAY_LINE,
   pathOf,
   plainStepLine,
   skippedTarget,
   titleOf,
+  UNRECORDED,
 } from './words';
 import { rootFromGenerated, type Workdir, Workdirs, writeGenerated } from './workdir';
 
@@ -1365,6 +1368,9 @@ export class Executor implements Stepper {
     let hidden: string[] = [];
     // AFS-132: the last lines that read as an error, for a run that ends before Ansible says why.
     const errorLines: string[] = [];
+    /** What Ansible said tells that it ran a play, and that the disk did not take its events. */
+    let sawPlay = false;
+    let unrecorded: string | undefined;
     // AFS-147: targets Ansible ignored because the inventory does not have them.
     const skipped = new Set<string>();
     /** R2T6-1: the names the run is started for, and those of them Ansible's inventory lacked. */
@@ -1402,6 +1408,8 @@ export class Executor implements Stepper {
       const said = hide(stripAnsi(text), hidden).trim();
       const target = skippedTarget(said);
       if (target) skipped.add(target);
+      sawPlay ||= PLAY_LINE.test(said);
+      unrecorded ??= UNRECORDED.exec(said)?.[1];
       if (ERROR_LINE.test(said)) {
         errorLines.push(said.slice(0, 300));
         if (errorLines.length > 3) errorLines.shift();
@@ -1932,6 +1940,19 @@ export class Executor implements Stepper {
           line('Asked to stop after its steps had ended: the run is recorded as it ended');
           why = undefined;
         }
+        // Without a word of what it did, Ansible that ran is not one that did nothing.
+        const noWord =
+          view.error === NO_EVENTS &&
+          !notStarted &&
+          !agentFailure &&
+          !errorLines.some((l) => NO_HOSTS.test(l)) &&
+          (sawPlay ||
+            (view.rc === undefined ? ansibleRan : !neverRan(view.rc)) ||
+            (view.rc === 125 && errorLines.some((l) => LOST_WIRE.test(l))));
+        if (noWord) {
+          cutOff = true;
+          view = { ...view, cutOff: true } as RunView;
+        }
         if (why) return await finish(...stoppedWhy(), view);
         // AFS-177: stopped at a step boundary, by its driver or because nobody answered a pause.
         const stepStopped = view.step?.stopped;
@@ -1976,6 +1997,14 @@ export class Executor implements Stepper {
               : agentFailure,
             view,
           );
+        if (noWord) {
+          const disk = unrecorded ?? (await link.unwritable?.());
+          return await finish(
+            'failed',
+            `Ansible ${sawPlay ? 'ran' : 'may have run'}, and what it did could not be recorded${disk ? `: the disk does not take it (${disk})` : errorLines.length ? ` (it said last: ${errorLines.at(-1)})` : ' (it left no events)'}. Its devices may be changed: look at them and at the output before you run it again`,
+            view,
+          );
+        }
         // AFS-132: no events, and the container said why (an image that cannot be pulled, an
         // engine error): that is the reason, not "no events".
         // AFS-147: no host to target says which targets or limit left none, not Ansible's words.
@@ -1993,6 +2022,13 @@ export class Executor implements Stepper {
             ? uncheckedDevices(await eventsAtEnd())
             : { nothing: [], part: [] };
         if (unchecked.part.length) view = { ...view, partlyChecked: unchecked.part } as RunView;
+        // Events are missing between those that were written: no change seen is not no change.
+        if (unrecorded && view.summary?.hosts.length) {
+          view = { ...view, partlyChecked: [...view.summary.hosts] } as RunView;
+          line(
+            `A part of what the steps did was not recorded: the disk does not take it (${unrecorded}). A device with no change here may be changed`,
+          );
+        }
         const nothingLearned = (hosts: readonly string[]) => {
           view = { ...view, notChecked: [...hosts] } as RunView;
           line(

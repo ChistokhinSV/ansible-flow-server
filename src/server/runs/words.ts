@@ -6,6 +6,13 @@ import { CONTROLLER_NAMES } from './controller';
 /** Ansible's warning for a target the inventory does not have: the target, or undefined. */
 const SKIPPED = /Could not match supplied host pattern, ignoring: (.+?)\s*$/;
 /** Ansible's error when the inventory, the targets and the limit leave no host. */
+/** Lines Ansible says only once it runs a play. */
+export const PLAY_LINE = /^(PLAY|TASK|RUNNING HANDLER) (\[|RECAP)/;
+/** The engine's client lost its connection, so what became of the container is not in its code. */
+export const LOST_WIRE = /error during connect|error waiting for container/i;
+/** Ansible's word that its events could not be written: the disk is full, or fails. */
+export const UNRECORDED =
+  /callback.*(No space left on device|Disk quota exceeded|Read-only file system|Input\/output error)/i;
 export const NO_HOSTS = /leaves us with no hosts to target/i;
 
 export function skippedTarget(line: string): string | undefined {

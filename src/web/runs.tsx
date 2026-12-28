@@ -1518,9 +1518,12 @@ export function againWords(
   const where = only ? ` on ${only}` : run.limit ? ` limited to ${run.limit}` : '';
   const mode = run.mode === 'real' ? 'A real run' : 'A check run';
   // AFS-191: a run that reached no host would again (same commit, inputs and limit): asked first.
+  // So is one that may have done its work without a record of it.
   const none = run.error?.startsWith('No host ran')
     ? ` ${run.error}. It would likely end the same way.`
-    : '';
+    : /^Ansible (ran|may have run), and what it did/.test(run.error ?? '')
+      ? ` ${run.error}.`
+      : '';
   const real = run.mode === 'real';
   return {
     title: `${mode} again, at the same commit${where}. ${reuses}`,

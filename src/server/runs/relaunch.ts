@@ -33,7 +33,7 @@ import { getProject } from '../projects/store';
 import { notFinished } from './contact';
 import { lostReportOf } from './contactRoutes';
 import { devicesOnly } from './controller';
-import { cutOf, endedShort, type ViewOfEnd } from './cut';
+import { cutOf, endedShort, leftNoWord, type ViewOfEnd } from './cut';
 import {
   named as aHost,
   chosenHosts,
@@ -369,7 +369,14 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
         ...(sets ? { sets } : {}),
         ...(line ? { line } : {}),
         ...(reasons?.length ? { reasons } : {}),
-        risks: limitRisks(nodes),
+        risks: [
+          ...(run.state === 'failed' && leftNoWord(view as ViewOfEnd | undefined)
+            ? [
+                `What run #${run.number} did was not recorded: its devices may be changed already, so look at them first`,
+              ]
+            : []),
+          ...limitRisks(nodes),
+        ],
         approvals: approvalTitles(nodes),
         may: await mayOf(request, run),
       };

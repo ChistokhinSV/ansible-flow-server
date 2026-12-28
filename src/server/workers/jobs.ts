@@ -40,7 +40,7 @@ import {
 } from '../runs/contact';
 import { eventsOf, lostReportOf } from '../runs/contactRoutes';
 import { revealAll } from '../runs/credentials';
-import { endedShort, type ViewOfEnd, WORKER_RESTARTED } from '../runs/cut';
+import { endedShort, leftNoWord, type ViewOfEnd, WORKER_RESTARTED } from '../runs/cut';
 import { hide } from '../runs/hide';
 import { type Mask, maskEvents, maskJson, maskView, secretTexts } from '../runs/hideRun';
 import {
@@ -889,7 +889,8 @@ export class WorkerJobs {
     // The worker's time, when it is not in the future (a late report ended earlier).
     const said = body.endedAt ? Date.parse(body.endedAt) : Number.NaN;
     const ended = new Date(Number.isNaN(said) ? Date.now() : Math.min(said, Date.now()));
-    const view = body.view ? maskView(body.view, this.masks(id)) : undefined;
+    let view = body.view ? maskView(body.view, this.masks(id)) : undefined;
+    if (leftNoWord(view)) view = (await queue.unseen(held.run, view)) ?? view;
     const error = body.error ? this.mask(id, body.error) : undefined;
     // A job that ended before it started sends what it said with its end (no events before).
     if (body.output && !held.started) {
@@ -927,28 +928,8 @@ export class WorkerJobs {
     const before = (await this.deps.queue.view(run.id)) as RunView | undefined;
     if (before?.summary?.hosts?.length)
       return before.state === 'running' ? undefined : { ...before, state: 'running' };
-    const { queue } = this.deps;
-    const limited = await queue.limitDevicesOf(run.id);
-    const hosts = limited.length
-      ? limited
-      : ((await queue.devicesOf?.(run).catch(() => undefined)) ?? []);
-    if (!hosts.length) return undefined;
-    return {
-      ...before,
-      id: before?.id ?? run.id,
-      mode: run.mode,
-      startedAt: before?.startedAt ?? run.startedAt ?? new Date().toISOString(),
-      state: 'running',
-      summary: {
-        outcome: {},
-        failures: [],
-        unreachable: [],
-        stoppedEarly: true,
-        nodes: {},
-        ...before?.summary,
-        hosts,
-      },
-    } as RunView;
+    const all = await this.deps.queue.unseen(run, before);
+    return all && { ...all, state: 'running' };
   }
 
   /**

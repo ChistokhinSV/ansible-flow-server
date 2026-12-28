@@ -23,7 +23,9 @@ for a restart under `restartNeeded`.
   engine. It is `degraded` too while another server works on the same database (`work` in `checks`).
 
   When the disk of the data folder fills up, runs already going go on, and the part of their output
-  that could not be written is marked in it. A run that is about to start is not started: it fails
+  that could not be written is marked in it. When nothing of what Ansible did could be recorded, the
+  run fails and says so, and its devices show as stopped, their change unknown: look at them before
+  you run it again. A run that is about to start is not started: it fails
   and says that nothing ran on any device. Make room, then run it again.
 - **`GET /metrics`**: set `AFS_METRICS_TOKEN` (`openssl rand -hex 24`) to expose Prometheus metrics
   with `Authorization: Bearer <token>` (`404` when unset, `401` on wrong token) — covering runs by

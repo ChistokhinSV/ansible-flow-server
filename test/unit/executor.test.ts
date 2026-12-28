@@ -299,6 +299,48 @@ describe('a run the server could not prepare, or was cut off in', () => {
   });
 });
 
+describe('Ansible that left no events (R2T3-8)', () => {
+  const outcome = async (id: string) => {
+    const run = (await queue.get(id)) as NonNullable<Awaited<ReturnType<RunQueue['get']>>>;
+    return { run, lines: await runOutcomes({ git, queue }, run) };
+  };
+  const ending = async (rc: number | undefined, said: string[]) => {
+    const { ex } = executor(async (_, hooks) => {
+      for (const l of said) hooks.log?.(l);
+      return { rc, error: 'The run produced no events' };
+    });
+    const run = await launch();
+    queue.devicesOf = async () => ['fw-edge-01'];
+    try {
+      await ex.start();
+      await ended(run.id);
+    } finally {
+      queue.devicesOf = undefined;
+      await ex.stop();
+    }
+    return outcome(run.id);
+  };
+  const PLAY = 'PLAY [Hello] *****';
+  const FULL =
+    "[WARNING]: Callback dispatch 'v2_runner_on_ok' failed for plugin 'afd_trace': [Errno 28] No space left on device";
+
+  it.each([0, 2, 4])(
+    'names the full disk and each device as not known, whatever code it ends with: %s',
+    async (rc) => {
+      const { run, lines } = await ending(rc, [PLAY, FULL, 'changed: [fw-edge-01]']);
+      expect(run.state).toBe('failed');
+      expect(run.error).toMatch(/^Ansible ran, .*No space left on device.*look at them/);
+      expect(lines).toMatchObject([{ name: 'fw-edge-01', outcome: 'stopped', ok: false }]);
+    },
+  );
+
+  it('is still "did not start" when the code says so and it began no play', async () => {
+    const { run, lines } = await ending(4, ['ERROR! the playbook could not be read']);
+    expect(run.error).toMatch(/^The run produced no events: ERROR!/);
+    expect(lines).toBeUndefined();
+  });
+});
+
 describe("the repository's Ansible config (AFS-80)", () => {
   it('is read in the run image over the run checkout and goes into the run', async () => {
     const asked: { image: string; root: string; name: string }[] = [];
@@ -866,7 +908,7 @@ describe('a run', () => {
     await quiet.ex.stop();
     expect(await queue.get(noEvents.id)).toMatchObject({
       state: 'failed',
-      error: 'The run produced no events',
+      error: expect.stringMatching(/^Ansible may have run, .*could not be recorded/),
     });
 
     const second = executor(async () => ({
@@ -1746,9 +1788,9 @@ describe('a run', () => {
         ['none', 1, noWire, /^Not started: .* nothing ran on any device$/],
         ['created', 125, broken, /^Not started: .* nothing ran on any device$/],
         // It may have started and been removed since: not said to be nothing.
-        ['none', 125, broken, /^The run produced no events/],
+        ['none', 125, broken, /^Ansible may have run, /],
         // It ran and left no events.
-        ['exited', 125, broken, /^The run produced no events/],
+        ['exited', 125, broken, /^Ansible may have run, /],
       ] as const) {
         const engine = new FakeEngine();
         const { ex } = executor(failsToStart, {

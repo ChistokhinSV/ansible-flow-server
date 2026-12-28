@@ -33,6 +33,19 @@ export interface ViewOfEnd {
   summary?: Partial<RunSummary>;
 }
 
+/** Codes that say Ansible did not start: the engine's own, bad options, no playbook to read. */
+const NEVER_RAN = [1, 4, 5, 125, 126, 127];
+export const neverRan = (rc: number | undefined): boolean =>
+  rc !== undefined && NEVER_RAN.includes(rc);
+
+/**
+ * It left no events, and Ansible ran or may have run (the disk was full, say): what it did to its
+ * devices is not known. `cutOff`: the worker saw that it may have, whatever the exit code says.
+ */
+export const leftNoWord = (view: ViewOfEnd | undefined): boolean =>
+  !!view?.error?.startsWith(NO_EVENTS) &&
+  (view.cutOff === true || (view.rc !== undefined && !neverRan(view.rc)));
+
 /** Exit codes Ansible does not end with by itself: interrupted, killed, or the engine's own. */
 const killed = (rc: number | undefined) => rc !== undefined && (rc === 99 || rc >= 125);
 
@@ -93,9 +106,7 @@ export function cutOf(
   if (endedShort(view)) {
     // A release before this one named the approval ahead, not the step Ansible was killed in.
     const known = stoppedAt && (view?.cutOff || !isApproval(stoppedAt)) ? { stoppedAt } : {};
-    // Codes that say Ansible did not start: the engine's own, bad options, no playbook to read.
-    const never = [undefined, 1, 4, 5, 125, 126, 127].includes(view?.rc);
-    const blind = !!view?.error?.startsWith(NO_EVENTS) && !never;
+    const blind = leftNoWord(view);
     return { ...known, between: view?.endedPaused === true, ...(blind ? { blind } : {}) };
   }
   if (stoppedAt) return { stoppedAt, approval: true, between: true };

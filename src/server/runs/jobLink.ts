@@ -11,7 +11,7 @@ import { type Kysely, sql } from 'kysely';
 import { approvalsOf, gateEvidence, gatesOf, lastGate, type NewGate } from '../approvals/gates';
 import type { Gate } from '../approvals/types';
 import { createRunToken, revokeRunTokens } from '../auth/tokens';
-import { isOutage } from '../db/outage';
+import { databaseAway, isOutage, maybeAnother } from '../db/outage';
 import type { Schema } from '../db/schema';
 import { boundCredentials } from '../inventories/store';
 import { credentialsMoved } from '../launch/savedAt';
@@ -28,6 +28,7 @@ import {
   registrySignIn,
   runCredentials,
 } from './credentials';
+import { leftNoWord } from './cut';
 import type { RunHub } from './hub';
 import { OutputFile } from './outputFile';
 import type { Job, Outcome, RunQueue, StepRecord } from './queue';
@@ -271,7 +272,9 @@ export class LocalLink implements JobLink {
         if (this.waited + performance.now() - from > limit) throw e;
         await new Promise((r) => setTimeout(r, this.deps.againMs ?? 2_000));
         if (over()) throw e;
-        // The same words come from a secret provider that is away: the database answers then.
+        // A database that answers may still take no writes. But a full disk is not waited for long,
+        // and another program (a secret store) that is away has the same words.
+        if (databaseAway(e) && !maybeAnother(e)) continue;
         const there = await sql`select 1`.execute(this.deps.db).then(
           () => true,
           () => false,
@@ -570,9 +573,10 @@ export class LocalLink implements JobLink {
   async finish(outcome: Outcome, error: string | undefined, ended: Date, view?: RunView) {
     const r = this.job.run;
     await this.lastKept();
-    const done = await this.patiently(() =>
-      this.deps.queue.finish(this.id, this.job.token, outcome, error, ended, view),
-    );
+    const done = await this.patiently(async () => {
+      const seen = leftNoWord(view) ? ((await this.deps.queue.unseen(r, view)) ?? view) : view;
+      return this.deps.queue.finish(this.id, this.job.token, outcome, error, ended, seen);
+    });
     this.deps.hub?.ended(this.id);
     if (r.kind === 'scenarios') return done;
     // AFS-37: from the run's first start (a run that waited for approval spans several).

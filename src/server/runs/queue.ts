@@ -1406,6 +1406,36 @@ export class RunQueue {
     return (JSON.parse(row.limit_hosts_json) as string[]).filter((h) => !CONTROLLERS.has(h));
   }
 
+  /**
+   * The view of a run that ended without a word of what it did to its devices (its worker was
+   * killed at once, the disk was full), when Ansible may have run: every device it was for is
+   * named, as stopped where nobody saw. Undefined when they are known, or cannot be.
+   */
+  async unseen(run: Run, view: RunView | undefined): Promise<RunView | undefined> {
+    if (view?.summary?.hosts?.length) return undefined;
+    const limited = await this.limitDevicesOf(run.id);
+    const hosts = limited.length
+      ? limited
+      : ((await this.devicesOf?.(run).catch(() => undefined)) ?? []);
+    if (!hosts.length) return undefined;
+    return {
+      id: run.id,
+      mode: run.mode,
+      startedAt: run.startedAt ?? new Date().toISOString(),
+      state: 'running',
+      ...view,
+      summary: {
+        outcome: {},
+        failures: [],
+        unreachable: [],
+        nodes: {},
+        ...view?.summary,
+        stoppedEarly: true,
+        hosts,
+      },
+    } as RunView;
+  }
+
   /** AFS-185: a person's name by their login, as the pages show people (the login if none). */
   personName(login: string): Promise<string> {
     return nameOf(this.db, login);
