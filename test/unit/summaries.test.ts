@@ -8,12 +8,8 @@ import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
 import { gateSummary } from '../../src/server/runs/executor';
 import { hide } from '../../src/server/runs/hide';
-import {
-  maskSummaries,
-  recordedSummaries,
-  SUMMARY_MAX,
-  summaryPlain,
-} from '../../src/server/runs/summaries';
+import { maskView } from '../../src/server/runs/hideRun';
+import { recordedSummaries, SUMMARY_MAX, summaryPlain } from '../../src/server/runs/summaries';
 
 describe('summaries a flow rendered (AFS-395)', () => {
   it('are read from the stats a segment carried: text only, blank ones left out, long ones cut', () => {
@@ -46,14 +42,11 @@ describe('summaries a flow rendered (AFS-395)', () => {
         summaries: { done: `Signed in with ${secret} on fw-01`, gate: 'nothing to hide' },
       },
     };
-    const masked = maskSummaries(view, (t) => hide(t, [secret]));
+    const masked = maskView(view, (t) => hide(t, [secret]));
     expect(JSON.stringify(masked)).not.toContain(secret);
     expect(masked.summary.summaries.gate).toBe('nothing to hide');
     expect(masked.summary.hosts).toEqual(['fw-01']);
-    // A view without any is the same object: nothing is copied for nothing.
-    const plain = { id: 'r2', summary: { hosts: [] } };
-    expect(maskSummaries(plain, (t) => t)).toBe(plain);
-    expect(maskSummaries(undefined, (t) => t)).toBeUndefined();
+    expect(maskView(undefined, (t) => t)).toBeUndefined();
   });
 
   it('have a text form for mails and agents: tags out, Markdown as written, cut', () => {
@@ -131,7 +124,7 @@ describe("an approval's message as the run rendered it (AFS-421)", () => {
 
   it("is masked in a run's view as the summaries are", () => {
     const view = { id: 'r1', summary: { hosts: [], messages: { gate: `token ${secret}` } } };
-    const masked = maskSummaries(view, (t) => hide(t, [secret]));
+    const masked = maskView(view, (t) => hide(t, [secret]));
     expect(JSON.stringify(masked)).not.toContain(secret);
     expect(recordedSummaries({ afd_messages: { gate: ' Check ' } }, 'afd_messages')).toEqual({
       gate: 'Check',

@@ -213,7 +213,8 @@ export async function runResults(
       ...lost.map((h) => h.host),
     ]),
   ].filter((h) => h && !skipped.has(h));
-  const secrets = await secretInputs(deps.queue, run);
+  // The values of the inputs it shows as ***: what an error must not say either.
+  const secrets = await deps.queue.secretsOf(run.id).catch(() => []);
   // AFS-349: a run lost with its worker did not go to its end either: its hosts read as a stop
   // does (stopped at the step they were in), never "went well" or "not changed" on a guess. A
   // late report's end is said beside the run, not as its hosts' outcome.
@@ -613,19 +614,6 @@ export function failStranded(
   };
   visit(doc);
   return { ...s, outcome, nodes, ...(exits ? { exits } : {}) };
-}
-
-/** The values of the run's inputs it shows as ***: what an error must not say either. */
-async function secretInputs(queue: RunQueue, run: Run): Promise<string[]> {
-  const hidden = Object.entries(run.inputs)
-    .filter(([, shown]) => shown === '***')
-    .map(([name]) => name);
-  if (!hidden.length) return [];
-  const full = await queue.inputsOf(run.id).catch(() => undefined);
-  return hidden.flatMap((name) => {
-    const value = full?.[name];
-    return typeof value === 'string' && value.length >= 3 ? [value] : [];
-  });
 }
 
 /**

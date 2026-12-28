@@ -39,6 +39,8 @@ import {
   type LostReport,
 } from './contact';
 import { type LastRun, readBefore } from './cursor';
+import { guardEvents, readEvents, settleEvents } from './eventsFile';
+import { secretTexts } from './hideRun';
 import { hostCounts } from './hostCounts';
 import {
   BUILT_IN,
@@ -2195,6 +2197,45 @@ export class RunQueue {
       .where('id', '=', id)
       .executeTakeFirst();
     return row?.run_dir ?? undefined;
+  }
+
+  /** The values of the run's secret inputs, those it shows as ***. Never log or show this. */
+  async secretsOf(id: string): Promise<string[]> {
+    const row = await this.db
+      .selectFrom('run')
+      .select(['inputs_enc', 'inputs_shown_json'])
+      .where('id', '=', id)
+      .executeTakeFirst();
+    const shown = row ? (JSON.parse(row.inputs_shown_json) as Record<string, unknown>) : {};
+    const names = Object.keys(shown).filter((name) => shown[name] === '***');
+    if (!row || !names.length) return [];
+    const full = JSON.parse(open(this.key, row.inputs_enc, context(id))) as Record<string, unknown>;
+    return secretTexts(names.map((name) => full[name]));
+  }
+
+  /**
+   * What the run's events say, a text per part of it, without its secrets: read them only here.
+   */
+  async events(id: string, dirs?: readonly string[]): Promise<string[]> {
+    let of = dirs;
+    if (!of) {
+      const segments = await this.segments(id);
+      const last = segments.length ? undefined : await this.runDir(id);
+      of = segments.length ? segments.map((s) => s.dir) : last ? [last] : [];
+    }
+    if (!of.length) return [];
+    const inputs = await this.secretsOf(id).catch(() => []);
+    return Promise.all(of.map((dir) => readEvents(this.key, id, dir, inputs)));
+  }
+
+  /** What nobody may read in the events a run writes into `dir`, until `settleEvents`. */
+  guardEvents(id: string, dir: string, hidden: readonly string[]): Promise<void> {
+    return guardEvents(this.key, id, dir, hidden);
+  }
+
+  /** The run is over in `dir`: its events are kept without its secrets. */
+  settleEvents(id: string, dir: string): Promise<void> {
+    return settleEvents(this.key, id, dir);
   }
 
   /**

@@ -9,6 +9,7 @@ import type { ScenarioResult } from '@ansible-flow/core/scenario/scenarios';
 import type { Logger } from '../log';
 import { credentialsFor, signInOf } from '../runs/credentials';
 import { hide } from '../runs/hide';
+import { maskView, secretTexts } from '../runs/hideRun';
 import type { GateSpec, JobLink, JobSecrets, LastGate } from '../runs/jobLink';
 import type { Outcome, StepRecord } from '../runs/queue';
 import type { Workdir } from '../runs/workdir';
@@ -162,7 +163,7 @@ export class RemoteLink implements JobLink {
     const values = [
       ...[...credentials, ...bound].flatMap((c) => Object.values(c.secret)),
       ...external,
-      ...Object.values(inputs).map((v) => String(v)),
+      ...secretTexts(inputs),
       ...(this.server ? [this.server.token] : []),
     ].filter((v) => v.length >= 4);
     this.deps.hidden.push(...new Set(values));
@@ -377,7 +378,7 @@ export class RemoteLink implements JobLink {
   }
 
   private masked(view: RunView): RunView {
-    return JSON.parse(hide(JSON.stringify(view), this.deps.hidden)) as RunView;
+    return maskView(view, (t) => hide(t, this.deps.hidden));
   }
 
   /** The job is over here: its folders go (what they said is in the outbox). */

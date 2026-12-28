@@ -287,7 +287,7 @@ for (const [name, config] of databases) {
       expect(await change({ name: 'older vars' })).toBe('done');
       expect(await change({ secret: { PATH: '/usr/bin:/bin', TOKEN: 'x' } })).toBe('done');
       expect(await change({ secret: { PATH: '/usr/bin', LD_PRELOAD: 'x' } })).toMatch(/LD_PRELOAD/);
-      const run = await runCredentials(db(), key, [id], 'unused');
+      const run = await runCredentials(db(), key, [id], join(root, 'vars'));
       expect(run.notes.join()).toMatch(/PATH, TOKEN\. PATH can stop Ansible/);
     });
 

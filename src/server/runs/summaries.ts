@@ -27,51 +27,6 @@ export function recordedSummaries(
 }
 
 /**
- * A run view with its summaries masked (`mask` replaces every secret value of the run), and what
- * its failed tasks said (AFS-499: the designer hides the values as written, not their base64).
- */
-export function maskSummaries<V extends { summary?: unknown } | undefined>(
-  view: V,
-  mask: (text: string) => string,
-): V {
-  const summary = view?.summary as
-    | {
-        summaries?: Record<string, unknown>;
-        messages?: Record<string, unknown>;
-        problems?: Record<string, Record<string, { msg?: string }>>;
-        failures?: { msg?: string }[];
-      }
-    | undefined;
-  if (!view || !summary) return view;
-  const { summaries, messages, problems, failures } = summary;
-  if (!(summaries || messages || problems || failures)) return view;
-  const said = <P extends { msg?: string }>(p: P): P =>
-    typeof p?.msg === 'string' ? { ...p, msg: mask(p.msg) } : p;
-  const masked = (texts: Record<string, unknown>) =>
-    Object.fromEntries(Object.entries(texts).map(([node, text]) => [node, mask(String(text))]));
-  return {
-    ...view,
-    summary: {
-      ...summary,
-      ...(summaries ? { summaries: masked(summaries) } : {}),
-      // AFS-421: the approvals' rendered messages hold values of the run too.
-      ...(messages ? { messages: masked(messages) } : {}),
-      ...(failures ? { failures: failures.map(said) } : {}),
-      ...(problems
-        ? {
-            problems: Object.fromEntries(
-              Object.entries(problems).map(([node, hosts]) => [
-                node,
-                Object.fromEntries(Object.entries(hosts).map(([host, p]) => [host, said(p)])),
-              ]),
-            ),
-          }
-        : {}),
-    },
-  };
-}
-
-/**
  * A summary for where no HTML is shown (a mail, a chat message, an agent's answer): its tags
  * taken out, its Markdown left as written (it reads as text), blank lines once, cut at `max`.
  */

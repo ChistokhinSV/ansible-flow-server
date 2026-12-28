@@ -56,6 +56,7 @@ import { FolderHold } from '../../src/server/runs/folderHold';
 import { OutputFile } from '../../src/server/runs/outputFile';
 import { RunQueue } from '../../src/server/runs/queue';
 import { registryOf } from '../../src/server/runs/registry';
+import { hostSteps } from '../../src/server/runs/routes';
 import { rootFromGenerated, writeGenerated } from '../../src/server/runs/workdir';
 import { createCredential, updateCredential } from '../../src/server/secrets/credentials';
 import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
@@ -369,6 +370,138 @@ describe('a debug run (AFS-214)', () => {
       debug: true,
       failures: { failed: true },
     });
+  });
+});
+
+describe('what a run hides', () => {
+  // The words of a run are masked wherever they are read; the names in it are not.
+  const ENV = 'env-S3CR3T-value';
+  const b64 = (text: string) => Buffer.from(text).toString('base64');
+  const file = (request: RunFlowRequest) =>
+    join(runsDir(request.storage, request.doc.flow.id), request.id, 'events.jsonl');
+  const say = (request: RunFlowRequest, events: Record<string, unknown>[]) => {
+    mkdirSync(join(file(request), '..'), { recursive: true });
+    writeFileSync(file(request), events.map((e) => `${JSON.stringify(e)}\n`).join(''));
+  };
+
+  it('R1T1-7: a credential value an older engine wrote into its events is read and kept masked', async () => {
+    let path = '';
+    let during = '';
+    const { ex } = executor(async (request, hooks) => {
+      path = file(request);
+      say(request, [
+        { event: 'play', node: 'A', name: '[a] Read' },
+        {
+          event: 'result',
+          status: 'ok',
+          host: 'fw-edge-01',
+          node: 'A',
+          task: `Read with ${ENV}`,
+          action: 'ansible.builtin.command',
+          out: { stdout: `token ${ENV}`, stderr: b64(`netops:${ENV}`) },
+        },
+        {
+          event: 'inputs',
+          host: 'fw-edge-01',
+          node: 'A',
+          task: '[a] record inputs',
+          inputs: { header: { value: `Bearer ${ENV}` } },
+        },
+        { event: 'stats', hosts: {}, custom: { afd_outputs: { 'fw-edge-01': { said: ENV } } } },
+      ]);
+      const summary = {
+        ...summarizeRun(readFileSync(path, 'utf8'), {}),
+        outcome: { 'fw-edge-01': `refused ${ENV}` },
+      };
+      hooks.report({
+        id: request.id,
+        mode: request.mode,
+        startedAt: request.startedAt,
+        state: 'running',
+        summary,
+      });
+      during = JSON.stringify([await queue.events(run.id), await queue.view(run.id)]);
+      return { rc: 2, summary, error: `Ended with ${ENV}` };
+    });
+    const run = await launch();
+    await ex.start();
+    await ended(run.id);
+    await ex.stop();
+    expect(during).toContain('fw-edge-01');
+    expect(during).not.toContain('S3CR3T');
+    const view = JSON.stringify(await queue.view(run.id));
+    expect(view).toContain('Bearer ********');
+    expect(view).not.toContain('S3CR3T');
+    expect((await queue.get(run.id))?.error).not.toContain('S3CR3T');
+    const steps = hostSteps((await queue.events(run.id)).join('\n'), 'fw-edge-01');
+    expect(JSON.stringify(steps)).toContain('token ********');
+    expect(JSON.stringify(steps)).not.toContain('S3CR3T');
+    // On the disk too, and so in a backup; nothing of the values is left beside the events.
+    const kept = readFileSync(path, 'utf8');
+    expect(kept).toContain('fw-edge-01');
+    expect(kept).not.toContain('S3CR3T');
+    expect(kept).not.toContain(b64(ENV).slice(4, 14));
+    expect(readdirSync(join(path, '..'))).toEqual(['events.jsonl']);
+  });
+
+  it('R1T1-7: the engine gets the values of an environment credential to mask', async () => {
+    let external: unknown;
+    const { ex } = executor(async (request) => {
+      const env = request.env.kind === 'container' ? request.env : undefined;
+      const mount = env?.mounts.find((m) => m.dest === '/afd-cred');
+      external = JSON.parse(
+        readFileSync(join(mount?.src as string, 'external-secrets.json'), 'utf8'),
+      );
+      return { rc: 0 };
+    });
+    const run = await launch();
+    await ex.start();
+    await ended(run.id);
+    await ex.stop();
+    expect(external).toEqual([ENV]);
+  });
+
+  it('R1T1-8: an input the flow calls secret is hidden in every form, whatever its name', async () => {
+    const PIN = 'Fict-pin-4471-aa';
+    const { ex } = executor(async (request, hooks) => {
+      say(request, [
+        { event: 'play', node: 'A', name: '[a] Read' },
+        {
+          event: 'result',
+          status: 'ok',
+          host: 'fw-edge-01',
+          node: 'A',
+          task: 'Show',
+          out: { stdout: b64(PIN), msg: b64(`netops:${PIN}`) },
+        },
+      ]);
+      hooks.log?.(`said ${b64(PIN)} and ${b64(`netops:${PIN}`)}`);
+      return { rc: 0, summary: summarizeRun(readFileSync(file(request), 'utf8'), {}) };
+    });
+    const commit = source.commit({
+      'flows/hello.flow.yaml': HELLO.replace(
+        '    api_token:\n      type: string\n',
+        '    vpin:\n      type: string\n      secret: true\n    api_token:\n      type: string\n',
+      ),
+    });
+    await sync.sync(project.id);
+    try {
+      const run = await launch({ inputs: { api_token: 'input-S3CR3T', vpin: PIN } });
+      expect(run.commit).toBe(commit);
+      expect(run.inputs.vpin).toBe('***');
+      await ex.start();
+      await ended(run.id);
+      await ex.stop();
+      const said =
+        readFileSync(ex.outputFile(run.id), 'utf8') + (await queue.events(run.id)).join('\n');
+      expect(said).toContain('said ******** and ');
+      expect(said).not.toContain(b64(PIN));
+      for (const part of said.match(/[\w+/]{12,}={0,2}/g) ?? [])
+        expect(Buffer.from(part, 'base64').toString()).not.toContain('pin-4471');
+    } finally {
+      source.commit({ 'flows/hello.flow.yaml': HELLO });
+      await sync.sync(project.id);
+    }
   });
 });
 
@@ -1224,7 +1357,12 @@ describe('a run', () => {
     expect(await registrySignIn(db, key, [locked.id])).toBeUndefined();
     const env = await runCredentials(db, key, [creds[3] as string], join(root, 'y'));
     expect(env).toMatchObject({
-      options: ['-e', 'NETBOX_TOKEN'],
+      options: [
+        '-e',
+        'NETBOX_TOKEN',
+        '-e',
+        'AFD_EXTERNAL_SECRETS_FILE=/afd-cred/external-secrets.json',
+      ],
       processEnv: { NETBOX_TOKEN: 'env-S3CR3T-value' },
     });
     expect(env.secrets).toEqual(['env-S3CR3T-value']);

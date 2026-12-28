@@ -39,6 +39,7 @@ import { eventsOf, lostReportOf } from '../runs/contactRoutes';
 import { revealAll } from '../runs/credentials';
 import { endedShort, type ViewOfEnd } from '../runs/cut';
 import { hide } from '../runs/hide';
+import { type Mask, maskEvents, maskJson, maskView, secretTexts } from '../runs/hideRun';
 import {
   endedHosts,
   type FlowEdge,
@@ -190,7 +191,7 @@ export class WorkerJobs {
   readonly remote: WorkerCommands;
 
   constructor(private readonly deps: WorkerJobsDeps) {
-    this.remote = new WorkerCommands({ ...deps, mask: (run, text) => this.mask(run, text) });
+    this.remote = new WorkerCommands({ ...deps, mask: (run) => this.masks(run) });
   }
 
   /** A worker's claim: the oldest job it may take, with its lease; undefined when none. */
@@ -223,8 +224,9 @@ export class WorkerJobs {
       const step = r.step ? await queue.stepRecord(r.id) : undefined;
       const gate = segments.length ? await lastGate(this.deps.db, r.id) : undefined;
       const earlierEvents = segments.length
-        ? await Promise.all(
-            segments.map((s) => readFile(join(s.dir, 'events.jsonl'), 'utf8').catch(() => '')),
+        ? await queue.events(
+            r.id,
+            segments.map((s) => s.dir),
           )
         : undefined;
       return {
@@ -404,7 +406,7 @@ export class WorkerJobs {
     const values = [
       ...[...credentials, ...bound].flatMap((c) => Object.values(c.secret)),
       ...external,
-      ...Object.values(inputs).map((v) => String(v)),
+      ...secretTexts(inputs),
       ...(server ? [server.token] : []),
     ].filter((v) => v.length >= 4);
     this.hidden.set(id, [...new Set(values)]);
@@ -503,6 +505,10 @@ export class WorkerJobs {
     return Buffer.concat(parts).toString('utf8');
   }
 
+  private masks(id: string): Mask {
+    return (text) => this.mask(id, text);
+  }
+
   /** Masks what a worker sends with the values the server sent it. */
   private mask(id: string, text: string): string {
     const values = this.hidden.get(id);
@@ -546,7 +552,7 @@ export class WorkerJobs {
         await appendFile(output, text, { mode: 0o600 });
         hub?.publish(id, { kind: 'output', text });
       } else if (item.kind === 'view') {
-        const view = JSON.parse(this.mask(id, JSON.stringify(item.view)));
+        const view = maskView(item.view, this.masks(id));
         hub?.publish(id, { kind: 'view', view });
         lastView = view;
       } else if (item.kind === 'state') hub?.publish(id, { kind: 'state' });
@@ -559,20 +565,17 @@ export class WorkerJobs {
         // what the run did so far is kept while it waits.
         await queue.setPaused(id, token, item.title, !!item.after).catch(() => undefined);
         if (item.title && item.view)
-          await queue
-            .saveView(id, JSON.parse(this.mask(id, JSON.stringify(item.view))))
-            .catch(() => undefined);
+          await queue.saveView(id, maskView(item.view, this.masks(id))).catch(() => undefined);
         hub?.publish(id, { kind: 'state' });
       } else if (item.kind === 'answer') await this.remote.answer(worker, id, item.id, item.body);
       else if (item.kind === 'scenario')
-        await this.deps.scenarioResult?.(
-          id,
-          JSON.parse(this.mask(id, JSON.stringify(item.result))) as ScenarioResult,
-        );
+        await this.deps.scenarioResult?.(id, maskJson(item.result, this.masks(id)));
       else if (item.kind === 'events') {
         const folder = this.folder(held.projectId, id, item.dir);
         await mkdir(folder, { recursive: true });
-        await writeFile(join(folder, 'events.jsonl'), this.mask(id, item.text), { mode: 0o600 });
+        await writeFile(join(folder, 'events.jsonl'), maskEvents(item.text, this.masks(id)), {
+          mode: 0o600,
+        });
       }
     }
     // AFS-332: the last view a remote run sent is kept (every few seconds): if its worker falls
@@ -672,7 +675,9 @@ export class WorkerJobs {
       } else if (item.kind === 'events') {
         const folder = this.folder(late.projectId, id, item.dir);
         await mkdir(folder, { recursive: true });
-        await writeFile(join(folder, 'events.jsonl'), this.mask(id, item.text), { mode: 0o600 });
+        await writeFile(join(folder, 'events.jsonl'), maskEvents(item.text, this.masks(id)), {
+          mode: 0o600,
+        });
       }
       // Views are kept with the end: until then the page shows how far it got when lost.
     }
@@ -738,7 +743,7 @@ export class WorkerJobs {
       return;
     }
     const { deadline, ...rest } = body.gate;
-    const masked = body.view ? JSON.parse(this.mask(id, JSON.stringify(body.view))) : undefined;
+    const masked = body.view ? maskView(body.view, this.masks(id)) : undefined;
     // AFS-431: kept with the gate as it opens, from the server-masked view the worker sends; a
     // verdict of the worker's own is never taken, the server compares.
     const { evidence: _ignored, ...spec } = rest as typeof rest & { evidence?: unknown };
@@ -788,7 +793,7 @@ export class WorkerJobs {
     // The worker's time, when it is not in the future (a late report ended earlier).
     const said = body.endedAt ? Date.parse(body.endedAt) : Number.NaN;
     const ended = new Date(Number.isNaN(said) ? Date.now() : Math.min(said, Date.now()));
-    const view = body.view ? JSON.parse(this.mask(id, JSON.stringify(body.view))) : undefined;
+    const view = body.view ? maskView(body.view, this.masks(id)) : undefined;
     const error = body.error ? this.mask(id, body.error) : undefined;
     // A job that ended before it started sends what it said with its end (no events before).
     if (body.output && !held.started) {
@@ -833,9 +838,7 @@ export class WorkerJobs {
     }
     const said = body.endedAt ? Date.parse(body.endedAt) : Number.NaN;
     const ended = new Date(Number.isNaN(said) ? Date.now() : Math.min(said, Date.now()));
-    const view = body.view
-      ? (JSON.parse(this.mask(id, JSON.stringify(body.view))) as RunView)
-      : undefined;
+    const view = body.view ? maskView(body.view, this.masks(id)) : undefined;
     const titles = titlesOf(await eventsOf(queue, id));
     // AFS-349: a report of a run the worker stopped (told to, as the run was lost) or that ended
     // early: its hosts in the last step are part-way, not finished.

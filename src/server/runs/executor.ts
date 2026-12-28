@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { engineFor } from '@ansible-flow/core/engine/engines';
 import { parseFlow } from '@ansible-flow/core/flow/document';
 import { durationSeconds } from '@ansible-flow/core/flow/duration';
+import { flowInputSecret } from '@ansible-flow/core/flow/secretInput';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import { validateFlow } from '@ansible-flow/core/flow/validate';
 import type { RoleInfo, RunView } from '@ansible-flow/core/protocol';
@@ -85,6 +86,7 @@ import { NO_EVENTS } from './cut';
 import { keepInspected } from './debugStore';
 import { FolderHold } from './folderHold';
 import { hide } from './hide';
+import { type Mask, maskAnswer, maskView, secretTexts } from './hideRun';
 import { hostPaths, rewriteMounts, sameAs, type ToHost } from './hostPaths';
 import type { RunHub } from './hub';
 import { type JobLink, type JobSecrets, LocalLink } from './jobLink';
@@ -104,7 +106,7 @@ import { type Job, type Outcome, pausedGone, type RunQueue, type StepRecord } fr
 import { pullWithSignIn } from './registry';
 import { repositoryConfig } from './repoConfig';
 import { failuresOf, type InspectAsk, refusalFor, type Stepper } from './stepping';
-import { maskSummaries, recordedSummaries } from './summaries';
+import { recordedSummaries } from './summaries';
 import {
   failedWhy,
   NO_HOSTS,
@@ -358,6 +360,17 @@ export function gateSummary(
   };
 }
 
+/**
+ * Whether a run hides an input's value: the flow says so (`secret`), or its launch did; a name
+ * nobody says anything of goes by its looks.
+ */
+function hiddenInput(name: string, doc: FlowDocument, shown: Record<string, unknown>): boolean {
+  if (shown[name] === '***') return true;
+  const said = doc.flow.inputs?.[name]?.secret;
+  if (typeof said === 'boolean') return said;
+  return flowInputSecret(doc, name) || /pass|secret|token|key/i.test(name);
+}
+
 /** AFS-205: a step-by-step command as the run's output says who gave it. */
 const STEP_WORD: Record<Exclude<StepCommand, 'stop'>, string> = {
   step: 'Step',
@@ -389,6 +402,8 @@ export class Executor implements Stepper {
       stopBy?: string;
       /** AFS-205: a line in the run's output (who said Step, Continue, Pause, Stop). */
       say?: (text: string) => void;
+      /** Takes the run's secrets out of what a pause shows. */
+      mask?: Mask;
     }
   >();
   private timer: NodeJS.Timeout | undefined;
@@ -1059,7 +1074,9 @@ export class Executor implements Stepper {
     if (!going) return undefined;
     const { op, ...args } = ask;
     const pause = going.driver.paused();
-    const answer = await going.driver.inspect(op, args);
+    // The engine masks what it knows as a secret; an older one knows less.
+    const said = await going.driver.inspect(op, args);
+    const answer = going.mask ? maskAnswer(said, going.mask) : said;
     return {
       answer,
       ...(pause
@@ -1424,14 +1441,15 @@ export class Executor implements Stepper {
         const by = await link.stoppedBy().catch(() => undefined);
         line(`Stopped${by ? ` by ${by}` : ' on request'}${step ? ` during ${step}` : ''}`);
       }
+      const reason = error === undefined ? undefined : hide(error, hidden);
       const done = await link.finish(
         outcome,
-        error,
+        reason,
         ended,
-        maskSummaries(kept, (t) => hide(t, hidden)),
+        maskView(kept, (t) => hide(t, hidden)),
       );
       if (!done) say.warn('The lease ran out before the run could be recorded');
-      say.info({ outcome, ...(error ? { why: error } : {}) }, 'Run ended');
+      say.info({ outcome, ...(reason ? { why: reason } : {}) }, 'Run ended');
     };
     const stoppedWhy = (): [Outcome, string] => {
       if (why === 'cancel') {
@@ -1572,13 +1590,12 @@ export class Executor implements Stepper {
         ...creds.secrets,
         ...external,
         // AFS-331: a remote job's secret inputs, which its claim left out.
-        ...Object.values(secrets.inputs)
-          .map((v) => String(v))
-          .filter((v) => v.length >= 4),
-        ...Object.entries(inputs)
-          .filter(([name]) => /pass|secret|token|key/i.test(name))
-          .map(([, v]) => String(v))
-          .filter((v) => v.length >= 4),
+        ...secretTexts(secrets.inputs),
+        ...secretTexts(
+          Object.entries(inputs)
+            .filter(([name]) => hiddenInput(name, doc, r.inputs))
+            .map(([, v]) => v),
+        ),
       ];
       for (const note of creds.notes) line(`Credential: ${note}`);
 
@@ -1731,7 +1748,7 @@ export class Executor implements Stepper {
           {
             report: (v) => {
               if (v.summary?.running) lastRunning = v.summary.running;
-              const view = maskSummaries(shown(v), (t) => hide(t, hidden));
+              const view = maskView(shown(v), (t) => hide(t, hidden));
               link.view(view);
               if (stepRec) notePause(v.step?.paused, view);
             },
@@ -1742,7 +1759,8 @@ export class Executor implements Stepper {
                 driver: StepDriver;
                 stopBy?: string;
                 say?: (text: string) => void;
-              } = { driver, say: line };
+                mask: Mask;
+              } = { driver, say: line, mask: (t) => hide(t, hidden) };
               this.drivers.set(r.id, going);
               return () => {
                 control = driver.control();
@@ -2018,6 +2036,9 @@ export class Executor implements Stepper {
         const runId = runName(r);
         const unkept = await cannotKeep();
         if (unkept) return await finish('failed', unkept);
+        // The pinned engine does not know every one of these as a secret: whoever reads its events
+        // while it writes them masks with them. Before the start: nothing may come between it and Ansible.
+        await link.guard?.(folder(runId), hidden);
         if (!(await link.start(folder(runId)))) {
           why ??= 'lost';
           return;
@@ -2078,6 +2099,9 @@ export class Executor implements Stepper {
         const runId = runName(r, current.name);
         const unkept = await cannotKeep(laterPart);
         if (unkept) return await finish('failed', unkept);
+        // The pinned engine does not know every one of these as a secret: whoever reads its events
+        // while it writes them masks with them. Before the start: nothing may come between it and Ansible.
+        await link.guard?.(folder(runId), hidden);
         if (!(await link.addSegment({ name: current.name, dir: folder(runId) }))) {
           why ??= 'lost';
           return;
@@ -2147,7 +2171,7 @@ export class Executor implements Stepper {
               after: approvedPath(doc, current.gate),
               ...rejectedWay(doc, current.gate),
             },
-            await withChanges(whole),
+            maskView(await withChanges(whole), (t) => hide(t, hidden)),
             stepRec && control ? control : undefined,
             () => line(`Waiting for approval: ${title}${deadline ? ` (until ${deadline})` : ''}`),
           );

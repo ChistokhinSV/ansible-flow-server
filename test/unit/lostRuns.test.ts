@@ -876,7 +876,7 @@ describe('how far each host got (pure)', () => {
           approvals: { [id('gate')]: { status: 'approved' } },
         }),
         segments: async () => [],
-        runDir: async () => dir,
+        events: async () => [readFileSync(join(dir, 'events.jsonl'), 'utf8')],
         flowOf: async () => doc,
       } as unknown as RunQueue,
       { id: 'r1', state: 'lost' } as never,

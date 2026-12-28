@@ -20,6 +20,7 @@ import { join } from 'node:path';
 import type { RunView } from '@ansible-flow/core/protocol';
 import type { ScenarioResult } from '@ansible-flow/core/scenario/scenarios';
 import type { Logger } from '../log';
+import { maskAnswer, maskEvents, maskJson, maskView } from '../runs/hideRun';
 import type { EventItem } from '../workers/jobs';
 
 export type Route = 'events' | 'segments' | 'wait' | 'finish';
@@ -308,7 +309,7 @@ export class Outbox {
    */
   paused(title: string | null, after: boolean, view?: RunView): void {
     if (this.dropped) return;
-    const masked = view ? (JSON.parse(this.deps.mask(JSON.stringify(view))) as RunView) : undefined;
+    const masked = view ? maskView(view, this.deps.mask) : undefined;
     this.items.push({
       kind: 'paused',
       // What the server takes of a title: a longer one refused the whole batch.
@@ -323,7 +324,7 @@ export class Outbox {
   /** AFS-45: one scenario's result of a scenario check, masked, sent at once (pages show it). */
   scenario(result: ScenarioResult): void {
     if (this.dropped) return;
-    const masked = JSON.parse(this.deps.mask(JSON.stringify(result))) as ScenarioResult;
+    const masked = maskJson(result, this.deps.mask);
     this.items.push({ kind: 'scenario', result: masked, at: new Date().toISOString() });
     void this.gather();
   }
@@ -331,7 +332,7 @@ export class Outbox {
   /** AFS-333: the answer to a command of the server, masked, sent at once (someone waits). */
   answer(id: string, body: unknown): void {
     if (this.dropped) return;
-    const masked = JSON.parse(this.deps.mask(JSON.stringify(body))) as unknown;
+    const masked = maskAnswer(body, this.deps.mask);
     this.items.push({ kind: 'answer', id, body: masked, at: new Date().toISOString() });
     void this.gather();
   }
@@ -339,7 +340,12 @@ export class Outbox {
   /** The designer's events file of one run folder, whole, as it is now. */
   events(dir: string, text: string): void {
     if (this.dropped) return;
-    this.add({ kind: 'events', dir, text: this.deps.mask(text), at: new Date().toISOString() });
+    this.add({
+      kind: 'events',
+      dir,
+      text: maskEvents(text, this.deps.mask),
+      at: new Date().toISOString(),
+    });
   }
 
   private add(item: EventItem): void {
@@ -365,7 +371,7 @@ export class Outbox {
     const items = this.items;
     // Views are the first to go when only memory is left: the next one says it again.
     if (this.lastView && this.memory < 1024 * 1024) {
-      const view = JSON.parse(this.deps.mask(JSON.stringify(this.lastView))) as RunView;
+      const view = maskView(this.lastView, this.deps.mask);
       items.push({ kind: 'view', view, at: new Date().toISOString() });
     }
     this.items = [];
