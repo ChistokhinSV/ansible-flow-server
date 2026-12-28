@@ -1534,6 +1534,34 @@ describe('AFS-472: a refused report, a lost answer, a full disk', () => {
     expect(await queue.segments(run.id)).toMatchObject([{ name: 'start', image: ['a1'] }]);
   });
 
+  it('a run that left no record of what it did names its devices as unknown (R2T3-8)', async () => {
+    const w = await registered('dc-east-29');
+    const spent = await app.inject({
+      method: 'POST',
+      url: '/api/v1/workers/register',
+      payload: { registration: w.token, version: VERSION, engine: 'docker', os: 'linux' },
+    });
+    const token = spent.json().token as string;
+    const post = (url: string, payload: object, lease?: string) =>
+      app.inject({ method: 'POST', url, headers: headers(token, lease), payload });
+    await post('/api/v1/worker/heartbeat', { free: 2 });
+    const run = await launch(w.id, 'dc-east-29');
+    const job = (await post('/api/v1/worker/claim', { free: 1 })).json();
+    await post(`/api/v1/worker/jobs/${run.id}/start`, { dir: 'r-1' }, job.token);
+    const before = queue.devicesOf;
+    queue.devicesOf = async () => ['sw-edge-01', 'sw-edge-02'];
+    const error = 'The run produced no events';
+    const view = { id: 'r-1', mode: 'real', state: 'error', rc: 0, cutOff: true, error };
+    const end = { outcome: 'failed', error, view };
+    const done = await post(`/api/v1/worker/jobs/${run.id}/finish`, end, job.token);
+    queue.devicesOf = before;
+    expect(done.statusCode, done.body).toBe(200);
+    expect(((await queue.view(run.id)) as RunView).summary?.hosts).toEqual([
+      'sw-edge-01',
+      'sw-edge-02',
+    ]);
+  });
+
   it("R1T3-1: an approval's time counts from when it opens here, whatever the worker's clock says", async () => {
     const w = await registered('dc-east-26');
     const spent = await app.inject({
