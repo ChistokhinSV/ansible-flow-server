@@ -386,6 +386,22 @@ def seg(value):
     return quote(to_text(value), safe="")
 
 
+def end_refused(module, e, result):
+    """Ends a module that makes something with what the server refused.
+
+    In check mode an earlier task made nothing, so the workspace, project, operation or credential
+    this one names can be missing only for that: a playbook that sets a new server up stopped at its
+    second task. It says so and answers that it would change something.
+    """
+    msg = to_native(e)
+    if module.check_mode and module.params.get("state") == "present" and e.status == 404 and e.error == "not_found":
+        module.warn("%s: in check mode an earlier task of this play may be the one that makes it. "
+                    "This task was not checked further" % msg)
+        after = dict(state="made, not checked further: %s" % msg)
+        module.exit_json(changed=True, diff=dict(before={}, after=after), **{result: None})
+    module.fail_json(msg=msg, status=e.status, error=e.error)
+
+
 # --- compare and patch
 
 

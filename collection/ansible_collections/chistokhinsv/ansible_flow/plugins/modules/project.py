@@ -130,12 +130,12 @@ project:
 """
 
 from ansible.module_utils.basic import AnsibleModule
-from ansible.module_utils.common.text.converters import to_native
 
 from ansible_collections.chistokhinsv.ansible_flow.plugins.module_utils.afs import (
     AFSClient,
     AFSError,
     connection_argument_spec,
+    end_refused,
     ensure_absent,
     ensure_present,
     seg,
@@ -208,7 +208,7 @@ def main():
                 module.fail_json(msg="The server could not read the source of %s/%s: %s" % (
                     p["workspace"], key, state.get("error") or "no reason given"), project=project)
     except AFSError as e:
-        module.fail_json(msg=to_native(e), status=e.status, error=e.error)
+        end_refused(module, e, "project")
     module.exit_json(changed=changed, diff=diff, project=project)
 
 
