@@ -196,7 +196,12 @@ export function registerSecretProviders(
       if (!before)
         return reply.code(404).send({ error: 'not_found', message: 'No such secret provider' });
       const { was, ...change } = request.body;
-      refuseChanged('The secret provider', was, before);
+      refuseChanged(
+        'The secret provider',
+        was,
+        before,
+        Object.keys(PROVIDER).map((k) => (k === 'secret' ? 'has' : k)),
+      );
       const changed = await updateSecretProvider(db, key, before.id, change);
       // What was changed, never to what: a new secret part is only said to be new. AFS-261: only
       // what differs from before, not every part the form sent back as it was.

@@ -259,7 +259,12 @@ export function registerOidc(
     answering(async (request, reply) => {
       if (!inSession(request, reply, true)) return reply;
       const { was, ...change } = request.body;
-      refuseChanged('The provider', was, was && (await getProvider(db, request.params.id)));
+      refuseChanged(
+        'The provider',
+        was,
+        was && (await getProvider(db, request.params.id)),
+        Object.keys(PROVIDER).map((k) => (k === 'clientSecret' ? 'hasSecret' : k)),
+      );
       return withRedirect(request)(await updateProvider(db, deps.key, request.params.id, change));
     }),
   );

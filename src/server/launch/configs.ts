@@ -161,6 +161,28 @@ export interface LaunchConfigInput {
   controllerPlays?: boolean;
 }
 
+/** What a change can set, all of it: `was` is compared by these. */
+const SETTINGS = Object.keys({
+  name: 1,
+  description: 1,
+  flowFile: 1,
+  gitRef: 1,
+  commit: 1,
+  inventory: 1,
+  inventoryId: 1,
+  eeImage: 1,
+  environment: 1,
+  mode: 1,
+  limit: 1,
+  inputs: 1,
+  credentials: 1,
+  notify: 1,
+  targets: 1,
+  lastResort: 1,
+  requireScenarios: 1,
+  controllerPlays: 1,
+} satisfies Record<keyof LaunchConfigInput, 1>);
+
 type Db = Kysely<Schema>;
 type Row = Selectable<Schema['launch_config']>;
 const now = () => new Date().toISOString();
@@ -679,9 +701,9 @@ export class LaunchConfigs {
   ): Promise<LaunchConfig> {
     const current = await this.get(id);
     if (!current) throw new LaunchError('not_found', 'No such operation');
-    refuseChanged('The operation', seen, current, (field, value) =>
+    refuseChanged('The operation', seen, current, SETTINGS, (field, value) =>
       field === 'targets' && Array.isArray(value)
-        ? value.map(({ workerName: _shown, ...t }) => t)
+        ? value.map((t) => ({ ...t, workerName: undefined }))
         : value,
     );
     const project = await getProject(this.db, current.project);

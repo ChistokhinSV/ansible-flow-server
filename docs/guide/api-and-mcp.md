@@ -98,7 +98,9 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
   carry `was`, the settings as you read them (null: not set), as in
   `{"limit": "sw-edge-01", "was": {"limit": null}}`. If one of them is another by now, nothing is
   saved: 409 `changed_since`, with those settings as they are in `now`. Without `was` the change is
-  made on what is there, and a setting left out stays as it is.
+  made on what is there, and a setting left out stays as it is. `was` may be the whole object, just
+  as the API answered it: what the server adds or works out (`updatedAt`, the last run, who uses
+  it) and names that are no setting are not compared.
 - **Fewer devices**: `devices` (host names, such as `["fw-01"]`) in a launch, a published run, a
   signed link's run or a check, and in MCP's `run_check` and `run_launch`, holds the run to those
   devices, and its plan and **Run again** too. Each must be a device the launch would run on. A name

@@ -1428,7 +1428,12 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
     was?: Was,
   ): Promise<Action> => {
     const before = await getAction(db, config.id);
-    refuseChanged("The operation's form", was, before);
+    refuseChanged(
+      "The operation's form",
+      was,
+      before,
+      Object.keys(SETTINGS.properties).filter((k) => k !== 'was'),
+    );
     // R1T6-2: what is not sent stays as it is, as the scope and the pin do: a client that did
     // not know of a switch turned an operation that was off on again.
     const sent: ActionSettings = {

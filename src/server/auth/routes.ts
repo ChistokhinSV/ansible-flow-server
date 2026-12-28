@@ -577,7 +577,13 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
       const me = administrator(request, reply);
       if (!me) return reply;
       const { was, ...change } = request.body;
-      refuseChanged('The account', was, was && (await getUser(db, request.params.id)));
+      refuseChanged('The account', was, was && (await getUser(db, request.params.id)), [
+        'name',
+        'email',
+        'webhookUrl',
+        'admin',
+        'disabled',
+      ]);
       const user = await updateUser(db, request.params.id, change);
       // What changed, by name: a webhook's address can be its secret.
       request.log.info(
@@ -678,7 +684,11 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
       const me = administrator(request, reply);
       if (!me) return reply;
       const { was, ...change } = request.body;
-      refuseChanged('The group', was, was && (await getGroup(db, request.params.id)));
+      refuseChanged('The group', was, was && (await getGroup(db, request.params.id)), [
+        'name',
+        'email',
+        'webhookUrl',
+      ]);
       const group = await updateGroup(db, request.params.id, change);
       request.log.info({ by: me.login, group: group.name }, 'Group changed');
       return group;
@@ -701,7 +711,7 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
       const me = administrator(request, reply);
       if (!me) return reply;
       const before = (await getGroup(db, request.params.id))?.members ?? [];
-      refuseChanged('The group', request.body.was, { members: before });
+      refuseChanged('The group', request.body.was, { members: before }, ['members']);
       const group = await setMembers(db, request.params.id, request.body.users);
       // AFS-141: the audit entry says who joined and who left, by login.
       request.auditDetail = {

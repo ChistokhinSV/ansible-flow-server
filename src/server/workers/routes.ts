@@ -225,14 +225,18 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
       if (!administrator(request, reply)) return reply;
       const { was: seen, ...change } = request.body;
       const is = seen && (await registry.get(request.params.id));
-      // As a change says it: the workspaces by id, or `all`.
       if (is)
-        refuseChanged('The worker', seen, {
-          name: is.name,
-          tags: is.tags,
-          workspaces: is.allWorkspaces ? 'all' : is.workspaces.map((s) => s.id),
-          slots: is.slots,
-        });
+        refuseChanged(
+          'The worker',
+          seen.allWorkspaces === true ? { ...seen, workspaces: 'all' } : seen,
+          { ...is, workspaces: is.allWorkspaces ? 'all' : is.workspaces.map((s) => s.id) },
+          Object.keys(FIELDS),
+          // As it is read, each workspace with its name.
+          (field, value) =>
+            field === 'workspaces' && Array.isArray(value)
+              ? value.map((w) => (w && typeof w === 'object' ? (w as { id?: unknown }).id : w))
+              : value,
+        );
       const { before, after } = await registry.change(request.params.id, change);
       // Old and new, of what really changed (not every field the form sent).
       const was = { name: before.name, ...auditOf(before) };

@@ -2,7 +2,7 @@
 // request named say little; this compares the thing before and after, for the audit log.
 
 /** A value as JSON with its objects' keys in order: a form may send them in another order. */
-const canonical = (v: unknown): string =>
+export const canonical = (v: unknown): string =>
   JSON.stringify(v, (_key, value: unknown) =>
     value && typeof value === 'object' && !Array.isArray(value)
       ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
