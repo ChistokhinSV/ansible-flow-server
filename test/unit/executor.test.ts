@@ -738,6 +738,22 @@ describe('a run', () => {
       'The run produced no events: docker: Error response from daemon: dial tcp: lookup x.invalid: no such host.',
     );
 
+    // R3T3-8: an environment's image that is gone (a restore on a new machine) is no login problem.
+    const lost = executor(async (_request, hooks) => {
+      hooks.log?.("Unable to find image 'afs-ee/net-edge:0123abcd' locally");
+      hooks.log?.(
+        "docker: Error response from daemon: pull access denied for afs-ee/net-edge, repository does not exist or may require 'docker login'",
+      );
+      return { rc: 125, error: 'The run produced no events' };
+    });
+    const without = await launch();
+    await lost.ex.start();
+    await ended(without.id);
+    await lost.ex.stop();
+    expect((await queue.get(without.id))?.error).toBe(
+      "Not started: the environment's image afs-ee/net-edge is not on this machine, so nothing ran on any device. Build the environment again, then run it again",
+    );
+
     // Ansible's own words, as a limit that leaves no host gets them (seen on the lab server).
     const LIMIT =
       '[ERROR]: Specified inventory, host pattern and/or --limit leaves us with no hosts to target.';

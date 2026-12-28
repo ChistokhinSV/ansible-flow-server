@@ -124,6 +124,9 @@ was taken from may have finished it. At the first start after a restore:
 - **Repeating schedules** go on from their next time, without a catch-up run.
 - **Messages** not sent yet stay in the delivery log as failed; an administrator can send them.
 - **Environment builds** not finished are failed: build them again.
+- **Images of environments** are not in a backup. On another machine (or after a clean-up of its
+  images) build each environment again before its flows run, unless it was pushed to a registry: a
+  run without its image fails before it starts and says so.
 - A program that sends a run start again with an `Idempotency-Key` the backup holds gets the first
   answer, for a day from the restore. The server knows nothing of what was started **after** the
   backup: such a request starts a new run, so check before you let programs send again.

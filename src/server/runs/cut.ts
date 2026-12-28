@@ -10,6 +10,25 @@ import type { HostOutcome } from '@ansible-flow/core/run/outcome';
 /** The designer's error for a run that ended and wrote no events. */
 export const NO_EVENTS = 'The run produced no events';
 
+/**
+ * R3T3-8: the image of an environment was never anywhere but on the machine it was built on, so an
+ * engine that does not have it (a restore on a new machine, a clean-up) asks a public registry and
+ * speaks of a login. Said is what helps; undefined: the engine's words are about something else.
+ */
+export function imageGone(lines: readonly string[]): string | undefined {
+  for (const line of lines) {
+    const image = /(?<![\w./-])(?:docker\.io\/|localhost\/)?(afs-ee\/[\w.-]+(?::[\w.-]+)?)/.exec(
+      line,
+    )?.[1];
+    if (
+      image &&
+      /pull|denied|unable to find|no such image|not (found|known)|does not exist/i.test(line)
+    )
+      return `the environment's image ${image} is not on this machine`;
+  }
+  return undefined;
+}
+
 /** How the report of a worker that restarted while the run was going begins. */
 export const WORKER_RESTARTED = 'The worker restarted while the run was going';
 

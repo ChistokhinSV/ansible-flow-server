@@ -80,7 +80,7 @@ import { resumedCarry, vetCarried } from './carry';
 import { type CatalogState, ModuleCatalogs } from './catalogs';
 import { containerOutput, type Following, followContainer } from './container';
 import { AGENT_FAILURES } from './credentials';
-import { NO_EVENTS, neverRan } from './cut';
+import { imageGone, NO_EVENTS, neverRan } from './cut';
 import { keepInspected } from './debugStore';
 import { FolderHold } from './folderHold';
 import { hide } from './hide';
@@ -2033,6 +2033,13 @@ export class Executor implements Stepper {
         // AFS-147: no host to target says which targets or limit left none, not Ansible's words.
         if (view.error === NO_EVENTS && errorLines.some((l) => NO_HOSTS.test(l)))
           return await finish('failed', noHostWhy({ ...r, skipped: [...skipped] }), view);
+        const lostImage = view.error === NO_EVENTS && neverRan(view.rc) && imageGone(errorLines);
+        if (lostImage)
+          return await finish(
+            'failed',
+            notBegun(lostImage, laterPart, 'Build the environment again'),
+            view,
+          );
         if (view.error === NO_EVENTS && errorLines.length)
           return await finish(
             'failed',
