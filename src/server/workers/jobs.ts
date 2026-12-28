@@ -789,6 +789,11 @@ export class WorkerJobs {
     const { queue, hub } = this.deps;
     const late = await queue.lateAttempt(id, token, worker.id);
     if (late) return this.lateFinish(worker, late, token, body);
+    // Its first report was written, but the database went away before it said so.
+    if (await queue.endedBefore(id, token, body.outcome)) {
+      hub?.ended(id);
+      return this.forget(id);
+    }
     const held = await this.held(worker, id, token);
     // The worker's time, when it is not in the future (a late report ended earlier).
     const said = body.endedAt ? Date.parse(body.endedAt) : Number.NaN;

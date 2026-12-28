@@ -35,7 +35,9 @@ for a restart under `restartNeeded`.
 
 **While the database is away or a disk is full**, pages and the API answer `503` and say which; a
 page opened meanwhile comes back by itself. A change that was being made may or may not have been
-done: look before you make it again.
+done: look before you make it again. The server stays up, runs that are going go on on their
+devices, and their ends are recorded once the database takes them again
+([Runs](runs.md) says more). No new run starts meanwhile.
 
 ## Backup and restore
 

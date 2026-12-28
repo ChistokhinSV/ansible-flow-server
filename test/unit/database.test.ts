@@ -1,6 +1,7 @@
 // The database layer on both databases the server supports. SQLite always runs; PostgreSQL runs
 // when AFS_TEST_POSTGRES_URL names a database the tests may fill and empty.
 import { cpSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { type AddressInfo, createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
@@ -14,6 +15,7 @@ import {
   migrateTo,
   migrationNames,
 } from '../../src/server/db/migrations';
+import { isOutage } from '../../src/server/db/outage';
 import { getSetting, instanceId, setSetting } from '../../src/server/db/settings';
 
 const postgres = process.env.AFS_TEST_POSTGRES_URL;
@@ -177,5 +179,58 @@ describe('opening a database', () => {
     expect(reason).not.toBe('answered');
     expect(reason).not.toContain('s3cret');
     await database.close();
+  });
+
+  it('a PostgreSQL that goes away between two queries of a transaction fails it, and not the server', async () => {
+    // Enough of PostgreSQL for a transaction to begin: signed in, and every query done.
+    const message = (type: string, body: Buffer) => {
+      const head = Buffer.alloc(5);
+      head.write(type);
+      head.writeInt32BE(body.length + 4, 1);
+      return Buffer.concat([head, body]);
+    };
+    const sockets: Socket[] = [];
+    const server = createServer((socket) => {
+      sockets.push(socket);
+      let signedIn = false;
+      socket.on('error', () => undefined);
+      socket.on('data', () => {
+        const said = signedIn
+          ? [message('C', Buffer.from('BEGIN\0')), message('Z', Buffer.from('T'))]
+          : [message('R', Buffer.alloc(4)), message('Z', Buffer.from('I'))];
+        signedIn = true;
+        socket.write(Buffer.concat(said));
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+    const { port } = server.address() as AddressInfo;
+    const database = openDatabase({
+      kind: 'postgres',
+      url: `postgres://flows:s3cret@127.0.0.1:${port}/flows`,
+    });
+    const thrown: unknown[] = [];
+    const before = process.listeners('uncaughtException');
+    process.removeAllListeners('uncaughtException');
+    process.on('uncaughtException', (e) => thrown.push(e));
+    try {
+      const failed = await database.db
+        .transaction()
+        .execute(async (trx) => {
+          for (const s of sockets) s.destroy();
+          await new Promise((r) => setTimeout(r, 200));
+          await sql`select 1`.execute(trx);
+        })
+        .then(
+          () => undefined,
+          (e) => e,
+        );
+      expect(thrown).toEqual([]);
+      expect(isOutage(failed)).toBe(true);
+    } finally {
+      process.removeAllListeners('uncaughtException');
+      for (const l of before) process.on('uncaughtException', l);
+      await database.close();
+      server.close();
+    }
   });
 });

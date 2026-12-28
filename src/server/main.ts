@@ -67,6 +67,11 @@ function settings(): Config | undefined {
 
 async function serve(config: Config): Promise<void> {
   const log = createLogger(config.log);
+  // A slip in the background (the database going away, mostly) must not end the server: runs on
+  // its own worker would be cut off half-way through a step on their devices.
+  process.on('unhandledRejection', (e) =>
+    log.error({ err: e }, 'Something went wrong in the background: the server goes on'),
+  );
   let server: RunningServer;
   try {
     server = await startServer(config, log, { env: process.env });
