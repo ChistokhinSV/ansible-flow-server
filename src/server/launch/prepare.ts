@@ -42,6 +42,7 @@ import { type Happens, happensOf } from './happens';
 import { readHostList, wholeLimit } from './hostNames';
 import { insideSteps } from './insideSteps';
 import { askedDevices, narrowed, notAmong } from './narrowed';
+import { readExact, shownNumbers } from './numbers';
 import { stepDevicesOf } from './reach';
 import { commitReader, readInventoryVars } from './reading';
 import { type SavedAt, savedAt } from './savedAt';
@@ -591,7 +592,7 @@ export async function prepareLaunch(
         read.inputs[field.name] = givenValue(
           field.type,
           texts[field.name] ?? '',
-          read.inputs[field.name],
+          readExact(field.type, texts[field.name] ?? '', read.inputs[field.name]),
           [
             request.values?.[field.name],
             config.inputs[field.name],
@@ -964,7 +965,7 @@ export function withoutSecrets(launch: PreparedLaunch, fields: LaunchField[]): P
     inputs: Object.fromEntries(
       Object.entries(launch.inputs).map(([name, value]) => [
         name,
-        secret.has(name) ? '***' : value,
+        secret.has(name) ? '***' : shownNumbers(value),
       ]),
     ),
   };

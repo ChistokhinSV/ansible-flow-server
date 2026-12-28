@@ -71,6 +71,9 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
     "https://flows.example.com:8443/api/v2/operations/<id>/launch"
   ```
 
+- **Numbers in inputs**: send a version or a long ID as text (`"17.0"`, `"664280945037056789"`). The
+  run gets the number as written. Sent as a JSON number, `17.0` arrives as 17, and a whole number too
+  long for JSON clients is refused (400).
 - **Run what you were shown**: `POST /api/v2/operations/<id>/check` answers what a launch with the
   same body would run, as `plan` (the commit, the flow, the mode, the targets and devices in order,
   the inventory and its version, the inputs, credentials, image, the operation's worker targets and

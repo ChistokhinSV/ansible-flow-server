@@ -3,6 +3,7 @@
 // 1.5 as texts). Pure: the pages use it too.
 
 import { hostText } from './hostNames';
+import { isKept, keepNumbers, shownNumbers } from './numbers';
 
 /** Whether a list reads the same as items separated by commas. */
 const plain = (items: readonly unknown[]) =>
@@ -11,7 +12,8 @@ const plain = (items: readonly unknown[]) =>
   !(items[0] as string).startsWith('[');
 
 /** A value as the text of its field: what `parseInput` reads back as the same value. */
-export function valueText(value: unknown, type?: string): string {
+export function valueText(given: unknown, type?: string): string {
+  const value = shownNumbers(given);
   if (value === undefined) return '';
   if (Array.isArray(value)) {
     if (!value.length) return '';
@@ -43,6 +45,21 @@ export const runsWhenEmpty = (
   text !== undefined && !text.trim() && !field.required && emptyValue(field.type) === undefined
     ? field.text.trim() || undefined
     : undefined;
+
+/**
+ * Whether the spaces round a one-line text go as it is read: said at the field, since they can be
+ * meant (a banner). A text that started with such spaces, or has several lines, keeps them.
+ */
+export const losesSpaces = (
+  field: { type?: string | undefined; text: string },
+  text: string,
+): boolean =>
+  (field.type === undefined || field.type === 'string' || field.type === 'any') &&
+  !!text.trim() &&
+  text !== text.trim() &&
+  text !== field.text &&
+  !`${text}${field.text}`.includes('\n') &&
+  field.text === field.text.trim();
 
 /**
  * The texts of a form as a launch sends them. A field that started empty and stayed so is not given;
@@ -79,12 +96,12 @@ export function givenValue(
   // An input of any kind: a number typed over a number is one, as is a list or a map.
   if (type !== 'any' && type !== undefined) return read;
   const like = known.find((v) => v !== undefined);
-  if (typeof like !== 'number' && (typeof like !== 'object' || like === null)) return read;
+  if (typeof like !== 'number' && !isKept(like) && (typeof like !== 'object' || like === null))
+    return read;
   try {
-    const v = JSON.parse(t);
-    return typeof v === typeof like && Array.isArray(v) === Array.isArray(like) && v !== null
-      ? v
-      : read;
+    const v = JSON.parse(keepNumbers(t));
+    const kind = (x: unknown) => (isKept(x) ? 'number' : Array.isArray(x) ? 'list' : typeof x);
+    return kind(v) === kind(like) && v !== null ? v : read;
   } catch {
     return read;
   }

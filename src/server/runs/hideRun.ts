@@ -4,6 +4,7 @@
 // flow would no longer read as what it is, and a failure could read as something else.
 
 import { REDACTED } from '@ansible-flow/core/run/redact';
+import { isKept, shownNumbers } from '../launch/numbers';
 import { without } from './carry';
 
 /** A text without the run's secrets (`hide` with the run's list). */
@@ -16,7 +17,7 @@ export type Mask = (text: string) => string;
 export function secretTexts(value: unknown): string[] {
   const out: string[] = [];
   const walk = (v: unknown) => {
-    if (typeof v === 'string' || typeof v === 'number') out.push(String(v));
+    if (typeof v === 'string' || typeof v === 'number') out.push(String(shownNumbers(v)));
     else if (Array.isArray(v)) v.forEach(walk);
     else if (v && typeof v === 'object') Object.values(v).forEach(walk);
   };
@@ -26,9 +27,10 @@ export function secretTexts(value: unknown): string[] {
 
 /** Every text and number inside a value, masked. `keys`: how many levels of keys are names. */
 function deep(value: unknown, mask: Mask, keys = 0): unknown {
-  if (typeof value === 'string') return mask(value);
+  if (typeof value === 'string' && !isKept(value)) return mask(value);
   // A number that is a secret: replaced in the JSON text, it left no JSON.
-  if (typeof value === 'number') return mask(String(value)) === REDACTED ? REDACTED : value;
+  if (typeof value === 'number' || typeof value === 'string')
+    return mask(String(shownNumbers(value))) === REDACTED ? REDACTED : value;
   if (Array.isArray(value)) return value.map((v) => deep(v, mask, keys));
   if (value && typeof value === 'object')
     return Object.fromEntries(

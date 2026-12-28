@@ -20,7 +20,13 @@ import { errorsLead, type FlowError } from '../server/flowErrors';
 import type { FactsReply } from '../server/launch/facts';
 import { hostNames, hostText } from '../server/launch/hostNames';
 import { type StepDevices, stepDevicesWords } from '../server/launch/stepDevices';
-import { emptyValue, givenTexts, runsWhenEmpty, valueText } from '../server/launch/values';
+import {
+  emptyValue,
+  givenTexts,
+  losesSpaces,
+  runsWhenEmpty,
+  valueText,
+} from '../server/launch/values';
 import { type CredentialKind, KIND_NAME as KIND_LABEL } from '../server/secrets/kinds';
 import { atLeast, flowLevel, useProjectAccess } from './access';
 import { LaunchFormSection } from './actionEdit';
@@ -507,6 +513,7 @@ function InputField({
   const hint = [
     sentence(field.description),
     uses ? `Empty: it runs with ${uses}.` : '',
+    losesSpaces(field, value) ? 'The run gets it without the spaces before and after it.' : '',
     // AFS-191: a host list with its own description is not described twice.
     field.targets
       ? field.description

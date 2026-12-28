@@ -9,6 +9,7 @@ import { engineFor } from '@ansible-flow/core/engine/engines';
 import { parseFlow } from '@ansible-flow/core/flow/document';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import type { LaunchField } from '@ansible-flow/core/run/launch';
+import { parseInput } from '@ansible-flow/core/run/launch';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../../src/server/app';
@@ -29,8 +30,10 @@ import {
   readHostLists,
   STEPS_SHOWN,
   stepsOf,
+  withoutSecrets,
 } from '../../src/server/launch/prepare';
 import type { InventoryReader } from '../../src/server/launch/routes';
+import { losesSpaces } from '../../src/server/launch/values';
 import { createLogger } from '../../src/server/log';
 import { Git } from '../../src/server/projects/git';
 import {
@@ -500,6 +503,24 @@ for (const [name, config] of databases) {
       const got = await prepareLaunch(deps(), saved, {});
       if (!got.ok) throw new Error(JSON.stringify(got.problems));
       expect(got.launch.inputs).toMatchObject({ on: false, num: 5, vlans: [{ id: 1 }] });
+      // R3T1-2: numbers JavaScript has not are kept as they were typed, and shown so.
+      const id = '664280945037056789';
+      const long = await prepareLaunch(deps(), saved, {
+        inputs: { num: id, vlans: '[17.0, 3]' },
+      });
+      if (!long.ok) throw new Error(JSON.stringify(long.problems));
+      expect(long.launch.inputs).toMatchObject({ num: `\u0000${id}`, vlans: ['\u000017.0', 3] });
+      expect(withoutSecrets(long.launch, long.form.fields).inputs).toMatchObject({
+        num: id,
+        vlans: ['17.0', 3],
+      });
+      await expect(
+        configs.create(project.id, {
+          name: 'Rounded',
+          flowFile: 'texts.flow.yaml',
+          inputs: { devices: ['fw-edge-01'], num: JSON.parse(id) },
+        }),
+      ).rejects.toThrow(/send it as a text/);
     });
 
     it('an input given empty reaches the run empty; one not given takes its start value (R1T2-8)', async () => {
@@ -1039,6 +1060,20 @@ describe('a host list typed as JSON (AFS-191)', () => {
   });
   const read = (devices: string, inv: typeof inventory | (() => Promise<undefined>) = inventory) =>
     readHostLists(fields, { devices, note: '[x' }, inv);
+  it('says when the spaces round a text go (R3T1-7)', () => {
+    const typed = { type: 'string', text: '' };
+    expect(losesSpaces(typed, ' a ')).toBe(true);
+    expect(parseInput('string', ' a ')).toEqual({ value: 'a' });
+    for (const [field, text] of [
+      [typed, 'a b'],
+      [typed, ' '],
+      [typed, ' a\nb '],
+      [{ type: 'string', text: ' a' }, ' b '],
+      [{ type: 'integer', text: '' }, ' 1 '],
+    ] as const)
+      expect(losesSpaces(field, text), text).toBe(false);
+  });
+
   it('reads as its names; commas and other inputs are left as typed', async () => {
     expect(await read(' ["a", "b", 7] ')).toMatchObject({
       inputs: { devices: ['a', 'b', '7'] },

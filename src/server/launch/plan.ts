@@ -10,6 +10,7 @@
 import { createHash } from 'node:crypto';
 import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
+import { shownNumbers } from './numbers';
 import type { LaunchForm, PreparedLaunch } from './prepare';
 import { withinLimit } from './reach';
 import type { SavedAt } from './savedAt';
@@ -79,7 +80,7 @@ export function planOf(launch: PreparedLaunch, form: LaunchForm): RunPlan {
   const secret = new Map(form.fields.filter((f) => f.secret).map((f) => [f.name, f]));
   const inputs: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(launch.inputs))
-    if (!secret.has(name)) inputs[name] = value;
+    if (!secret.has(name)) inputs[name] = shownNumbers(value);
   // A value typed at launch wins over a stored one (AFS-400).
   for (const [name, field] of secret) {
     const value = launch.inputs[name];

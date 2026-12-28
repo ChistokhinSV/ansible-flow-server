@@ -658,6 +658,10 @@ describe('a run of a flow with an approval', () => {
 
   it('waits across a restart; a gate whose time ran out times out, through the timeout port', async () => {
     ran.length = 0;
+    // R3T1-2: what the first part made, as Python writes it.
+    const raw = (JSON as unknown as { rawJSON(text: string): unknown }).rawJSON;
+    const facts = { version: raw('17.0'), id: raw('664280945037056789') };
+    startsWith = { ...carried, afd_carried: { 'fw-edge-01': facts } };
     const first = executor(join(root, 'data-2'));
     const run = await launch();
     await first.start();
@@ -676,8 +680,10 @@ describe('a run of a flow with an approval', () => {
     expect(await timeOutDue(database.db, queue)).toEqual([run.id]);
     await stateIs(run.id, 'succeeded');
     await second.stop();
+    startsWith = undefined;
     expect(ran.map((r) => segmentOf(r.playbook))).toEqual(['start', 'gate-rejected']);
     expect(ran[1]?.inputs.afd_gate_outcome).toBe('timeout');
+    expect(JSON.stringify(ran[1]?.inputs)).toContain('{"version":17.0,"id":664280945037056789}');
     expect(((await queue.view(run.id)) as RunView).approvals?.[GATE]).toMatchObject({
       status: 'timed out',
       by: 'the server',

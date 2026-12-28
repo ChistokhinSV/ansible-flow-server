@@ -61,6 +61,7 @@ import { ANSWER_MAX_BYTES, type SourceRead } from '../inventories/reader';
 import { readSettings } from '../inventories/source';
 import { INVENTORY_FILE, inventoryGone, PROBE_INVENTORY } from '../inventories/store';
 import { cannotWait, hasApproval } from '../launch/approvalPlaces';
+import { forEngine, keepNumbers, shownNumbers } from '../launch/numbers';
 import { typedHostsText } from '../launch/typedHosts';
 import {
   failUnserved,
@@ -1803,7 +1804,7 @@ export class Executor implements Stepper {
             ...(inventoryArg ? { inventory: inventoryArg } : {}),
             storage,
             keepRuns: 1000,
-            inputs: runInputs,
+            inputs: forEngine(runInputs),
             ...(creds.vaultPassword !== undefined ? { vaultPassword: creds.vaultPassword } : {}),
             ...((link.recordInputs ?? this.options.recordInputs) === false
               ? { recordInputs: false }
@@ -2305,7 +2306,8 @@ export class Executor implements Stepper {
         const long = hidden.filter((s) => s.length >= 4);
         const outcome = segmentOutcome(
           current,
-          maskEvents(text, (t) => hide(t, long)),
+          // R3T1-2: 17.0 and a number of 18 digits must reach the next part as they are.
+          maskEvents(keepNumbers(text), (t) => hide(t, long)),
         );
         const vetted = vetCarried(doc, current.name, outcome.carried, outcome.empty);
         const whole: RunView = {
@@ -2347,7 +2349,7 @@ export class Executor implements Stepper {
               carried: vetted.carried,
               ...(seconds && deadline ? { timeoutSeconds: seconds, deadline } : {}),
               ...gateSummary(
-                outcome.carried,
+                shownNumbers(outcome.carried),
                 current.gate,
                 hidden,
                 node?.approval as Record<string, unknown> | undefined,
