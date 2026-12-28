@@ -109,8 +109,19 @@ sudo systemctl start ansible-flow-server
   was taken with `--with-key` and the new server has made a key already, move that key file away
   first; the restore puts the backup's key there.
 
-A backup needs room for the database's rows in the data folder and for the archive itself. When the
-disk is full, the command says so and removes what it had written.
+**Every project's repository is checked** before a backup says that it went well, also while people
+save and runs go. If one is broken on the server itself, no backup is made and the command names the
+project and the branch; `--allow-broken` makes the backup all the same and says what is not whole.
+`restore` checks them again, because backups of earlier versions, taken while somebody saved, can
+lack a project's newest commit: it then names the project and changes nothing. With
+`--allow-broken` it restores the rest, and that project's branch goes back to the newest commit the
+backup knows and has: what was saved after it is not in the backup. Both commands need `git`.
+
+A backup needs room for the database's rows in the data folder and for the archive itself (while it
+is written its name ends in `.part`), and for a copy of the files where the file system has no hard
+links; a restore needs room for the unpacked repositories. When the disk is full, the command says
+so and removes what it had written. What a killed backup left (`.afs-backup-…`) is removed by the
+next one.
 
 A restore that was cut off (killed, or the disk was full) is not complete: the server refuses to
 start on it and says so. Run the restore again with `--force`.
