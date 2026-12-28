@@ -12,6 +12,9 @@ outcomes; editors (`rw` on the flow) add, edit, pause and delete schedules, and 
 - **Time zones**: cron and one-time rules evaluate in the schedule's configured IANA time zone
   (following daylight saving transitions), while the page displays next and past fire times in your
   local browser time zone too.
+- **Pausing**: **Pause** stops a schedule until **Resume**, a one-time one too while its time is ahead.
+  A one-time schedule whose time went by while it was paused reads **off** and did not run. **Change**
+  with a new time turns on one that is **done** or **off**; one that is **paused** stays paused.
 - **Deleting** a schedule asks first; afterwards the focus is on the **Schedules** heading and a
   screen reader hears which schedule was deleted. After **Add schedule**, **Save** or **Cancel** the
   focus goes back to the button that opened the form (**Add schedule**, or the schedule's

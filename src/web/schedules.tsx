@@ -170,6 +170,19 @@ function CronPreview({ times }: { times?: string[] }) {
   );
 }
 
+/** Whether a one-time schedule's time is behind: there is nothing to resume. */
+const passed = (s: Schedule): boolean =>
+  s.kind === 'once' && !!s.onceAt && Date.parse(s.onceAt) <= Date.now();
+
+/** What a schedule that is not on is: done (it fired), off (its time went by, or its flow did). */
+const offWord = (s: Schedule): 'done' | 'off' | 'paused' => {
+  if (s.kind !== 'once') return 'paused';
+  if (s.offWhy) return 'off';
+  // Fired for the time it has: one fired before and given a new time since waits for that.
+  if (s.last && s.onceAt && Date.parse(s.last.at) >= Date.parse(s.onceAt)) return 'done';
+  return passed(s) ? 'off' : 'paused';
+};
+
 function ScheduleForm({
   config,
   form,
@@ -230,7 +243,13 @@ function ScheduleForm({
           overlap: input.overlap as 'skip' | 'queue',
           inputs: Object.fromEntries(Object.entries(inputs).filter(([, v]) => v.trim() !== '')),
         };
-        if (editing) await api.changeSchedule(config, editing.id, body);
+        // One that is over is given a new time to run then; one a person paused stays paused.
+        const again = editing && offWord(editing) !== 'paused' && !editing.enabled;
+        if (editing)
+          await api.changeSchedule(config, editing.id, {
+            ...body,
+            ...(again && input.kind === 'once' ? { enabled: true } : {}),
+          });
         else await api.addSchedule(config, body);
         onDone();
       }}
@@ -531,17 +550,15 @@ export function SchedulesSection({
       {list.data?.map((s) => (
         <article key={s.id} className="schedule" aria-label={s.name}>
           <h3>
-            {s.name}{' '}
-            {!s.enabled && (
-              <span className="badge">{s.next || s.kind === 'cron' ? 'paused' : 'done'}</span>
-            )}
+            {s.name} {!s.enabled && <span className="badge">{offWord(s)}</span>}
           </h3>
           {/* AFS-210: turned off by the server (its flow moved or deleted): why, and the way on. */}
           {!s.enabled && s.offWhy && (
             <p className="notice warn" data-off-why>
               Turned off by the server: {s.offWhy.charAt(0).toLowerCase() + s.offWhy.slice(1)}.
-              Resume it once this operation runs a flow that is there (its Settings name the flow
-              file).
+              {passed(s)
+                ? 'Change gives it a new time.'
+                : 'Resume it once this operation runs a flow that is there (its Settings name the flow file).'}
             </p>
           )}
           <dl className="facts">
@@ -556,6 +573,12 @@ export function SchedulesSection({
                   once, <Time at={s.onceAt} />
                   {s.timezone !== browserZone() && (
                     <span className="muted"> (set in {s.timezone})</span>
+                  )}
+                  {!s.enabled && offWord(s) === 'off' && !s.offWhy && (
+                    <span className="muted">
+                      {' '}
+                      · this time has passed: Change gives it a new one
+                    </span>
                   )}
                 </>
               )}
@@ -650,7 +673,7 @@ export function SchedulesSection({
               >
                 Change
               </button>
-              {(s.kind === 'cron' || s.enabled) && (
+              {(s.enabled || !passed(s)) && (
                 <button
                   type="button"
                   aria-label={`${s.enabled ? 'Pause' : 'Resume'} ${s.name}`}

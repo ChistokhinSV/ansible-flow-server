@@ -116,6 +116,65 @@ const section = async () =>
   (await screen.findByRole('heading', { name: 'Schedules' })).closest('section') as HTMLElement;
 
 describe('schedules of an operation', () => {
+  it('R1T7-5: a paused one-time schedule reads paused and resumes; done and off take a new time', async () => {
+    const once = (id: string, name: string, extra: object) => ({
+      ...weekdays,
+      id,
+      name,
+      kind: 'once',
+      cron: undefined,
+      enabled: false,
+      next: undefined,
+      upcoming: [],
+      last: undefined,
+      onceAt: '2099-11-20T02:00:00.000Z',
+      ...extra,
+    });
+    const past = '2026-11-12T02:00:00.000Z';
+    routes = {
+      ...page(dana, () => [
+        once('s1', 'Core upgrade', {}),
+        once('s2', 'Edge upgrade', {
+          onceAt: past,
+          last: { at: '2026-11-12T02:00:04.000Z', result: 'launched' },
+        }),
+        once('s3', 'Lab upgrade', { onceAt: past }),
+        // Fired once, then given a new time.
+        once('s4', 'Site upgrade', { last: { at: past, result: 'launched' } }),
+      ]),
+      'PATCH /operations/c1/schedules/s1': () => ({ body: {} }),
+      'PATCH /operations/c1/schedules/s2': () => ({ body: {} }),
+    };
+    show(dana);
+    const box = await section();
+    const card = (name: string) => within(box).findByRole('article', { name });
+    const said = async (name: string) => {
+      const c = await card(name);
+      return [c.querySelector('h3 .badge')?.textContent, !!within(c).queryByText('Resume')];
+    };
+    expect(await said('Core upgrade')).toEqual(['paused', true]);
+    expect(await said('Edge upgrade')).toEqual(['done', false]);
+    expect(await said('Lab upgrade')).toEqual(['off', false]);
+    expect(await said('Site upgrade')).toEqual(['paused', true]);
+    expect((await card('Lab upgrade')).textContent).toContain('this time has passed');
+    fireEvent.click(within(await card('Core upgrade')).getByText('Resume'));
+    await waitFor(() =>
+      expect(sent('PATCH /operations/c1/schedules/s1')).toEqual([{ enabled: true }]),
+    );
+    // A new time for one that is done turns it on: that is what it is given for.
+    fireEvent.click(within(await card('Edge upgrade')).getByText('Change'));
+    fireEvent.change(within(await card('Edge upgrade')).getByLabelText(/^At/), {
+      target: { value: '2099-12-01T03:00' },
+    });
+    fireEvent.click(within(await card('Edge upgrade')).getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(sent('PATCH /operations/c1/schedules/s2').at(-1)).toMatchObject({
+        kind: 'once',
+        enabled: true,
+      }),
+    );
+  });
+
   it('shows one, adds one with its next times, refuses at a field, pauses, hands over', async () => {
     let list: Record<string, unknown>[] = [weekdays];
     let tries = 0;
