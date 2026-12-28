@@ -14,6 +14,7 @@ import { createUser } from '../../src/server/auth/users';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
 import { createLogger } from '../../src/server/log';
+import { setSmtp } from '../../src/server/notify/settings';
 import { Git } from '../../src/server/projects/git';
 import { ProjectSync } from '../../src/server/projects/sync';
 import { RunQueue } from '../../src/server/runs/queue';
@@ -327,6 +328,66 @@ describe('a publication with a scope (AFS-437)', () => {
     await database.db
       .updateTable('launch_config')
       .set({ form_scope: JSON.stringify(SCOPE) })
+      .where('id', '=', config)
+      .execute();
+  });
+
+  it('a start on all hosts says which input to fill in, in a schedule too (R3T6-13)', async () => {
+    const reply = await call('dana', 'POST', `${op()}/schedules`, {
+      name: 'All of them',
+      kind: 'cron',
+      cron: '0 3 * * *',
+      inputs: { devices: 'all' },
+    });
+    expect(reply.statusCode, reply.body).toBe(400);
+    expect(reply.json().message).toMatch(
+      /scope \(.*\)\. Fill in devices with devices of the scope/,
+    );
+  });
+
+  it('says that no mail server is set, to who reads whom its runs tell (R3T6-12)', async () => {
+    expect((await call('dana', 'GET', op())).json().noMail).toBe(true);
+    await setSmtp(database.db, key, {
+      host: 'mail.example.com',
+      port: 25,
+      security: 'none',
+      from: 'afs@example.com',
+    } as never);
+    expect((await call('dana', 'GET', op())).json().noMail).toBeUndefined();
+  });
+
+  it('a saved flow names the published operation that still runs the old commit (R3T6-14)', async () => {
+    const row = () =>
+      database.db
+        .selectFrom('launch_config')
+        .select(['project_id', 'name'])
+        .where('id', '=', config)
+        .executeTakeFirstOrThrow();
+    const { project_id: project, name } = await row();
+    const save = async (title: string) => {
+      const drafts = `/api/v2/projects/${project}/drafts?path=${FILE}`;
+      const id = (await call('dana', 'POST', drafts)).json().id as string;
+      const node = /- id: (\S+)[\s\S]*?type: task/.exec(FLOW)?.[1];
+      const changed = await call('dana', 'POST', `/api/v2/drafts/${id}/commands`, {
+        command: { kind: 'updateNode', id: node, patch: { title } },
+      });
+      expect(changed.statusCode, changed.body).toBe(200);
+      const saved = await call('dana', 'POST', `/api/v2/drafts/${id}/save`, {});
+      expect(saved.statusCode, saved.body).toBe(200);
+      return saved.json() as { commit: string; stillOn?: unknown };
+    };
+    // It follows the branch: the save reaches it, and nothing is said.
+    const first = await save('Say hello');
+    expect(first.stillOn).toBeUndefined();
+    await database.db
+      .updateTable('launch_config')
+      .set({ form_commit: first.commit })
+      .where('id', '=', config)
+      .execute();
+    expect((await save('Say hello again')).stillOn).toEqual([{ name, commit: first.commit }]);
+    await database.db
+      .updateTable('launch_config')
+      .set({ form_commit: null })
       .where('id', '=', config)
       .execute();
   });

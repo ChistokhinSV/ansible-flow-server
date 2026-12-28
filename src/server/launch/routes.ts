@@ -39,6 +39,7 @@ import {
 import { namesIndex } from '../inventory/ansibleNames';
 import { Overlay, refusedInventory } from '../inventory/inventory';
 import { rangeProblem } from '../inventory/ranges';
+import { smtpSettings } from '../notify/settings';
 import { GitError } from '../projects/git';
 import { getProject } from '../projects/store';
 import type { VarIndexes } from '../projects/vars';
@@ -483,6 +484,8 @@ export function registerLaunch(
         : {}),
       // AFS-338 (ADR-0041 §2): where its runs go now, with its targets' workers as they stand.
       ...(where ? { where } : {}),
+      // R3T6-12: its runs may tell somebody, and the server cannot send mail.
+      ...((await smtpSettings(deps.db)) ? {} : { noMail: true }),
     };
   });
 

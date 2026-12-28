@@ -1102,6 +1102,10 @@ export const SCHEMAS = {
       credentialNames: strings,
       environmentInfo: obj({ name: str }, { image: str, why: str }),
       flowGone: str,
+      noMail: {
+        const: true,
+        description: 'This server has no mail server: nobody is told by mail',
+      },
       where: {
         ...obj(
           {
@@ -2668,7 +2672,15 @@ export const ANSWERS = {
     anyOf: [
       obj(
         { commit: str },
-        { unchanged: { const: true }, coAuthors: strings, added: strings },
+        {
+          unchanged: { const: true },
+          coAuthors: strings,
+          added: strings,
+          stillOn: {
+            ...listOf(obj({ name: str, commit: str })),
+            description: 'The published operations of this flow that go on with an older commit',
+          },
+        },
         'The commit made',
       ),
       obj(

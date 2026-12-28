@@ -422,6 +422,17 @@ describe("an operation's tabs (AFS-85)", () => {
     expect(screen.queryByRole('heading', { name: 'What the flow needs' })).toBeNull();
   });
 
+  it('Launch: says that nobody is told by mail without a mail server (R3T6-12)', async () => {
+    routes = {
+      ...common(dana),
+      'GET /operations/c1': () => ({ body: { ...config, noMail: true } }),
+    };
+    page('launch');
+    expect((await screen.findByText(/No mail server is set/)).closest('dd')?.textContent).toContain(
+      'ops, when a run fails',
+    );
+  });
+
   it('Launch: a configuration with a limit shows it, the fold open', async () => {
     routes = {
       ...common(dana),

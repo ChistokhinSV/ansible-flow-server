@@ -109,6 +109,34 @@ const STATUS: Record<DraftError['code'], number> = {
   invalid: 400,
 };
 
+/**
+ * R3T6-14: the published operations that run this flow of the project's branch at one commit, and
+ * not at the one just saved: the save changes nothing for who runs them.
+ */
+async function publishedBehind(
+  db: Kysely<Schema>,
+  projectId: string,
+  file: string,
+  commit: string,
+): Promise<{ name: string; commit: string }[]> {
+  const branch = (await getProject(db, projectId))?.gitRef;
+  const rows = await db
+    .selectFrom('launch_config')
+    .select(['name', 'git_ref', 'commit_id', 'form_commit'])
+    .where('project_id', '=', projectId)
+    .where('flow_file', '=', file)
+    .where('form_title', 'is not', null)
+    .where('form_enabled', '=', 1)
+    .orderBy('name')
+    .execute();
+  return rows.flatMap((r) => {
+    const runs = r.form_commit ?? r.commit_id;
+    return runs && runs !== commit && (!r.git_ref || r.git_ref === branch)
+      ? [{ name: r.name, commit: runs }]
+      : [];
+  });
+}
+
 const editorOf = (u: SessionUser): Editor => ({ id: u.id, login: u.login, name: u.name });
 
 export function registerDrafts(
@@ -637,8 +665,14 @@ export function registerDrafts(
       const body = request.body ?? {};
       await flushPages(request.params.id, me, body.tab);
       const { tab: _tab, answerConflicts, ...options } = body;
+      const of = await drafts.get(request.params.id);
       try {
-        return await drafts.save(request.params.id, { ...editorOf(me), email }, options);
+        const done = await drafts.save(request.params.id, { ...editorOf(me), email }, options);
+        const stillOn =
+          of && !done.unchanged
+            ? await publishedBehind(deps.db, of.project, of.file, done.commit).catch(() => [])
+            : [];
+        return { ...done, ...(stillOn.length ? { stillOn } : {}) };
       } catch (e) {
         // AFS-149: the pages ask for clashes as an answer, not a refusal (a 409 is a console error).
         if (answerConflicts && e instanceof DraftError && e.code === 'conflict')

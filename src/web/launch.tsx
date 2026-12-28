@@ -1156,7 +1156,10 @@ function WillRun({
         {c.notify && (
           <>
             <dt>Tells</dt>
-            <dd>{notifyWords(c.notify)}</dd>
+            <dd>
+              {notifyWords(c.notify)}
+              {c.noMail && <span className="warn-text"> · {NO_MAIL}</span>}
+            </dd>
           </>
         )}
         {c.lastRun && (
@@ -1198,6 +1201,10 @@ function EnvironmentWords({ config: c, workspace }: { config: LaunchConfig; work
     </>
   );
 }
+
+/** R3T6-12: a recipient set, and no way to send mail. */
+const NO_MAIL =
+  'No mail server is set on this server (Govern › Settings › Notifications), so nobody is told by mail.';
 
 /** Whom a configuration's runs tell, and when. */
 const notifyWords = (notify: NonNullable<LaunchConfig['notify']>) =>
@@ -1269,7 +1276,10 @@ function SettingsFacts({
       <dt>Credentials</dt>
       <dd>{(c.credentialNames ?? c.credentials).join(', ') || 'none'}</dd>
       <dt>Tells</dt>
-      <dd>{c.notify ? notifyWords(c.notify) : 'nobody'}</dd>
+      <dd>
+        {c.notify ? notifyWords(c.notify) : 'nobody'}
+        {c.notify && c.noMail && <span className="warn-text"> · {NO_MAIL}</span>}
+      </dd>
       <dt>Changed</dt>
       <dd>
         <Time at={c.updatedAt} />
@@ -3678,6 +3688,11 @@ function ConfigFields({
           )}
         </Labelled>
       </div>
+      {tellWhen && existing?.noMail && (
+        <p className="notice warn" role="status" data-no-mail>
+          {NO_MAIL}
+        </p>
+      )}
       {changed.notice}
       {(general || fieldless) && (
         <p className="notice error" role="alert" tabIndex={-1}>

@@ -86,6 +86,9 @@ export function scopeProblem(
       lists.push({ field: f.name, names: asList(launch.inputs[f.name]) });
   const typed = new Set(launch.typedHosts?.hosts ?? []);
   const devices = new Set<string>();
+  /** The input that names a device, to say where to change it (R3T6-13). */
+  const namedBy = new Map<string, string>();
+  const starts = fields.find((f) => f.targets)?.name;
   for (const list of lists) {
     const text = list.names
       .map((n) => n.trim())
@@ -105,7 +108,12 @@ export function scopeProblem(
         `${shown(unclear)} cannot be checked against the scope: name hosts or groups of the inventory`,
         list.field,
       );
-    for (const h of got.hosts) if (!CONTROLLER.has(h)) devices.add(h);
+    const by = fields.some((f) => f.name === list.field) ? list.field : starts;
+    for (const h of got.hosts)
+      if (!CONTROLLER.has(h)) {
+        devices.add(h);
+        if (by && !namedBy.has(h)) namedBy.set(h, by);
+      }
   }
   for (const h of typed) devices.add(h);
   // AFS-463: a step with a target of its own, or one that delegates, reaches devices the pick
@@ -137,9 +145,10 @@ export function scopeProblem(
   if (!devices.size)
     return refusal('This launch names no devices: pick the devices it runs on', 'targets');
   const outside = [...devices].filter((h) => !allowed(h)).sort();
+  const change = [...new Set(outside.flatMap((h) => namedBy.get(h) ?? []))];
   if (outside.length)
     return refusal(
-      `${shown(outside)} ${outside.length === 1 ? 'is' : 'are'} outside this operation's scope (${scope.allow.join(', ')})`,
+      `${shown(outside)} ${outside.length === 1 ? 'is' : 'are'} outside this operation's scope (${scope.allow.join(', ')})${change.length ? `. Fill in ${change.join(' and ')} with devices of the scope` : ''}`,
       undefined,
       outside,
     );

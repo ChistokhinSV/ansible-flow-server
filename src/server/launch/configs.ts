@@ -114,6 +114,8 @@ export interface LaunchConfig {
    * the image a launch gets now, or why it gets none.
    */
   credentialNames?: string[];
+  /** R3T6-12: read by id only: this server has no mail server, so nobody is told by mail. */
+  noMail?: true;
   environmentInfo?: { name: string; image?: string; why?: string };
   /** AFS-147: in the list and read by id: the flow is not in the repository any more. */
   flowGone?: string;
