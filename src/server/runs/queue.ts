@@ -3291,8 +3291,8 @@ export class RunQueue {
     const contact: ContactChange[] = [];
     const lostNow: (ContactChange & { reason: LostReason })[] = [];
     const now = at ?? new Date();
-    // A time that is given (tests) is one both clocks agree on.
-    const steady = at ? at.getTime() : this.clock();
+    // A time that is given (tests) is as far ahead on both clocks.
+    const steady = this.clock() + (at ? at.getTime() - Date.now() : 0);
     const jumped = !at && this.jumps.jumped(now.getTime(), steady);
     const result = await this.locked(async (trx) => {
       const going = await trx
