@@ -585,7 +585,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     P,
   )(
-    "The project's inventory at a commit (?commit=, default the branch's newest; ?inventory= another one than ansible.cfg names): its sources (and whether each can be changed here, else why), groups as a tree, hosts with their groups, variables with the file and line each is written at (values of vaulted and secret-looking names masked), problems, and `inventories`, the files to choose from; ?host= reads one host's variables of a large inventory",
+    "The project's inventory at a commit (?commit=, default the branch's newest; ?inventory= another one than ansible.cfg names): its sources (and whether each can be changed here, else why), groups as a tree, hosts with their groups, variables with the file and line each is written at (values of vaulted and secret-looking names masked), problems, and `inventories`, the files to choose from (when ansible.cfg names several, the first is `ansible.cfg` with `all`: those together, as a run reads them, and the default); ?host= reads one host's variables of a large inventory",
     json(ANSWERS.inventory),
   ),
   'POST /api/v1/projects/:id/inventory/changes': S(

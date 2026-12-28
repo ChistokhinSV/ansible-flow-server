@@ -669,3 +669,54 @@ describe('inventories not named like one (AFS-308)', () => {
     expect(lab.model.hosts.map((h: { name: string }) => h.name)).toEqual(['sw-edge-01']);
   });
 });
+
+describe('ansible.cfg with several inventories (R2T5-3)', () => {
+  it('shows them together first, as a run reads them, and changes the file a thing is in', async () => {
+    const made = (
+      await call(dana, 'POST', '/api/v2/workspaces/net/projects', {
+        key: 'several',
+        name: 'Several',
+        sample: 'hello',
+      })
+    ).json();
+    const saved = await call(dana, 'POST', `/api/v2/projects/${made.id}/files`, {
+      base: made.commit,
+      message: 'Two inventories',
+      changes: [
+        {
+          op: 'write',
+          path: 'ansible.cfg',
+          text: '[defaults]\ninventory = inv/a.yml, inv/b.ini\n',
+        },
+        {
+          op: 'write',
+          path: 'inv/a.yml',
+          text: 'lab:\n  hosts:\n    sw-01:\n      site: a\n',
+        },
+        { op: 'write', path: 'inv/b.ini', text: '[lab]\nsw-01 site=b\nsw-02\n' },
+      ],
+    });
+    expect(saved.statusCode).toBe(201);
+    const url = `/api/v2/projects/${made.id}/inventory`;
+    const view = (await call(omar, 'GET', url)).json();
+    expect(view.inventory).toBe('ansible.cfg');
+    expect(view.inventories.slice(0, 3)).toEqual([
+      { path: 'ansible.cfg', named: true, all: ['inv/a.yml', 'inv/b.ini'] },
+      { path: 'inv/a.yml', named: true },
+      { path: 'inv/b.ini', named: true },
+    ]);
+    expect(view.model.hosts.map((h: { name: string }) => h.name)).toEqual(['sw-01', 'sw-02']);
+    // Of a variable written in both, the last is the one a run uses.
+    const vars = view.model.hosts[0].vars.map((v: { value: unknown }) => v.value);
+    expect(vars).toEqual(['b']);
+    const changed = await call(omar, 'POST', `${url}/changes`, {
+      inventory: 'ansible.cfg',
+      ops: [{ op: 'remove_host', host: 'sw-02' }],
+      preview: true,
+    });
+    expect(changed.statusCode).toBe(200);
+    expect(changed.json().files.map((f: { path: string }) => f.path)).toEqual(['inv/b.ini']);
+    const one = (await call(omar, 'GET', `${url}?inventory=inv/a.yml`)).json();
+    expect(one.model.hosts).toHaveLength(1);
+  });
+});

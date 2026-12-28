@@ -176,6 +176,8 @@ export interface InventoryChoice {
   path: string;
   /** ansible.cfg names it. */
   named?: boolean;
+  /** ansible.cfg names several: this choice is all of them together, as a run without one reads. */
+  all?: string[];
   /** AFS-308: the operations of the project that run with it, by name. */
   usedBy?: string[];
 }
@@ -197,6 +199,11 @@ export interface InventoryView {
 
 const cleanPath = (p: string) => p.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
 
+/** The choice of all that ansible.cfg names: the path of that file, which is no inventory itself. */
+export const CFG_CHOICE = 'ansible.cfg';
+/** What the designer's code takes for a choice: nothing is what ansible.cfg names. */
+export const settingOf = (inventory: string) => (inventory === CFG_CHOICE ? '' : inventory);
+
 const inRepo = (p: string) =>
   !!p && !p.startsWith('/') && !p.startsWith('~') && !p.split('/').includes('..');
 
@@ -210,8 +217,10 @@ export async function inventoryChoices(
   used: readonly UsedInventory[] = [],
 ): Promise<InventoryChoice[]> {
   const cfg = (await overlay.text('ansible.cfg')) ?? '';
-  const named = defaultInventory(cfg).map(cleanPath).filter(inRepo);
+  const names = defaultInventory(cfg).map(cleanPath);
+  const named = names.filter(inRepo);
   const out: InventoryChoice[] = named.map((path) => ({ path, named: true }));
+  if (named.length && names.length > 1) out.unshift({ path: CFG_CHOICE, named: true, all: names });
   const add = (path: string) => {
     let choice = out.find((c) => c.path === path);
     if (!choice) {
@@ -232,7 +241,7 @@ export async function inventoryChoices(
   return out;
 }
 
-/** The one to start at: ansible.cfg's, else one a configuration uses, else the first. */
+/** The one to start at: ansible.cfg's (all of them together), else one a configuration uses, else the first. */
 export const firstChoice = (choices: InventoryChoice[]): string | undefined =>
   (choices.find((c) => c.named) ?? choices.find((c) => c.usedBy) ?? choices[0])?.path;
 
@@ -338,7 +347,7 @@ export async function modelOf(
   inventory: string,
   host?: string,
 ): Promise<{ data: InventoryData; model: InventoryModel; hostVarsLeftOut: boolean }> {
-  return modelOfFs(overlay.fs(), inventory, host);
+  return modelOfFs(overlay.fs(), settingOf(inventory), host);
 }
 
 /** AFS-424: the same, of any files (a workspace inventory's one file in memory). */
@@ -612,7 +621,7 @@ export async function planAt(
   // The ops work on the inventory as it is with the new file in it.
   const work = await inventories.overlay(project, commit);
   work.apply(before);
-  const data = await readInventory(work.fs(), cleanPath(inventory));
+  const data = await readInventory(work.fs(), settingOf(cleanPath(inventory)));
   if (!data.texts.length && ops.length)
     throw new InventoryRefused(
       'refused',
