@@ -3,6 +3,7 @@
 // and adding one. AFS-85: the configuration's page in tabs (Launch, Runs, Schedules, Settings).
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { givenTexts } from '../../src/server/launch/values';
 import type { Project, Run, User } from '../../src/web/api';
 import { App } from '../../src/web/app';
 import {
@@ -1485,6 +1486,24 @@ describe('suggestions for a list of names (AFS-99)', () => {
     expect(toggleName('', 'web')).toBe('web');
     expect(toggleName('db,  web', 'web')).toBe('db');
     expect(toggleName('db', 'web')).toBe('db, web');
+    // R1T2-1: a name with a blank stays one name, picked or taken out.
+    expect(toggleName('', 'core 01')).toBe('["core 01"]');
+    expect(toggleName('["core 01"]', 'web')).toBe('["core 01","web"]');
+    expect(toggleName('["core 01","web"]', 'core 01')).toBe('web');
+  });
+});
+
+describe('what a form gives a run (R1T2-8)', () => {
+  it('a field emptied goes empty; one that started empty and stayed so is not given', () => {
+    const fields = [
+      { name: 'backup', text: '192.0.2.7' },
+      { name: 'note', text: '' },
+      { name: 'site', text: '' },
+    ];
+    expect(givenTexts({ backup: '', note: ' ', site: 'ams' }, fields)).toEqual({
+      backup: '',
+      site: 'ams',
+    });
   });
 });
 

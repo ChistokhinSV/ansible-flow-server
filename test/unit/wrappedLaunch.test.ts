@@ -40,6 +40,10 @@ const SITE = `- name: Back up the firewalls
       ansible.builtin.debug:
         msg: hello
 `;
+const PROMPTS = SITE.replace(
+  '  gather_facts: false\n',
+  '  vars_prompt:\n    - {name: snmp_community, prompt: Community}\n  gather_facts: false\n',
+);
 const CONTROLLER = `${SITE}- name: Write the report
   hosts: localhost
   gather_facts: false
@@ -126,6 +130,7 @@ beforeAll(async () => {
       { op: 'write', path: 'hosts.yml', text: HOSTS },
       { op: 'write', path: 'site.yml', text: SITE },
       { op: 'write', path: 'report.yml', text: CONTROLLER },
+      { op: 'write', path: 'snmp.yml', text: PROMPTS },
     ],
   });
   expect(saved.statusCode, saved.body).toBe(201);
@@ -136,6 +141,15 @@ afterAll(async () => {
 });
 
 describe('a wrapped playbook is held to the picked devices (AFS-422)', () => {
+  it('a prompt nobody can answer refuses the launch and names it (R1T2-9)', async () => {
+    const id = await operationOf('snmp.yml');
+    const refused = await call('POST', `/api/v2/operations/${id}/check`, {
+      inputs: { devices: 'fw-01' },
+    });
+    expect(refused.statusCode, refused.body).toBe(422);
+    expect(refused.json().message).toMatch(/asks for snmp_community .*snmp\.yml:4/);
+  });
+
   it('asks to confirm a partial pick, and takes exactly the devices that remain', async () => {
     const id = await operationOf('site.yml');
     const check = (body: unknown) => call('POST', `/api/v2/operations/${id}/check`, body);

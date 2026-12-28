@@ -80,6 +80,18 @@ describe('readPlaybook', () => {
     ]);
   });
 
+  it('names the prompts nobody can answer, in an imported playbook too (R1T2-9)', async () => {
+    const read = repo({
+      'site.yml': '- import_playbook: plays/snmp.yml\n',
+      'plays/snmp.yml':
+        "- hosts: all\n  vars_prompt:\n    - {name: snmp_community, prompt: Community}\n    - {name: mode, default: ro}\n    - {name: note, default: ''}\n    - {name: site, default: null}\n",
+    });
+    expect((await readPlaybook(read, 'site.yml')).prompts).toEqual([
+      { name: 'snmp_community', at: 'plays/snmp.yml:3' },
+      { name: 'site', at: 'plays/snmp.yml:6' },
+    ]);
+  });
+
   it('finds an applied delegation, and in a device scope an address that is set (AFS-463)', async () => {
     const files: Record<string, string> = {
       'site.yml':

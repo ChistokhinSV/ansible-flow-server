@@ -22,6 +22,7 @@ import {
   YAMLMap,
 } from 'yaml';
 import { hostsOf, type InventoryNames } from '../actions/store';
+import { patternWords } from './hostNames';
 
 /** Names that are the controller, never a device. */
 export const CONTROLLER = new Set(['localhost', '127.0.0.1', '::1']);
@@ -84,6 +85,8 @@ export interface PlaybookReading {
   controller: string[];
   /** What restricted execution cannot hold, each with where it is. */
   refused: string[];
+  /** Its `vars_prompt` without a default: nobody can answer them in a run. */
+  prompts?: { name: string; at: string }[];
   /** AFS-463: every name its code may give a value to (more than it does). */
   sets?: Set<string>;
 }
@@ -180,6 +183,7 @@ export async function readPlaybook(
     plays: [],
     controller: [],
     refused: [],
+    prompts: [],
     ...(listed ? { sets: new Set<string>() } : {}),
   };
   await codeReader(read, path, out, undefined, listed).playbook(
@@ -698,6 +702,13 @@ function codeReader(
         ? hostsNode.items.map((h) => text(h) ?? '').join(',')
         : (text(hostsNode) ?? '');
       out.plays.push({ hosts, at: where });
+      const asks = item.get('vars_prompt', true);
+      for (const given of isSeq(asks) ? asks.items : [asks]) {
+        const ask = isAlias(given) && doc ? given.resolve(doc) : given;
+        const name = isMap(ask) ? text(ask.get('name', true)) : undefined;
+        if (isMap(ask) && name !== undefined && (ask.get('default') ?? null) === null)
+          out.prompts?.push({ name, at: at(ask as Node) });
+      }
       const names = hosts.split(/[,:]/).map((h) => h.trim());
       if (names.length && names.every((h) => CONTROLLER.has(h)))
         out.controller.push(`${where}: a play on ${hosts.trim()}`);
@@ -809,9 +820,9 @@ export function wrappedDevices(input: WrappedInput): WrappedDevices {
       .split(/[,\s]+/)
       .map((n) => n.trim())
       .filter(Boolean);
-  const pickNames = input.pick.flatMap(named);
+  const pickNames = input.pick.flatMap((n) => n.split(',').map((p) => p.trim())).filter(Boolean);
   if (!pickNames.length) return refuse('Pick the devices it runs on');
-  const limitNames = input.limit ? named(input.limit) : undefined;
+  const limitNames = input.limit ? patternWords(input.limit) : undefined;
   // A source that finds its hosts when it runs: only names, which the limit file holds as they are.
   const unknownable = !inv || inv.dynamic || inv.cut;
   let picked: string[];

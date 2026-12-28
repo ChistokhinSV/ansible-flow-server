@@ -8,7 +8,7 @@ import type { LaunchConfig } from '../launch/configs';
 import { type LaunchForm, type PrepareDeps, type PreparedLaunch, varsFor } from '../launch/prepare';
 import { stepDevicesWords } from '../launch/stepDevices';
 import { inventoryOf } from './form';
-import { hostsOf, type InventoryNames } from './store';
+import { groupHosts, hostsOf, type InventoryNames } from './store';
 import { type ActionHosts, type PublicationScope, scopeOfText } from './types';
 
 export type { PublicationScope } from './types';
@@ -28,7 +28,7 @@ function allowedOf(scope: PublicationScope, inventory: InventoryNames) {
   const hosts = new Set<string>();
   const globs: RegExp[] = [];
   for (const a of scope.allow)
-    if (inventory.groups[a]) for (const h of hostsOf(a, inventory).hosts) hosts.add(h);
+    if (inventory.groups[a]) for (const h of groupHosts(inventory.groups, a) ?? []) hosts.add(h);
     else if (GLOB.test(a)) globs.push(globOf(a));
     else hosts.add(a);
   return (name: string) => hosts.has(name) || globs.some((g) => g.test(name));
@@ -195,7 +195,7 @@ export async function scopedHosts(
   if (!inventory) return said;
   const allowed = allowedOf(scope, inventory);
   const whole = (group: string) => {
-    const hosts = hostsOf(group, inventory).hosts.filter((h) => !CONTROLLER.has(h));
+    const hosts = (groupHosts(inventory.groups, group) ?? []).filter((h) => !CONTROLLER.has(h));
     return hosts.length > 0 && hosts.every(allowed);
   };
   const groups = answer.groups.filter(whole);

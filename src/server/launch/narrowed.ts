@@ -81,7 +81,12 @@ export function narrowed(
   });
   const inv = input.inventory;
   const group = input.names.find(
-    (n) => n === 'all' || /[*?:!&~[\],\s]/.test(n) || (inv?.groups[n] && !inv.hosts.includes(n)),
+    (n) =>
+      n === 'all' ||
+      // A device the inventory has may be named "core 01" or "sw:abc": the limit file takes it whole.
+      (inv?.hosts.includes(n)
+        ? /^[!&~@]|[*?[\],]/.test(n)
+        : /[*?:!&~[\],\s]/.test(n) || !!inv?.groups[n]),
   );
   if (group !== undefined)
     return { problem: `devices takes names of devices, one each, not ${short(group)}` };

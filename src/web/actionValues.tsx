@@ -5,6 +5,7 @@
 // never kept in an operation: it is said where it comes from instead.
 
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
+import { hostNames } from '../server/launch/hostNames';
 import { valueText } from '../server/launch/values';
 import { atLeast, useProjectAccess } from './access';
 import { type Action, ApiError, api } from './api';
@@ -45,10 +46,7 @@ function startLine(
   startValues: Record<string, unknown>,
 ) {
   if (type === 'host_list') {
-    const own = (a.start ?? '')
-      .split(',')
-      .map((n) => n.trim())
-      .filter((n) => n && (!a.choices?.length || a.choices.includes(n)));
+    const own = hostNames(a.start ?? '').filter((n) => !a.choices?.length || a.choices.includes(n));
     return (
       <div className="muted" data-start-value={a.name}>
         {own.length

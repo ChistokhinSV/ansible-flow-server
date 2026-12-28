@@ -5,6 +5,7 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { engineFor } from '@ansible-flow/core/engine/engines';
 import { parseFlow } from '@ansible-flow/core/flow/document';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import type { LaunchField } from '@ansible-flow/core/run/launch';
@@ -20,11 +21,12 @@ import { migrate } from '../../src/server/db/migrations';
 import { approvalProblem } from '../../src/server/launch/approvalPlaces';
 import { LaunchConfigs, LaunchError } from '../../src/server/launch/configs';
 import { FactsCache } from '../../src/server/launch/factsCache';
+import { wholeLimit } from '../../src/server/launch/hostNames';
 import {
   approvalsOf,
-  hostListTexts,
   markTargets,
   prepareLaunch,
+  readHostLists,
   STEPS_SHOWN,
   stepsOf,
 } from '../../src/server/launch/prepare';
@@ -38,6 +40,9 @@ import {
   type Project,
 } from '../../src/server/projects/store';
 import { ProjectSync } from '../../src/server/projects/sync';
+import { withController } from '../../src/server/runs/limit';
+import { namedTargets } from '../../src/server/runs/probes';
+import { wholeNames } from '../../src/server/runs/startPattern';
 import {
   createCredential,
   deleteCredential,
@@ -494,6 +499,62 @@ for (const [name, config] of databases) {
       expect(got.launch.inputs).toMatchObject({ on: false, num: 5, vlans: [{ id: 1 }] });
     });
 
+    it('an input given empty reaches the run empty; one not given takes its start value (R1T2-8)', async () => {
+      source.commit(
+        {
+          'empty.flow.yaml': fixture('hello.flow.yaml').replace(
+            '    devices:',
+            [
+              '    backup_ip: {type: string, default: 192.0.2.7}',
+              '    servers: {type: list, default: [192.0.2.7]}',
+              "    note: {type: string, default: ''}",
+              '    comment: {type: string}',
+              '    count: {type: integer, default: 4}',
+              '    devices:',
+            ].join('\n'),
+          ),
+        },
+        'Empty values',
+      );
+      await sync.sync(project.id);
+      const config = await configs.create(project.id, {
+        name: 'With empty values',
+        flowFile: 'empty.flow.yaml',
+        inputs: { devices: ['fw-edge-01'], servers: ['192.0.2.8'] },
+      });
+      const inputs = async (request: Parameters<typeof prepareLaunch>[2]) => {
+        const got = await prepareLaunch(deps(), config, request);
+        if (!got.ok) throw new Error(JSON.stringify(got.problems));
+        return got.launch.inputs;
+      };
+      expect(await inputs({})).toEqual({
+        devices: ['fw-edge-01'],
+        backup_ip: '192.0.2.7',
+        servers: ['192.0.2.8'],
+        note: '',
+        count: 4,
+      });
+      // A number has no empty value: it is not given, and nothing takes its place.
+      expect(
+        await inputs({ inputs: { backup_ip: '', servers: '', comment: '', count: '' } }),
+      ).toEqual({
+        devices: ['fw-edge-01'],
+        backup_ip: '',
+        servers: [],
+        note: '',
+        comment: '',
+      });
+      expect(await inputs({ inputs: { servers: '[]' } })).toMatchObject({ servers: [] });
+      // A run again: what the first one did not have is not filled in from today's start values.
+      expect(await inputs({ inputs: { devices: 'fw-edge-02' }, exact: true })).toEqual({
+        devices: ['fw-edge-02'],
+      });
+      const list = await prepareLaunch(deps(), config, { inputs: { devices: '[]' } });
+      expect(!list.ok && list.problems).toEqual([
+        { field: 'devices', message: 'devices is required' },
+      ]);
+    });
+
     it('lists everything that stands in the way of a launch', async () => {
       const [config] = await configs.list(project.id);
       const why = async (request: Parameters<typeof prepareLaunch>[2]) => {
@@ -873,15 +934,67 @@ describe('a host list typed as JSON (AFS-191)', () => {
     { name: 'devices', required: true, secret: false, text: '', type: 'host_list' },
     { name: 'note', required: false, secret: false, text: '', type: 'string' },
   ];
-  it('reads as its names; commas and other inputs are left as typed', () => {
-    expect(hostListTexts(fields, { devices: ' ["a", "b", 7] ', note: '[x' })).toEqual({
-      texts: { devices: 'a, b, 7', note: '[x' },
-    });
-    expect(hostListTexts(fields, { devices: 'a, b' })).toEqual({ texts: { devices: 'a, b' } });
+  const inventory = async () => ({
+    hosts: ['core 01', '!odd', 'web-01', 'web-02'],
+    groups: { core: { parents: [], hosts: ['sw-core-01'] } },
   });
-  it('broken, not a list, or a name that is not one: refused at its field', () => {
-    for (const text of ['["sw-edge-01",', '[["a"]]', '["a b"]', '[""]'])
-      expect(hostListTexts(fields, { devices: text })).toMatchObject({ field: 'devices' });
+  const read = (devices: string, inv: typeof inventory | (() => Promise<undefined>) = inventory) =>
+    readHostLists(fields, { devices, note: '[x' }, inv);
+  it('reads as its names; commas and other inputs are left as typed', async () => {
+    expect(await read(' ["a", "b", 7] ')).toMatchObject({
+      inputs: { devices: ['a', 'b', '7'] },
+      texts: { note: '[x' },
+      problems: [],
+    });
+    expect((await read('a, b')).inputs).toEqual({ devices: ['a', 'b'] });
+  });
+  it('broken, not a list, or a name that is not one: refused at its field', async () => {
+    for (const text of ['["sw-edge-01",', '[["a"]]', '["a, b"]', '[""]'])
+      expect((await read(text)).problems[0]).toMatchObject({ field: 'devices' });
+  });
+  it('a device whose name has a blank is never cut into other names (R1T2-1)', async () => {
+    const core = { devices: ['core 01'] };
+    expect((await read('["core 01"]')).inputs).toEqual(core);
+    expect((await read('["core 01"]', async () => undefined)).inputs).toEqual(core);
+    // Typed: the device the inventory has; two names it has; else nobody knows which was meant.
+    expect((await read('core 01')).inputs).toEqual(core);
+    expect((await read('web-01 web-02')).inputs).toEqual({ devices: ['web-01', 'web-02'] });
+    expect((await read('core 02')).problems[0]?.message).toMatch(/one device or 2 names/);
+    expect((await read('core 01', async () => undefined)).problems).toHaveLength(1);
+    // Ansible reads the mark before this name as "all but": it would run on every other device.
+    expect((await read('["!odd"]')).problems[0]?.message).toMatch(/rename the device/);
+    expect((await read('core:!web-01')).inputs).toEqual({ devices: ['core:!web-01'] });
+  });
+  it('a limit of one name with a blank keeps it whole (R1T2-1)', async () => {
+    const inv = await inventory();
+    expect(wholeLimit('core 01', inv)).toEqual({ limit: 'core 01,' });
+    expect(wholeLimit('core 01', undefined)).toHaveProperty('error');
+    expect(wholeLimit('core 02', inv)).toHaveProperty('error');
+    for (const same of ['web-01', 'core:&web-01', 'web-0[1:2]', '@hosts.txt', 'core, core 01'])
+      expect(wholeLimit(same, inv)).toEqual({ limit: same });
+    expect(withController('web-01:core')).toBe('web-01,core,localhost');
+  });
+  it('the plays a run starts on keep a lone name whole, whatever designer wrote them', () => {
+    const doc = parseFlow(fixture('approval.flow.yaml')).doc;
+    if (!doc) throw new Error('fixture');
+    const files = wholeNames(engineFor(doc).generate(doc, { source: 'x.flow.yaml' }).files);
+    const text = files.map((f) => f.text).join('');
+    expect(text).toContain("join(',') ~ (',' if devices | length == 1");
+    expect(text).not.toContain("else devices | join(',') }}");
+    expect(text).not.toContain("| join(',') or 'afd_no_hosts'");
+  });
+  it('the probe is asked for each item as the run reads it', async () => {
+    const asked: unknown[] = [];
+    const client = namedTargets({
+      call: async (_m: string, p: { targets: string[] }) => {
+        asked.push(p.targets);
+        return { unknown: p.targets.slice(0, 1) };
+      },
+    });
+    expect(await client.call('inventory', { targets: ['core 01', 'web-01'] })).toEqual({
+      unknown: ['core 01'],
+    });
+    expect(asked).toEqual([['core 01,', 'web-01']]);
   });
 });
 

@@ -2,6 +2,8 @@
 // default nobody edited reached the run as other values (a list of maps cut at its commas, null and
 // 1.5 as texts). Pure: the pages use it too.
 
+import { hostText } from './hostNames';
+
 /** Whether a list reads the same as items separated by commas. */
 const plain = (items: readonly unknown[]) =>
   items.length > 0 &&
@@ -9,13 +11,38 @@ const plain = (items: readonly unknown[]) =>
   !(items[0] as string).startsWith('[');
 
 /** A value as the text of its field: what `parseInput` reads back as the same value. */
-export function valueText(value: unknown): string {
+export function valueText(value: unknown, type?: string): string {
   if (value === undefined) return '';
   if (Array.isArray(value)) {
     if (!value.length) return '';
+    if (type === 'host_list') return hostText(value.map(String));
     return plain(value) ? value.join(', ') : JSON.stringify(value);
   }
   return value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value);
+}
+
+/**
+ * What an input given as an empty text or list gives the run; undefined for a kind that has no empty
+ * value (a number, a yes or no): it is then not given.
+ */
+export function emptyValue(type: string | undefined): unknown {
+  if (type === 'list' || type === 'host_list') return [];
+  if (type === 'dict') return {};
+  return type === 'string' || type === 'any' || type === undefined ? '' : undefined;
+}
+
+/**
+ * The texts of a form as a launch sends them. A field that started empty and stayed so is not given;
+ * one that had a value and was emptied is given empty, so its start value does not come back.
+ */
+export function givenTexts(
+  texts: Record<string, string>,
+  fields: readonly { name: string; text: string }[],
+): Record<string, string> {
+  const start = new Map(fields.map((f) => [f.name, f.text]));
+  return Object.fromEntries(
+    Object.entries(texts).filter(([name, text]) => text.trim() || start.get(name)?.trim()),
+  );
 }
 
 /**

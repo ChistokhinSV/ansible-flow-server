@@ -532,6 +532,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
             {
               commit: old.commit,
               mode,
+              exact: true,
               inputs: typed,
               values: inputs,
               limit: old.limit ?? '',

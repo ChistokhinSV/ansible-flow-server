@@ -282,6 +282,25 @@ describe('devices and the steps with a target of their own', () => {
       problem: 'Note it runs on db-01: name one of those in devices too, or leave devices out',
     });
   });
+  it('takes a device whose name has a blank whole, never a group named by a part of it', () => {
+    const blank = {
+      hosts: ['core 01', 'core-a'],
+      groups: { core: { hosts: ['core-a'], children: [] } },
+      dynamic: false,
+      cut: false,
+    } as never;
+    const ask = (names: string[]) =>
+      narrowed({
+        names,
+        targets: ['core 01', 'core-a'],
+        inventory: blank,
+        stepDevices: [],
+        onController: false,
+      });
+    expect(ask(['core 01'])).toEqual({ devices: ['core 01'], limitHosts: ['core 01'] });
+    expect(ask(['core 02'])).toHaveProperty('problem');
+    expect(ask(['core'])).toHaveProperty('problem');
+  });
   it('lets a step on the controller run', () => {
     expect(narrowed({ ...base, stepDevices: [], onController: true, names: ['fw-01'] })).toEqual({
       devices: ['fw-01'],

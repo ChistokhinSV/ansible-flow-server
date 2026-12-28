@@ -12,6 +12,7 @@ import { changedKeys } from '../audit/changes';
 import { administrator, signedIn } from '../auth/guards';
 import { WAS, type Was } from '../changedSince';
 import type { LaunchConfigs } from '../launch/configs';
+import { INPUT_VALUE, listInputs } from '../launch/listInputs';
 import { ScheduleError, type ScheduleInput, type Schedules } from './schedules';
 
 const text = (max: number, min = 0) => ({ type: 'string', minLength: min, maxLength: max });
@@ -27,7 +28,7 @@ const FIELDS = {
   inputs: {
     type: 'object',
     maxProperties: 200,
-    additionalProperties: { type: 'string', maxLength: 10_000 },
+    additionalProperties: INPUT_VALUE(10_000),
   },
   commit: { type: ['string', 'null'], maxLength: 40 },
   missed: { type: 'string', enum: ['once', 'skip'] },
@@ -76,6 +77,7 @@ export function registerSchedules(
   app.post<P & { Body: ScheduleInput }>(
     '/api/v1/operations/:id/schedules',
     {
+      preValidation: listInputs,
       schema: {
         params: PARAMS,
         body: {
@@ -113,6 +115,7 @@ export function registerSchedules(
   app.patch<P & { Body: Partial<ScheduleInput> & { owner?: string; was?: Was } }>(
     '/api/v1/operations/:id/schedules/:schedule',
     {
+      preValidation: listInputs,
       schema: {
         params: PARAMS,
         body: {

@@ -42,6 +42,17 @@ launch form opens first. Change the operation later to run for real.
 | **Scenarios**       | **Real runs need passing scenarios**: a real run waits for the flow's [scenarios](scenarios.md) to pass                                                                                          |
 | **Controller**      | **Its playbooks may work on the controller**: a [wrapped playbook](import-playbooks.md#a-wrapped-playbook-runs-on-the-devices-you-pick-and-on-no-other)'s plays and tasks on `localhost` may run |
 
+An input given as an empty text or an empty list reaches the run empty: neither the inventory's value
+of that name nor the start value takes its place. On a form, a field that had a value and was emptied
+is given empty; one that started empty and stayed so is not given, so the inventory's value holds. A
+number or a yes or no has no empty value: emptied, it is not given either. **Run again** at the same
+commit gives just what the run had.
+
+A host list takes names separated by commas, or a JSON list. A device whose name has a blank in it is
+written `["core 01"]` (in **Limit**: `core 01,`, with a comma after it): Ansible would read `core 01`
+alone as the two names `core` and `01`. Typed without either, it runs on the device of that name when
+the inventory has one, and is refused when it is not clear what was meant.
+
 ### Where runs go
 
 An operation's **Settings** say where its runs go, under **Runs on**, beside the image. One

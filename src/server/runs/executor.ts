@@ -101,6 +101,7 @@ import {
 import { type Job, type Outcome, pausedGone, type RunQueue, type StepRecord } from './queue';
 import { pullWithSignIn } from './registry';
 import { repositoryConfig } from './repoConfig';
+import { wholeNames } from './startPattern';
 import {
   type DriveAsk,
   failuresOf,
@@ -1511,7 +1512,8 @@ export class Executor implements Stepper {
       if (errors.length)
         return await finish('failed', `The flow has errors: ${errors[0]?.message}`);
       const source = posix.basename(r.flow.file);
-      const code = engineFor(doc).generate(doc, { source, root: rootFromGenerated(r.flow.file) });
+      const made = engineFor(doc).generate(doc, { source, root: rootFromGenerated(r.flow.file) });
+      const code = { ...made, files: wholeNames(made.files) };
       if (!code.ok) {
         const first = code.findings.find((f) => f.severity === 'error');
         return await finish(

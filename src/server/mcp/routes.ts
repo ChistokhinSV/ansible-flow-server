@@ -93,7 +93,8 @@ const LAUNCH = {
   },
   inputs: {
     type: 'object',
-    description: 'The flow\'s inputs as text, by name: "fw-edge-01, fw-edge-02" is a host list',
+    description:
+      'The flow\'s inputs as text, by name: "fw-edge-01, fw-edge-02" is a host list, and so is ["fw-edge-01", "fw-edge-02"]; "" or [] is given empty, one left out takes its start value',
     additionalProperties: {
       anyOf: [
         { type: ['string', 'number', 'boolean'] },

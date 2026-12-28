@@ -8,6 +8,7 @@ import { type Access, atLeast } from '../access/grants';
 import { changedSettings, noteChanges } from '../approvals/shapers';
 import { laterThan, Moved } from '../changedSince';
 import type { Schema } from '../db/schema';
+import { hostNames, hostText } from '../launch/hostNames';
 import type {
   Action,
   ActionField,
@@ -316,7 +317,7 @@ export function checkSettings(
           `The start value of ${label}: ${outside.slice(0, 60)} is not one of its choices`,
           'asked',
         );
-      start = picked.join(', ');
+      start = hostText(picked);
     }
     if (a.max !== undefined && a.max !== null) {
       if (field.type !== 'host_list')
@@ -895,11 +896,7 @@ export function mayRun(
   );
 }
 
-const names = (text: string) =>
-  text
-    .split(',')
-    .map((n) => n.trim())
-    .filter(Boolean);
+const names = hostNames;
 
 // --- the fill seam
 
@@ -927,7 +924,7 @@ export function actionFields(action: Action, fields: readonly LaunchField[]): Ac
           ...(a.choices?.length ? { choices: a.choices } : { hosts: true }),
           ...(a.group && !a.choices?.length ? { group: a.group } : {}),
           ...(a.max ? { max: a.max } : {}),
-          text: start.join(', '),
+          text: hostText(start),
         },
       ];
     }
@@ -966,7 +963,9 @@ export function fillAction(
   const texts: Record<string, string> = {};
   const missing: string[] = [];
   for (const f of fields) {
-    const value = (given[f.name] ?? f.text).trim();
+    const text = (given[f.name] ?? f.text).trim();
+    // `[]` names no host, as an empty text does.
+    const value = f.type === 'host_list' && !names(text).length ? '' : text;
     if (value && f.choices?.length) {
       const picked = f.type === 'host_list' ? names(value) : [value];
       const outside = picked.find((p) => !f.choices?.includes(p));
@@ -977,6 +976,8 @@ export function fillAction(
         };
     }
     if (f.required && !value) missing.push(f.name);
+    // Left as it started, empty: not given.
+    if (!value && !f.required && given[f.name] === undefined && !f.text.trim()) continue;
     texts[f.name] = value;
   }
   return { texts, missing };
@@ -1036,9 +1037,11 @@ export function hostsOf(
   const patterns: string[] = [];
   for (const n of names(text)) {
     if (n === 'all') for (const h of inventory.hosts) hosts.add(h);
+    // A host and a group of one name: Ansible takes the host.
+    else if (inventory.hosts.includes(n)) hosts.add(n);
     else if (inventory.groups[n])
       for (const h of groupHosts(inventory.groups, n) ?? []) hosts.add(h);
-    else if (inventory.hosts.includes(n) || IMPLICIT.has(n)) hosts.add(n);
+    else if (IMPLICIT.has(n)) hosts.add(n);
     else if (PATTERN.test(n)) patterns.push(n);
     else unknown.push(n);
   }
@@ -1066,7 +1069,9 @@ export function hostProblem(
   if (!field.max) return undefined;
   // AFS-215: a one-host input never takes a group, of whatever size: the person picks the host.
   if (field.max === 1) {
-    const group = names(text).find((n) => n === 'all' || inventory.groups[n]);
+    const group = names(text).find(
+      (n) => n === 'all' || (inventory.groups[n] && !inventory.hosts.includes(n)),
+    );
     if (group !== undefined) {
       const size = hostsOf(group, inventory).hosts.length;
       return {

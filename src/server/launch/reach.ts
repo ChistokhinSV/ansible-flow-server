@@ -7,6 +7,7 @@ import { disabledBy } from '@ansible-flow/core/flow/disabled';
 import { modelOf } from '@ansible-flow/core/flow/model';
 import type { FlowDocument, FlowNode } from '@ansible-flow/core/flow/types';
 import { hostsOf, type InventoryNames } from '../actions/store';
+import { hostNames, patternWords } from './hostNames';
 import type { StepDevices } from './stepDevices';
 import { ADDRESS, addressIn, addressSet, loopVars, OWN_HOST, readCode, roleFiles } from './wrapped';
 
@@ -42,10 +43,8 @@ function named(
   text: string,
   inventory: InventoryNames | undefined,
 ): Pick<StepDevices, 'hosts' | 'unknown'> {
-  const parts = text
-    .split(',')
-    .map((n) => n.trim())
-    .filter(Boolean);
+  // Ansible cuts a pattern without a comma at its blanks: `core 01` is core and 01 there.
+  const parts = /\s/.test(text.trim()) ? patternWords(text) : hostNames(text);
   if (parts.length && parts.every((n) => CONTROLLER.has(n))) return { hosts: [] };
   if (!inventory) return { hosts: [], unknown: 'the inventory cannot be read' };
   if (inventory.dynamic || inventory.cut) {
@@ -53,7 +52,7 @@ function named(
     if (group !== undefined)
       return { hosts: [], unknown: `the hosts of ${short(group)} are known only when it runs` };
   }
-  const got = hostsOf(text, inventory);
+  const got = hostsOf(parts.join(','), inventory);
   if (got.patterns[0] !== undefined)
     return { hosts: [], unknown: `${short(got.patterns[0])} is a pattern` };
   if (got.unknown[0] !== undefined)
