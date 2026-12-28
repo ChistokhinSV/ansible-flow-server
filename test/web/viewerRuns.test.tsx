@@ -8,6 +8,7 @@ import {
   pastRunOf,
   type RunRecord,
   runnerOf,
+  stepAsk,
   watchedLine,
   watchesOnly,
 } from '../../src/web/viewerRuns';
@@ -81,6 +82,17 @@ describe('the runs of a flow on the canvas', () => {
 
 // AFS-293: a debug run had a pause point at Backup config added on its page; the flow's page that
 // showed the same run said "No pause point". Both now show the run's points while it goes.
+describe('what a page sends to a step-by-step run (R1T7-1)', () => {
+  it('names the pause on screen for Step, Continue and Retry, and sends none without it', () => {
+    for (const command of ['step', 'continue', 'retry'] as const) {
+      expect(stepAsk(command, 'p-1')).toEqual({ command, pause: 'p-1' });
+      expect(stepAsk(command, undefined)).toEqual({ error: expect.stringContaining('not read') });
+    }
+    expect(stepAsk('stop', 'p-1')).toEqual({ command: 'stop' });
+    expect(stepAsk('pause', undefined)).toEqual({ command: 'pause' });
+  });
+});
+
 describe('the pause points of a run a page watches (AFS-293)', () => {
   const backup = '01JBACKUPCONFIG0000000000';
   const verify = '01JVERIFYCONFIG0000000000';

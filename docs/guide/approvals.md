@@ -127,10 +127,11 @@ Details in the editor; see the designer's guide on approvals).
   on. Each is kept up to 20,000 characters.
 - It needs a flow made with a designer that has summaries; older flows show none.
 
-Enter a **Comment** (optional when approving, **required** when rejecting) and confirm **Approve…**
-or **Reject…**. The keyboard's focus follows: to the confirm's button, back to **Approve…** or
-**Reject…** on **Keep waiting**, and once decided to the line that says so (on the run's page, to
-its approvals' heading). On **Work › Approvals** each comment box and button names its run for
+Enter a **Comment** (optional when approving, **required** when rejecting) and press **Approve…**
+or **Reject…**. A question then names the run, whether it is a real one, and where its hosts go. The
+keyboard's focus starts on its **Keep waiting**, so a double tap decides nothing; it goes back to
+**Approve…** or **Reject…** from there, and once decided to the line that says so (on the run's page,
+to its approvals' heading). On **Work › Approvals** each comment box and button names its run for
 screen readers. Every decision is recorded on the run, in [notifications](notifications.md) (the
 email's subject starts with **Approved**, **Rejected** or **Not decided in time**) and in the
 [audit log](audit.md). Runs that fail because an approval was rejected or timed out read and

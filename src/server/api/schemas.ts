@@ -947,7 +947,17 @@ export const SCHEMAS = {
               },
             ),
             approval: obj({ gate: str, step: str, requestedBy: str }, { deciders: strings }),
-            pause: obj({ before: str }, { after: bool, stopsAt: time }),
+            pause: obj(
+              { before: str },
+              {
+                after: bool,
+                stopsAt: time,
+                id: {
+                  ...str,
+                  description: 'The pause, for the `pause` of POST /runs/:id/step',
+                },
+              },
+            ),
             failure: obj(
               {},
               {

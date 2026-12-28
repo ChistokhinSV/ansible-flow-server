@@ -133,6 +133,42 @@ describe('help', () => {
     expect(asked).toBe(1);
   });
 
+  it('R1T7-6: a page that could not be read says why, not that it is not there', async () => {
+    const down = "The server's database does not answer just now. Try again in a minute.";
+    const failed = () => ({ status: 503, body: { error: 'unavailable', message: down } });
+    routes = {
+      'GET /session': () => ({ body: lena }),
+      'GET /workspaces': () => ({ body: [network] }),
+      'GET /projects/p2/access': () => ({
+        body: { admin: false, workspace: 'ro', approve: false, flows: {} },
+      }),
+    };
+    for (const [address, broken] of [
+      ['/w/network', 'GET /workspaces/network'],
+      ['/w/network/lab', 'GET /workspaces/network/projects'],
+      ['/w/network/lab/files', 'GET /workspaces/network/projects'],
+      ['/w/network/lab/inventory', 'GET /workspaces/network/projects'],
+      ['/w/network/lab/flow/site.flow.yaml', 'GET /workspaces/network/projects'],
+      ['/w/network/lab/launch/c1', 'GET /operations/c1'],
+    ] as const) {
+      routes['GET /workspaces/network/projects'] = () => ({ body: [lab] });
+      routes[broken] = failed;
+      window.history.replaceState(null, '', address);
+      const page = render(<App />);
+      expect(await screen.findByText(down), address).toBeTruthy();
+      expect(screen.queryByRole('heading', { name: 'Not found' }), address).toBeNull();
+      expect(document.querySelector('main')?.textContent).not.toContain('not shared with you');
+      // It is read again on asking, once the server is back.
+      if (address === '/w/network/lab/inventory') {
+        routes[broken] = () => ({ body: [] });
+        fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+        await screen.findByRole('heading', { name: 'Not found' });
+      }
+      page.unmount();
+      delete routes[broken];
+    }
+  });
+
   it('a run, a flow or an operation not there says what, with a way back', async () => {
     routes = {
       'GET /session': () => ({ body: lena }),

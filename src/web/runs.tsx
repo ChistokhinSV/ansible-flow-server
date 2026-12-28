@@ -22,7 +22,7 @@ import {
   type User,
   type Workspace,
 } from './api';
-import { APPROVALS_CHANGED, RunApprovals } from './approvals';
+import { APPROVALS_CHANGED, RunApprovals, runSaid } from './approvals';
 import { ask } from './confirm';
 import { ContactNotices } from './contact';
 import { DebugKept, useNarrow } from './debugger';
@@ -1119,16 +1119,28 @@ export function hostLines(
         why: said,
       });
   }
-  // A problem a step rescued into a port: the host went on, but that is where it went wrong.
-  for (const hosts of Object.values(summary?.problems ?? {}))
-    for (const [host, p] of Object.entries(hosts)) {
-      const line = problem.get(host);
-      if (line && !line.why)
-        line.why = { task: plainWhy(p.task), ...(p.msg ? { msg: failureWords(p.msg) } : {}) };
-    }
   // AFS-131: the run's own state says whether it ended: a stopped run's view can still read as
   // running (it was stopped while it waited, or before its last view was written).
   const going = state === 'running' || state === 'queued' || state === 'waiting';
+  const waits = new Set(going ? view.step?.paused?.hosts : []);
+  // A problem a step rescued into a port: the host went on, but that is where it went wrong.
+  for (const hosts of Object.values(summary?.problems ?? {}))
+    for (const [host, p] of Object.entries(hosts)) {
+      const said = { task: plainWhy(p.task), ...(p.msg ? { msg: failureWords(p.msg) } : {}) };
+      const line = problem.get(host);
+      if (line) line.why ??= said;
+      // While the run goes on nobody knows yet whether the flow handles it (its end says so), but
+      // it did fail there: said now, for who decides whether the run may go on.
+      else if (going)
+        problem.set(host, {
+          host,
+          words: `${p.status === 'unreachable' ? 'not reachable' : 'failed'} at a step${
+            waits.has(host) ? ', waiting for Step or Continue' : ''
+          }`,
+          tone: 'bad-text',
+          why: said,
+        });
+    }
   const stopped = new Map((sets?.stopped ?? []).map((h) => [h.host, h]));
   const never = new Set((sets?.notReached ?? []).map((h) => h.host));
   const all = [
@@ -1157,7 +1169,7 @@ export function hostLines(
               state === 'waiting'
               ? { host, words: 'waiting for a decision', tone: 'muted' }
               : // AFS-205: a host waiting at a step-by-step run's pause waits for Step or Continue.
-                going && view.step?.paused?.hosts.includes(host)
+                waits.has(host)
                 ? { host, words: 'waiting for Step or Continue', tone: 'muted' }
                 : going && view.state === 'running'
                   ? { host, words: 'in progress', tone: 'muted' }
@@ -1202,7 +1214,7 @@ export function WhyList({
       {whys.map((why) => (
         <section key={why.host} className="why" aria-labelledby={`why-${why.host}`}>
           <h2 id={`why-${why.host}`}>
-            Why {why.host} {why.words === 'not reachable' ? 'was not reached' : 'failed'}
+            Why {why.host} {why.words.startsWith('not reachable') ? 'was not reached' : 'failed'}
           </h2>
           <p>
             {/* AFS-309: the step, as the host line says it; its task (an internal one, like
@@ -2001,6 +2013,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
     <div className="run-side" data-run-details>
       <RunApprovals
         run={run.id}
+        named={runSaid(run)}
         changed={`${run.state}|${run.attempts}|${run.endedAt ?? ''}`}
         inputs={run.inputs}
       />

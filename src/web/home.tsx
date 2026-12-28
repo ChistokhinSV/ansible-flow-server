@@ -321,11 +321,14 @@ const pickKey = (item: InboxItem) => `${item.kind} ${item.id}`;
 function InboxRow({
   item,
   onDone,
+  onRefused,
   onGone,
   pick,
 }: {
   item: InboxItem;
   onDone: () => void;
+  /** Step or Continue was refused: what the row shows may be old. */
+  onRefused?: () => void;
   /**
    * AFS-363 (R2E1-2): the row left the list while it held the keyboard's focus (Continue ran the
    * run to its end, seconds later): the focus goes on, not to the page's body.
@@ -362,16 +365,19 @@ function InboxRow({
   }, [busy]);
   // The visible word first, then what it is about: a list of "Open" buttons says which is which.
   const about = run ? `${run.flow.name} #${run.number}` : (item.draft?.flow ?? item.title);
+  const pause = item.pause?.id;
   const step = async (command: 'step' | 'continue') => {
     if (!run || busy) return;
     setBusy(command);
     setError(undefined);
     try {
-      await api.stepRun(run.id, { command });
+      await api.stepRun(run.id, { command, ...(pause ? { pause } : {}) });
       onDone();
     } catch (e) {
       setError((e as Error).message);
       setBusy(undefined);
+      // Refused as the run waits elsewhere by now: the list is read again, to show where.
+      onRefused?.();
     }
   };
   const verb = (v: InboxVerb, main: boolean) => {
@@ -414,7 +420,10 @@ function InboxRow({
   // An approval's Review is the main thing to do; one's own run waiting for others is only said.
   const verbs =
     item.kind === 'paused'
-      ? (['continue', 'step', 'open'] as InboxVerb[]).filter((v) => item.verbs.includes(v))
+      ? // Step and Continue answer the pause this row shows: with none known, its page is opened.
+        (['continue', 'step', 'open'] as InboxVerb[]).filter(
+          (v) => item.verbs.includes(v) && (pause || v === 'open'),
+        )
       : item.verbs;
   return (
     <li
@@ -810,6 +819,7 @@ export function Home({ me }: { me: User }) {
                     // The row may go (the run went on to its end): the focus goes to the list.
                     backToList();
                   }}
+                  onRefused={inbox.reload}
                   onGone={() =>
                     land(
                       () =>

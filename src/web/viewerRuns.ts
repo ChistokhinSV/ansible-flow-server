@@ -1,6 +1,12 @@
 // The flow's runs as the designer's Run panel gets them on a page of the server (viewer.ts).
 import type { PastRun } from '@ansible-flow/core/run/pastRuns';
-import type { FailureFilters, PausePoint, PointSpec, RunStep } from '@ansible-flow/core/run/step';
+import type {
+  FailureFilters,
+  PausePoint,
+  PointSpec,
+  RunStep,
+  StepCommand,
+} from '@ansible-flow/core/run/step';
 
 /** A run as the designer's run list shows it. */
 export interface RunRecord {
@@ -247,4 +253,19 @@ export function stepTitle(doc: unknown, id: string | undefined): string | undefi
     return undefined;
   };
   return find((doc as { nodes?: Node[] } | undefined)?.nodes);
+}
+
+/**
+ * What a page sends for a command to a step-by-step or debug run. Step, Continue and Retry name
+ * the pause on screen (`pause`), so the server refuses them once the run waits elsewhere; with
+ * none known there is nothing to answer yet. Stop and Pause are for the run, wherever it is.
+ */
+export function stepAsk(
+  command: StepCommand,
+  pause: string | undefined,
+): { command: StepCommand; pause?: string } | { error: string } {
+  if (command === 'stop' || command === 'pause') return { command };
+  return pause
+    ? { command, pause }
+    : { error: 'Where the run waits is not read yet: try again in a moment' };
 }

@@ -15,6 +15,7 @@
 
 import { runTool } from '@ansible-flow/core/ai/handlers';
 import { TOOL_SPECS } from '@ansible-flow/core/ai/specs';
+import type { StepPause } from '@ansible-flow/core/run/step';
 import { Server, WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/server';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
@@ -37,6 +38,7 @@ import {
 import { ACTIVE, type RunState } from '../runs/queue';
 import { summaryPlain } from '../runs/summaries';
 import { type RunTarget, targetsWords } from '../runs/targets';
+import { playTitle } from '../runs/words';
 import { READ_TOOLS, ServerFlowIO } from './flowIO';
 import { MCP_CALL, MCP_HEADER } from './mark';
 
@@ -47,7 +49,7 @@ const INSTRUCTIONS = `Tools of an Ansible Flow Server: the flows of its projects
 Flows are named <workspace>/<project>/<file> (flow_list); read one with flow_describe. Flows change in git, not here.
 A run is launched from an operation (operation_list): run_check says what a launch would run (commit, inputs, hosts) or what is in the way; run_launch queues it. A real run needs run_check's expect: show the user its plan and get their go-ahead first. Follow it with run_status and run_output; run_stop stops it.
 run_relaunch runs a run again: the same commit, inputs and credentials, all its hosts or those of the reasons named (reasons: ["failed", "unreachable"]; a rollback or a missing approval only when the user says so), in check mode if asked; its approvals are asked again. run_status says how each host went.
-A run launched with step: true pauses before each step until someone says Step, Continue or Stop on its page; run_step says it for an agent, and run_inspect reads a paused debug run's variables and evaluates expressions there, only with a token made to allow run control and when the user has told you to.
+A run launched with step: true pauses before each step until someone says Step, Continue or Stop on its page; run_step says it for an agent (name the pause run_status showed: pause.id, so it never answers a later one), and run_inspect reads a paused debug run's variables and evaluates expressions there, only with a token made to allow run control and when the user has told you to.
 A run of a flow with approvals waits at each until a person decides (approval_list). Approvals stay with people: approval_decide works only with a token made to allow it, and only for someone allowed to decide.
 inventory lists a project's inventory as its files have it (read-only: inventories change in git).
 scenarios says how a flow's scenario tests went at a commit (passed in Ansible, failed, simulated only, not checked) and each scenario's hosts; with history, the verdict of each commit that changed the flow or its scenarios. check: true asks for a check now, only with a token made to allow run control and when the user has told you to.
@@ -226,7 +228,7 @@ export const SERVER_TOOLS: ServerTool[] = [
     name: 'run_status',
     title: 'Run status',
     description:
-      'How a run stands: its state, why a queued run waits and where it may go (waits), the worker it ran on, whether that worker is out of contact or the run was lost with it and how far each host got then (contact), why it failed, its approvals, once it ended its hosts counted once each by where they ended (results: "5 hosts: 2 upgraded · 1 rolled back · 2 skipped", by the end\'s result label) and how each host went (change reported or no change reported: what its steps told Ansible, not a checked effect on the device; effect: verified, none expected or unknown, what is known of the device itself: none expected only where no step that ran could have changed it, unknown where a shell, command, raw, script or playbook step ran or a real change went unchecked; failed at a step, unreachable, not reached, the end it reached, after a rollback whether its recovery was verified, failed or not verified, with the first error), hosts per step, and what it gave back (the flow\'s outputs, per host)',
+      'How a run stands: its state, why a queued run waits and where it may go (waits), the worker it ran on, whether that worker is out of contact or the run was lost with it and how far each host got then (contact), why it failed, its approvals, the pause a step-by-step or debug run waits at (pause: its id for run_step, the step, the hosts), once it ended its hosts counted once each by where they ended (results: "5 hosts: 2 upgraded · 1 rolled back · 2 skipped", by the end\'s result label) and how each host went (change reported or no change reported: what its steps told Ansible, not a checked effect on the device; effect: verified, none expected or unknown, what is known of the device itself: none expected only where no step that ran could have changed it, unknown where a shell, command, raw, script or playbook step ran or a real change went unchecked; failed at a step, unreachable, not reached, the end it reached, after a rollback whether its recovery was verified, failed or not verified, with the first error), hosts per step, and what it gave back (the flow\'s outputs, per host)',
     readOnly: true,
     inputSchema: object({ run: str('The run id') }, ['run']),
   },
@@ -259,12 +261,15 @@ export const SERVER_TOOLS: ServerTool[] = [
     name: 'run_step',
     title: 'Drive a step-by-step run',
     description:
-      'Step (run the next step, pause again), continue (run on to a pause point), pause (pause before the next step) or stop (end before the next step) for a step-by-step run. Only with a token made to allow run control, and only when the user has told you to',
+      'Step (run the next step, pause again), continue (run on to a pause point), pause (pause before the next step) or stop (end before the next step) for a step-by-step run; retry (a debug run paused where hosts failed: the step runs again on them, what it changed is not undone). Pass pause, the pause.id of run_status you looked at: step, continue and retry are then refused when the run waits at another pause by now (read run_status again before you go on). Without it the command answers whichever pause is current. Only with a token made to allow run control, and only when the user has told you to',
     readOnly: false,
     inputSchema: object(
       {
         run: str('The run id'),
         command: { type: 'string', enum: ['step', 'continue', 'pause', 'stop', 'retry'] },
+        pause: str(
+          'step, continue and retry: the pause they answer, as run_status names it (pause.id); refused at any other pause',
+        ),
       },
       ['run', 'command'],
     ),
@@ -806,6 +811,10 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
             | undefined
         )?.summary;
         const said = summary?.summaries;
+        const paused =
+          state === 'running'
+            ? (view.json as { step?: { paused?: StepPause } } | undefined)?.step?.paused
+            : undefined;
         // AFS-337 (ADR-0041 §6): where a queued run waits and why, in the queue's words; the
         // worker a run ran on by name.
         const runJson = r.json as {
@@ -830,6 +839,16 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
           // AFS-332 (ADR-0041 §3): out of contact or lost with its worker, in words.
           ...contactWords(runJson),
           ...(results ? { results } : {}),
+          ...(paused
+            ? {
+                pause: {
+                  id: paused.id,
+                  [paused.kind === 'failure' ? 'after' : 'before']: playTitle(paused.play),
+                  hosts: paused.hosts,
+                  ...(paused.failed?.length ? { failed: paused.failed.map((f) => f.host) } : {}),
+                },
+              }
+            : {}),
           approvals:
             approvals.status === 200
               ? (approvals.json as Record<string, unknown>[]).map((g) => ({
@@ -1006,7 +1025,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
           }),
         );
       },
-      run_step: async ({ run, command }) => {
+      run_step: async ({ run, command, pause }) => {
         if (!token?.mcpRunControl)
           return {
             text: 'This token may not drive step-by-step runs: they stay with people. Ask the user to press Step, Continue or Stop on the page of the run, or to make a token that allows agents to drive runs.',
@@ -1016,11 +1035,18 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
           authorization,
           'POST',
           `/api/v1/runs/${encodeURIComponent(String(run))}/step`,
-          { command },
+          { command, ...(pause ? { pause } : {}) },
         );
         if (r.status !== 202) return refused(r);
         const after = r.json as { number: number };
-        return { text: `Run ${after.number}: ${String(command)} sent` };
+        const unnamed = !pause && ['step', 'continue', 'retry'].includes(String(command));
+        return {
+          text: `Run ${after.number}: ${String(command)} sent${
+            unnamed
+              ? '. No pause was named, so it answered the one that was current: next time pass pause (pause.id of run_status), and it never answers a pause you have not seen'
+              : ''
+          }`,
+        };
       },
       // AFS-179: variables, evaluate and watch at a debug run's pause, as the Debugger panel asks.
       run_inspect: async ({ run, ...ask }) => {

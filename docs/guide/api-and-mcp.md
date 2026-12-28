@@ -160,6 +160,11 @@ calls enforce the token owner's permissions (and optional workspace scope) and l
 | `environment_list`                                                              | A workspace's [environments](environments.md): image, whether it can be pulled, contents |
 | `scenarios`                                                                     | A flow's [scenario](scenarios.md) verdicts; `check: true` requires `mcpRunControl`       |
 
+`run_step`, and `POST /api/v2/runs/<id>/step`, take the `pause` that Step, Continue or Retry is meant
+for (`pause.id` of `run_status`; `step.paused.id` of `/runs/<id>/view`): they are refused (409) when
+the run waits at another pause by then. Send it always: without it the command answers whichever
+pause is current.
+
 `inbox` answers what the **Inbox** page shows: approvals the owner may decide (with the step and
 who decides), their paused runs, their failed or lost runs of the last 7 days, their unsaved
 drafts, and for administrators a certificate that ends within 30 days; then their runs that wait

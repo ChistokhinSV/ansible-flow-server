@@ -2086,11 +2086,6 @@ textarea.code {
   color: var(--bad);
   box-shadow: inset 0 0 0 1px var(--bad);
 }
-/* AFS-146: Keep waiting is neither answer: it looks neutral, not like Reject. */
-.decision .actions button.neutral {
-  color: var(--fg);
-  box-shadow: inset 0 0 0 1px var(--line);
-}
 /* AFS-146: a comment is prose, not code. */
 .decide textarea {
   font-family: inherit;

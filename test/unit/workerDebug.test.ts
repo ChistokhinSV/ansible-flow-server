@@ -366,11 +366,23 @@ describe('a debug run on a remote worker', () => {
     await until(async () => (await queue.stepRecord(run.id))?.control?.points?.length === 2);
 
     // Step on node B: the worker's driver gets it, the output says who.
-    const stepped = await onB('POST', `/api/v2/runs/${run.id}/step`, { command: 'step' });
+    const stepped = await onB('POST', `/api/v2/runs/${run.id}/step`, {
+      command: 'step',
+      pause: 'p-1',
+    });
     expect(stepped.statusCode, stepped.body).toBe(202);
     expect(played.sent).toEqual(['step']);
     await until(async () => (await queue.get(run.id))?.pausedBefore === 'Check the host answers');
     await until(() => outputOf(run.id).includes('Step by Dana Whitfield'));
+
+    // R1T7-1: pressed for the pause before: the worker refuses it at this one.
+    const late = await onB('POST', `/api/v2/runs/${run.id}/step`, {
+      command: 'continue',
+      pause: 'p-1',
+    });
+    expect(late.statusCode).toBe(409);
+    expect(late.json().message).toMatch(/^Nothing was sent: the run waits at another pause now/);
+    expect(played.sent).toEqual(['step']);
 
     // A command that does not fit is refused in the worker's words.
     const again = await onB('POST', `/api/v2/runs/${run.id}/step`, { command: 'pause' });
@@ -418,8 +430,22 @@ describe('a debug run on a remote worker', () => {
       })
       .where('id', '=', run.id)
       .execute();
+    // R1T7-1: a worker not of the server's version does not check the pause a command names: the
+    // server refuses by the view it kept, without asking it.
+    await queue.saveView(run.id, {
+      state: 'running',
+      step: { paused: { id: 'p-2', node: PING, play: '[ping] Check', hosts: ['fw-01'] } },
+    });
+    const late = await onB('POST', `/api/v2/runs/${run.id}/step`, {
+      command: 'continue',
+      pause: 'p-1',
+    });
+    expect(late.json().message).toContain('another pause now, before Check');
     const began = Date.now();
-    const stepped = await onB('POST', `/api/v2/runs/${run.id}/step`, { command: 'continue' });
+    const stepped = await onB('POST', `/api/v2/runs/${run.id}/step`, {
+      command: 'continue',
+      pause: 'p-2',
+    });
     expect(stepped.statusCode).toBe(409);
     expect(stepped.json().message).toContain('dc-east-2 did not answer within 10 seconds');
     expect(Date.now() - began).toBeLessThan(13_000);

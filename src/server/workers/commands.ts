@@ -14,23 +14,19 @@
 // removed: a late worker never carries out a Step its person gave up on.
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import type {
-  FailureFilters,
-  InspectAnswer,
-  PointSpec,
-  StepCommand,
-} from '@ansible-flow/core/run/step';
+import type { InspectAnswer, StepPause } from '@ansible-flow/core/run/step';
 import type { Kysely } from 'kysely';
 import { recordAudit } from '../audit/store';
 import type { Schema } from '../db/schema';
 import type { InventoryAnswer, InventoryQuestion } from '../launch/facts';
 import type { Logger } from '../log';
+import { serverMeta } from '../meta';
 import type { Git } from '../projects/git';
 import { keepInspected } from '../runs/debugStore';
 import { hide } from '../runs/hide';
 import { type ProbeSecrets, probeSecretsOf } from '../runs/probes';
 import type { RunQueue, StepRecord } from '../runs/queue';
-import type { InspectAsk } from '../runs/stepping';
+import { type DriveAsk, type InspectAsk, pauseRefusal } from '../runs/stepping';
 import { BUILT_IN } from '../runs/targets';
 import type { MasterKey } from '../secrets/masterKey';
 import { JobRefused } from './jobs';
@@ -43,7 +39,6 @@ export const PROBE_MS = 30_000;
 const POLL_MS = 100;
 
 type Worker = { id: string; name: string };
-type Ask = { command?: StepCommand; points?: PointSpec[]; failures?: FailureFilters };
 
 /** What a worker answers to `step` and `points`. */
 export interface DriveAnswer {
@@ -231,7 +226,7 @@ export class WorkerCommands {
    * Step, Continue, Pause, Retry or Stop, or new pause points, for a run on a remote worker:
    * undefined when it is not on one. A command waits for the worker's answer; points do not.
    */
-  async drive(id: string, ask: Ask, by: string): Promise<DriveAnswer | undefined> {
+  async drive(id: string, ask: DriveAsk, by: string): Promise<DriveAnswer | undefined> {
     const on = await this.remoteRun(id);
     if (!on) return undefined;
     const paused = !!(on.run.pausedBefore || on.run.pausedAfter);
@@ -242,6 +237,15 @@ export class WorkerCommands {
       await this.send(on.worker.id, id, 'points', body);
       return { paused };
     }
+    // The worker holds the run and checks the pause named. One of another version finishes its runs
+    // without knowing of it: the server then goes by the view it kept.
+    if (ask.pause && !(await this.checksPause(on.worker.id))) {
+      const view = (await this.deps.queue.view(id)) as
+        | { step?: { paused?: StepPause } }
+        | undefined;
+      const moved = pauseRefusal(ask.command, ask.pause, view?.step?.paused);
+      if (moved) return { error: moved, paused };
+    }
     const sent = await this.send(on.worker.id, id, 'step', body);
     const got = await this.answerOf<DriveAnswer>(sent, ANSWER_MS);
     if (!got)
@@ -250,6 +254,16 @@ export class WorkerCommands {
         paused,
       };
     return { ...(got.error ? { error: got.error } : {}), paused: got.paused ?? paused };
+  }
+
+  /** Whether a worker is of this server's version: it checks the pause a command names itself. */
+  private async checksPause(worker: string): Promise<boolean> {
+    const row = await this.deps.db
+      .selectFrom('worker')
+      .select('version')
+      .where('id', '=', worker)
+      .executeTakeFirst();
+    return row?.version === serverMeta().version;
   }
 
   /** A question to a debug run paused on a remote worker; undefined when it is not on one. */

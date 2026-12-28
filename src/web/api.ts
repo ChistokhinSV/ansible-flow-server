@@ -796,7 +796,8 @@ export const api = {
   /** AFS-177: Step, Continue, Pause or Stop for a step-by-step run; or new pause points. */
   stepRun: (
     id: string,
-    ask: { command?: StepCommand; points?: PointSpec[]; failures?: FailureFilters },
+    /** `pause`: the pause on screen that Step, Continue and Retry answer; never another. */
+    ask: { command?: StepCommand; pause?: string; points?: PointSpec[]; failures?: FailureFilters },
   ) => call<Run>('POST', `/runs/${encodeURIComponent(id)}/step`, ask),
   /** AFS-179: a question to a paused debug run (variables, evaluate, watch), and its answer. */
   inspectRun: (id: string, ask: InspectArgs & { op: InspectOp }) =>

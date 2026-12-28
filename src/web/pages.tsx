@@ -25,7 +25,7 @@ import { WorkspaceEnvironments } from './environments';
 import { FirstCheckPlaybooks } from './firstCheck';
 import { followKey, NewFlowForm } from './flowFiles';
 import { guide } from './guide';
-import { Missing, MissingProject } from './help';
+import { Missing, MissingProject, NotRead, notRead } from './help';
 import { ProjectHistory } from './history';
 import { LaunchConfigsSection } from './launch';
 import { LiveStream } from './liveStream';
@@ -444,15 +444,19 @@ export function Workspace({
     return (
       <>
         {crumbs}
-        <Missing
-          what={
-            <>
-              The workspace <code>{workspace}</code>
-            </>
-          }
-          back={{ to: '/workspaces', label: 'Back to Workspaces' }}
-          error={/^No such/.test(space.error) ? undefined : space.error}
-        />
+        {notRead(space.failure) ? (
+          <NotRead title={workspace} state={space} />
+        ) : (
+          <Missing
+            what={
+              <>
+                The workspace <code>{workspace}</code>
+              </>
+            }
+            back={{ to: '/workspaces', label: 'Back to Workspaces' }}
+            error={/^No such/.test(space.error) ? undefined : space.error}
+          />
+        )}
       </>
     );
   return (
@@ -1706,7 +1710,7 @@ export function ProjectPage({
       </>
     ) : (
       // AFS-143, AFS-152: what was looked for, with a way back to a page the person can open.
-      <MissingProject workspace={workspace} project={key} error={found.error} />
+      <MissingProject workspace={workspace} project={key} state={found} />
     );
   const mayPush = me.admin || access?.workspace === 'rw';
   // AFS-397: an administrator, or someone with Manage on the project's workspace.

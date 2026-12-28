@@ -257,6 +257,20 @@ for (const [name, config] of databases) {
       expect(Date.parse(paused?.pause?.stopsAt ?? '') - Date.now()).toBeGreaterThan(3500_000);
       expect(paused?.pause?.after).toBeUndefined();
       expect(paused?.title).toContain('is paused before Apply the change');
+      // R1T7-1: the pause has its id, for Step and Continue to answer that one; a record that still
+      // names the step before does not name it for this pause.
+      const view = (paused: object) =>
+        db()
+          .updateTable('run')
+          .set({ view_json: JSON.stringify({ step: { paused } }) })
+          .where('id', '=', pausedId)
+          .execute();
+      const pausedId = paused?.id as string;
+      await view({ id: 't-2', play: '[reload] Reload the firewall', kind: 'failure' });
+      const moved = (await inbox('rita')).body.items.find((i) => i.kind === 'paused');
+      expect(moved?.pause).toEqual({ id: 't-2', before: 'Reload the firewall', after: true });
+      expect(moved?.title).toContain('is paused after Reload the firewall');
+      await view({ since: Math.round(Date.now() / 1000), timeout: 3600 });
       // AFS-310: a debug run's failure pause waits after the step that failed.
       await db()
         .updateTable('run')

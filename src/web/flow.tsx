@@ -752,7 +752,7 @@ export function FlowPage({
       : undefined;
   // AFS-152: a project not there (or not shared) is the same page as on the project's address.
   if (!found.loading && !project)
-    return <MissingProject workspace={workspace} project={key} error={found.error} />;
+    return <MissingProject workspace={workspace} project={key} state={found} />;
   return (
     <div className="flow-page">
       <div className="flow-head">

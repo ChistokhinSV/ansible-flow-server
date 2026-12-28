@@ -20,12 +20,7 @@ import type { RoleInfo, RunView } from '@ansible-flow/core/protocol';
 import { stripAnsi } from '@ansible-flow/core/run/ansi';
 import type { Environment } from '@ansible-flow/core/run/environment';
 import { createSummarizer } from '@ansible-flow/core/run/events';
-import type {
-  FailureFilters,
-  InspectAnswer,
-  PointSpec,
-  StepCommand,
-} from '@ansible-flow/core/run/step';
+import type { InspectAnswer, StepCommand } from '@ansible-flow/core/run/step';
 import {
   parseScenarios,
   type ScenarioResult,
@@ -103,7 +98,14 @@ import {
 import { type Job, type Outcome, pausedGone, type RunQueue, type StepRecord } from './queue';
 import { pullWithSignIn } from './registry';
 import { repositoryConfig } from './repoConfig';
-import { failuresOf, type InspectAsk, refusalFor, type Stepper } from './stepping';
+import {
+  type DriveAsk,
+  failuresOf,
+  type InspectAsk,
+  pauseRefusal,
+  refusalFor,
+  type Stepper,
+} from './stepping';
 import { maskSummaries, recordedSummaries } from './summaries';
 import {
   failedWhy,
@@ -975,13 +977,16 @@ export class Executor implements Stepper {
    */
   async drive(
     run: string,
-    ask: { command?: StepCommand; points?: PointSpec[]; failures?: FailureFilters },
+    ask: DriveAsk,
     by: string,
   ): Promise<{ error?: string; paused?: boolean; control?: StepRecord['control'] } | undefined> {
     const going = this.drivers.get(run);
     if (!going) return undefined;
-    const paused = !!going.driver.paused();
-    const refused = ask.command ? refusalFor(ask.command, paused) : undefined;
+    const at = going.driver.paused();
+    const paused = !!at;
+    const refused =
+      pauseRefusal(ask.command, ask.pause, at) ??
+      (ask.command ? refusalFor(ask.command, paused) : undefined);
     if (refused) return { error: refused, paused };
     if (ask.points) {
       const failed = await going.driver.setPoints(ask.points);
@@ -1007,6 +1012,10 @@ export class Executor implements Stepper {
         ask.command !== 'stop' && going.say
           ? `${STEP_WORD[ask.command]} by ${(await this.deps.queue?.personName(by).catch(() => by)) ?? by}`
           : undefined;
+      // The driver answers whichever pause is current: the one asked about may have ended while the
+      // lines above waited.
+      const moved = pauseRefusal(ask.command, at?.id, going.driver.paused());
+      if (moved) return { error: moved, paused };
       const failed = await going.driver.send(ask.command);
       if (failed) return { error: failed, paused };
       this.deps.log.info({ run, by, command: ask.command }, 'Step-by-step run driven');

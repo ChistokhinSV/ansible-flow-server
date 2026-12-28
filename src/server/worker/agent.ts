@@ -682,6 +682,7 @@ export class WorkerAgent {
     if (c.kind === 'step' || c.kind === 'points') {
       const ask = {
         ...(body.command ? { command: body.command as StepCommand } : {}),
+        ...(typeof body.pause === 'string' ? { pause: body.pause } : {}),
         ...(body.points ? { points: body.points as PointSpec[] } : {}),
         ...(body.failures ? { failures: body.failures as FailureFilters } : {}),
       };

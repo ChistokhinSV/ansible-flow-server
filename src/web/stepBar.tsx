@@ -11,10 +11,12 @@ import {
   type StepCommand,
 } from '@ansible-flow/core/run/step';
 import { useEffect, useRef, useState } from 'react';
+import { pauseTitle, playTitle } from '../server/runs/words';
 import { api, type Run } from './api';
 import { ask } from './confirm';
 import { refusedNow } from './refused';
 import { typingInField } from './typing';
+import { stepAsk } from './viewerRuns';
 
 /**
  * What the run's view says of it. `running` and `who` came with designer 1.1.0 (AFS-205): typed
@@ -26,7 +28,7 @@ export type ShownStep = RunStep & {
 };
 
 /** "[precheck] Pre-checks" says Pre-checks: a step as its play is named. */
-export const stepName = (play: string) => play.replace(/^\[[^\]]*\]\s*/, '') || play;
+export const stepName = playTitle;
 
 const hostsOf = (n: number) => `${n} host${n === 1 ? '' : 's'}`;
 
@@ -66,7 +68,7 @@ export function stepLine(
   if (run.state === 'queued') return queuedLine(run.waits, nowMs);
   const pause = step?.paused;
   if (pause)
-    return `Paused before ${run.pausedBefore || stepName(pause.play) || 'the next step'} · ${hostsOf(
+    return `Paused before ${pauseTitle(pause.play, run.pausedBefore) || 'the next step'} · ${hostsOf(
       pause.hosts.length,
     )} · stops by itself in ${stopsIn(pause, nowMs)}`;
   // The view of the run says it goes on before its record does: the view wins.
@@ -178,6 +180,9 @@ export function RunStepBar({
   }, [paused]);
   const send = async (command: StepCommand) => {
     if (busy) return;
+    // Step and Continue answer the pause this bar shows, and no other.
+    const asked = stepAsk(command, step?.paused?.id);
+    if ('error' in asked) return onError(asked.error);
     // AFS-205: Stop of someone else's run asks first, naming whose it is.
     if (
       command === 'stop' &&
@@ -192,7 +197,7 @@ export function RunStepBar({
       return;
     setBusy(true);
     try {
-      onRun(await api.stepRun(run.id, { command }));
+      onRun(await api.stepRun(run.id, asked));
       // AFS-205: a refusal said before (409) goes once the run is driven again.
       onError(undefined);
     } catch (e) {

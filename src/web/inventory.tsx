@@ -218,7 +218,7 @@ export function InventoryPage({
         <Loading state={found} />
       </>
     ) : (
-      <MissingProject workspace={workspace} project={key} error={found.error} />
+      <MissingProject workspace={workspace} project={key} state={found} />
     );
 
   const tabs = (

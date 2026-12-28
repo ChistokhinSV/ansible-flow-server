@@ -65,7 +65,8 @@ export interface InboxItem {
   approval?: { gate: string; step: string; requestedBy: string; deciders?: string[] };
   /** A paused run: the step it waits before, and when it stops by itself. */
   /** `before`: the step's title; AFS-310: `after`, it waits after that step (it failed there). */
-  pause?: { before: string; after?: true; stopsAt?: string };
+  /** `id`: the pause, named by Step and Continue so that they never answer a later one. */
+  pause?: { before: string; after?: true; stopsAt?: string; id?: string };
   /** A failed run: why, in words, and its hosts. */
   failure?: {
     error?: string;

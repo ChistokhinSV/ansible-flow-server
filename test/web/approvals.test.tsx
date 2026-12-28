@@ -32,9 +32,18 @@ const waiting = (id: string, mayDecide: boolean, why?: string) => ({
 });
 
 let asked: { key: string; body?: unknown }[];
+// What the pages asked before a decision (setup.ts plays the dialog through confirm), and the answer.
+let questions: string[];
+let answer: boolean;
 let routes: Record<string, (body?: unknown) => { status?: number; body?: unknown }>;
 beforeEach(() => {
   asked = [];
+  questions = [];
+  answer = true;
+  vi.stubGlobal('confirm', (question: string) => {
+    questions.push(question);
+    return answer;
+  });
   window.scrollTo = () => undefined;
   vi.stubGlobal(
     'EventSource',
@@ -222,10 +231,18 @@ describe('approvals', () => {
     fireEvent.change(within(yours).getByLabelText(/^Comment/), {
       target: { value: 'Window confirmed' },
     });
-    // AFS-133: Approve… asks once more, naming what happens next.
+    // AFS-133: Approve… asks once more, naming the run and what happens next. Keep waiting decides
+    // nothing.
+    answer = false;
     fireEvent.click(within(yours).getByRole('button', { name: /^Approve…/ }));
-    expect(within(yours).getByText(/The hosts waiting here go on/)).toBeTruthy();
-    fireEvent.click(within(yours).getByRole('button', { name: /^Approve( for |$)/ }));
+    await waitFor(() => expect(questions).toHaveLength(1));
+    expect(questions[0]).toMatch(
+      /^Approve "Approve the change" of Firewall upgrade #7.*\? .*waiting here goe?s? on to /,
+    );
+    expect(questions[0]).toContain('Your comment: "Window confirmed"');
+    expect(asked.some((a) => a.key.startsWith('POST'))).toBe(false);
+    answer = true;
+    fireEvent.click(within(yours).getByRole('button', { name: /^Approve…/ }));
     await waitFor(() =>
       expect(asked.find((a) => a.key === 'POST /runs/r1/approvals/N1')?.body).toEqual({
         decision: 'approved',
@@ -385,7 +402,6 @@ describe('approvals', () => {
     expect(within(earlier).getByText('Devices: differ: +sw-edge-08 \u2212sw-edge-07')).toBeTruthy();
 
     fireEvent.click(within(yours).getByRole('button', { name: /^Approve…/ }));
-    fireEvent.click(within(yours).getByRole('button', { name: /^Approve( for |$)/ }));
     await waitFor(() =>
       expect(asked.find((a) => a.key === 'POST /runs/r1/approvals/N1')?.body).toEqual({
         decision: 'approved',
@@ -553,10 +569,14 @@ describe('approvals', () => {
     fireEvent.change(within(yours).getByLabelText(/^Comment/), {
       target: { value: 'No change ticket' },
     });
+    expect(questions).toEqual([]);
+    answer = false;
     fireEvent.click(within(yours).getByRole('button', { name: /^Reject…/ }));
-    expect(within(yours).getByText(/take the rejected path/)).toBeTruthy();
+    await waitFor(() => expect(questions).toHaveLength(1));
+    expect(questions[0]).toMatch(/take the rejected path and do not go on/);
     expect(asked.some((x) => x.key.startsWith('POST'))).toBe(false);
-    fireEvent.click(within(yours).getByRole('button', { name: /^Reject( for |$)/ }));
+    answer = true;
+    fireEvent.click(within(yours).getByRole('button', { name: /^Reject…/ }));
     await waitFor(() =>
       expect(screen.getByRole('status').textContent).toMatch(/You rejected .Approve the change/),
     );
@@ -607,10 +627,13 @@ describe('approvals', () => {
     fireEvent.change(within(yours).getByLabelText(/^Comment/), {
       target: { value: 'No NOC slot' },
     });
+    answer = false;
     fireEvent.click(within(yours).getByRole('button', { name: /^Reject…/ }));
-    expect(within(yours).getByText(/go to "Not approved" and do not go on/)).toBeTruthy();
-    expect(within(yours).getByText('No NOC slot')).toBeTruthy();
-    expect(within(yours).getByRole('button', { name: /^Keep waiting/ }).className).toBe('neutral');
+    await waitFor(() => expect(questions).toHaveLength(1));
+    // The run and that it is a real one are in the question itself (R1T7-2).
+    expect(questions[0]).toBe(
+      'Reject "Approve the change" of Firewall upgrade #7, a real run? The hosts waiting here go to "Not approved" and do not go on. Your comment: "No NOC slot"',
+    );
   });
 
   it("a run's page shows its approvals: decided ones with who and why", async () => {
