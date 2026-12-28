@@ -693,10 +693,15 @@ for (const [name, config] of databases) {
         log,
         { keepDays: 30 },
       );
+      // A millisecond apart: two that fall due in the same one go out in either order.
+      let due = Date.now() - 1000;
       const put = (path: string, subject: string) =>
-        enqueue(db(), { kind: 'run.ended', message: { ...MESSAGE, subject } }, [
-          { channel: 'webhook', recipient: 'x', target: `https://hooks.example.net${path}` },
-        ]);
+        enqueue(
+          db(),
+          { kind: 'run.ended', message: { ...MESSAGE, subject } },
+          [{ channel: 'webhook', recipient: 'x', target: `https://hooks.example.net${path}` }],
+          new Date(due++),
+        );
       await put('/hangs', '1');
       await put('/hangs', '2');
       await put('/quick', '1');
