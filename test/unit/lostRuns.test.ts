@@ -133,6 +133,8 @@ class Relay {
     for (const s of this.sockets) s.destroy();
     this.sockets.clear();
     await new Promise<void>((resolve) => (this.server as Server).close(() => resolve()));
+    // What got through before is still taken: a heartbeat in it would count as heard afterwards.
+    await new Promise((resolve) => setTimeout(resolve, 300));
   }
 }
 
