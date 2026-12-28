@@ -24,7 +24,7 @@ named.
 | `AFS_CONTAINER_ENGINE`         | `auto`                                               | Container engine for runs: `auto`, `docker`, `podman`, or `off`                                     | after a restart       |
 | `AFS_ENGINE_DATA_DIR`          | auto-detected                                        | Host path of `AFS_DATA_DIR` when running the server inside a container                              | after a restart       |
 | `AFS_EE_IMAGE`                 | `ghcr.io/ansible/community-ansible-dev-tools:latest` | Fallback execution environment image until an admin sets a default environment                      | at once               |
-| `AFS_GALAXY_URL`               | `https://galaxy.ansible.com`                         | Galaxy / Automation Hub URL used when building environments                                         | at once               |
+| `AFS_GALAXY_URL`               | `https://galaxy.ansible.com`                         | Collection server builds use ([private hub](environments.md#a-private-collection-server))           | at once               |
 | `AFS_BUILD_TIMEOUT_MINUTES`    | `60`                                                 | Maximum duration of an execution environment build                                                  | at once               |
 | `AFS_MAX_RUNS`                 | `4`                                                  | The built-in worker's slots: runs at once on the server                                             | at once               |
 | `AFS_MAX_RUNS_PER_PROJECT`     | `1`                                                  | Maximum concurrent runs per project                                                                 | at once               |
@@ -41,8 +41,8 @@ named.
 | `AFS_BUILTIN_WORKER_TAGS`      | `server`                                             | The tags of the server's own worker (comma-separated)                                               | at once               |
 | `AFS_SCENARIOS_ON_PUSH`        | `on`                                                 | Each new commit of a project's branch checks the scenarios of its flows ([Scenarios](scenarios.md)) | at once               |
 | `AFS_SCENARIO_WORKER_TAGS`     | `server`                                             | Scenario checks in Ansible run on workers with all these tags (comma-separated)                     | at once               |
-| `AFS_RUNS_KEEP_DAYS`           | `90`                                                 | Retention period in days for ended runs and outputs                                                 | at once               |
-| `AFS_RUNS_KEEP_PER_FLOW`       | `200`                                                | Maximum ended runs kept per flow                                                                    | at once               |
+| `AFS_RUNS_KEEP_DAYS`           | `90`                                                 | How many days a run and its output are kept, counted from its end                                   | at once               |
+| `AFS_RUNS_KEEP_PER_FLOW`       | `200`                                                | Ended runs kept per flow: the ones that ended last                                                  | at once               |
 | `AFS_AUDIT_KEEP_DAYS`          | `365`                                                | Audit log retention in days (`0` keeps forever)                                                     | at once               |
 | `AFS_NOTIFICATIONS_KEEP_DAYS`  | `30`                                                 | Notification delivery log retention in days                                                         | at once               |
 | `AFS_DEV_BUNDLE_MAX_MB`        | `50`                                                 | Maximum size of a VS Code [dev run](runs.md#dev-runs) Git bundle                                    | after a restart       |
@@ -61,6 +61,12 @@ A [worker](workers.md#run-a-worker) (`worker`) reads only its own settings: `AFS
 `AFS_REGISTRATION_TOKEN`, `AFS_SERVER_FINGERPRINT`, `AFS_CA_FILE`, `AFS_WORKER_DATA_DIR`,
 `AFS_WORKER_CACHE_MB`, `AFS_WORKER_SPOOL_MB`, `AFS_CONTAINER_ENGINE`, `AFS_ENGINE_DATA_DIR`, and the
 log settings.
+
+## A proxy for outgoing calls
+
+`HTTPS_PROXY` in the server's environment is used by git for `https://` sources; hosts in `NO_PROXY`
+(`git.corp.example.com,.example.com`) are reached without it. Both may be written in lower case.
+Webhooks, sign-in, secret stores and event streaming do not use it.
 
 ## The Settings page
 

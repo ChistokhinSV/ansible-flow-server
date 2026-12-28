@@ -1,8 +1,10 @@
 // The git layer against real repositories on this machine.
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Git, GitError, gitUrlProblem, refProblem } from '../../src/server/projects/git';
 import { type TestRepo, testRepo } from './helpers/repo';
 
@@ -119,6 +121,32 @@ describe('a mirror of a repository', () => {
     await expect(strict.sync('p3', repo.dir, 'main')).rejects.toThrow(/AFS_GIT_LOCAL/);
     await expect(git.sync('p4', '--upload-pack=x', 'main')).rejects.toThrow(/dash/);
     await expect(git.sync('../p5', repo.dir, 'main')).rejects.toThrow(/Not a project id/);
+  });
+
+  it('goes to an https source by the proxy, and round it to a host in NO_PROXY', async () => {
+    const asked: string[] = [];
+    const proxy = createServer();
+    proxy.on('connect', (request, socket) => {
+      asked.push(String(request.url));
+      socket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n');
+    });
+    await new Promise<void>((done) => proxy.listen(0, '127.0.0.1', done));
+    // Nothing answers there: whether the proxy is asked for it is what counts.
+    const url = 'https://127.0.0.1:1/net/flows.git';
+    try {
+      vi.stubEnv('no_proxy', '');
+      vi.stubEnv('NO_PROXY', '');
+      vi.stubEnv('HTTPS_PROXY', `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`);
+      await expect(git.sync('p6', url, 'main')).rejects.toBeInstanceOf(GitError);
+      expect(asked).toEqual(['127.0.0.1:1']);
+      vi.stubEnv('NO_PROXY', '.example.com,127.0.0.1');
+      await expect(git.sync('p6', url, 'main')).rejects.toBeInstanceOf(GitError);
+      expect(asked).toEqual(['127.0.0.1:1']);
+    } finally {
+      vi.unstubAllEnvs();
+      proxy.closeAllConnections();
+      proxy.close();
+    }
   });
 
   it('does not use the settings of the machine or its user', async () => {
