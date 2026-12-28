@@ -54,6 +54,7 @@ const rejectedWay = (doc: Parameters<typeof rejectedPath>[0], gate: string) => {
 };
 
 import { CONTAINER } from '@ansible-flow/core/run/command';
+import { databaseAway } from '../db/outage';
 import type { Schema } from '../db/schema';
 import { schemaIssues } from '../flows';
 import { ANSWER_MAX_BYTES, type SourceRead } from '../inventories/reader';
@@ -77,7 +78,7 @@ import type { Caller } from '../secrets/providers/clients';
 import { cameToTheEnd, neverAnswered, uncheckedDevices } from './ansibleFacts';
 import { type CatalogState, ModuleCatalogs } from './catalogs';
 import { containerOutput, type Following, followContainer } from './container';
-import { AGENT_FAILURES, CredentialProblem } from './credentials';
+import { AGENT_FAILURES } from './credentials';
 import { NO_EVENTS } from './cut';
 import { keepInspected } from './debugStore';
 import { FolderHold } from './folderHold';
@@ -790,6 +791,13 @@ export class Executor implements Stepper {
     // After the containers: one that still ran would have lost its files half-way.
     const folders = (await this.workdirs?.sweep()) ?? 0;
     if (folders) this.deps.log.info({ folders }, 'Removed run folders a stopped server left');
+    // The keys of runs that were cut off. What is in the folder, not the folder: it may be a memory
+    // file system mounted there.
+    const secretsDir = join(this.options.dataDir, 'secrets-tmp');
+    const left = await readdir(secretsDir).catch(() => [] as string[]);
+    for (const name of left) await rm(join(secretsDir, name), { recursive: true, force: true });
+    if (left.length)
+      this.deps.log.info({ folders: left.length }, 'Removed credential files of runs cut off');
     await rm(this.probeDir, { recursive: true, force: true });
     await cp(assetsProbe(), this.probeDir, { recursive: true });
     await addPlayHosts(this.probeDir);
@@ -1572,10 +1580,10 @@ export class Executor implements Stepper {
         }
       }
       const owner = await this.ownerOf(image);
-      const creds = await secrets.credentials(
-        join(this.options.dataDir, 'secrets-tmp', r.id),
-        owner,
-      );
+      const secretsDir = join(this.options.dataDir, 'secrets-tmp', r.id);
+      // Also when making them fails half-way, with the key already written.
+      cleanup = () => rm(secretsDir, { recursive: true, force: true });
+      const creds = await secrets.credentials(secretsDir, owner);
       cleanup = creds.cleanup;
       const inputs = { ...job.inputs, ...secrets.inputs, ...creds.vars };
       // AFS-241: values read from providers, and each value inside a JSON one.
@@ -2213,10 +2221,16 @@ export class Executor implements Stepper {
       }
       return await finish('failed', 'The flow has no segment to run next');
     } catch (e) {
+      // What the database says as it goes away tells nobody what became of the run, and may name
+      // where it is.
       const message =
-        e instanceof CredentialProblem || e instanceof Error
-          ? e.message
-          : 'The run could not be prepared';
+        this.deps.queue && databaseAway(e)
+          ? ansibleRan
+            ? "The server's database did not answer while the run was going, so the run ended here: its output says what it did so far"
+            : `Not started: the server's database did not answer as the run was being prepared, so ${laterPart ? 'nothing ran after the approval' : 'nothing ran on any device. Run it again'}`
+          : e instanceof Error
+            ? e.message
+            : 'The run could not be prepared';
       line(`Error: ${message}`);
       say.error(
         { err: e },

@@ -37,7 +37,8 @@ for a restart under `restartNeeded`.
 page opened meanwhile comes back by itself. A change that was being made may or may not have been
 done: look before you make it again. The server stays up, runs that are going go on on their
 devices, and their ends are recorded once the database takes them again
-([Runs](runs.md) says more). No new run starts meanwhile.
+([Runs](runs.md) says more). No new run starts meanwhile; one that was just being prepared fails as
+"Not started" and names the database.
 
 ## Backup and restore
 

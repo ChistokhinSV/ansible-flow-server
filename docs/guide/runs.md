@@ -510,6 +510,10 @@ worker is not lost for that. Its end is kept in the server and recorded when the
 again; the run reads running until then. Do not restart the server meanwhile: a run whose end was not
 recorded is `lost` after that.
 
+**Credential files** of a run on the built-in worker (an SSH key, say) are in `secrets-tmp/` of the
+server's data folder while it runs, and removed at its end. Those of a run that a crash cut off are
+removed when the server starts again and has its container engine, before it takes a run.
+
 ## Out of contact and lost runs
 
 A run on a [worker](workers.md) whose worker stops answering is **out of contact**: its badge says
