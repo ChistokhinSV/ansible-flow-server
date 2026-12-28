@@ -132,6 +132,19 @@ const listed = (names: string[]) =>
     ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more`
     : names.join(', ');
 
+/** A step of a result line, as the host sets name one: its id and its title. */
+function stepNamed(nodes: readonly Node[], step: { key: string; title: string }) {
+  const walk = (level: readonly FlowStep[]): string | undefined => {
+    for (const n of level) {
+      const id = n.key === step.key ? n.id : walk(n.subflow?.nodes ?? []);
+      if (id) return id;
+    }
+    return undefined;
+  };
+  const node = walk(nodes);
+  return { ...(node ? { node } : {}), title: step.title };
+}
+
 /**
  * ADR-0038 §2: what a host limit changes in this flow, said in the form before a run again of some
  * hosts: steps that run on other hosts (localhost, a controller group) are skipped unless those
@@ -226,7 +239,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     // AFS-462: one whose Ansible was killed stopped where it was.
     const cut = cutOf(run, view as ViewOfEnd | undefined, nodes);
     const stoppedAt = cut?.stoppedAt;
-    const sets = hostSets(
+    const reported = hostSets(
       stoppedAt && view && !view.stoppedAt ? { ...view, stoppedAt } : view,
       nodes,
       // AFS-349: a lost run stopped short as a stopped one did.
@@ -242,6 +255,29 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       lost && !results
         ? notFinished(await lostReportOf(queue, run).catch(() => undefined)).filter(aHost)
         : (results?.lines ?? []).filter((l) => l.outcome === 'stopped').map((l) => l.name);
+    // An end that stops the run, or Ansible giving up, leaves hosts behind although the run itself
+    // was not cut off: where they stopped is said by their results.
+    const had = new Set(reported.notOk);
+    const behind = (lost ? [] : (results?.lines ?? [])).filter(
+      (l) => l.outcome === 'stopped' && !had.has(l.name),
+    );
+    const sets = behind.length
+      ? {
+          ...reported,
+          stopped: [
+            ...reported.stopped,
+            ...behind.map((l) => ({
+              host: l.name,
+              ...(l.step ? stepNamed(nodes, l.step) : {}),
+              ...(l.stoppedWhere === 'after' ? { after: true as const } : {}),
+              ...(l.stoppedWhere === 'at' ? { waiting: true as const } : {}),
+              ...(l.stoppedWhere === 'in' ? { inside: true as const } : {}),
+            })),
+          ],
+          handled: reported.handled.filter((h) => !behind.some((l) => l.name === h.host)),
+          notOk: [...reported.notOk, ...behind.map((l) => l.name)],
+        }
+      : reported;
     const rolled = new Map(
       (results?.lines ?? []).filter((l) => l.rolledBack).map((l) => [l.name, l.recovery] as const),
     );

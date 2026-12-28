@@ -420,8 +420,37 @@ describe('one line per host (AFS-213)', () => {
     const line = body.hosts.find((h) => h.name === 'sw-edge-02');
     expect(line).toMatchObject({ outcome: 'went well', notChecked: true, effect: 'unknown' });
     expect(outcomeWords(line as never)).toBe(
-      'sw-edge-02: not checked: its playbook tasks are skipped in a check run',
+      'sw-edge-02: not checked: a check run skips its tasks',
     );
+  });
+
+  it('a device a check looked at only in part is not said to be unchanged (R1T2-6)', async () => {
+    const hosts = ['sw-edge-01', 'sw-edge-02'];
+    const run = await ended(
+      {
+        ...VIEW,
+        rc: 0,
+        mode: 'check',
+        partlyChecked: ['sw-edge-02'],
+        summary: {
+          ...VIEW.summary,
+          hosts,
+          nodes: { [HELLO]: { ok_hosts: hosts }, [DONE]: { in: hosts } },
+          outcome: {},
+          unreachable: [],
+          problems: {},
+          changed: {},
+        },
+      },
+      'succeeded',
+    );
+    const body = (await (await get(`/api/v2/runs/${run.id}/hosts`)).json()) as {
+      hosts: { name: string }[];
+    };
+    const line = (name: string) => body.hosts.find((h) => h.name === name);
+    expect(line('sw-edge-01')).toMatchObject({ outcome: 'not changed' });
+    expect(line('sw-edge-02')).toMatchObject({ outcome: 'went well', effect: 'unknown' });
+    expect(line('sw-edge-02')).not.toHaveProperty('notChecked');
   });
 
   it.each([1, 19, 20, 21])(

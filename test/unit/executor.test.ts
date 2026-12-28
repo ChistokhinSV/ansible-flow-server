@@ -900,6 +900,109 @@ describe('a run', () => {
     }
   });
 
+  /** A run of `flow` whose Ansible wrote these events and ended with `rc`, as the queue keeps it. */
+  const runOf = async (
+    list: Record<string, unknown>[],
+    {
+      flow = HELLO,
+      mode = 'real',
+      rc = 0,
+    }: { flow?: string; mode?: 'real' | 'check'; rc?: number } = {},
+  ) => {
+    const events = `${[{ event: 'start', tells: 2 }, ...list].map((e) => JSON.stringify(e)).join('\n')}\n`;
+    const { routes } = optionA.generate(parseYaml(flow) as FlowDocument, { source: 'a.flow.yaml' });
+    const { ex } = executor(async (request) => {
+      const dir = join(runsDir(request.storage, request.doc.flow.id), request.id);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'events.jsonl'), events);
+      return { rc, summary: summarizeRun(events, routes) };
+    });
+    const run = await launch({ mode }, ...(flow === WRAP ? [wrapped] : []));
+    await ex.start();
+    await ended(run.id);
+    await ex.stop();
+    const view = (await queue.view(run.id)) as RunView & {
+      notChecked?: string[];
+      partlyChecked?: string[];
+    };
+    return { run: await queue.get(run.id), view };
+  };
+  const idIn = (flow: string, key: string) =>
+    (parseYaml(flow) as FlowDocument).nodes.find((n) => n.key === key)?.id as string;
+  const WORD = { msg: 'Command would have run if not in check mode' };
+
+  it('a check that skips a command of the flow’s own steps says it learned nothing (R1T2-6)', async () => {
+    const node = idIn(HELLO, 'hello');
+    const task = { event: 'result', node, action: 'ansible.builtin.shell' };
+    const { run, view } = await runOf(
+      [
+        { event: 'play', name: '[hello] Hello', node },
+        { ...task, status: 'ok', host: 'fw-edge-01', action: 'ansible.builtin.ping' },
+        { ...task, status: 'skipped', host: 'fw-edge-01', out: WORD },
+        { ...task, status: 'ok', host: 'fw-edge-02', action: 'ansible.builtin.file' },
+        { ...task, status: 'skipped', host: 'fw-edge-02', out: WORD },
+        // A condition of the author left these out: no word of Ansible's, or an open one.
+        { ...task, status: 'skipped', host: 'fw-edge-03' },
+        { ...task, status: 'skipped', host: 'fw-edge-04', out: { msg: 'All items skipped' } },
+        { event: 'stats' },
+      ],
+      { mode: 'check' },
+    );
+    expect(run).toMatchObject({ state: 'succeeded' });
+    expect(view.notChecked).toEqual(['fw-edge-01']);
+    expect(view.partlyChecked).toEqual(['fw-edge-02']);
+  });
+
+  it.each([
+    ['never answers again', undefined, 'failed'],
+    ['answers only from the controller', 'ansible.builtin.debug', 'failed'],
+    ['answers after its reboot', 'ansible.builtin.wait_for_connection', 'succeeded'],
+  ])('a device lost under ignore_unreachable that %s (R1T2-4)', async (_what, action, state) => {
+    const step = idIn(WRAP, 'hello');
+    const host = 'fw-edge-01';
+    const { run } = await runOf(
+      [
+        { event: 'play', name: 'Upgrade', node: null, steps: [step] },
+        { event: 'result', status: 'ok', host, task: 'firmware', action: 'ansible.builtin.copy' },
+        {
+          event: 'result',
+          status: 'unreachable',
+          host,
+          task: 'reboot',
+          action: 'ansible.builtin.shell',
+        },
+        ...(action ? [{ event: 'result', status: 'ok', host, task: 'then', action }] : []),
+        { event: 'stats' },
+      ],
+      { flow: WRAP },
+    );
+    expect(run).toMatchObject({ state });
+    if (state === 'failed') expect(run?.error).toContain('could not be reached: fw-edge-01');
+  });
+
+  it('a device Ansible gave up on is not said to have no task in the playbook (R1T2-2)', async () => {
+    const step = idIn(WRAP, 'hello');
+    const { run, view } = await runOf(
+      [
+        { event: 'play', name: 'Upgrade', node: null, steps: [step] },
+        {
+          event: 'result',
+          status: 'unreachable',
+          host: 'sw-edge-01',
+          task: 'copy',
+          action: 'copy',
+        },
+        { event: 'stats' },
+      ],
+      { flow: WRAP, rc: 4 },
+    );
+    expect(view.summary?.outcome).toEqual({});
+    expect(run).toMatchObject({
+      state: 'failed',
+      error: expect.stringMatching(/^1 of 1 host could not be reached: sw-edge-01/),
+    });
+  });
+
   it('fails when Ansible ended with 0 before hosts that failed reached an end (AFS-301)', async () => {
     // A role a step includes is not found: the step's rescue routes the host on through a wired
     // fail port (to a rollback), then Ansible gives up on the playbook and ends with 0. No later

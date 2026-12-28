@@ -141,6 +141,9 @@ function codeAfter(rc: number | undefined, unreachable = false): string {
   return ` (Ansible ended with code ${rc}${words})`;
 }
 
+/** With what a newer designer says of a step that has a target of its own. */
+type Summary = NonNullable<RunView['summary']> & { targetFailed?: Record<string, string[]> };
+
 /**
  * "1 of 4 hosts failed at Pre-checks (Ansible ended with code 2: one or more hosts failed)": a run
  * whose hosts failed, in words.
@@ -151,13 +154,15 @@ export function failedWhy(
   rc: number | undefined,
   error?: string,
 ): string {
-  const s = view.summary;
+  const s = view.summary as Summary | undefined;
   const code = exitWords(rc, error);
   if (!s) return code;
   const failed = new Set([
     ...Object.keys(s.outcome),
     ...s.failures.map((f) => f.host),
     ...s.unreachable,
+    // The step's own target failed: the devices that arrived there leave by its fail port.
+    ...Object.values(s.targetFailed ?? {}).flat(),
   ]);
   if (!failed.size) return code;
   // AFS-256: a host the outcome play failed because Ansible could not reach it (an unreachable
@@ -196,7 +201,8 @@ export function failedWhy(
   const notReached = unreachable.size
     ? `, ${unreachable.size} could not be reached (${list([...unreachable])})`
     : '';
-  return `${of(failedOnly.size)} failed${at}${notReached}${codeAfter(rc)}`;
+  // With 4, Ansible says that a host could not be reached, when the run knows of one.
+  return `${of(failedOnly.size)} failed${at}${notReached}${codeAfter(rc, rc === 4 && unreachable.size > 0)}`;
 }
 
 /** "Stopped by Dana Whitfield during Upgrade", from the worker's "Stopped on request …". */
