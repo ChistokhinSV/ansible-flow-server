@@ -56,6 +56,9 @@ A playbook or role file that is not UTF-8 text is refused by name when the flow 
 lose characters, here and everywhere a flow is made of it (an empty flow's start, **Expand into
 Subflow**, the AWX import): save the file as UTF-8 first.
 
+A playbook with a `vars_prompt` that has no default needs a flow input of that name: nobody can
+answer a prompt in a run, so a launch without a value for it is refused and names the prompt.
+
 Runs search the repository's top-level `roles/` and `collections/` folders, so a standard layout
 needs no `ansible.cfg` for them; an `ansible.cfg` that names its own paths still wins.
 

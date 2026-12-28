@@ -638,6 +638,24 @@ export async function prepareLaunch(
       ),
     );
     for (const r of readings) for (const name of r.sets ?? []) sets.add(name);
+    // Ansible gives a prompt nobody answers no value: a template wrote the word "None" on a device.
+    // Only an extra variable answers it, and those are the flow's inputs: not a step's own variables.
+    const unasked = readings
+      .flatMap((r) => r.prompts ?? [])
+      .find((p) => (read.inputs[p.name] ?? null) === null);
+    if (unasked) {
+      const own = known.has(unasked.name);
+      return {
+        ok: false,
+        problems: [
+          {
+            ...(own ? { field: unasked.name } : {}),
+            message: `The playbook asks for ${unasked.name} when it starts (vars_prompt, ${unasked.at}), and nobody can answer it in a run: ${own ? `give a value for ${unasked.name}` : `add an input ${unasked.name} to the flow, or a default to the prompt`}`,
+          },
+        ],
+        form,
+      };
+    }
     const names = await namesOf();
     const inventoryName = kept?.name ?? inventory;
     const held = wrappedDevices({
