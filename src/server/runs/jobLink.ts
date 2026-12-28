@@ -2,22 +2,16 @@
 // place, so the executor's code is the same on the server and on a remote worker. The built-in
 // worker `server` talks to the queue and the database in process (LocalLink, here); a remote
 // worker talks to the job routes over HTTPS (worker/remoteLink.ts).
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { RunApproval, RunView } from '@ansible-flow/core/protocol';
 import type { ScenarioResult } from '@ansible-flow/core/scenario/scenarios';
-import type { Kysely } from 'kysely';
-import {
-  approvalsOf,
-  gateEvidence,
-  gatesOf,
-  lastGate,
-  type NewGate,
-  openGate,
-} from '../approvals/gates';
+import { type Kysely, sql } from 'kysely';
+import { approvalsOf, gateEvidence, gatesOf, lastGate, type NewGate } from '../approvals/gates';
 import type { Gate } from '../approvals/types';
 import { createRunToken, revokeRunTokens } from '../auth/tokens';
-import { isOutage } from '../db/outage';
+import { databaseAway, isOutage, maybeAnother } from '../db/outage';
 import type { Schema } from '../db/schema';
 import { boundCredentials } from '../inventories/store';
 import { credentialsMoved } from '../launch/savedAt';
@@ -34,9 +28,11 @@ import {
   registrySignIn,
   runCredentials,
 } from './credentials';
+import { leftNoWord } from './cut';
 import type { RunHub } from './hub';
 import { OutputFile } from './outputFile';
 import type { Job, Outcome, RunQueue, StepRecord } from './queue';
+import { ranInOf } from './queue';
 import type { RegistrySignIn } from './registry';
 import type { Workdir, Workdirs } from './workdir';
 
@@ -50,7 +46,7 @@ export type LastGate = Pick<
  * An approval the run reached, as the worker says it (the server opens the gate). AFS-431: no
  * evidence: the server works it out as the gate opens, never takes it from a run.
  */
-export type GateSpec = Omit<NewGate, 'run' | 'deadline' | 'evidence'> & {
+export type GateSpec = Omit<NewGate, 'id' | 'run' | 'deadline' | 'evidence'> & {
   /** By the worker's clock, for a server before R1T3-1; this one counts `timeoutSeconds` itself. */
   deadline?: string;
 };
@@ -74,6 +70,15 @@ export interface JobSecrets {
 /** How often the view of a going run is kept in its record. */
 export const VIEW_KEPT_MS = 3_000;
 
+/**
+ * How long the start of a run, or of its next part, waits for a database that is away. Less than
+ * the time an approval is good for (GOES_ON_WITHIN_MS): after that somebody may have done the
+ * work by hand.
+ */
+export const PREPARE_WAIT_MS = 10 * 60_000;
+/** Another service that does not answer (a secret provider) is no reason to wait that long. */
+const OTHERS_TRIES = 3;
+
 export interface JobLink {
   /** In process (the built-in worker): this server's probes read the inventory beside the run. */
   readonly local: boolean;
@@ -91,6 +96,8 @@ export interface JobLink {
   view(view: RunView): void;
   /** The run's record changed (it started, a segment began). */
   state(): void;
+  /** Aborted when the run is to end: what is asked for it before Ansible starts waits no more. */
+  until?(signal: AbortSignal): void;
   stepRecord(): Promise<StepRecord | undefined>;
   /** The repository at the run's commit; undefined when its project is gone. */
   workdir(): Promise<Workdir | undefined>;
@@ -106,7 +113,10 @@ export interface JobLink {
    * remote worker, whose folders nobody else reads and which masks what it sends.
    */
   guard?(dir: string, hidden: readonly string[]): Promise<void>;
-  addSegment(segment: { name: string; dir: string }): Promise<boolean>;
+  /** `image`: the ids of the image it runs in, when its registry needs a sign-in. */
+  addSegment(segment: { name: string; dir: string; image?: string[] }): Promise<boolean>;
+  /** The image the part before this job ran in, as `addSegment` was told. */
+  ranIn(): Promise<string[]>;
   /** AFS-177: a step-by-step run's pause (null: going on), with the view so far. */
   paused(title: string | null, after: boolean, view?: RunView): void;
   keepControl(control: StepRecord['control']): Promise<void>;
@@ -172,6 +182,8 @@ export interface LocalLinkDeps {
   stopping?: () => boolean;
   /** AFS-499: how long until a database that is away is tried again. */
   againMs?: number;
+  /** Tests: PREPARE_WAIT_MS. */
+  prepareWaitMs?: number;
   /** When the worker took the job (the run's time when it has none of its own). */
   handled: number;
   /** AFS-45: where a scenario check's results go as each scenario ends. */
@@ -189,6 +201,10 @@ export class LocalLink implements JobLink {
   private keptAt = 0;
   private later: NodeJS.Timeout | undefined;
   private keeping: Promise<void> = Promise.resolve();
+  /** Aborted when the run is to end before it started. */
+  private ending: AbortSignal | undefined;
+  /** How long this job has waited for the database before Ansible started, in all. */
+  private waited = 0;
   private project: Awaited<ReturnType<typeof getProject>> | undefined;
 
   constructor(
@@ -228,6 +244,46 @@ export class LocalLink implements JobLink {
           );
         told = true;
         await new Promise((r) => setTimeout(r, this.deps.againMs ?? 2_000));
+      }
+    }
+  }
+
+  until(signal: AbortSignal): void {
+    this.ending = signal;
+  }
+
+  /**
+   * Asked until the database is there again, as a run or its next part is made ready: nothing of
+   * it runs yet, so a short outage need not end it. Each of these may be asked twice.
+   */
+  private async ready<T>(ask: () => Promise<T>): Promise<T> {
+    let from: number | undefined;
+    for (let others = 0; ; ) {
+      try {
+        const answer = await ask();
+        if (from !== undefined) this.waited += performance.now() - from;
+        return answer;
+      } catch (e) {
+        const over = () => !!this.deps.stopping?.() || !!this.ending?.aborted;
+        if (!isOutage(e) || over()) throw e;
+        if (from === undefined)
+          this.deps.log.warn(
+            { err: e, run: this.id },
+            'The database is away: the run waits for it',
+          );
+        from ??= performance.now();
+        const limit = this.deps.prepareWaitMs ?? PREPARE_WAIT_MS;
+        if (this.waited + performance.now() - from > limit) throw e;
+        await new Promise((r) => setTimeout(r, this.deps.againMs ?? 2_000));
+        if (over()) throw e;
+        // A database that answers may still take no writes. But a full disk is not waited for long,
+        // and another program (a secret store) that is away has the same words.
+        if (databaseAway(e) && !maybeAnother(e)) continue;
+        const there = await sql`select 1`.execute(this.deps.db).then(
+          () => true,
+          () => false,
+        );
+        if (there && ++others > OTHERS_TRIES) throw e;
       }
     }
   }
@@ -290,10 +346,14 @@ export class LocalLink implements JobLink {
   }
 
   stepRecord() {
-    return this.deps.queue.stepRecord(this.id);
+    return this.ready(() => this.deps.queue.stepRecord(this.id));
   }
 
-  async workdir(): Promise<Workdir | undefined> {
+  workdir(): Promise<Workdir | undefined> {
+    return this.ready(() => this.readyFolder());
+  }
+
+  private async readyFolder(): Promise<Workdir | undefined> {
     const r = this.job.run;
     this.project = await getProject(this.deps.db, r.project);
     if (!this.project) return undefined;
@@ -313,12 +373,18 @@ export class LocalLink implements JobLink {
     const own = this.job.run.eeImage;
     if (own) return { image: own, serverDefault: false };
     // AFS-163: a run without its own image gets the server's default now, kept on the run.
-    const image = await this.deps.defaultImage();
-    await this.deps.queue.keepImage(this.id, image);
-    return { image, serverDefault: true };
+    return this.ready(async () => {
+      const image = await this.deps.defaultImage();
+      await this.deps.queue.keepImage(this.id, image);
+      return { image, serverDefault: true };
+    });
   }
 
-  async secrets(): Promise<JobSecrets> {
+  secrets(): Promise<JobSecrets> {
+    return this.ready(() => this.readSecrets());
+  }
+
+  private async readSecrets(): Promise<JobSecrets> {
     const { db, key } = this.deps;
     const r = this.job.run;
     // AFS-241: the parts of its credentials taken from secret providers are read now, as the run
@@ -351,23 +417,24 @@ export class LocalLink implements JobLink {
       return {
         ...(signIn ? { signIn } : {}),
         inputs: {},
-        credentials: async (dir, owner) => {
-          const made = await runCredentials(
-            db,
-            key,
-            r.credentials,
-            dir,
-            owner,
-            resolver,
-            text !== undefined && bound.length ? { text, bound } : undefined,
-          );
-          // They were read again just now: these are the ones that must be the launch's.
-          await same().catch(async (e) => {
-            await made.cleanup();
-            throw e;
-          });
-          return made;
-        },
+        credentials: (dir, owner) =>
+          this.ready(async () => {
+            const made = await runCredentials(
+              db,
+              key,
+              r.credentials,
+              dir,
+              owner,
+              resolver,
+              text !== undefined && bound.length ? { text, bound } : undefined,
+            );
+            // They were read again just now: these are the ones that must be the launch's.
+            await same().catch(async (e) => {
+              await made.cleanup();
+              throw e;
+            });
+            return made;
+          }),
         external: () => resolver.hidden(),
         close: () => resolver.close(),
       };
@@ -381,20 +448,22 @@ export class LocalLink implements JobLink {
     const server = this.deps.server?.();
     if (!server) return undefined;
     const r = this.job.run;
-    const workspace =
-      this.project?.workspace ?? (await getProject(this.deps.db, r.project))?.workspace ?? '';
-    // AFS-116: a token of this run (as whoever launched it, on this workspace, deciding no
-    // approval), so a flow can launch or wait for another flow. Gone when the run stops.
-    const token = await createRunToken(
-      this.deps.db,
-      { id: r.id, number: r.number, by: r.requestedBy.id, workspace },
-      this.deps.tokenUntil(),
-    );
-    return { ...server, token };
+    return this.ready(async () => {
+      const workspace =
+        this.project?.workspace ?? (await getProject(this.deps.db, r.project))?.workspace ?? '';
+      // AFS-116: a token of this run (as whoever launched it, on this workspace, deciding no
+      // approval), so a flow can launch or wait for another flow. Gone when the run stops.
+      const token = await createRunToken(
+        this.deps.db,
+        { id: r.id, number: r.number, by: r.requestedBy.id, workspace },
+        this.deps.tokenUntil(),
+      );
+      return { ...server, token };
+    });
   }
 
   start(dir: string) {
-    return this.deps.queue.start(this.id, this.job.token, new Date(), dir);
+    return this.ready(() => this.deps.queue.start(this.id, this.job.token, new Date(), dir));
   }
 
   async guard(dir: string, hidden: readonly string[]): Promise<void> {
@@ -402,8 +471,12 @@ export class LocalLink implements JobLink {
     this.guarded.push(dir);
   }
 
-  addSegment(segment: { name: string; dir: string }) {
-    return this.deps.queue.addSegment(this.id, this.job.token, segment);
+  async ranIn() {
+    return ranInOf(await this.ready(() => this.deps.queue.segments(this.id)));
+  }
+
+  addSegment(segment: { name: string; dir: string; image?: string[] }) {
+    return this.ready(() => this.deps.queue.addSegment(this.id, this.job.token, segment));
   }
 
   paused(title: string | null, after: boolean, view?: RunView): void {
@@ -440,7 +513,7 @@ export class LocalLink implements JobLink {
   }
 
   lastGate() {
-    return lastGate(this.deps.db, this.id);
+    return this.ready(() => lastGate(this.deps.db, this.id));
   }
 
   async approvals() {
@@ -456,7 +529,7 @@ export class LocalLink implements JobLink {
   }
 
   release() {
-    return this.deps.queue.wait(this.id, this.job.token);
+    return this.ready(() => this.deps.queue.wait(this.id, this.job.token));
   }
 
   async wait(
@@ -467,28 +540,31 @@ export class LocalLink implements JobLink {
   ) {
     const { db, queue } = this.deps;
     const { deadline: _theirs, ...rest } = gate;
-    // AFS-431: kept with the gate as it opens, from the view the run has now (not saved yet).
-    const evidence = await gateEvidence(
-      db,
-      this.id,
-      (id) => queue.inputsOf(id),
-      (whole.summary as { hosts?: unknown } | undefined)?.hosts,
-    );
-    const opened = await openGate(db, {
-      ...rest,
-      run: this.id,
-      ...(evidence ? { evidence } : {}),
-    });
-    const waiting: RunView = {
-      ...whole,
-      state: 'running',
-      approvals: approvalsOf(await gatesOf(db, this.id)),
-    };
     await this.lastKept();
-    await queue.saveView(this.id, waiting);
-    // AFS-177: what the driver said last goes on in the segment after the decision.
-    if (control) await queue.keepControl(this.id, control);
-    if (!(await queue.wait(this.id, this.job.token))) return { ok: false, view: waiting };
+    // Made here, so that a try whose answer was lost finds the gate it opened, and opens no other.
+    const id = randomUUID();
+    const waited = await this.patiently(async () => {
+      // AFS-431: kept with the gate as it opens, from the view the run has now (not saved yet).
+      const evidence = await gateEvidence(
+        db,
+        this.id,
+        (run) => queue.inputsOf(run),
+        (whole.summary as { hosts?: unknown } | undefined)?.hosts,
+      );
+      return queue.waitAt(
+        this.job.token,
+        { ...rest, id, run: this.id, ...(evidence ? { evidence } : {}) },
+        whole,
+        control,
+      );
+    });
+    if (!waited) return { ok: false, view: whole };
+    const { view: waiting, gate: opened, stopped } = waited;
+    if (stopped) {
+      this.output(`${stopped}\n`);
+      this.deps.hub?.ended(this.id);
+      return { ok: true, view: waiting };
+    }
     announce(opened.deadline ? { deadline: opened.deadline } : {});
     this.deps.hub?.publish(this.id, { kind: 'view', view: waiting });
     // AFS-147: the run is not going here any more: its view is the record's from now on, so a
@@ -505,9 +581,10 @@ export class LocalLink implements JobLink {
   async finish(outcome: Outcome, error: string | undefined, ended: Date, view?: RunView) {
     const r = this.job.run;
     await this.lastKept();
-    const done = await this.patiently(() =>
-      this.deps.queue.finish(this.id, this.job.token, outcome, error, ended, view),
-    );
+    const done = await this.patiently(async () => {
+      const seen = leftNoWord(view) ? ((await this.deps.queue.unseen(r, view)) ?? view) : view;
+      return this.deps.queue.finish(this.id, this.job.token, outcome, error, ended, seen);
+    });
     this.deps.hub?.ended(this.id);
     if (r.kind === 'scenarios') return done;
     // AFS-37: from the run's first start (a run that waited for approval spans several).

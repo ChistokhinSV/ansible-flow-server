@@ -23,7 +23,9 @@ for a restart under `restartNeeded`.
   engine. It is `degraded` too while another server works on the same database (`work` in `checks`).
 
   When the disk of the data folder fills up, runs already going go on, and the part of their output
-  that could not be written is marked in it. A run that is about to start is not started: it fails
+  that could not be written is marked in it. When nothing of what Ansible did could be recorded, the
+  run fails and says so, and its devices show as stopped, their change unknown: look at them before
+  you run it again. A run that is about to start is not started: it fails
   and says that nothing ran on any device. Make room, then run it again.
 - **`GET /metrics`**: set `AFS_METRICS_TOKEN` (`openssl rand -hex 24`) to expose Prometheus metrics
   with `Authorization: Bearer <token>` (`404` when unset, `401` on wrong token) — covering runs by
@@ -37,8 +39,15 @@ for a restart under `restartNeeded`.
 page opened meanwhile comes back by itself. A change that was being made may or may not have been
 done: look before you make it again. The server stays up, runs that are going go on on their
 devices, and their ends are recorded once the database takes them again
-([Runs](runs.md) says more). No new run starts meanwhile; one that was just being prepared fails as
-"Not started" and names the database.
+([Runs](runs.md) says more). No new run starts meanwhile; one that was just being prepared, also one
+that goes on after an approval, waits for it up to ten minutes, then ends and says what ran and what
+did not.
+
+**When PostgreSQL moves to another machine** (a failover) or a firewall drops its connections, a
+query gets neither an answer nor an error. The server asks PostgreSQL about one that has waited a
+minute: one it still works on goes on, for up to ten minutes (migrations and the clean-up as long as
+they take); the others end, and the next ones go over a new connection. Schedules that were due
+meanwhile fire then, as after a restart. No server restart is needed.
 
 ## Backup and restore
 

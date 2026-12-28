@@ -22,6 +22,7 @@ import { createLogger } from '../../src/server/log';
 import { Git } from '../../src/server/projects/git';
 import { createProject, createWorkspace, type Project } from '../../src/server/projects/store';
 import { ProjectSync } from '../../src/server/projects/sync';
+import { NO_EVENTS } from '../../src/server/runs/cut';
 import { RunQueue } from '../../src/server/runs/queue';
 import { createCredential } from '../../src/server/secrets/credentials';
 import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
@@ -311,6 +312,24 @@ describe('run again', () => {
     expect(offer.line).toBe('4 hosts: 1 Stopped · 1 unreachable · 2 unknown');
     expect(offer.sets.notOk).toEqual(['fw-a', 'fw-b']);
     expect(offer.sets.failed[0]?.title).toBe('Check the host answers');
+  });
+
+  it('a run that left no events names its hosts as stopped, and says to look first (R2T3-8)', async () => {
+    const run = await queue.get((await ended()).id);
+    if (!run) throw new Error('gone');
+    const none = { id: run.id, mode: 'real', state: 'error', cutOff: true, error: NO_EVENTS };
+    queue.devicesOf = async () => ['fw-a', 'fw-b'];
+    const seen = await queue.unseen(run, none as never);
+    queue.devicesOf = undefined;
+    const again = await fetch(`${url}/api/v2/runs/${(await ended(seen)).id}/relaunch`, {
+      headers: { authorization: `Bearer ${tokens.omar}` },
+    });
+    const offer = (await again.json()) as {
+      sets: { stopped: { host: string }[] };
+      risks: string[];
+    };
+    expect(offer.sets.stopped.map((h) => h.host)).toEqual(['fw-a', 'fw-b']);
+    expect(offer.risks[0]).toMatch(/not recorded: its devices may be changed already/);
   });
 
   it('AFS-247: a run whose hosts reached Done went well; a stopped run counts its hosts', async () => {

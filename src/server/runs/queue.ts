@@ -14,11 +14,19 @@
 
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
+import type { RunView } from '@ansible-flow/core/protocol';
 import type { StepControl } from '@ansible-flow/core/run/step';
 import { type ExpressionBuilder, type Kysely, sql, type Transaction } from 'kysely';
-import type { EndAtGate } from '../approvals/gates';
+import {
+  approvalsOf,
+  closeGates,
+  type EndAtGate,
+  gatesOf,
+  type NewGate,
+  openGate,
+} from '../approvals/gates';
 import { changersJson, type LaunchedThrough } from '../approvals/shapers';
-import type { RunChanger } from '../approvals/types';
+import type { Gate, RunChanger } from '../approvals/types';
 import { recordAudit } from '../audit/store';
 import type { Schema } from '../db/schema';
 import { inventoryProblem, inventoryTextAt } from '../inventories/store';
@@ -43,6 +51,7 @@ import { type LastRun, readBefore } from './cursor';
 import { guardEvents, readEvents, settleEvents } from './eventsFile';
 import { secretTexts } from './hideRun';
 import { hostCounts } from './hostCounts';
+import { JumpWatch, Silences } from './silence';
 import {
   BUILT_IN,
   DEFAULT_SETTINGS,
@@ -55,11 +64,11 @@ import {
   mayTake,
   nextStep,
   noWorkerProblem,
-  ONLINE_MS,
   probeWorker,
   queueWaitFailure,
   type RunTarget,
   resolveTargets,
+  seenNow,
   type TargetSettings,
   type TargetSpec,
   takesJobsOf,
@@ -560,6 +569,9 @@ function segmentWorkersOf(json: string | null): Pick<Run, 'segmentWorkers'> {
   );
   return new Set(said.map((s) => s.worker)).size > 1 ? { segmentWorkers: said } : {};
 }
+/** The ids of the image the last of these segments ran in; none when they were not kept. */
+export const ranInOf = (segments: readonly { image?: string[] }[]): string[] =>
+  segments.at(-1)?.image ?? [];
 /** How many queued runs are read at a time, and shown in the queue view. */
 const QUEUE_PAGE = 500;
 /** How many runs one tick moves or ends: each is told and audited; the next tick goes on. */
@@ -726,6 +738,10 @@ export class RunQueue {
    * knows that they go, or holds their end until it can be recorded.
    */
   readonly inHand = new Map<string, string>();
+  /** A clock that never jumps, in ms; tests give their own. */
+  clock = () => performance.now();
+  private readonly silences = new Silences(LEASE_MS);
+  private readonly jumps = new JumpWatch();
   /** Ends whose write got no answer: the lease and the time each was written with. */
   private readonly unsaid = new Map<string, { token: string; ended: string }>();
 
@@ -790,7 +806,7 @@ export class RunQueue {
       const seen = row.last_seen_at ? Date.parse(row.last_seen_at) : 0;
       const heard = builtIn
         ? !builtInOff
-        : (row.state === 'active' || row.state === 'draining') && now.getTime() - seen <= ONLINE_MS;
+        : (row.state === 'active' || row.state === 'draining') && seenNow(seen, now);
       // AFS-473: without its engine it is no better than an offline one: a run moves on.
       const notReady = !builtIn && heard ? notReadyOf(row.health_json) : undefined;
       const online = heard && !notReady;
@@ -1132,7 +1148,11 @@ export class RunQueue {
   /** AFS-332: the contact limit of a remote worker's attempt: its start, the run timeout, 15 minutes. */
   private limitOf(row: Pick<Row, 'claimed_at' | 'started_at' | 'created_at'>): number {
     const from = Date.parse(row.claimed_at ?? row.started_at ?? row.created_at);
-    return from + (this.targeting.runTimeoutMinutes ?? 120) * 60_000 + CONTACT_GRACE_MS;
+    return from + this.contactMs();
+  }
+
+  private contactMs(): number {
+    return (this.targeting.runTimeoutMinutes ?? 120) * 60_000 + CONTACT_GRACE_MS;
   }
 
   /** AFS-332: out of contact now, lost with its worker, its late report, hosts changed twice. */
@@ -1396,6 +1416,36 @@ export class RunQueue {
       .executeTakeFirst();
     if (!row?.limit_hosts_json) return [];
     return (JSON.parse(row.limit_hosts_json) as string[]).filter((h) => !CONTROLLERS.has(h));
+  }
+
+  /**
+   * The view of a run that ended without a word of what it did to its devices (its worker was
+   * killed at once, the disk was full), when Ansible may have run: every device it was for is
+   * named, as stopped where nobody saw. Undefined when they are known, or cannot be.
+   */
+  async unseen(run: Run, view: RunView | undefined): Promise<RunView | undefined> {
+    if (view?.summary?.hosts?.length) return undefined;
+    const limited = await this.limitDevicesOf(run.id);
+    const hosts = limited.length
+      ? limited
+      : ((await this.devicesOf?.(run).catch(() => undefined)) ?? []);
+    if (!hosts.length) return undefined;
+    return {
+      id: run.id,
+      mode: run.mode,
+      startedAt: run.startedAt ?? new Date().toISOString(),
+      state: 'running',
+      ...view,
+      summary: {
+        outcome: {},
+        failures: [],
+        unreachable: [],
+        nodes: {},
+        ...view?.summary,
+        stoppedEarly: true,
+        hosts,
+      },
+    } as RunView;
   }
 
   /** AFS-185: a person's name by their login, as the pages show people (the login if none). */
@@ -2263,8 +2313,8 @@ export class RunQueue {
   }
 
   /** AFS-177: what a step-by-step run keeps (with its driver's last word); none for others. */
-  async stepRecord(id: string): Promise<StepRecord | undefined> {
-    const row = await this.db
+  async stepRecord(id: string, db: Db = this.db): Promise<StepRecord | undefined> {
+    const row = await db
       .selectFrom('run')
       .select('step_json')
       .where('id', '=', id)
@@ -2276,10 +2326,15 @@ export class RunQueue {
    * AFS-177: what the driver said last, for the segment after an approval. AFS-205: and who set
    * the pause points it has now, when someone changed them.
    */
-  async keepControl(id: string, control: StepRecord['control'], pointsBy?: string): Promise<void> {
-    const step = await this.stepRecord(id);
+  async keepControl(
+    id: string,
+    control: StepRecord['control'],
+    pointsBy?: string,
+    db: Db = this.db,
+  ): Promise<void> {
+    const step = await this.stepRecord(id, db);
     if (!step) return;
-    await this.db
+    await db
       .updateTable('run')
       .set({
         step_json: JSON.stringify({ ...step, control, ...(pointsBy ? { pointsBy } : {}) }),
@@ -2357,7 +2412,9 @@ export class RunQueue {
    * AFS-28: the segments a run of a flow with approvals has run, in order, each with the
    * designer's folder of its events. A run without approvals has none (its folder is run_dir).
    */
-  async segments(id: string): Promise<{ name: string; dir: string; worker?: string }[]> {
+  async segments(
+    id: string,
+  ): Promise<{ name: string; dir: string; worker?: string; image?: string[] }[]> {
     const row = await this.db
       .selectFrom('run')
       .select('segments_json')
@@ -2370,7 +2427,7 @@ export class RunQueue {
   addSegment(
     id: string,
     token: string,
-    segment: { name: string; dir: string },
+    segment: { name: string; dir: string; image?: string[] },
     now = new Date(),
   ): Promise<boolean> {
     return this.locked(async (trx) => {
@@ -2398,13 +2455,13 @@ export class RunQueue {
   }
 
   /** How the run went so far, while it waits: what its page and canvas show. */
-  async saveView(id: string, view: unknown, now = new Date()): Promise<void> {
-    const row = await this.db
+  async saveView(id: string, view: unknown, now = new Date(), db: Db = this.db): Promise<void> {
+    const row = await db
       .selectFrom('run')
       .select('plan_json')
       .where('id', '=', id)
       .executeTakeFirst();
-    await this.db
+    await db
       .updateTable('run')
       .set({
         view_json: JSON.stringify(view),
@@ -2688,22 +2745,110 @@ export class RunQueue {
   wait(id: string, token: string, now = new Date()): Promise<boolean> {
     return this.locked(async (trx) => {
       const row = await this.leased(trx, id, token, now);
-      if (!row) return false;
-      await trx
-        .updateTable('run')
-        .set({
-          state: 'waiting',
-          started_at: row.started_at ?? iso(now),
-          contact_lost_at: null,
-          lease_owner: null,
-          lease_token: null,
-          lease_until: null,
-          updated_at: iso(now),
-        })
-        .where('id', '=', id)
-        .execute();
-      return true;
+      if (row) await this.letWait(trx, row, now);
+      return !!row;
     });
+  }
+
+  private async letWait(trx: Db, row: Row, now: Date): Promise<void> {
+    await trx
+      .updateTable('run')
+      .set({
+        state: 'waiting',
+        started_at: row.started_at ?? iso(now),
+        contact_lost_at: null,
+        lease_owner: null,
+        lease_token: null,
+        lease_until: null,
+        updated_at: iso(now),
+      })
+      .where('id', '=', row.id)
+      .execute();
+  }
+
+  /**
+   * The run reached an approval: its gate opens and the run waits there, both or neither, so the
+   * same call may be made again when the database went away before it answered. `gate.id` is the
+   * caller's: a gate that is there under it was opened by the call that got no answer.
+   * `stopped`: a stop was asked for by then, so the run ends there and nobody is asked. Undefined:
+   * the run is not this worker's any more.
+   */
+  async waitAt(
+    token: string,
+    gate: NewGate & { id: string },
+    whole: RunView,
+    control?: StepRecord['control'],
+    now = new Date(),
+  ): Promise<{ view: RunView; gate: Gate; stopped?: string } | undefined> {
+    const id = gate.run;
+    const done = await this.locked(async (trx) => {
+      const viewOf = (gates: Gate[]): RunView => ({
+        ...whole,
+        state: 'running',
+        approvals: approvalsOf(gates),
+      });
+      const row = await this.leased(trx, id, token, now);
+      if (!row) {
+        const gates = await gatesOf(trx, id);
+        const there = gates.find((g) => g.id === gate.id);
+        return there && { view: viewOf(gates), gate: there };
+      }
+      const opened = await openGate(trx, gate, now);
+      const view = viewOf(await gatesOf(trx, id));
+      await this.saveView(id, view, now, trx);
+      // AFS-177: what the driver said last goes on in the segment after the decision.
+      if (control) await this.keepControl(id, control, undefined, trx);
+      await this.letWait(trx, row, now);
+      if (row.cancel_requested !== 1) return { view, gate: opened };
+      const by = row.cancelled_by ?? '';
+      const waiting = (await trx
+        .selectFrom('run')
+        .selectAll()
+        .where('id', '=', id)
+        .executeTakeFirst()) as Row;
+      const stopped = await this.stopNow(trx, waiting, by, now);
+      await closeGates(trx, id, by || undefined);
+      return { view, gate: opened, stopped };
+    });
+    if (done && 'stopped' in done && done.stopped) this.ended([id]);
+    return done;
+  }
+
+  /** Ends a run no worker has (queued, or waiting at an approval) as stopped, and says it. */
+  private async stopNow(trx: Db, row: Row, by: string, now: Date): Promise<string> {
+    // AFS-147: a run stopped before it went on says who stopped it and where it was.
+    const who = await nameOf(trx, by);
+    const gate =
+      row.state === 'waiting'
+        ? await trx
+            .selectFrom('run_gate')
+            .select(['title', 'node_id'])
+            .where('run_id', '=', row.id)
+            .where('status', '=', 'waiting')
+            .executeTakeFirst()
+        : undefined;
+    const said =
+      row.state === 'queued'
+        ? `Stopped by ${who} before it started`
+        : `Stopped by ${who} while it waited for approval${gate ? ` at ${gate.title}` : ''}`;
+    await trx
+      .updateTable('run')
+      .set({
+        state: 'cancelled',
+        cancel_requested: 1,
+        cancelled_by: by,
+        ended_at: iso(now),
+        updated_at: iso(now),
+        error: said,
+        // AFS-110: what the canvas shows of it ends too: a run stopped while it waited for a
+        // decision no longer reads as waiting there (nothing else writes its view any more).
+        ...(row.view_json
+          ? { view_json: JSON.stringify(stoppedView(row.view_json, who, gate?.node_id)) }
+          : {}),
+      })
+      .where('id', '=', row.id)
+      .execute();
+    return said;
   }
 
   /**
@@ -2815,38 +2960,7 @@ export class RunQueue {
       const row = await trx.selectFrom('run').selectAll().where('id', '=', id).executeTakeFirst();
       if (!row) return undefined;
       endedNow = row.state === 'queued' || row.state === 'waiting';
-      // AFS-147: a run stopped before it went on says who stopped it and where it was.
-      const who = endedNow ? await nameOf(trx, by) : by;
-      const gate =
-        row.state === 'waiting'
-          ? await trx
-              .selectFrom('run_gate')
-              .select(['title', 'node_id'])
-              .where('run_id', '=', id)
-              .where('status', '=', 'waiting')
-              .executeTakeFirst()
-          : undefined;
-      if (row.state === 'queued' || row.state === 'waiting')
-        await trx
-          .updateTable('run')
-          .set({
-            state: 'cancelled',
-            cancel_requested: 1,
-            cancelled_by: by,
-            ended_at: iso(now),
-            updated_at: iso(now),
-            error:
-              row.state === 'queued'
-                ? `Stopped by ${who} before it started`
-                : `Stopped by ${who} while it waited for approval${gate ? ` at ${gate.title}` : ''}`,
-            // AFS-110: what the canvas shows of it ends too: a run stopped while it waited for a
-            // decision no longer reads as waiting there (nothing else writes its view any more).
-            ...(row.view_json
-              ? { view_json: JSON.stringify(stoppedView(row.view_json, who, gate?.node_id)) }
-              : {}),
-          })
-          .where('id', '=', id)
-          .execute();
+      if (endedNow) await this.stopNow(trx, row, by, now);
       else if (row.state === 'running' && row.cancel_requested === 0) {
         await trx
           .updateTable('run')
@@ -3167,7 +3281,7 @@ export class RunQueue {
    * Runs whose lease ran out: the worker stopped answering. Not started yet: back in the queue
    * (or cancelled, if that was asked; or lost after MAX_ATTEMPTS). Started: lost.
    */
-  async expire(now = new Date()): Promise<{
+  async expire(at?: Date): Promise<{
     requeued: number;
     lost: number;
     cancelled: number;
@@ -3176,13 +3290,42 @@ export class RunQueue {
     const gone: string[] = [];
     const contact: ContactChange[] = [];
     const lostNow: (ContactChange & { reason: LostReason })[] = [];
+    const now = at ?? new Date();
+    // A time that is given (tests) is one both clocks agree on.
+    const steady = at ? at.getTime() : this.clock();
+    const jumped = !at && this.jumps.jumped(now.getTime(), steady);
     const result = await this.locked(async (trx) => {
-      const rows = await trx
+      const going = await trx
         .selectFrom('run')
-        .selectAll()
+        .select(['id', 'lease_token', 'lease_until', 'claimed_at', 'started_at', 'created_at'])
         .where('state', '=', 'running')
-        .where('lease_until', '<=', iso(now))
         .execute();
+      const silence = this.silences.look(
+        going.map((r) => ({
+          id: r.id,
+          token: r.lease_token,
+          leaseUntil: r.lease_until,
+          since: r.claimed_at ?? r.started_at ?? r.created_at,
+        })),
+        now.getTime(),
+        steady,
+        jumped,
+      );
+      const silent = going
+        .filter((r) => r.lease_until && (silence.get(r.id)?.silentMs ?? 0) >= LEASE_MS)
+        .map((r) => r.id);
+      const rows: Row[] = [];
+      for (let i = 0; i < silent.length; i += 500)
+        rows.push(
+          ...(await trx
+            .selectFrom('run')
+            .selectAll()
+            .where('id', 'in', silent.slice(i, i + 500))
+            .execute()),
+        );
+      /** When it was last to be heard; never a time still to come (the clock was set back). */
+      const leaseEnd = (row: Row) =>
+        (row.lease_until as string) > iso(now) ? iso(now) : (row.lease_until as string);
       const counts = { requeued: 0, lost: 0, cancelled: 0, outOfContact: 0 };
       for (const row of rows) {
         if (row.lease_token && this.inHand.get(row.id) === row.lease_token) {
@@ -3229,9 +3372,9 @@ export class RunQueue {
         // the worker finishes it and reports when it reconnects. Lost only at the contact limit
         // (the attempt's start, the run timeout, 15 minutes more), when nothing came.
         if (remoteOf(row) && startedNow(row)) {
-          const lastContact = row.contact_lost_at ?? (row.lease_until as string);
+          const lastContact = row.contact_lost_at ?? leaseEnd(row);
           const limit = this.limitOf(row);
-          if (now.getTime() >= limit) {
+          if ((silence.get(row.id)?.goingMs ?? 0) >= this.contactMs()) {
             const heard = new Date(lastContact).toISOString().slice(11, 16);
             await trx
               .updateTable('run')
@@ -3322,7 +3465,7 @@ export class RunQueue {
                 lost: {
                   reason: 'stopped',
                   at: iso(now),
-                  ...(row.lease_until ? { lastContact: row.lease_until } : {}),
+                  ...(row.lease_until ? { lastContact: leaseEnd(row) } : {}),
                   ...(row.worker_name ? { worker: row.worker_name } : {}),
                 },
               } satisfies ContactRecord),
@@ -3347,7 +3490,7 @@ export class RunQueue {
               ...released,
               state: 'lost',
               ended_at: iso(now),
-              error: `Given to a worker ${row.attempts} times, and no worker started it`,
+              error: `Given to a worker ${row.attempts} times, and no worker started ${row.started_at ? 'its next part: what the parts before it did stands' : 'it'}`,
             })
             .where('id', '=', row.id)
             .execute();
@@ -3361,7 +3504,7 @@ export class RunQueue {
           lostNow.push({
             run: { id: row.id, number: row.number, flow: row.flow_name },
             worker: { id: row.worker_id ?? BUILT_IN, name: row.worker_name ?? BUILT_IN },
-            lostAt: row.lease_until as string,
+            lostAt: leaseEnd(row),
             reason: 'stopped',
           });
         if (begun && row.step_paused) counts.cancelled++;

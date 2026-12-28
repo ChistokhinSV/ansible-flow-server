@@ -14,6 +14,7 @@ import type { ApprovalFields } from '@ansible-flow/core/flow/types';
 import type { RunApproval } from '@ansible-flow/core/protocol';
 import type { Kysely } from 'kysely';
 import type { Access } from '../access/grants';
+import { isOutage } from '../db/outage';
 import type { Schema } from '../db/schema';
 import { hostsChanged } from '../inventories/store';
 import { SUMMARY_MAX } from '../runs/summaries';
@@ -101,6 +102,8 @@ function keptOf(json: string | null): GateEvidence | undefined {
 }
 
 export interface NewGate {
+  /** Its id, when the caller must be able to find it again; else one is made. */
+  id?: string;
   run: string;
   node: { id: string; key: string; title: string };
   segment: string;
@@ -145,7 +148,7 @@ export async function openGate(db: Db, input: NewGate, now = new Date()): Promis
       ? new Date(now.getTime() + seconds * 1000)
       : input.deadline;
   const row: Row = {
-    id: randomUUID(),
+    id: input.id ?? randomUUID(),
     run_id: input.run,
     node_id: input.node.id,
     node_key: input.node.key,
@@ -570,7 +573,9 @@ export async function gateEvidence(
     );
     if (!found) return undefined;
     return stamped({ ...found, state: found.checkRun ? 'recorded' : 'none', recordedAt });
-  } catch {
+  } catch (e) {
+    // Nothing can be said while the database is away: whoever opens the gate asks again.
+    if (isOutage(e)) throw e;
     return stamped({
       state: 'unverifiable',
       why: 'The earlier check could not be compared when the approval opened',

@@ -34,7 +34,7 @@ import type { WorkerImage } from '../workers/types';
 import { CertificateRefused, type Reply, ServerClient, Unreachable } from './client';
 import { normalFingerprint, type WorkerConfig } from './config';
 import { Outbox, type Route, type Sent, SpoolBudget } from './outbox';
-import { RemoteLink } from './remoteLink';
+import { partBefore, RemoteLink } from './remoteLink';
 import { Reports } from './reports';
 import { Snapshots } from './snapshots';
 import { checkSpace, readState, type WorkerState, writeState } from './state';
@@ -844,7 +844,12 @@ export class WorkerAgent {
       log: say,
       gone: () => executor.abort(job.run.id, 'lost'),
       contact: (ok) => this.setContact(ok),
-      job: { run: job.run.id, token: job.token, server: this.config.serverUrl.origin },
+      job: {
+        run: job.run.id,
+        token: job.token,
+        server: this.config.serverUrl.origin,
+        ...(partBefore(job) ? { later: true as const } : {}),
+      },
     });
     const link = new RemoteLink({
       client: this.client,

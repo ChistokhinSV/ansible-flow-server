@@ -17,7 +17,7 @@ import type { RunApproval, RunView } from '@ansible-flow/core/protocol';
 import { stripAnsi } from '@ansible-flow/core/run/ansi';
 import type { ScenarioResult } from '@ansible-flow/core/scenario/scenarios';
 import type { Kysely } from 'kysely';
-import { approvalsOf, gateEvidence, gatesOf, lastGate, openGate } from '../approvals/gates';
+import { approvalsOf, gateEvidence, gatesOf, lastGate } from '../approvals/gates';
 import { recordAudit } from '../audit/store';
 import { createRunToken, revokeRunTokens } from '../auth/tokens';
 import type { Schema } from '../db/schema';
@@ -40,7 +40,7 @@ import {
 } from '../runs/contact';
 import { eventsOf, lostReportOf } from '../runs/contactRoutes';
 import { revealAll } from '../runs/credentials';
-import { endedShort, type ViewOfEnd, WORKER_RESTARTED } from '../runs/cut';
+import { endedShort, leftNoWord, type ViewOfEnd, WORKER_RESTARTED } from '../runs/cut';
 import { hide } from '../runs/hide';
 import { type Mask, maskEvents, maskJson, maskView, secretTexts } from '../runs/hideRun';
 import {
@@ -53,6 +53,7 @@ import {
 import type { RunHub } from '../runs/hub';
 import { type GateSpec, type LastGate, VIEW_KEPT_MS } from '../runs/jobLink';
 import type { Outcome, Run, RunQueue, StepRecord } from '../runs/queue';
+import { ranInOf } from '../runs/queue';
 import type { Revealed } from '../secrets/credentials';
 import type { MasterKey } from '../secrets/masterKey';
 import type { Caller } from '../secrets/providers/clients';
@@ -115,6 +116,11 @@ export interface WorkerJob {
   approvals?: Record<string, RunApproval>;
   /** The events of the segments run before (possibly on another worker), oldest first. */
   earlierEvents?: string[];
+  /**
+   * The ids of the image the part before ran in. There also when none are known: a worker sends the
+   * ids of its own only to a server that takes them.
+   */
+  ranIn?: string[];
   /** AFS-333: a step-by-step or debug run: what it was asked for, and its driver's last word. */
   step?: StepRecord;
 }
@@ -184,12 +190,17 @@ export interface WorkerJobsDeps {
 
 type Worker = { id: string; name: string };
 const attemptOf = (token: string) => createHash('sha256').update(token).digest('hex');
+/** The id of the gate a job opens at the end of a part: the same when the worker sends it again. */
+const gateIdOf = (token: string, segment: string) =>
+  createHash('sha256').update(`gate\n${segment}\n${token}`).digest('hex').slice(0, 32);
 const LOST =
   'This job is not yours any more: its lease ended before it started, or it was given away';
 
 export class WorkerJobs {
   /** The secret values sent per run, to mask what its worker sends (in memory only). */
   private readonly hidden = new Map<string, string[]>();
+  /** The gates opened here for jobs: a report sent again does not ask its people twice. */
+  private readonly opened = new Set<string>();
   /** The output kept per run, to stop at the size the executor keeps. */
   private readonly written = new Map<string, number>();
   /** AFS-333: step, inspect and probe requests to workers, and their answers. */
@@ -281,6 +292,7 @@ export class WorkerJobs {
             }
           : {}),
         ...(earlierEvents ? { earlierEvents } : {}),
+        ranIn: ranInOf(segments),
         ...(step ? { step } : {}),
       };
     } catch (e) {
@@ -471,13 +483,24 @@ export class WorkerJobs {
   }
 
   /** A segment of a flow with approvals begins (AFS-28). */
-  async segment(worker: Worker, id: string, token: string, name: string, dir: string) {
+  async segment(
+    worker: Worker,
+    id: string,
+    token: string,
+    { name, dir, image }: { name: string; dir: string; image?: string[] },
+  ) {
     // AFS-332: a lost run's later segment, reported late: its events come in its events.
     if (await this.deps.queue.lateAttempt(id, token, worker.id)) return;
     const held = await this.held(worker, id, token);
     const folder = this.folder(held.projectId, id, dir);
     await mkdir(folder, { recursive: true });
-    if (!(await this.deps.queue.addSegment(id, token, { name, dir: folder })))
+    if (
+      !(await this.deps.queue.addSegment(id, token, {
+        name,
+        dir: folder,
+        ...(image ? { image } : {}),
+      }))
+    )
       throw new JobRefused(409, 'not_held', LOST);
     this.deps.hub?.publish(id, { kind: 'state' });
   }
@@ -759,8 +782,18 @@ export class WorkerJobs {
       hub?.publish(id, { kind: 'output', text });
       return;
     }
+    const gateId = body.gate && gateIdOf(token, body.gate.segment);
+    // Sent again as the answer got lost, after the gate had opened: nothing is left to do.
+    if (gateId && this.opened.has(gateId)) return;
+    const before = gateId && (await gatesOf(db, id)).find((g) => g.id === gateId);
+    if (before) {
+      if (before.status === 'waiting') this.deps.approvalWaiting?.(id, before.id);
+      this.opened.add(before.id);
+      this.forget(id);
+      return;
+    }
     await this.held(worker, id, token);
-    if (!body.gate) {
+    if (!body.gate || !gateId) {
       if (!(await queue.wait(id, token))) throw new JobRefused(409, 'not_held', LOST);
       this.forget(id);
       return;
@@ -797,29 +830,31 @@ export class WorkerJobs {
       (run) => queue.inputsOf(run),
       (masked?.summary as { hosts?: unknown } | undefined)?.hosts,
     );
-    const opened = await openGate(db, {
-      ...spec,
-      run: id,
-      ...(seconds ? { timeoutSeconds: seconds } : {}),
-      ...(evidence ? { evidence } : {}),
-    });
-    const waiting: RunView = {
-      ...(masked ?? {}),
-      state: 'running',
-      approvals: approvalsOf(await gatesOf(db, id)),
-    } as RunView;
     this.dropLater(id);
-    await queue.saveView(id, waiting);
-    if (body.control) await queue.keepControl(id, body.control);
-    if (!(await queue.wait(id, token))) throw new JobRefused(409, 'not_held', LOST);
-    if (body.said) {
-      const text = `${this.mask(id, stripAnsi(body.said)).trim()}\n`;
+    const waited = await queue.waitAt(
+      token,
+      {
+        ...spec,
+        id: gateId,
+        run: id,
+        ...(seconds ? { timeoutSeconds: seconds } : {}),
+        ...(evidence ? { evidence } : {}),
+      },
+      (masked ?? {}) as RunView,
+      body.control,
+    );
+    if (!waited) throw new JobRefused(409, 'not_held', LOST);
+    const { view: waiting, gate: opened, stopped } = waited;
+    this.opened.add(gateId);
+    const said = stopped ?? body.said;
+    if (said) {
+      const text = `${this.mask(id, stripAnsi(said)).trim()}\n`;
       await appendFile(this.deps.outputFile(id), text, { mode: 0o600 });
       hub?.publish(id, { kind: 'output', text });
     }
     hub?.publish(id, { kind: 'view', view: waiting });
     hub?.ended(id);
-    this.deps.approvalWaiting?.(id, opened.id);
+    if (!stopped) this.deps.approvalWaiting?.(id, opened.id);
     this.forget(id);
   }
 
@@ -872,7 +907,8 @@ export class WorkerJobs {
     // The worker's time, when it is not in the future (a late report ended earlier).
     const said = body.endedAt ? Date.parse(body.endedAt) : Number.NaN;
     const ended = new Date(Number.isNaN(said) ? Date.now() : Math.min(said, Date.now()));
-    const view = body.view ? maskView(body.view, this.masks(id)) : undefined;
+    let view = body.view ? maskView(body.view, this.masks(id)) : undefined;
+    if (leftNoWord(view)) view = (await queue.unseen(held.run, view)) ?? view;
     const error = body.error ? this.mask(id, body.error) : undefined;
     // A job that ended before it started sends what it said with its end (no events before).
     if (body.output && !held.started) {
@@ -910,28 +946,8 @@ export class WorkerJobs {
     const before = (await this.deps.queue.view(run.id)) as RunView | undefined;
     if (before?.summary?.hosts?.length)
       return before.state === 'running' ? undefined : { ...before, state: 'running' };
-    const { queue } = this.deps;
-    const limited = await queue.limitDevicesOf(run.id);
-    const hosts = limited.length
-      ? limited
-      : ((await queue.devicesOf?.(run).catch(() => undefined)) ?? []);
-    if (!hosts.length) return undefined;
-    return {
-      ...before,
-      id: before?.id ?? run.id,
-      mode: run.mode,
-      startedAt: before?.startedAt ?? run.startedAt ?? new Date().toISOString(),
-      state: 'running',
-      summary: {
-        outcome: {},
-        failures: [],
-        unreachable: [],
-        stoppedEarly: true,
-        nodes: {},
-        ...before?.summary,
-        hosts,
-      },
-    } as RunView;
+    const all = await this.deps.queue.unseen(run, before);
+    return all && { ...all, state: 'running' };
   }
 
   /**

@@ -677,10 +677,20 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
         type: 'object',
         additionalProperties: false,
         required: ['name', 'dir'],
-        properties: { name: text(200, 1), dir: text(200, 1) },
+        properties: {
+          name: text(200, 1),
+          dir: text(200, 1),
+          image: { type: 'array', maxItems: 100, items: text(64, 1) },
+        },
       },
-      take: async (jobs, worker, id, lease, body: { name: string; dir: string }) => {
-        await jobs.segment(worker, id, lease, body.name, body.dir);
+      take: async (
+        jobs,
+        worker,
+        id,
+        lease,
+        body: { name: string; dir: string; image?: string[] },
+      ) => {
+        await jobs.segment(worker, id, lease, body);
         return OK;
       },
     },

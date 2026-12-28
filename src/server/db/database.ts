@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { Kysely, PostgresDialect, type SqliteDatabase, SqliteDialect, sql } from 'kysely';
 import pg from 'pg';
 import type { Config } from '../config';
+import { QueryWatch, type WatchOptions } from './queryWatch';
 import type { Schema } from './schema';
 
 export interface Database {
@@ -55,10 +56,14 @@ function sqliteFor(file: string): SqliteDatabase {
   };
 }
 
-/** `name`: what PostgreSQL shows for its connections (a command's by default). */
+/**
+ * `name`: what PostgreSQL shows for its connections (a command's by default). `watch`: queries
+ * that get no answer are given up (a server's; a command's are waited for: a person sees it).
+ */
 export function openDatabase(
   config: Config['database'],
   name = 'ansible-flow-server command',
+  watch?: WatchOptions,
 ): Database {
   if (config.kind === 'sqlite') {
     if (config.file !== ':memory:') mkdirSync(dirname(config.file), { recursive: true });
@@ -78,17 +83,27 @@ export function openDatabase(
     max: 10,
     connectionTimeoutMillis: 10_000,
     idleTimeoutMillis: 30_000,
+    // A dead connection is found in some 20 seconds while nothing is on its way.
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10_000,
   });
   // A connection that breaks while idle must not end the process; the next query gets another.
   pool.on('error', () => undefined);
   // The pool listens only while a connection is idle in it. One that breaks between two queries of
   // a transaction would end the process with nobody listening: the next query on it says it.
-  pool.on('connect', (client) => client.on('error', () => undefined));
+  const watcher = watch && new QueryWatch(config.url, name, watch);
+  pool.on('connect', (client) => {
+    client.on('error', () => undefined);
+    watcher?.watch(client);
+  });
   const db = new Kysely<Schema>({ dialect: new PostgresDialect({ pool }) });
   return {
     kind: 'postgres',
     db,
     ping: async () => void (await sql`select 1`.execute(db)),
-    close: () => db.destroy(),
+    close: async () => {
+      await db.destroy();
+      watcher?.stop();
+    },
   };
 }

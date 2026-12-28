@@ -20,6 +20,7 @@ import { prunePreviews } from './awx/imports';
 import { type Config, publicHost, withoutPassword } from './config';
 import { openDatabase, SERVER_NAME } from './db/database';
 import { migrate } from './db/migrations';
+import { atLeisure } from './db/queryWatch';
 import { instanceId } from './db/settings';
 import { WorkHold } from './db/workHold';
 import { Environments } from './environments/environments';
@@ -231,11 +232,11 @@ async function startHeld(
 
   // AFS-200: the database before the rest, for the settings saved in the pages: they apply over
   // the environment's defaults (the environment wins), and those saved for a restart apply now.
-  const database = openDatabase(given.database, SERVER_NAME);
+  const database = openDatabase(given.database, SERVER_NAME, {});
   let settings: ServerSettings;
   try {
     await database.ping();
-    const applied = await migrate(database.db as never);
+    const applied = await atLeisure(() => migrate(database.db as never));
     log.info(
       {
         kind: database.kind,
@@ -248,7 +249,7 @@ async function startHeld(
       'Database ready',
     );
     // AFS-474: before anything takes work from the database: after a restore, the backup's is held.
-    await settleRestored(database.db, log);
+    await atLeisure(() => settleRestored(database.db, log));
     settings = await ServerSettings.start({
       db: database.db,
       env: options.env ?? {},
@@ -911,7 +912,7 @@ async function startHeld(
       void work.finally(() => pruning.delete(work));
     };
     stopPruning = () => Promise.allSettled([...pruning]);
-    const prune = () => {
+    const pruneAll = () => {
       if (!holds()) return;
       track(
         pruneAudit(database.db, config.auditKeepDays).then(
@@ -978,7 +979,8 @@ async function startHeld(
         ),
       );
     };
-    retention = setInterval(prune, 60 * 60 * 1000);
+    const prune = () => atLeisure(async () => pruneAll());
+    retention = setInterval(() => void prune(), 60 * 60 * 1000);
     retention.unref();
 
     let reloadCertificate: (() => boolean) | undefined;
@@ -1042,10 +1044,10 @@ async function startHeld(
     const parts = { environments, projects, executor, schedules, inventoryReads, directories };
     const takeWork = async () => {
       // AFS-517: lost runs an earlier version counted without the devices nobody heard of.
-      void recountLost({ db, git, queue: runs }).catch((e) =>
+      void atLeisure(() => recountLost({ db, git, queue: runs })).catch((e) =>
         log.warn({ err: e }, 'The hosts of earlier lost runs were not counted again'),
       );
-      prune();
+      void prune();
       await parts.environments.start();
       // From now on the projects' sources are looked at when they are due.
       parts.projects.start();

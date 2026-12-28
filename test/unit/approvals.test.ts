@@ -10,7 +10,7 @@ import { runsDir } from '@ansible-flow/node/run/pastRuns';
 import type { RunFlowHooks, RunFlowRequest } from '@ansible-flow/node/run/runFlow';
 import type { FastifyInstance } from 'fastify';
 import { sql } from 'kysely';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { createGrant } from '../../src/server/access/grants';
 import { buildApp } from '../../src/server/app';
 import {
@@ -43,6 +43,7 @@ import { ProjectSync } from '../../src/server/projects/sync';
 import { cutOf } from '../../src/server/runs/cut';
 import { Executor, type ExecutorOptions } from '../../src/server/runs/executor';
 import { RunQueue } from '../../src/server/runs/queue';
+import { createCredential } from '../../src/server/secrets/credentials';
 import { seal } from '../../src/server/secrets/crypto';
 import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
 import { type TestRepo, testRepo } from './helpers/repo';
@@ -155,7 +156,11 @@ afterAll(async () => {
 });
 
 /** Ansible: the start segment carries the hosts waiting at the gate; the others end. */
-function executor(dataDir: string, follow?: ExecutorOptions['follow']) {
+function executor(
+  dataDir: string,
+  follow?: ExecutorOptions['follow'],
+  options: Partial<ExecutorOptions> = {},
+) {
   return new Executor(
     {
       db: database.db,
@@ -174,6 +179,8 @@ function executor(dataDir: string, follow?: ExecutorOptions['follow']) {
       timeoutMs: 60_000,
       heartbeatMs: 30,
       pollMs: 20,
+      dbAgainMs: 20,
+      ...options,
       server: () => ({ url: 'https://afs.example.net', verifyTls: false }),
       ...(follow ? { follow } : {}),
       runner: async (request: RunFlowRequest, hooks: RunFlowHooks) => {
@@ -1375,5 +1382,191 @@ describe('AFS-412: an earlier check compared with the run an approval is of', ()
       steps: [],
       ends: false,
     });
+  });
+});
+
+/** The database refuses this kind of write, in the words of one that is away, until `back`. */
+async function away(on: string, when = '1') {
+  await sql
+    .raw(
+      `create trigger away before ${on} when ${when} begin select raise(abort, 'database is locked'); end`,
+    )
+    .execute(database.db);
+  return async () => {
+    await sql`drop trigger if exists away`.execute(database.db);
+  };
+}
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+describe('a database that is away around an approval', () => {
+  afterEach(async () => void (await sql`drop trigger if exists away`.execute(database.db)));
+  const gatesAre = async (run: string) =>
+    (await gatesOf(database.db, run)).map((g) => ({ status: g.status, title: g.node.title }));
+  const dir = (name: string) => join(root, `away-${name}`);
+
+  it('opens the approval once it is back: the part that ran is neither failed nor run again (R2T3-3)', async () => {
+    const run = await launch();
+    const ex = executor(dir('open'));
+    const back = await away('insert on run_gate');
+    ran.length = 0;
+    await ex.start();
+    try {
+      await until(async () => ran.length === 1);
+      await pause(200);
+      expect((await queue.get(run.id))?.state).toBe('running');
+      await back();
+      await stateIs(run.id, 'waiting');
+    } finally {
+      await ex.stop();
+    }
+    expect(ran.map((r) => segmentOf(r.playbook))).toEqual(['start']);
+    expect(await gatesAre(run.id)).toHaveLength(1);
+    const kept = (await queue.view(run.id)) as RunView;
+    expect(Object.values(kept.approvals ?? {}).map((a) => a.status)).toEqual(['waiting']);
+  });
+
+  it('opens one approval, and asks its people once, when the answer to it was lost (R2T3-3)', async () => {
+    const run = await launch();
+    const asked: string[] = [];
+    const ex = executor(dir('answer'));
+    ex['deps'].approvalWaiting = (id) => void asked.push(id);
+    const { waitAt } = queue;
+    let calls = 0;
+    queue.waitAt = async (...args) => {
+      const done = await waitAt.apply(queue, args);
+      if (++calls === 1) throw new Error('Connection terminated unexpectedly');
+      return done;
+    };
+    await ex.start();
+    try {
+      await until(async () => asked.length > 0);
+    } finally {
+      queue.waitAt = waitAt;
+      await ex.stop();
+    }
+    expect(calls).toBe(2);
+    expect(asked).toEqual([run.id]);
+    expect(await gatesAre(run.id)).toHaveLength(1);
+    expect((await queue.get(run.id))?.state).toBe('waiting');
+  });
+
+  it('ends as stopped, asking nobody, when a stop came as it was away (R2T3-3)', async () => {
+    const run = await launch();
+    const ex = executor(dir('stop'), undefined, { heartbeatMs: 60_000 });
+    const back = await away('insert on run_gate');
+    ran.length = 0;
+    await ex.start();
+    try {
+      await until(async () => ran.length === 1);
+      await pause(100);
+      expect((await call('dana', 'POST', `/api/v2/runs/${run.id}/cancel`)).statusCode).toBe(202);
+      await back();
+      await stateIs(run.id, 'cancelled');
+    } finally {
+      await ex.stop();
+    }
+    expect((await queue.get(run.id))?.error).toMatch(/^Stopped by dana/);
+    expect((await gatesAre(run.id)).map((g) => g.status)).not.toContain('waiting');
+    expect(ran).toHaveLength(1);
+  });
+
+  it('says what ran and what did not when the server stops as it waits for it (R2T3-3)', async () => {
+    const run = await launch();
+    const ex = executor(dir('shutdown'));
+    const back = await away('insert on run_gate');
+    ran.length = 0;
+    await ex.start();
+    await until(async () => ran.length === 1);
+    await pause(100);
+    await ex.stop();
+    await back();
+    const after = await queue.get(run.id);
+    expect(after?.state).toBe('failed');
+    expect(after?.error).toMatch(
+      /^The server stopped before the approval .* could open: what ran before it stands/,
+    );
+    expect(await gatesAre(run.id)).toEqual([]);
+  });
+
+  const approved = async (name: string, options: Partial<ExecutorOptions> = {}) => {
+    const run = await launch();
+    const ex = executor(dir(name), undefined, options);
+    ran.length = 0;
+    await ex.start();
+    await stateIs(run.id, 'waiting');
+    return { run, ex };
+  };
+  const approve = async (run: string) => {
+    const said = await call('omar', 'POST', `/api/v2/runs/${run}/approvals/${GATE}`, {
+      decision: 'approved',
+    });
+    expect(said.statusCode).toBe(200);
+  };
+
+  it('goes on after the approval when it was away for a moment (R2T3-7)', async () => {
+    const { run, ex } = await approved('goes-on');
+    const back = await away('insert on api_token', 'new.run_id is not null');
+    try {
+      await approve(run.id);
+      await until(async () => (await queue.get(run.id))?.state !== 'queued');
+      await pause(300);
+      expect((await queue.get(run.id))?.state).not.toBe('failed');
+      await back();
+      await stateIs(run.id, 'succeeded');
+    } finally {
+      await ex.stop();
+    }
+    expect(ran).toHaveLength(2);
+  });
+
+  it('never says that nothing ran when the part before the approval did (R2T3-7)', async () => {
+    const { run, ex } = await approved('later', { prepareWaitMs: 60 });
+    const back = await away('insert on api_token', 'new.run_id is not null');
+    try {
+      await approve(run.id);
+      await stateIs(run.id, 'failed');
+    } finally {
+      await back();
+      await ex.stop();
+    }
+    const error = (await queue.get(run.id))?.error;
+    expect(error).not.toMatch(/nothing ran on any device/i);
+    expect(error).toMatch(/^Stopped before its next part: .*What the parts before it did stands/);
+    expect(ran).toHaveLength(1);
+  });
+
+  it('gives the part after the approval the image the part before ran in (R2T3-6)', async () => {
+    const registry = await createCredential(database.db, key, project.workspace, {
+      name: 'team registry',
+      kind: 'registry',
+      fields: { host: 'registry.example.net', username: 'robot' },
+      secret: { password: 'pull-word' },
+    });
+    const before: (readonly string[])[] = [];
+    const run = await launch();
+    await database.db
+      .updateTable('run')
+      .set({ credentials_json: JSON.stringify([registry.id]) })
+      .where('id', '=', run.id)
+      .execute();
+    const ex = executor(dir('image'), undefined, {
+      pull: async (_e, _i, _s, _d, ranIn = []) => {
+        before.push(ranIn);
+        if (before.length === 2) throw new Error('Signing in failed: connection refused');
+        return { line: 'pulled', ids: ['a1', 'b2'] };
+      },
+    });
+    await ex.start();
+    try {
+      await stateIs(run.id, 'waiting');
+      await approve(run.id);
+      await stateIs(run.id, 'failed');
+    } finally {
+      await ex.stop();
+    }
+    expect(before).toEqual([[], ['a1', 'b2']]);
+    expect((await queue.get(run.id))?.error).toMatch(
+      /^Stopped before its next part: Signing in failed.*What the parts before it did stands/,
+    );
   });
 });

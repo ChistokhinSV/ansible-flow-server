@@ -12,15 +12,19 @@ import { hide } from '../runs/hide';
 import { maskView, secretTexts } from '../runs/hideRun';
 import type { Announce, GateSpec, JobLink, JobSecrets, LastGate } from '../runs/jobLink';
 import type { Outcome, StepRecord } from '../runs/queue';
+import { notBegun } from '../runs/words';
 import type { Workdir } from '../runs/workdir';
 import type { WorkerJob, WorkerSecrets } from '../workers/jobs';
 import { type Reply, type ServerClient, Unreachable } from './client';
-import { NOT_STARTED, type Outbox } from './outbox';
+import type { Outbox } from './outbox';
 import { unknownYet } from './reports';
 import type { Snapshots } from './snapshots';
 
 /** The server refused a call the job cannot go on without. */
 export class JobGone extends Error {}
+
+/** Whether an earlier part of the job's run ran (it goes on after an approval). */
+export const partBefore = (job: WorkerJob): boolean => !!job.gate || !!job.run.startedAt;
 
 export interface RemoteLinkDeps {
   client: ServerClient;
@@ -44,6 +48,8 @@ export interface RemoteLinkDeps {
  */
 const START_TRY_MS = 120_000;
 const START_CALL_MS = 15_000;
+/** The part after an approval is waited for longer: a server or database that restarts is no end. */
+const LATER_TRY_MS = 10 * 60_000;
 
 /** How often the run folder's events file is sent while the job runs (it is sent whole). */
 const EVENTS_MS = 5_000;
@@ -79,6 +85,11 @@ export class RemoteLink implements JobLink {
     return this.deps.job.run.id;
   }
 
+  /** An earlier part of the run ran: this job is what follows an approval. */
+  private get later(): boolean {
+    return partBefore(this.deps.job);
+  }
+
   private path(what: string): string {
     return `/api/v1/worker/jobs/${encodeURIComponent(this.id)}/${what}`;
   }
@@ -92,6 +103,8 @@ export class RemoteLink implements JobLink {
         throw e;
       });
     if (reply.status === 200 && reply.body) return reply.body;
+    // The server or its database is away just now: nothing ran, so the job is given back.
+    if (unknownYet(reply.status)) this.cutOff = true;
     throw new JobGone(
       reply.body?.message ?? `The server refused the job's ${what} (${reply.status})`,
     );
@@ -229,10 +242,14 @@ export class RemoteLink implements JobLink {
       await outbox.starting();
     } catch (e) {
       throw new Error(
-        `Not started: the worker cannot write to its disk (${(e as NodeJS.ErrnoException).code ?? (e as Error).message}), so nothing ran on any device. Free space in the worker's data folder and run it again`,
+        notBegun(
+          `the worker cannot write to its disk (${(e as NodeJS.ErrnoException).code ?? (e as Error).message})`,
+          this.later,
+          "Free space in the worker's data folder",
+        ),
       );
     }
-    const tryMs = this.deps.startTryMs ?? START_TRY_MS;
+    const tryMs = this.deps.startTryMs ?? (this.later ? LATER_TRY_MS : START_TRY_MS);
     const until = Date.now() + tryMs;
     let unanswered = false;
     for (let pause = 500; ; pause = Math.min(pause * 2, 5_000)) {
@@ -253,7 +270,10 @@ export class RemoteLink implements JobLink {
         this.started = true;
         await outbox.started().catch((e: Error) => {
           throw new Error(
-            `Not started: the worker could not note on its disk that the run begins (${e.message}), so nothing ran on any device`,
+            notBegun(
+              `the worker could not note on its disk that the run begins (${e.message})`,
+              this.later,
+            ),
           );
         });
         return true;
@@ -272,7 +292,10 @@ export class RemoteLink implements JobLink {
         outbox.state();
         await outbox.push('finish', {
           outcome: 'failed',
-          error: NOT_STARTED,
+          error: notBegun(
+            "the worker did not get the server's answer that it may begin",
+            this.later,
+          ),
           endedAt: new Date().toISOString(),
         });
         outbox.release();
@@ -288,8 +311,17 @@ export class RemoteLink implements JobLink {
     return true;
   }
 
-  async addSegment(segment: { name: string; dir: string }): Promise<boolean> {
-    const body = { name: segment.name, dir: basename(segment.dir) };
+  async ranIn(): Promise<string[]> {
+    return this.deps.job.ranIn ?? [];
+  }
+
+  async addSegment(segment: { name: string; dir: string; image?: string[] }): Promise<boolean> {
+    const body = {
+      name: segment.name,
+      dir: basename(segment.dir),
+      // A server of an earlier release refuses what it does not know.
+      ...(segment.image && this.deps.job.ranIn ? { image: segment.image.slice(0, 100) } : {}),
+    };
     if (!this.started) {
       // The first segment starts the job: the server must say it is still this worker's.
       if (!(await this.begin('segments', body))) return false;

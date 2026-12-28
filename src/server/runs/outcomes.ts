@@ -281,7 +281,8 @@ export async function runResults(
   })
     // AFS-516: "not reached" of a lost run would be a guess: nobody heard how far it went on.
     .map((o) =>
-      run.state === 'lost' && o.outcome === 'not reached'
+      // Nor did a run that recorded nothing of what it did say so.
+      (run.state === 'lost' || short?.blind) && o.outcome === 'not reached'
         ? { ...o, outcome: 'stopped' as const, ok: false }
         : o,
     )

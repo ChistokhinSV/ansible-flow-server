@@ -22,6 +22,7 @@ import type { ScenarioResult } from '@ansible-flow/core/scenario/scenarios';
 import type { Logger } from '../log';
 import { WORKER_RESTARTED } from '../runs/cut';
 import { maskAnswer, maskEvents, maskJson, maskView } from '../runs/hideRun';
+import { notBegun } from '../runs/words';
 import type { EventItem } from '../workers/jobs';
 
 export type Route = 'events' | 'segments' | 'wait' | 'finish';
@@ -75,12 +76,6 @@ const MAX_GAP = 2_000;
 const LEAST_BYTES = 8 * 1024;
 /** What the server takes as an error at most (its route's limit). */
 const MAX_ERROR = 4_000;
-
-/** Why a run did not begin though the server may have it as started. */
-export const NOT_STARTED =
-  "Not started: the worker did not get the server's answer that it may begin, so nothing ran on any device. Run it again";
-const NOT_STARTED_RESTART =
-  "Not started: the worker restarted before it had the server's answer that it may begin, so nothing ran on any device. Run it again";
 
 const note = (text: string): EventItem => ({
   kind: 'output',
@@ -200,6 +195,8 @@ export interface SpooledJob {
   token: string;
   /** The server the token is for: never sent to another. */
   server: string;
+  /** What it runs is a later part of its run: devices had an earlier one. */
+  later?: true;
 }
 
 export interface OutboxDeps {
@@ -549,7 +546,10 @@ export class Outbox {
       await outbox.keep('finish', {
         outcome: 'failed',
         error: names.includes(STARTING_FILE)
-          ? NOT_STARTED_RESTART
+          ? notBegun(
+              "the worker restarted before it had the server's answer that it may begin",
+              !!job.later,
+            )
           : `${WORKER_RESTARTED}: what it said until then was sent, the rest of the run is not known. Hosts may be part-way through a step`,
         endedAt: new Date().toISOString(),
       });
