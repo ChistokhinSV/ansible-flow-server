@@ -17,6 +17,7 @@ import { runInventory } from '../../src/server/inventories/credentials';
 import {
   answerText,
   InventoryReads,
+  READS_AT_ONCE,
   READS_KEPT,
   type SourceRead,
   sourceFile,
@@ -746,5 +747,70 @@ describe('dynamic workspace inventories', () => {
     const count = reads.length;
     await inventoryReads.tick();
     expect(reads.length).toBe(count);
+  });
+  it('a source that never answers holds up no other, also when more become due meanwhile', async () => {
+    const setUp = async (name: string) => {
+      const id = (
+        await call('POST', `/workspaces/${workspace}/inventories`, { name, kind: 'dynamic' })
+      ).json.id as string;
+      const row = await db()
+        .selectFrom('workspace_inventory')
+        .select('text')
+        .where('id', '=', id)
+        .executeTakeFirstOrThrow();
+      await db()
+        .updateTable('workspace_inventory')
+        .set({ text: `${row.text}\n# ${name}\n`, next_read_at: '2000-01-01T00:00:00.000Z' })
+        .where('id', '=', id)
+        .execute();
+      return id;
+    };
+    const readOf = async (id: string) =>
+      (
+        await db()
+          .selectFrom('workspace_inventory')
+          .select('last_read')
+          .where('id', '=', id)
+          .executeTakeFirstOrThrow()
+      ).last_read;
+    let release = () => {};
+    const hanging = new Promise<string>((_, reject) => {
+      release = () => reject(new Error('The read took longer than 5 minutes and was stopped'));
+    });
+    let going = 0;
+    let most = 0;
+    held = async (r) => {
+      most = Math.max(most, ++going);
+      try {
+        return await (r.text.includes('# silent') ? hanging : listed({ 'fw-01': '192.0.2.10' }));
+      } finally {
+        going--;
+      }
+    };
+    const silent = await setUp('silent');
+    const good = await setUp('good');
+    const first = inventoryReads.tick();
+    try {
+      await expect.poll(() => readOf(good)).toBe(1);
+      // Added while the first look still waits: the next look reads it, and not the silent one again.
+      const later = await Promise.all([1, 2, 3, 4, 5, 6].map((n) => setUp(`later ${n}`)));
+      const before = reads.length;
+      await inventoryReads.tick();
+      expect(await Promise.all(later.map(readOf))).toEqual(later.map(() => 1));
+      expect(reads.length - before).toBe(later.length);
+      expect(most).toBeLessThanOrEqual(READS_AT_ONCE);
+      expect(await readOf(silent)).toBeNull();
+    } finally {
+      release();
+      await first;
+      held = undefined;
+    }
+    const row = await db()
+      .selectFrom('workspace_inventory')
+      .select(['read_error', 'next_read_at'])
+      .where('id', '=', silent)
+      .executeTakeFirstOrThrow();
+    expect(row.read_error).toContain('took longer than 5 minutes');
+    expect(Date.parse(row.next_read_at as string)).toBeGreaterThan(Date.now());
   });
 });

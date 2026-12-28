@@ -63,8 +63,21 @@ type Part = keyof typeof PARTS;
 const partOf = (key: string) =>
   (Object.keys(PARTS) as Part[]).find((p) => (PARTS[p] as readonly string[]).includes(key));
 /** AFS-494: the parts one credential gives another's host unless they are taken away. */
-const SECRET_PARTS = ['key', 'password', 'become'] as const;
-type SecretPart = (typeof SECRET_PARTS)[number];
+const TAKEN_PARTS = ['key', 'password', 'become', 'method', 'becomeUser'] as const;
+type TakenPart = (typeof TAKEN_PARTS)[number];
+/** How to become, and as whom. */
+const BECOME_PARTS: readonly Part[] = ['become', 'method', 'becomeUser'];
+/**
+ * Those set to null, which is to Ansible as if nobody had set them: the step's own `become_user`
+ * and `become_method` count, else Ansible's defaults. An empty text would win over the step's.
+ */
+const NULLED: readonly Part[] = ['method', 'becomeUser'];
+const taken = (vars: Record<string, unknown>) =>
+  new Set(
+    Object.keys(vars)
+      .map(partOf)
+      .filter((p): p is TakenPart => (TAKEN_PARTS as readonly unknown[]).includes(p)),
+  );
 
 /** One `afs_credential` as it is written, with the hosts or the group it is written on. */
 interface Place {
@@ -81,6 +94,8 @@ interface Place {
 interface Connections {
   places: Place[];
   own: { group: Map<string, Set<Part>>; host: Map<string, Set<Part>> };
+  /** The become methods and users written in the inventory itself, by `g <group>` or `h <host>`. */
+  become: Map<string, Map<Part, unknown>>;
   priority: Map<string, number>;
 }
 
@@ -97,6 +112,7 @@ function connectionsOf(
   const out: Connections = {
     places: [],
     own: { group: new Map(), host: new Map() },
+    become: new Map(),
     priority: new Map(),
   };
   const mapAt = (node: unknown) => {
@@ -123,6 +139,12 @@ function connectionsOf(
         each(target, name, JSON.stringify(isNode(pair.value) ? pair.value.toJS(doc) : pair.value));
       const part = partOf(name);
       if (part) for (const n of names) own.set(n, (own.get(n) ?? new Set()).add(part));
+      if (part && NULLED.includes(part))
+        for (const n of names) {
+          const at = target.group !== undefined ? `g ${n}` : `h ${n}`;
+          const value = isNode(pair.value) ? pair.value.toJS(doc) : pair.value;
+          out.become.set(at, (out.become.get(at) ?? new Map()).set(part, value));
+        }
       if (name === 'ansible_group_priority' && target.group !== undefined) {
         const n = Number(isScalar(pair.value) ? pair.value.value : Number.NaN);
         if (Number.isInteger(n)) out.priority.set(target.group, n);
@@ -236,6 +258,25 @@ export function hostCredentials(model: InventoryModel, text: string): Map<string
   return result;
 }
 
+/**
+ * The text with an `all` group to put variables on: Ansible has that group whether an inventory
+ * writes it or not, and one with no hosts changes nothing.
+ */
+function withAll(text: string): string {
+  const doc = parseDocument(text, { uniqueKeys: false, logLevel: 'error' });
+  const top = doc.contents;
+  if (!isMap(top) || doc.has('all')) return text;
+  if (top.flow) {
+    const at = text.indexOf('{', top.range?.[0]) + 1;
+    return `${text.slice(0, at)}all: {}, ${text.slice(at)}`;
+  }
+  // On a line of its own before the first group's, however that one is written.
+  const first = top.items[0]?.key;
+  const at = text.lastIndexOf('\n', ((isNode(first) && first.range?.[0]) || 0) - 1) + 1;
+  const indent = /^ */.exec(text.slice(at))?.[0] ?? '';
+  return `${text.slice(0, at)}${indent}all: {}\n${text.slice(at)}`;
+}
+
 /** Where a host is reached: another value is another device under the same name. */
 const ADDRESS_VARS = ['ansible_host', 'ansible_ssh_host', 'ansible_port', 'ansible_ssh_port'];
 
@@ -325,10 +366,18 @@ export async function checkBindings(
  * became 384, see answer.ts): one with a template's sign in it stays a text there too.
  */
 const looksLikeTemplate = (value: string) => /\{[{%#]/.test(value);
-const yamlValue = (value: string) =>
-  `${looksLikeTemplate(value) ? '!unsafe ' : ''}${JSON.stringify(value)}`;
-const answerValue = (value: string): unknown =>
-  looksLikeTemplate(value) ? { __ansible_unsafe: value } : value;
+const yamlValue = (value: Given) =>
+  typeof value === 'object'
+    ? JSON.stringify(value?.written ?? null)
+    : `${looksLikeTemplate(value) ? '!unsafe ' : ''}${JSON.stringify(value)}`;
+const answerValue = (value: Given): unknown => {
+  const given = typeof value === 'object' ? (value?.written ?? null) : value;
+  return typeof given === 'string' && looksLikeTemplate(given)
+    ? { __ansible_unsafe: given }
+    : given;
+};
+/** A credential's value; one its author wrote in the inventory, said again; null: as if not set. */
+type Given = string | { written: unknown } | null;
 
 /** The variables a credential gives its hosts; an SSH key's file is written into `keysDir`. */
 function varsOf(c: Revealed, keyPath: string): Record<string, string> {
@@ -372,15 +421,12 @@ export interface OperationConnection {
   key?: { file: string } | 'agent';
 }
 
-const PART_OF_KIND: Partial<Record<Revealed['kind'], SecretPart>> = {
-  ssh_key: 'key',
-  login: 'password',
-  become: 'become',
-};
-const PART_NAME: Record<SecretPart, string> = {
+const PART_NAME: Record<TakenPart, string> = {
   key: 'SSH key',
   password: 'login password',
   become: 'become password',
+  method: 'become method',
+  becomeUser: 'become user',
 };
 
 /**
@@ -390,7 +436,8 @@ const PART_NAME: Record<SecretPart, string> = {
  * (as extra variables they would win over every group). Undefined: the inventory names none.
  *
  * AFS-494: a host connects with the credentials named for it and no others, so where an outer
- * group's or the operation's key or password would reach it too, that part is set empty. A place
+ * group's or the operation's key or password would reach it too, that part is set empty, and
+ * another credential's become method and user are taken away as well (NULLED). A place
  * that names only a become password says nothing of how to connect: that stays as it was. What
  * somebody wrote in the inventory itself (`ansible_user`, a key file) is left as it is.
  */
@@ -435,35 +482,27 @@ export async function runInventory(
       ofOperation[key] = operation.vars[key];
       out.moved.push(key);
     }
-  const operationGives = new Set<SecretPart>([
-    ...(operation.key ? (['key'] as const) : []),
-    ...(ofOperation.ansible_password !== undefined ? (['password'] as const) : []),
-    ...(ofOperation.ansible_become_password !== undefined ? (['become'] as const) : []),
-  ]);
+  const operationGives = taken(ofOperation);
+  if (operation.key) operationGives.add('key');
 
   // What each place gives. An empty list is "the operation's own", said again beneath a group.
   const varsAt: Record<string, string>[] = [];
-  const givesAt: Set<SecretPart>[] = [];
+  const givesAt: Set<TakenPart>[] = [];
   for (const place of read.places) {
     const vars: Record<string, string> = {};
-    const gives = new Set<SecretPart>();
     for (const name of place.names) {
       const c = byName.get(name);
       if (!c) throw new Error(`The inventory names the credential "${name}", which is gone`);
       Object.assign(vars, varsOf(c, c.kind === 'ssh_key' ? await keyOf(c) : ''));
-      const part = PART_OF_KIND[c.kind];
-      if (part) gives.add(part);
       for (const v of Object.values(c.secret)) if (v) out.secrets.push(v);
     }
     if (!place.names.length) {
       Object.assign(vars, ofOperation);
       if (typeof operation.key === 'object')
         for (const key of PARTS.key) vars[key] = operation.key.file;
-      for (const part of operationGives)
-        if (part !== 'key' || typeof operation.key === 'object') gives.add(part);
     }
     varsAt.push(vars);
-    givesAt.push(gives);
+    givesAt.push(taken(vars));
   }
 
   // Which parts that a host is not given by its own credentials would come from another's.
@@ -472,11 +511,34 @@ export async function runInventory(
     for (const k of p.group !== undefined ? [`g ${p.group}`] : (p.hosts ?? []).map((h) => `h ${h}`))
       layers.set(k, [...(layers.get(k) ?? []), i]);
   });
-  const empty = read.places.map(() => new Set<SecretPart>());
-  const without = new Map<SecretPart, number>();
+  const empty = read.places.map(() => new Set<TakenPart>());
+  /**
+   * For a place that gives no method or no become user: the hosts that would get another
+   * credential's, and what each host is to have instead (`all`: also those that get no other's).
+   */
+  const nulled = read.places.map(
+    () => new Map<TakenPart, { of: Map<string, Given>; all: Map<string, Given> }>(),
+  );
+  const without = new Map<TakenPart, number>();
   let withAgent = 0;
   const connects = (i: number) =>
     !read.places[i]?.names.length || givesAt[i]?.has('key') || givesAt[i]?.has('password');
+  const onAll = read.places.findLastIndex((p) => p.group === 'all');
+  // Named on `all`, the credentials are every host's: only a user they do not say is left, and
+  // how to connect when they are for becoming only.
+  const putOnAll = Object.fromEntries(
+    Object.entries(ofOperation).filter(
+      ([key]) =>
+        !(
+          onAll >= 0 &&
+          (connects(onAll) || key.startsWith('ansible_become')) &&
+          (key !== 'ansible_user' ||
+            varsAt[onAll]?.ansible_user !== undefined ||
+            read.own.group.get('all')?.has('user'))
+        ),
+    ),
+  );
+  const partsOnAll = taken(putOnAll);
   const order = groupsInOrder(model, read.priority);
   for (const h of model.hosts) {
     const all = [...order(h).map((g) => `g ${g}`), `h ${h.name}`];
@@ -488,42 +550,61 @@ export async function runInventory(
     if (connecting !== undefined && named(connecting) && operation.key === 'agent') withAgent++;
     const ownOf = (k: string, part: Part) =>
       (k.startsWith('g ') ? read.own.group : read.own.host).get(k.slice(2))?.has(part) ?? false;
-    for (const part of SECRET_PARTS) {
-      const at = part === 'become' ? last : connecting;
+    for (const part of TAKEN_PARTS) {
+      const at = BECOME_PARTS.includes(part) ? last : connecting;
       if (at === undefined || givesAt[at]?.has(part)) continue;
       // The operation's variables are put on `all` over what is written there; its key is not.
+      const operationOn = (k: string) =>
+        k === 'g all' &&
+        part !== 'key' &&
+        (NULLED.includes(part) ? partsOnAll : operationGives).has(part);
       const source = all.findLast(
         (k) =>
-          (k === 'g all' && part !== 'key' && operationGives.has(part)) ||
+          operationOn(k) ||
           ownOf(k, part) ||
           layers.get(k)?.some((i) => i !== at && givesAt[i]?.has(part)),
       );
-      const written =
-        source !== undefined &&
-        ownOf(source, part) &&
-        !(source === 'g all' && part !== 'key' && operationGives.has(part));
-      if (written || (!source && !(part === 'key' && operationGives.has('key')))) continue;
-      empty[at]?.add(part);
-      if (named(at) && part === 'become') without.set(part, (without.get(part) ?? 0) + 1);
+      const written = source !== undefined && ownOf(source, part) && !operationOn(source);
+      const none = written || (!source && !(part === 'key' && operationGives.has('key')));
+      if (NULLED.includes(part)) {
+        const seen = nulled[at]?.get(part) ?? { of: new Map(), all: new Map() };
+        nulled[at]?.set(part, seen);
+        // What the inventory itself says counts, wherever it is written.
+        const by = all.findLast((k) => read.become.get(k)?.has(part));
+        const value: Given = by ? { written: read.become.get(by)?.get(part) } : null;
+        if (!none) seen.of.set(h.name, value);
+        // Written nearer than the place, it wins over whatever the place says.
+        if (!(written && all.indexOf(source) > all.findIndex((k) => layers.get(k)?.includes(at))))
+          seen.all.set(yamlValue(value), value);
+      }
+      if (none) continue;
+      if (!NULLED.includes(part)) empty[at]?.add(part);
+      if (named(at) && (part === 'become' || (NULLED.includes(part) && givesAt[at]?.has('become'))))
+        without.set(part, (without.get(part) ?? 0) + 1);
     }
   }
 
-  const onAll = read.places.findLastIndex((p) => p.group === 'all');
   const ops: InventoryChangeOp[] = [];
   const changes: AnswerChange[] = [];
   /** The words put in for a value that needs a mark, which the designer's writer cannot give. */
   const marked = new Map<string, string>();
-  for (const [key, value] of Object.entries(ofOperation)) {
-    // Named on `all`, the credentials are every host's: only a user they do not say is left, and
-    // how to connect when they are for becoming only.
-    if (
-      onAll >= 0 &&
-      (connects(onAll) || key.startsWith('ansible_become')) &&
-      (key !== 'ansible_user' ||
-        varsAt[onAll]?.ansible_user !== undefined ||
-        read.own.group.get('all')?.has('user'))
-    )
-      continue;
+  // Taken away for all of a place at once, or host by host where they are to have different ones.
+  const instead = read.places.map(() => new Map<TakenPart, Given>());
+  const alone = new Map<string, string>();
+  nulled.forEach((parts, i) => {
+    for (const [part, { of, all }] of parts)
+      if (of.size && all.size === 1) instead[i]?.set(part, [...all.values()][0] ?? null);
+      else
+        for (const [host, value] of of) {
+          const key = PARTS[part][0];
+          const word = `afs-${randomUUID()}`;
+          marked.set(word, yamlValue(value));
+          ops.push({ op: 'set_var', host, key, value: word, where: 'inventory' });
+          changes.push({ host, set: { [key]: answerValue(value) } });
+          alone.set(host, PART_NAME[part]);
+        }
+  });
+  for (const [key, value] of Object.entries(putOnAll)) {
     let written = value;
     if (looksLikeTemplate(value)) {
       written = `afs-${randomUUID()}`;
@@ -541,9 +622,20 @@ export async function runInventory(
   let base = text;
   let places = read.places;
   if (ops.length && !isAnswer(text)) {
-    const plan = planInventoryChanges(data as never, ops);
-    if ('error' in plan) throw new Error(plan.error);
-    base = plan.writes[0]?.text ?? text;
+    const written = withAll(text);
+    const plan = planInventoryChanges(
+      (written === text ? data : (await readData(written)).data) as never,
+      ops,
+    );
+    if ('error' in plan) {
+      const [host, what] = [...alone][0] ?? [];
+      throw new Error(
+        host
+          ? `The credentials named for ${host} say no ${what}, and it would get another credential's: give one of them a ${what}, or write ${host} on a line of its own in the inventory (${plan.error})`
+          : plan.error,
+      );
+    }
+    base = plan.writes[0]?.text ?? written;
     for (const [word, value] of marked) {
       const parts = base.split(word);
       if (parts.length !== 2)
@@ -555,7 +647,7 @@ export async function runInventory(
       throw new Error('The inventory could not be prepared for the run: its credentials moved');
   }
   /** By where it is written: an anchored block is one text for each group that repeats it. */
-  const edits = new Map<number, { place: Place; set: Record<string, string> }>();
+  const edits = new Map<number, { place: Place; set: Record<string, Given> }>();
   read.places.forEach((place, i) => {
     const targets = place.group !== undefined ? [place.group] : (place.hosts ?? []);
     const own = place.group !== undefined ? read.own.group : read.own.host;
@@ -568,7 +660,8 @@ export async function runInventory(
       ...[...(empty[i] ?? [])]
         .flatMap((part) => PARTS[part].slice(0, part === 'key' ? 2 : 1))
         .map((key) => [key, '']),
-    ]) as Record<string, string>;
+      ...[...(instead[i] ?? [])].map(([part, value]) => [PARTS[part][0], value]),
+    ]) as Record<string, Given>;
     for (const target of targets)
       changes.push({
         ...(place.group !== undefined ? { group: target } : { host: target }),

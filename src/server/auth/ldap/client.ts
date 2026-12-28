@@ -58,7 +58,12 @@ const TIMEOUT_MS = 15_000;
 
 export const ldapConnect: Connect = async ({ url, startTls }) => {
   const client = new Client({ url, timeout: TIMEOUT_MS, connectTimeout: TIMEOUT_MS });
-  if (startTls) await client.startTLS({});
+  if (startTls) {
+    // What the certificate is checked for: over a socket that is open already, Node does not know
+    // an address it was opened to, and checks for `localhost` instead.
+    const host = new URL(url).hostname.replace(/^\[(.*)\]$/, '$1') || 'localhost';
+    await client.startTLS({ host });
+  }
   return {
     async bind(dn, password) {
       try {

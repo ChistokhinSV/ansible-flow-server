@@ -60,7 +60,7 @@ const rejectedWay = (doc: Parameters<typeof rejectedPath>[0], gate: string) => {
 import { CONTAINER } from '@ansible-flow/core/run/command';
 import type { Schema } from '../db/schema';
 import { schemaIssues } from '../flows';
-import type { SourceRead } from '../inventories/reader';
+import { ANSWER_MAX_BYTES, type SourceRead } from '../inventories/reader';
 import { readSettings } from '../inventories/source';
 import { INVENTORY_FILE, inventoryGone, PROBE_INVENTORY } from '../inventories/store';
 import { cannotWait, hasApproval } from '../launch/approvalPlaces';
@@ -79,7 +79,7 @@ import type { ProjectSync } from '../projects/sync';
 import type { MasterKey } from '../secrets/masterKey';
 import type { Caller } from '../secrets/providers/clients';
 import { type CatalogState, ModuleCatalogs } from './catalogs';
-import { type Following, followContainer } from './container';
+import { containerOutput, type Following, followContainer } from './container';
 import { AGENT_FAILURES, CredentialProblem } from './credentials';
 import { NO_EVENTS } from './cut';
 import { keepInspected } from './debugStore';
@@ -611,7 +611,9 @@ export class Executor implements Stepper {
   async readInventorySource(read: SourceRead): Promise<string> {
     const engine = this.options.runner ? undefined : this.engine;
     if (!engine) throw new Error('No container engine answers on this server');
-    const dir = join(this.options.dataDir, 'secrets-tmp', `inventory-${randomUUID()}`);
+    const id = randomUUID();
+    const dir = join(this.options.dataDir, 'secrets-tmp', `inventory-${id}`);
+    const name = `afs-inventory-${id}`;
     await mkdir(dir, { recursive: true, mode: 0o755 });
     try {
       // The image's own user reads it, whoever the server runs as.
@@ -621,6 +623,8 @@ export class Executor implements Stepper {
         [
           'run',
           '--rm',
+          '--name',
+          name,
           ...this.labelOptions,
           '-v',
           `${dir}:/afs-inventory:ro`,
@@ -636,31 +640,11 @@ export class Executor implements Stepper {
         ],
         this.toHost,
       );
-      return await new Promise<string>((resolve, reject) => {
-        execFile(
-          engine,
-          args,
-          {
-            env: { ...process.env, ...read.env },
-            maxBuffer: 40 * 1024 * 1024,
-            timeout: INVENTORY_READ_MS,
-            windowsHide: true,
-          },
-          (err, stdout, stderr) => {
-            if (err)
-              reject(
-                new Error(
-                  [
-                    ...(err.killed ? ['The read took longer than 5 minutes'] : []),
-                    String(stderr).trim(),
-                  ]
-                    .filter(Boolean)
-                    .join('\n') || err.message,
-                ),
-              );
-            else resolve(String(stdout));
-          },
-        );
+      return await containerOutput(engine, args, {
+        env: read.env,
+        timeoutMs: INVENTORY_READ_MS,
+        maxBytes: ANSWER_MAX_BYTES,
+        remove: () => run(engine, ['rm', '-f', '-v', name], 60_000),
       });
     } finally {
       await rm(dir, { recursive: true, force: true });

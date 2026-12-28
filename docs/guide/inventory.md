@@ -255,11 +255,14 @@ on a range such as `sw-[01:03]`, it is that of every host of the range.
 
 A host that has credentials named for it uses **only those**: no key or password of an outer group
 or of the operation is offered to it. So name everything it needs: with only a login or an SSH key
-named, it gets no become password, and the run's output says for how many hosts that is so. Three
-things to know:
+named, it gets no become password, and the run's output says for how many hosts that is so. Things
+to know:
 
 - A host or group that names only a become password still connects as it would without it: with the
   key or login of an outer group, else the operation's.
+- How to become is one credential, whole: its password, method and user. One without a method or a
+  user takes neither from another credential. The step's own `become_method` and `become_user`
+  then count, or what the inventory itself says, else Ansible's defaults (`sudo` to `root`).
 - An SSH key without a user name signs in as the user the host would have otherwise: the
   inventory's `ansible_user`, or that of an outer credential or of the operation.
 - When the operation's SSH key has a passphrase, it is held by an ssh-agent for the whole run, and
@@ -305,6 +308,9 @@ The server reads it with `ansible-inventory` in a container on its own engine:
   tokens there, not in the configuration.
 - **How often**: every hour by default, from every 15 minutes to every day, or only when asked.
   **Read now** reads it at once, and a saved change of its configuration or settings is read soon.
+- **How long**: a read that takes longer than 5 minutes is stopped, with its container, and counts as
+  failed. Up to four inventories are read at once on their schedule, so a source that does not answer
+  does not hold up the others.
 
 The answer is kept: **Hosts and groups** shows it (read-only: change hosts at their source), with
 when it was read. Launches and the launch form use the newest good answer, and a run keeps the

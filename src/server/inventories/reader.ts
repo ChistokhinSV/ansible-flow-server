@@ -30,6 +30,8 @@ class Moved extends Error {}
 
 /** How often the schedule is looked at. */
 const TICK_MS = 60_000;
+/** Reads of the schedule at once: a source that does not answer holds one place, not the others. */
+export const READS_AT_ONCE = 4;
 /** An answer is at most this large. */
 export const ANSWER_MAX_BYTES = 32 * 1024 * 1024;
 
@@ -105,7 +107,10 @@ export class InventoryReads {
     string,
     { now: Promise<ReadOutcome>; next?: Promise<ReadOutcome> }
   >();
-  private ticking = false;
+  /** Those the schedule reads now or next, and what waits for a place. */
+  private readonly taken = new Set<string>();
+  private free = READS_AT_ONCE;
+  private readonly waiting: (() => void)[] = [];
 
   constructor(private readonly deps: ReaderDeps) {}
 
@@ -165,24 +170,38 @@ export class InventoryReads {
     return this.reading.has(id);
   }
 
-  /** Reads the inventories whose time came, one after another. */
+  /** Reads the inventories whose time came, a few at once; a tick before may still be reading. */
   async tick(): Promise<void> {
-    if (this.ticking) return;
-    this.ticking = true;
     try {
       const due = await this.deps.db
         .selectFrom('workspace_inventory')
-        .select('id')
+        .select(['id', 'failed_at'])
         .where('kind', '=', 'dynamic')
         .where('next_read_at', 'is not', null)
         .where('next_read_at', '<=', this.now().toISOString())
         .orderBy('next_read_at')
         .execute();
-      for (const { id } of due) await this.read(id);
+      // Those that failed last time come last: many of them would take every place first.
+      due.sort((a, b) => Number(a.failed_at !== null) - Number(b.failed_at !== null));
+      const more = due.filter(({ id }) => !this.taken.has(id));
+      for (const { id } of more) this.taken.add(id);
+      await Promise.all(more.map(({ id }) => this.inPlace(id)));
     } catch (e) {
       this.deps.log.warn({ err: (e as Error).message }, 'inventory schedule');
+    }
+  }
+
+  /** Reads it when one of the schedule's places is free. */
+  private async inPlace(id: string): Promise<void> {
+    if (this.free > 0) this.free--;
+    else await new Promise<void>((r) => this.waiting.push(r));
+    try {
+      await this.read(id);
     } finally {
-      this.ticking = false;
+      this.taken.delete(id);
+      const next = this.waiting.shift();
+      if (next) next();
+      else this.free++;
     }
   }
 
