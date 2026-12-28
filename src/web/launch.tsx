@@ -1071,6 +1071,11 @@ function WillRun({
         <dt>Approval</dt>
         <dd data-will-approvals>{approvalWords(approvals, real)}</dd>
       </dl>
+      {form.inventoryProblem && (
+        <p className="notice error" role="note" data-inventory-problem>
+          A run will not start: {form.inventoryProblem}
+        </p>
+      )}
       <h3>What runs</h3>
       <dl className="facts">
         <dt>Flow</dt>
@@ -1691,6 +1696,7 @@ export function LaunchConfigPage({
         Object.entries(t).filter(([n]) => flowFields.some((f) => f.name === n && f.secret)),
       ),
     );
+  const savedNote = useRef<HTMLParagraphElement>(null);
   const keeping = useChangedSince({
     body: () => ({ inputs: typedInputs(texts) }),
     opened: { inputs: typedInputs(Object.fromEntries(flowFields.map((f) => [f.name, f.text]))) },
@@ -1721,6 +1727,7 @@ export function LaunchConfigPage({
       form.reload();
     },
     labels: { inputs: 'Start values' },
+    after: () => savedNote.current,
   });
   const c = config.data;
   // AFS-152: a project or a configuration not there (or not shared): what was looked for, with a
@@ -2774,7 +2781,7 @@ export function LaunchConfigPage({
                   </p>
                 )}
                 {saved && (
-                  <p className="notice" role="status">
+                  <p className="notice" role="status" ref={savedNote} tabIndex={-1}>
                     {saved}
                   </p>
                 )}
@@ -2964,6 +2971,7 @@ function ConfigForm(props: {
       {...props}
       {...(again ? { existing: again.config } : {})}
       justSaved={!!again?.saved}
+      anew={!!again}
       onAnew={(config, saved) => setAgain({ config, saved, turn: (again?.turn ?? 0) + 1 })}
     />
   );
@@ -2996,6 +3004,7 @@ function ConfigFields({
   onSaved,
   onCancel,
   justSaved,
+  anew,
   onAnew,
 }: {
   workspace: string;
@@ -3004,6 +3013,8 @@ function ConfigFields({
   onSaved(saved: LaunchConfig): void;
   onCancel?(): void;
   justSaved: boolean;
+  /** Drawn anew by a button that went with the old fields: the focus goes to Save. */
+  anew: boolean;
   /** Its fields start again from this configuration. */
   onAnew(config: LaunchConfig, saved: boolean): void;
 }) {
@@ -3062,6 +3073,9 @@ function ConfigFields({
   // it goes back to Save (the "Saved." note is beside it).
   const saveButton = useRef<HTMLButtonElement>(null);
   const landSaved = useFocusLanding();
+  useEffect(() => {
+    if (anew) landSaved(() => saveButton.current);
+  }, [anew, landSaved]);
   // AFS-337: where its runs go: the targets as rows, and the last resort or none.
   const [targets, setTargets] = useState(() => draftsOf(existing?.targets));
   const [noResort, setNoResort] = useState(existing?.lastResort === 'none');

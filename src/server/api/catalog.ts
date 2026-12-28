@@ -919,7 +919,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     C,
   )(
-    'What a launch would run, or what stands in its way (422). `plan` is the facts it would run with (commit, flow, mode, targets and devices in order, inventory and its version, inputs with secrets only as given or stored, credentials, image, approvals, steps that change devices in a check); `expect` is their fingerprint, to launch with. Send `devices` (host names) to hold the run to fewer devices than its inputs name: each must be one the launch would run on, else 422 and nothing runs',
+    'What a launch would run, or what stands in its way (422). `plan` is the facts it would run with (commit, flow, mode, targets and devices in order, inventory and its version, inputs with secrets only as given or stored, credentials, image, approvals, steps that change devices in a check); `expect` is their fingerprint, to launch with; `form.inventoryProblem` says why Ansible would not read the inventory to its end (the run then does not start). Send `devices` (host names) to hold the run to fewer devices than its inputs name: each must be one the launch would run on, else 422 and nothing runs',
     json(ANSWERS.launchCheck),
   ),
   'POST /api/v1/operations/:id/facts': S(

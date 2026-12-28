@@ -461,6 +461,43 @@ describe('People and groups', () => {
     ]);
   });
 
+  it('saved on top of a change of somebody else: the refusal goes, the focus stays in the form', async () => {
+    let g: Record<string, unknown> = { ...netops, email: 'net@example.com' };
+    routes = {
+      'GET /session': () => ({ body: dana }),
+      'GET /groups/g1': () => ({ body: g }),
+      'GET /users': () => ({ body: [dana, omar] }),
+      'GET /groups/g1/grants': () => ({ body: [] }),
+      'GET /groups/g1/operation-grants': () => ({ body: [] }),
+      'PATCH /groups/g1': (body) => {
+        const { was, ...now } = body as { was: Record<string, unknown> };
+        if (was.email !== g.email)
+          return {
+            status: 409,
+            body: {
+              error: 'changed_since',
+              message: 'The group was changed by someone else, so nothing was saved',
+              now: { email: g.email },
+            },
+          };
+        g = { ...g, ...now };
+        return { body: g };
+      },
+    };
+    open('/admin/groups/g1');
+    fireEvent.change(await screen.findByLabelText('Group name'), { target: { value: 'net-ops' } });
+    g = { ...g, email: 'ops@example.com' };
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('nothing was saved');
+    const keep = screen.getByRole('button', { name: 'Keep their changes and save mine' });
+    keep.focus();
+    fireEvent.click(keep);
+    await screen.findByText('Saved.');
+    expect(g).toMatchObject({ name: 'net-ops', email: 'ops@example.com' });
+    expect(screen.queryByRole('alert')).toBeNull();
+    await waitFor(() => expect(document.activeElement?.textContent).toBe('Save'));
+  });
+
   it('is not there for someone who is not an administrator', async () => {
     routes = { 'GET /session': () => ({ body: omar }) };
     open('/admin/people');

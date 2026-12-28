@@ -227,6 +227,10 @@ function ScheduleForm({
     overlap: editing?.overlap ?? 'skip',
   });
   const [inputs, setInputs] = useState<Record<string, string>>(editing?.inputs ?? {});
+  // One the schedule gives empty stays so until it is typed in: an empty box is the start value
+  // otherwise, and saving another name put that value back.
+  const [typedIn, setTypedIn] = useState<ReadonlySet<string>>(new Set());
+  const givenEmpty = (name: string) => editing?.inputs[name] === '' && !typedIn.has(name);
   const ids = { kind: useId(), mode: useId(), missed: useId(), overlap: useId() };
   const set = (key: keyof typeof input) => (e: { target: { value: string } }) =>
     setInput((before) => ({ ...before, [key]: e.target.value }));
@@ -249,7 +253,9 @@ function ScheduleForm({
     commit: input.commit.trim() || null,
     missed: input.missed as 'once' | 'skip',
     overlap: input.overlap as 'skip' | 'queue',
-    inputs: Object.fromEntries(Object.entries(inputs).filter(([, v]) => v.trim() !== '')),
+    inputs: Object.fromEntries(
+      Object.entries(inputs).filter(([n, v]) => v.trim() !== '' || givenEmpty(n)),
+    ),
   });
   const [base] = useState(() =>
     editing
@@ -372,16 +378,20 @@ function ScheduleForm({
           {fields.map((f) => {
             const hint = [
               f.description,
-              f.text
-                ? "Empty: the operation's start value."
-                : f.required
-                  ? 'Needed: there is no start value.'
-                  : '',
+              givenEmpty(f.name)
+                ? 'This schedule gives it empty. Type and clear it for the start value.'
+                : f.text
+                  ? "Empty: the operation's start value."
+                  : f.required
+                    ? 'Needed: there is no start value.'
+                    : '',
             ]
               .filter(Boolean)
               .join(' ');
-            const onChange = (e: { target: { value: string } }) =>
+            const onChange = (e: { target: { value: string } }) => {
+              setTypedIn((names) => new Set([...names, f.name]));
               setInputs({ ...inputs, [f.name]: e.target.value });
+            };
             // AFS-153: true or false is picked, as on the launch form, not typed.
             return f.type === 'boolean' ? (
               <Labelled
@@ -405,7 +415,7 @@ function ScheduleForm({
                 // AFS-150: a refusal about this input is shown at it.
                 name={`inputs.${f.name}`}
                 value={inputs[f.name] ?? ''}
-                placeholder={f.text}
+                placeholder={givenEmpty(f.name) ? '(empty)' : f.text}
                 onChange={onChange}
                 hint={hint}
               />
@@ -649,7 +659,17 @@ export function SchedulesSection({
                   , newest commit of <code>{takes.branch}</code>
                 </>
               )}
-              {Object.keys(s.inputs).length > 0 && `, inputs ${Object.keys(s.inputs).join(', ')}`}
+              {Object.keys(s.inputs).length > 0 && (
+                <div data-schedule-inputs>
+                  with{' '}
+                  {Object.entries(s.inputs)
+                    .map(
+                      ([name, v]) =>
+                        `${name}: ${v.length > 120 ? `${v.slice(0, 120)}…` : v || '(empty)'}`,
+                    )
+                    .join('; ')}
+                </div>
+              )}
               <div className="muted">
                 downtime: {s.missed === 'once' ? 'run once' : 'skip'}; still running:{' '}
                 {s.overlap === 'skip' ? 'skip' : 'queue'}

@@ -26,11 +26,16 @@ import { WAS, type Was } from '../changedSince';
 import { environmentImage } from '../environments/image';
 import type { InventoryReads } from '../inventories/reader';
 import {
+  INVENTORY_FILE,
   inventoryConnections,
   inventoryForLaunch,
+  inventoryFs,
   inventoryTextAt,
   PROBE_INVENTORY,
 } from '../inventories/store';
+import { namesIndex } from '../inventory/ansibleNames';
+import { Overlay, refusedInventory } from '../inventory/inventory';
+import { rangeProblem } from '../inventory/ranges';
 import { GitError } from '../projects/git';
 import { getProject } from '../projects/store';
 import type { VarIndexes } from '../projects/vars';
@@ -200,7 +205,9 @@ export async function inputOrigins(
   config: { project: string; flowFile: string },
   form: LaunchForm,
   repo: boolean,
-): Promise<{ origins: Record<string, string>; dynamic?: boolean } | undefined> {
+): Promise<
+  { origins: Record<string, string>; dynamic?: boolean; inventoryProblem?: string } | undefined
+> {
   const flow = await flowAt(deps.git, config.project, form.commit, config.flowFile).catch(
     () => undefined,
   );
@@ -214,12 +221,42 @@ export async function inputOrigins(
           })
           .catch(() => undefined)
       : undefined;
+  const own = form.workspaceInventory;
+  const text =
+    own && repo && deps.db
+      ? await inventoryTextAt(deps.db, own.id, own.version, own.read).catch(() => undefined)
+      : undefined;
+  const named = text
+    ? await namesIndex(inventoryFs(text), { inventory: INVENTORY_FILE })
+    : undefined;
+  const inventoryProblem = named
+    ? (named.refused ?? named.hosts.map(rangeProblem).find((p) => p))
+    : repo && !own
+      ? await repoRefusal(deps, config.project, form)
+      : undefined;
   const uses = flowInputUses(modelOf(flow.doc), index ? { index } : {});
   return {
     origins: Object.fromEntries(Object.entries(uses).map(([name, use]) => [name, use.text])),
     // AFS-410: the devices of a dynamic source are decided when the run starts.
     ...(index?.dynamic ? { dynamic: true } : {}),
+    ...(inventoryProblem ? { inventoryProblem } : {}),
   };
+}
+
+/** Why Ansible would not read the repository's inventory of this launch to its end. */
+async function repoRefusal(
+  deps: Pick<PrepareDeps, 'git'>,
+  project: string,
+  form: Pick<LaunchForm, 'commit' | 'inventory'>,
+): Promise<string | undefined> {
+  try {
+    const tree = await deps.git.tree(project, form.commit);
+    const overlay = new Overlay(deps.git, project, form.commit, tree);
+    return await refusedInventory(overlay.fs(), form.inventory ?? '');
+  } catch {
+    // The run's own check says it.
+    return undefined;
+  }
 }
 
 export function registerLaunch(
@@ -583,6 +620,7 @@ export function registerLaunch(
           ...prepared.form,
           ...(read ? { origins: read.origins } : {}),
           ...(read?.dynamic ? { dynamic: true } : {}),
+          ...(read?.inventoryProblem ? { inventoryProblem: read.inventoryProblem } : {}),
           ...(action?.enabled
             ? {
                 launchForm: {
@@ -784,6 +822,15 @@ export function registerLaunch(
         return reply;
       // AFS-436: the plan as facts, and its fingerprint to launch it with (`expect`).
       const plan = planOf(prepared.launch, prepared.form);
+      // R2T5-11: said to who may read the project's files, as on the launch page.
+      const project = await getProject(deps.db, config.project);
+      const access = await accessOf(deps.db, request);
+      const inventoryProblem =
+        project &&
+        !prepared.form.workspaceInventory &&
+        atLeast(access?.onWorkspace(project.workspace), 'ro')
+          ? await repoRefusal(deps, config.project, prepared.form)
+          : undefined;
       return {
         plan,
         expect: fingerprintOf(plan),
@@ -791,7 +838,7 @@ export function registerLaunch(
           ...withoutSecrets(prepared.launch, prepared.form.fields),
           ...(request.body?.dev ? { dev: request.body.dev } : {}),
         },
-        form: prepared.form,
+        form: { ...prepared.form, ...(inventoryProblem ? { inventoryProblem } : {}) },
       };
     },
   );

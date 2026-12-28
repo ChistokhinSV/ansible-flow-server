@@ -167,7 +167,7 @@ Under **Links** on `/operations/<id>/edit`, you can generate pre-filled URLs
 (`https://flows.example.com/a/<operation id>?<input>=<value>&…`):
 
 - **A link with values**: pre-fill some or all asked inputs to share in tickets, chat or runbooks
-  (runners also have **Copy a link with these values** on the form; where the browser does not let
+  (runners also have **Copy a link with these values** on the form, a start value you emptied included; where the browser does not let
   the page copy, the link is shown under it to copy by hand). Opening a link never starts a run:
   a complete link opens a confirmation page with **Run**, and an incomplete one asks only for the
   missing fields.

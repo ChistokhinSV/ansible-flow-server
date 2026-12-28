@@ -1984,6 +1984,39 @@ describe('Problems at a failure pause', () => {
   });
 });
 
+it('a host its role ended says where, and a device the inventory lacks is said to be so', () => {
+  const view = {
+    state: 'done',
+    notInInventory: ['ghost-01'],
+    summary: {
+      hosts: ['fw-01', 'fw-02'],
+      nodes: {},
+      failures: [],
+      unreachable: [],
+      outcome: { 'fw-02': 'Ansible ended before the host reached an end of the flow' },
+    },
+  } as unknown as Parameters<typeof hostLines>[0];
+  const ended = { host: 'fw-02', title: 'Set the banner', msg: 'Ansible ended before it' };
+  const sets = {
+    total: 3,
+    failed: [ended],
+    unreachable: [],
+    stopped: [],
+    handled: [],
+    notReached: [{ host: 'ghost-01' }],
+    notOk: ['fw-02', 'ghost-01'],
+  } as unknown as Parameters<typeof hostLines>[3];
+  const lines = hostLines(view, 'failed', undefined, sets);
+  expect(lines.find((l) => l.host === 'fw-02')?.why).toEqual({
+    task: 'Set the banner',
+    msg: 'Ansible ended before it',
+  });
+  expect(lines.find((l) => l.host === 'ghost-01')).toMatchObject({
+    words: 'not in the inventory',
+    tone: 'bad-text',
+  });
+});
+
 // Round 1 of the 1.2 exploration (AFS-249, AFS-250).
 describe('a debug run', () => {
   const debugRun = {
@@ -2055,6 +2088,54 @@ describe('a debug run', () => {
       /^went well · in \d+ min$/,
     );
   });
+
+  // A debug run at an approval: the page folded, "Running ..." and only the debugger may act.
+  it.each([false, true])(
+    'asks the approver for the decision, in sight (phone: %s)',
+    async (small) => {
+      phone(small);
+      const pat = { login: 'pat', name: 'Pat Okafor', admin: false };
+      routes = {
+        'GET /session': () => ({ body: pat }),
+        'GET /runs/r1': () => ({
+          body: { ...debugRun, state: 'waiting', pausedBefore: undefined },
+        }),
+        'GET /runs/r1/view': () => ({
+          body: {
+            state: 'running',
+            step: {
+              every: false,
+              points: [],
+              pauses: 1,
+              debug: true,
+              running: { node: '01M6GPM99KC9TX091MCH61REQV', play: '[approve] Change approval' },
+            },
+          },
+        }),
+        'GET /runs/r1/approvals': () => ({
+          body: [
+            {
+              id: 'g1',
+              run: 'r1',
+              node: { id: 'g-node', key: 'approve', title: 'Change approval' },
+              status: 'waiting',
+              approvers: [],
+              notify: [],
+              createdAt: '2026-11-13T12:01:00.000Z',
+              mayDecide: true,
+            },
+          ],
+        }),
+      };
+      window.history.replaceState(null, '', '/runs/r1');
+      render(<App />);
+      const asks = await screen.findByRole('heading', { name: 'Your approval' });
+      await waitFor(() => expect(asks.closest('[hidden]')).toBeNull());
+      const status = document.querySelector('[data-debug-reason]')?.textContent;
+      expect(status).toContain('Waiting for a decision');
+      expect(status).not.toContain('Running');
+    },
+  );
 
   it('at a failure pause the header says after the step, as the reason line does', async () => {
     phone(false);

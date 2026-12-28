@@ -7,6 +7,7 @@ import type { Schema } from '../db/schema';
 import { INVENTORY_FILE, inventoryFs, inventoryTextAt } from '../inventories/store';
 import { namesIndex } from '../inventory/ansibleNames';
 import type { VarIndexes } from '../projects/vars';
+import { globbed, wantedNames } from './inventoryCheck';
 import type { Run } from './queue';
 
 async function namesFor(
@@ -23,13 +24,6 @@ async function namesFor(
     ? undefined
     : namesIndex(inventoryFs(text), { inventory: INVENTORY_FILE });
 }
-
-/** Whether a host pattern of only names, `*` and `?` takes this host. */
-const globbed = (pattern: string, host: string) =>
-  /^[\w.*?-]+$/.test(pattern) &&
-  new RegExp(`^${pattern.replace(/[.-]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`).test(
-    host,
-  );
 
 /**
  * Its devices, in order. A name the inventory does not have is kept as it was given; a pattern
@@ -53,4 +47,21 @@ export async function runDevices(
   // A limit that cannot be read here narrows nothing: too many named is the safe side.
   const kept = limit?.whole ? all.filter((h) => limit.hosts.includes(h)) : all;
   return [...new Set(kept)];
+}
+
+/**
+ * R2T6-1: the names a run is started for, asked as it is taken: whichever of them the inventory
+ * Ansible reads does not have did not run. A run that names no inventory takes the one Ansible's own
+ * configuration has, which only Ansible knows: its groups are then names, not the devices in them.
+ */
+export async function runWanted(
+  deps: { db: Kysely<Schema>; vars: VarIndexes },
+  run: Run,
+  limitHosts?: readonly string[],
+): Promise<string[]> {
+  const names =
+    run.workspaceInventory || run.inventory
+      ? await namesFor(deps, run).catch(() => undefined)
+      : undefined;
+  return wantedNames(run, limitHosts, names);
 }

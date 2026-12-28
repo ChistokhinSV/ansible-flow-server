@@ -55,14 +55,20 @@ export const actionAddress = (id: string) => `/operations/${encodeURIComponent(i
 export { actionEditAddress };
 
 /**
- * AFS-201: the full link to an action with these values filled in (the empty ones left for the
- * person who opens it), to hand to someone. An action never asks a secret, so none is in it.
+ * AFS-201: the full link to an action with these values filled in, to hand to someone. An empty one
+ * is left for the person who opens it, unless it has a start value: emptied, it goes as empty, or
+ * that value would come back. An action never asks a secret, so none is in it.
  */
-export function linkWithValues(origin: string, id: string, values: Record<string, string>): string {
+export function linkWithValues(
+  origin: string,
+  id: string,
+  values: Record<string, string>,
+  starts: Record<string, string> = {},
+): string {
   const query = new URLSearchParams(
     Object.entries(values)
       .map(([name, value]) => [name, value.trim()] as [string, string])
-      .filter(([, value]) => value),
+      .filter(([name, value]) => value || starts[name]?.trim()),
   ).toString();
   return `${origin}/a/${encodeURIComponent(id)}${query ? `?${query}` : ''}`;
 }
@@ -1102,7 +1108,12 @@ export function ActionFormView({
               <button
                 type="button"
                 onClick={async () => {
-                  const link = linkWithValues(window.location.origin, id, values);
+                  const link = linkWithValues(
+                    window.location.origin,
+                    id,
+                    values,
+                    Object.fromEntries(f.fields.map((x) => [x.name, x.text])),
+                  );
                   setByHand(undefined);
                   try {
                     await navigator.clipboard.writeText(link);
@@ -1349,6 +1360,9 @@ function PublicationCommit({
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const land = useFocusLanding();
+  const box = useRef<HTMLDivElement>(null);
+  const at = (what: string) => () => box.current?.querySelector<HTMLElement>(what);
   const data = state.data;
   if (!data) return null;
   const pinTo = async (to: string) => {
@@ -1358,6 +1372,7 @@ function PublicationCommit({
       await api.updatePublication(config, to);
       setOpen(false);
       onChange();
+      land(at('[data-commit-words]'));
     } catch (e) {
       setError(messageOf(e));
       state.reload();
@@ -1388,8 +1403,8 @@ function PublicationCommit({
     );
   const behind = data.latest && data.latest !== data.pinned;
   return (
-    <div className="publication-commit" data-publication-commit="pinned">
-      <p className="muted">
+    <div className="publication-commit" data-publication-commit="pinned" ref={box}>
+      <p className="muted" tabIndex={-1} data-commit-words>
         {behind
           ? `${data.branch ?? 'Its branch'} has moved on to ${short(data.latest as string)}${
               data.commits.length
@@ -1399,7 +1414,14 @@ function PublicationCommit({
           : `It runs the newest commit of ${data.branch ?? 'its branch'}.`}
       </p>
       {behind && !open && (
-        <button type="button" onClick={() => setOpen(true)} data-update-latest>
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(true);
+            land(at('[data-update-to]'));
+          }}
+          data-update-latest
+        >
           Update to latest
         </button>
       )}
@@ -1452,12 +1474,20 @@ function PublicationCommit({
             <button
               type="button"
               className="primary"
+              data-update-to
               disabled={busy}
               onClick={() => pinTo(data.latest as string)}
             >
               Update to {short(data.latest as string)}
             </button>
-            <button type="button" disabled={busy} onClick={() => setOpen(false)}>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setOpen(false);
+                land(at('[data-update-latest]'));
+              }}
+            >
               Cancel
             </button>
           </div>
