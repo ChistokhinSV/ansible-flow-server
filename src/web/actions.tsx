@@ -55,14 +55,20 @@ export const actionAddress = (id: string) => `/operations/${encodeURIComponent(i
 export { actionEditAddress };
 
 /**
- * AFS-201: the full link to an action with these values filled in (the empty ones left for the
- * person who opens it), to hand to someone. An action never asks a secret, so none is in it.
+ * AFS-201: the full link to an action with these values filled in, to hand to someone. An empty one
+ * is left for the person who opens it, unless it has a start value: emptied, it goes as empty, or
+ * that value would come back. An action never asks a secret, so none is in it.
  */
-export function linkWithValues(origin: string, id: string, values: Record<string, string>): string {
+export function linkWithValues(
+  origin: string,
+  id: string,
+  values: Record<string, string>,
+  starts: Record<string, string> = {},
+): string {
   const query = new URLSearchParams(
     Object.entries(values)
       .map(([name, value]) => [name, value.trim()] as [string, string])
-      .filter(([, value]) => value),
+      .filter(([name, value]) => value || starts[name]?.trim()),
   ).toString();
   return `${origin}/a/${encodeURIComponent(id)}${query ? `?${query}` : ''}`;
 }
@@ -1100,7 +1106,12 @@ export function ActionFormView({
               <button
                 type="button"
                 onClick={async () => {
-                  const link = linkWithValues(window.location.origin, id, values);
+                  const link = linkWithValues(
+                    window.location.origin,
+                    id,
+                    values,
+                    Object.fromEntries(f.fields.map((x) => [x.name, x.text])),
+                  );
                   setByHand(undefined);
                   try {
                     await navigator.clipboard.writeText(link);

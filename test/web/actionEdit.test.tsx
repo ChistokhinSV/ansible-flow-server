@@ -619,6 +619,7 @@ describe('a runner', () => {
           fields: [
             { name: 'reason', label: 'Why', type: 'string', required: true, text: '' },
             { name: 'site', label: 'Site', type: 'string', required: false, text: '' },
+            { name: 'note', label: 'Note', type: 'string', required: false, text: 'n' },
           ],
           happens: [],
           ask: [],
@@ -631,13 +632,21 @@ describe('a runner', () => {
     fireEvent.change(await screen.findByRole('textbox', { name: /Why/ }), {
       target: { value: 'CHG 1042 & more' },
     });
+    fireEvent.change(screen.getByRole('textbox', { name: /Note/ }), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Copy a link with these values' }));
     expect(await screen.findByText(/Copied: the link opens this operation/)).toBeTruthy();
-    expect(copied).toEqual([`${window.location.origin}/a/c1?reason=CHG+1042+%26+more`]);
+    expect(copied).toEqual([`${window.location.origin}/a/c1?reason=CHG+1042+%26+more&note=`]);
     // Who may change it finds its page from the form.
     expect(screen.getByRole('link', { name: 'Change this operation' }).getAttribute('href')).toBe(
       '/operations/c1/edit',
     );
+  });
+
+  it('a link says which start values were emptied', () => {
+    const starts = { note: 'n', ntp: '192.0.2.1', site: '' };
+    expect(
+      linkWithValues('https://afs.example.net', 'c1', { note: '', ntp: ' ', site: '' }, starts),
+    ).toBe('https://afs.example.net/a/c1?note=&ntp=');
   });
 
   it('a link leaves out the empty values and has no query when none is given', () => {
