@@ -22,7 +22,7 @@ import {
   type User,
   type Workspace,
 } from './api';
-import { APPROVALS_CHANGED, RunApprovals } from './approvals';
+import { APPROVALS_CHANGED, RunApprovals, runSaid } from './approvals';
 import { ask } from './confirm';
 import { ContactNotices } from './contact';
 import { DebugKept, useNarrow } from './debugger';
@@ -2013,6 +2013,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
     <div className="run-side" data-run-details>
       <RunApprovals
         run={run.id}
+        named={runSaid(run)}
         changed={`${run.state}|${run.attempts}|${run.endedAt ?? ''}`}
         inputs={run.inputs}
       />
