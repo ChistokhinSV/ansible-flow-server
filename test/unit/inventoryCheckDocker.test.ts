@@ -50,6 +50,9 @@ describe.skipIf(!image)('the inventory of a run in the engine (R2T6-1)', () => {
     queue = new RunQueue(db, 'sqlite', key, { maxRuns: 2, perProject: 2 });
     source = testRepo({
       'typo.yml': hosts('sw-edge-01', 'sw-[01-04]', 'sw-edge-03'),
+      // R2T5-11: a comment INI does not have behind a host: the group's variables are after it.
+      'half.ini':
+        '[web]\nsw-edge-01 ansible_connection=local\nsw-edge-02 ansible_connection=local ; spare\n\n[web:vars]\nchange=safe\n',
       'lab/a.yml': hosts('sw-edge-01', 'sw-[01:02]'),
       'lab/README.md': 'Our lab: the hosts live here\n',
       'lab/requirements.yml': '- name: community.general\n',
@@ -127,6 +130,17 @@ describe.skipIf(!image)('the inventory of a run in the engine (R2T6-1)', () => {
       expect(r.state).toBe('failed');
       expect(r.error).toMatch(
         /^Not started: Ansible could not read the inventory typo\.yml to its/,
+      );
+      expect(summary?.hosts ?? []).toEqual([]);
+    }
+  }, 300_000);
+
+  it('does not start on a group whose INI file is read half-way, its variables lost', async () => {
+    for (const devices of ['web', 'sw-edge-01']) {
+      const { run: r, summary } = await run('half.ini', devices);
+      expect(r.state).toBe('failed');
+      expect(r.error).toMatch(
+        /^Not started: Ansible could not read the inventory half\.ini to its end.*got: ;/,
       );
       expect(summary?.hosts ?? []).toEqual([]);
     }

@@ -364,6 +364,37 @@ export async function modelOfFs(
   };
 }
 
+/** Said on the Inventory tab, but Ansible goes on: it skips that key, or reads a value as a name. */
+const GOES_ON =
+  /has a value where its hosts, vars and children belong|a group holds hosts, vars and children only| is a value: write |: a section is a group, \[group:vars\] or \[group:children\]$/;
+
+/**
+ * R2T6-1, R2T5-11: why a run with this inventory will not start: the first line at which Ansible
+ * stops reading one of its files (2.19 to 2.21), leaving out the hosts and variables after it.
+ * Empty `inventory`: what ansible.cfg names. In a folder a file that holds no host is no reason (a
+ * README, a requirements file), as in the run's own check.
+ */
+export async function refusedInventory(
+  fs: InventoryFs,
+  inventory: string,
+): Promise<string | undefined> {
+  const read = await readInventory(fs, inventory);
+  const named = new Set(read.named.map(cleanPath));
+  const holds = (file: string) => {
+    if (named.has(file)) return true;
+    if (!read.entries.some((e) => e.file === file)) return false;
+    if (/\.(ya?ml|json|ini)$/i.test(file)) return true;
+    const text = read.texts.find((t) => t.path === file)?.text ?? '';
+    return !/\.\w+$/.test(file) && /^\s*\[[^\]\s]+\]|^[\w-]+:\s*$/m.test(text);
+  };
+  const ofHosts = new Set(read.texts.map((t) => t.path).filter(holds));
+  const first = [...read.problems, ...rangeProblems(read.texts, read.problems)].find(
+    (p) => ofHosts.has(p.file) && !GOES_ON.test(p.message),
+  );
+  if (!first) return undefined;
+  return `${first.file}, line ${first.line + 1}: ${withoutSecret(first, read.texts).message}`;
+}
+
 /** The answer of GET …/inventory, kept per project, commit, inventory and host asked. */
 export class Inventories {
   private readonly kept = new Map<string, Promise<InventoryView>>();

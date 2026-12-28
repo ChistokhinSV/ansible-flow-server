@@ -33,6 +33,7 @@ import {
   inventoryTextAt,
   PROBE_INVENTORY,
 } from '../inventories/store';
+import { Overlay, refusedInventory } from '../inventory/inventory';
 import { rangeProblem } from '../inventory/ranges';
 import { GitError } from '../projects/git';
 import { getProject } from '../projects/store';
@@ -224,10 +225,13 @@ export async function inputOrigins(
     own && repo && deps.db
       ? await inventoryTextAt(deps.db, own.id, own.version, own.read).catch(() => undefined)
       : undefined;
-  const hosts = text
+  const inventoryProblem = text
     ? (await buildVarIndex(inventoryFs(text), { inventory: INVENTORY_FILE })).hosts
-    : (index?.hosts ?? []);
-  const inventoryProblem = hosts.map(rangeProblem).find((p) => p);
+        .map(rangeProblem)
+        .find((p) => p)
+    : repo && !own
+      ? await repoRefusal(deps, config.project, form)
+      : undefined;
   const uses = flowInputUses(modelOf(flow.doc), index ? { index } : {});
   return {
     origins: Object.fromEntries(Object.entries(uses).map(([name, use]) => [name, use.text])),
@@ -235,6 +239,22 @@ export async function inputOrigins(
     ...(index?.dynamic ? { dynamic: true } : {}),
     ...(inventoryProblem ? { inventoryProblem } : {}),
   };
+}
+
+/** Why Ansible would not read the repository's inventory of this launch to its end. */
+async function repoRefusal(
+  deps: Pick<PrepareDeps, 'git'>,
+  project: string,
+  form: Pick<LaunchForm, 'commit' | 'inventory'>,
+): Promise<string | undefined> {
+  try {
+    const tree = await deps.git.tree(project, form.commit);
+    const overlay = new Overlay(deps.git, project, form.commit, tree);
+    return await refusedInventory(overlay.fs(), form.inventory ?? '');
+  } catch {
+    // The run's own check says it.
+    return undefined;
+  }
 }
 
 export function registerLaunch(
@@ -800,6 +820,15 @@ export function registerLaunch(
         return reply;
       // AFS-436: the plan as facts, and its fingerprint to launch it with (`expect`).
       const plan = planOf(prepared.launch, prepared.form);
+      // R2T5-11: said to who may read the project's files, as on the launch page.
+      const project = await getProject(deps.db, config.project);
+      const access = await accessOf(deps.db, request);
+      const inventoryProblem =
+        project &&
+        !prepared.form.workspaceInventory &&
+        atLeast(access?.onWorkspace(project.workspace), 'ro')
+          ? await repoRefusal(deps, config.project, prepared.form)
+          : undefined;
       return {
         plan,
         expect: fingerprintOf(plan),
@@ -807,7 +836,7 @@ export function registerLaunch(
           ...withoutSecrets(prepared.launch, prepared.form.fields),
           ...(request.body?.dev ? { dev: request.body.dev } : {}),
         },
-        form: prepared.form,
+        form: { ...prepared.form, ...(inventoryProblem ? { inventoryProblem } : {}) },
       };
     },
   );
