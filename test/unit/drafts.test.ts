@@ -308,7 +308,7 @@ describe('editing a flow together', () => {
     await call('mia', 'POST', `/drafts/${id}/commands`, retitle(HELLO, 'Say hi again'));
     colleague((t) =>
       `# CHG0012: do not raise any timeout\n${t}`.replace(
-        /^( *)title: Ping each host$/m,
+        /^( *)title: .*(?=\r?\n *status: implemented\r?\n *intent: 'Ping each)/m,
         '$1# asked for by the NOC\n$1title: Ping every host # was: each',
       ),
     );
