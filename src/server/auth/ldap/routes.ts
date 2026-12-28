@@ -124,7 +124,12 @@ export function registerLdap(
     answering(async (request, reply) => {
       if (!inSession(request, reply, true)) return reply;
       const { was, ...change } = request.body;
-      refuseChanged('The directory', was, was && (await getDirectory(db, request.params.id)));
+      refuseChanged(
+        'The directory',
+        was,
+        was && (await getDirectory(db, request.params.id)),
+        Object.keys(DIRECTORY).map((k) => (k === 'bindPassword' ? 'hasBindPassword' : k)),
+      );
       return updateDirectory(db, deps.key, request.params.id, change);
     }),
   );

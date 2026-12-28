@@ -7,7 +7,8 @@ import type { Schema } from '../db/schema';
 import { getSetting, setSetting } from '../db/settings';
 import { open, seal } from '../secrets/crypto';
 import type { MasterKey } from '../secrets/masterKey';
-import type { SmtpSecurity, SmtpSettings } from './types';
+import { sameServer, secretAgain } from '../secrets/sameServer';
+import { type SmtpSecurity, type SmtpSettings, smtpAddress } from './types';
 
 type Db = Kysely<Schema>;
 
@@ -88,10 +89,21 @@ export async function setSmtp(db: Db, key: MasterKey, input: SmtpInput): Promise
   if (user && (user.length > 320 || /[\r\n]/.test(user)))
     throw new SettingsError('Not a user name for the mail server', 'user');
   const stored: StoredSmtp = { host, port, security, ...(user ? { user } : {}), from };
+  let password = input.password;
+  const before = await smtpSettings(db);
+  if (
+    password === undefined &&
+    before?.hasPassword &&
+    !sameServer(smtpAddress(before), smtpAddress(stored))
+  ) {
+    if (user) throw new SettingsError(secretAgain('password'), 'password');
+    // Nobody signs in at the new one: the old one's password goes, not to be sent there later.
+    password = null;
+  }
   await setSetting(db, SMTP, JSON.stringify(stored));
-  if (input.password !== undefined) {
-    if (input.password)
-      await setSetting(db, SMTP_PASSWORD, seal(key, input.password, settingContext(SMTP_PASSWORD)));
+  if (password !== undefined) {
+    if (password)
+      await setSetting(db, SMTP_PASSWORD, seal(key, password, settingContext(SMTP_PASSWORD)));
     else await db.deleteFrom('setting').where('name', '=', SMTP_PASSWORD).execute();
   }
   return (await smtpSettings(db)) as SmtpSettings;

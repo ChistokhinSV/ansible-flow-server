@@ -53,6 +53,22 @@ import type {
   ScheduleKind,
 } from './types';
 
+/** What a change can set, all of it: `was` is compared by these. */
+const SETTINGS = Object.keys({
+  name: 1,
+  kind: 1,
+  cron: 1,
+  timezone: 1,
+  onceAt: 1,
+  enabled: 1,
+  mode: 1,
+  inputs: 1,
+  commit: 1,
+  missed: 1,
+  overlap: 1,
+  owner: 1,
+} satisfies Record<keyof ScheduleInput | 'owner', 1>);
+
 export type {
   FireResult,
   MissedPolicy,
@@ -576,7 +592,12 @@ export class Schedules {
   ): Promise<Schedule> {
     const before = await this.row(id);
     if (!before) throw new ScheduleError('not_found', 'No such schedule');
-    refuseChanged('The schedule', seen, of(before, new Date()));
+    refuseChanged('The schedule', seen, of(before, new Date()), SETTINGS, (field, value) =>
+      // Handed on by id; the login and name are shown with it.
+      field === 'owner' && value && typeof value === 'object'
+        ? (value as { id?: unknown }).id
+        : value,
+    );
     const config = await this.configs.get(before.config_id);
     if (!config) throw new ScheduleError('not_found', 'The schedule’s operation is gone');
     const kind = change.kind ?? (before.kind as ScheduleKind);

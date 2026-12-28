@@ -3,7 +3,7 @@
 // carry `was`: the settings as they were read. When one of them is another by now, nothing is
 // saved, and the refusal says what it is now. Compared by value and not by a time: a worker's
 // heartbeat or a project's sync touches the row and changes no setting.
-import { sameSetting } from './audit/changes';
+import { canonical, sameSetting } from './audit/changes';
 
 /** In a change's body: what was read, by setting. Left out: the change is made on what is there. */
 export const WAS = {
@@ -11,7 +11,7 @@ export const WAS = {
   maxProperties: 100,
   additionalProperties: true,
   description:
-    'The settings as you read them (null: not set). When one is another by now, nothing is saved: 409 `changed_since`, with those settings as they are in `now`',
+    'The settings as you read them (null: not set); the whole object as it was answered will do: what cannot be changed here is not compared. When one is another by now, nothing is saved: 409 `changed_since`, with those settings as they are in `now`',
 } as const;
 
 export type Was = Record<string, unknown>;
@@ -32,20 +32,35 @@ export class ChangedSince extends Error {
 const orUnset = (v: unknown) =>
   v === false || (v && typeof v === 'object' && !Object.keys(v).length) ? null : v;
 
+/** Settings whose order says nothing, and may differ between two readings. */
+const UNORDERED = new Set(['has', 'mappings', 'members', 'tags', 'workspaces']);
+const inOrder = (field: string, v: unknown) =>
+  UNORDERED.has(field) && Array.isArray(v)
+    ? [...v].sort((a, b) => (canonical(a) < canonical(b) ? -1 : 1))
+    : v;
+
 /**
- * Refuses a change made on settings that are not these any more. `bare`: a setting without what is
- * only shown with it (a worker's name beside its id): that may change with no save of these.
+ * Refuses a change made on settings that are not these any more. `fields`: what this change can
+ * set and an answer shows. A client may send back the object as it was answered (R2T4-4): what the
+ * server works out or adds in it (a last run, who uses it) is no setting, and moves by itself. Which
+ * secrets are kept (`has`) moves only when somebody saves one.
+ * `bare`: a setting without what is only shown with it (a worker's name beside its id): that may
+ * change with no save of these.
  */
 export function refuseChanged(
   what: string,
   was: Was | undefined,
   current: object | undefined,
+  fields: readonly string[],
   bare: (field: string, value: unknown) => unknown = (_field, value) => value,
 ) {
   if (!was) return;
   const is = (current ?? {}) as Record<string, unknown>;
-  const moved = Object.keys(was).filter(
-    (k) => !sameSetting(orUnset(bare(k, was[k])), orUnset(bare(k, is[k]))),
+  const plain = (k: string, v: unknown) => orUnset(inOrder(k, bare(k, v)));
+  // The whole object, as it was answered: a setting it does not name was not set.
+  const whole = typeof was.id === 'string';
+  const moved = fields.filter(
+    (k) => (whole || Object.hasOwn(was, k)) && !sameSetting(plain(k, was[k]), plain(k, is[k])),
   );
   if (moved.length)
     throw new ChangedSince(what, Object.fromEntries(moved.map((k) => [k, is[k] ?? null])));

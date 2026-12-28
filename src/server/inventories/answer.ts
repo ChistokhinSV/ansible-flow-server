@@ -12,6 +12,14 @@
  */
 export const ANSWER_FORM = '{"all" :\n';
 
+/**
+ * Said the same way of a variable that holds a secret of the credentials the source was read with:
+ * a run reads the value as any other, and the pages hide it whatever its name is.
+ */
+const SECRET_COLON = ' : ';
+const SECRET_VAR = /^("(?:[^"\\]|\\.)*") : .*?(,?)$/gm;
+export const ANSWER_MASK = '(hidden: a secret of a credential the inventory reads with)';
+
 /** In the form this server keeps. */
 export const isAnswer = (text: string) => text.startsWith(ANSWER_FORM);
 /** An answer an older server kept: its texts may have changed or change in a run. */
@@ -88,12 +96,21 @@ interface Written {
 }
 
 /** The file: one variable a line, so a person can read it. */
-function layOut(all: Written, value: (v: unknown) => string): string {
-  const block = (entries: [string, unknown][], write: (v: unknown) => string): string =>
+function layOut(
+  all: Written,
+  value: (v: unknown) => string,
+  secret: (v: unknown) => boolean = () => false,
+): string {
+  const block = (
+    entries: [string, unknown][],
+    write: (v: unknown) => string,
+    colon: (v: unknown) => string = () => ': ',
+  ): string =>
     entries.length
-      ? `{\n${entries.map(([k, v]) => `${quoted(k)}: ${write(v)}`).join(',\n')}\n}`
+      ? `{\n${entries.map(([k, v]) => `${quoted(k)}${colon(v)}${write(v)}`).join(',\n')}\n}`
       : '{}';
-  const vars = (v: unknown) => block(sorted(Object.entries(v as Vars)), value);
+  const vars = (v: unknown) =>
+    block(sorted(Object.entries(v as Vars)), value, (x) => (secret(x) ? SECRET_COLON : ': '));
   const group = (g: unknown): string => {
     const { hosts, vars: own, children } = g as Written;
     const parts: string[] = [];
@@ -116,7 +133,10 @@ const isPattern = (host: string) => /[[\]]/.test(host) || /^[\w.-]+:\d+$/.test(h
  * source nests them, each written in full once, with its hosts, variables and child groups.
  * Sorted, so the same answer is the same text.
  */
-export function answerText(json: string): { text: string; hosts: number; groups: number } {
+export function answerText(
+  json: string,
+  secret?: (value: unknown) => boolean,
+): { text: string; hosts: number; groups: number } {
   let listed: unknown;
   try {
     listed = parseRaw(json);
@@ -167,7 +187,7 @@ export function answerText(json: string): { text: string; hosts: number; groups:
   const named = new Set([...groups.values()].flatMap((g) => g.children ?? []));
   const top = [...groups.keys()].filter((g) => g !== 'all' && !named.has(g));
   return {
-    text: layOut(group('all', top), valueText),
+    text: layOut(group('all', top), valueText, secret),
     hosts: hosts.size,
     groups: [...groups.keys()].filter((g) => g !== 'all' && g !== 'ungrouped').length,
   };
@@ -180,6 +200,10 @@ const read = (text: string): Written => (parseRaw(text) as { all: Written }).all
  * address is an address, and vaulted values as `!vault`. Never what a run gets.
  */
 export const answerToRead = (text: string): string => layOut(read(text), shownValue);
+
+/** An answer to show people: without the values that are a credential's secrets. */
+export const answerToShow = (text: string): string =>
+  text.replace(SECRET_VAR, (_, name, comma) => `${name}: ${quoted(ANSWER_MASK)}${comma}`);
 
 /** Variables put on a host or a group of an answer, and one taken off. */
 export interface AnswerChange {

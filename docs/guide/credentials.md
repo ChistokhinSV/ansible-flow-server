@@ -13,6 +13,11 @@ change a stored secret, send the whole secret again). Each secret field can be *
 (encrypted with the server's master key) or fetched at run start from an external
 [secret provider](secret-providers.md) (Vault, CyberArk or AWS Secrets Manager).
 
+A kept secret stays with the server it was given for. When the address of a registry, AWX, NetBox or
+Zabbix credential becomes another server (its scheme, host or port), the change has to carry the
+secret again; the form asks for it. Another path on the same server does not. The same goes for a
+secret provider, an OpenID Connect provider, a directory, a stream's headers and the mail server.
+
 ## Credential kinds
 
 | Kind                | Visible fields       | Secret fields              | Used for                                                                                                        |
@@ -103,6 +108,12 @@ results of the run stay readable. The base64 of a value is hidden too, alone or 
 Values shorter than four characters are not hidden, as they stand in ordinary words. A value a task
 changed in another way (reversed, hashed, one part of it, base64 made twice) is not recognised: use
 `no_log: true` on a task that handles one.
+
+What a program says outside a run (reading a dynamic inventory, fetching a repository, pushing an
+environment, a directory's or a stream's test) is hidden the same way before it is shown or kept,
+and so are single lines of a secret of several lines, such as a private key. Lines shorter than eight
+characters of such a secret are left, as they stand in ordinary text too. Where a dynamic inventory
+gives back a credential it reads with, the page shows that value as hidden; runs still get it.
 
 ## The master key
 

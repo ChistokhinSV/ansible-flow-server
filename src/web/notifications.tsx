@@ -3,7 +3,8 @@
 // mail server, the key webhooks are signed with) and a test message. The log comes first: it is
 // what is looked at day to day; the settings are made once (AFS-88).
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
-import { deliveryCursor } from '../server/notify/types';
+import { deliveryCursor, smtpAddress } from '../server/notify/types';
+import { AGAIN_HINT, sameServer } from '../server/secrets/sameServer';
 import { api, type Delivery, type NotifySettings, type SmtpSecurity } from './api';
 import { ask } from './confirm';
 import { Link } from './router';
@@ -52,6 +53,14 @@ function SmtpForm({
   const [password, setPassword] = useState('');
   const [from, setFrom] = useState(smtp?.from ?? '');
   const securityId = useId();
+  // R2T4-7: the password was given for one mail server: another asks for it again.
+  const moved =
+    !!smtp?.hasPassword &&
+    !sameServer(
+      smtpAddress(smtp),
+      smtpAddress({ host, security, port: port.trim() ? Number(port) : undefined }),
+    );
+  const kept = smtp?.hasPassword ? 'Kept. Type a new one to replace it.' : undefined;
   return (
     <Form
       more={more}
@@ -93,11 +102,12 @@ function SmtpForm({
       <Field label="User" value={user} onChange={(e) => setUser(e.target.value)} />
       <Field
         label="Password"
+        name="password"
         type="password"
         autoComplete="new-password"
         value={password}
         onChange={(e) => setPassword(e.target.value)}
-        hint={smtp?.hasPassword ? 'Kept. Type a new one to replace it.' : undefined}
+        hint={moved && user.trim() ? AGAIN_HINT : moved ? undefined : kept}
       />
       <Field
         label="Sender"

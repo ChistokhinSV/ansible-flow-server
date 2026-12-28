@@ -62,6 +62,14 @@ export const KIND_NAME: Record<CredentialKind, string> = {
   zabbix: 'Zabbix token',
 };
 
+/** R2T4-7: the field of a kind that says which server its secret is sent to. */
+export const ADDRESS_FIELD: Partial<Record<CredentialKind, string>> = {
+  registry: 'host',
+  awx: 'url',
+  netbox: 'address',
+  zabbix: 'address',
+};
+
 /** The kinds a project's git source can sign in with over HTTPS. */
 export const GIT_KINDS: CredentialKind[] = ['git_token', 'login'];
 

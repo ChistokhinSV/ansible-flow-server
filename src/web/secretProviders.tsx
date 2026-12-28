@@ -17,6 +17,7 @@ import {
   type SecretProvider,
   type SecretProviderInput,
 } from '../server/secrets/providers/types';
+import { sameServer, secretAgain } from '../server/secrets/sameServer';
 import { api } from './api';
 import { useChangedSince, wasOf } from './changedSince';
 import { ask } from './confirm';
@@ -121,6 +122,11 @@ function ProviderForm({
       )}
     </Labelled>
   );
+  // R2T4-7: the secret part was given for one server: another asks for it again.
+  const moved =
+    !!draft.id && draft.has.length > 0 && !sameServer(draft.settings.address, d.settings.address);
+  const asks = (settings: ProviderSettings) =>
+    d.replace || moved || !secretsOf(d.kind, settings).every((n) => d.has.includes(n));
   const body = (): SecretProviderInput => {
     const settings = Object.fromEntries(
       Object.entries(d.settings).filter(
@@ -137,7 +143,7 @@ function ProviderForm({
       kind: d.kind,
       settings,
       workspaces: d.workspaces,
-      ...(d.replace || !secretsOf(d.kind, settings).every((n) => d.has.includes(n))
+      ...(asks(settings)
         ? {
             secret: Object.fromEntries(
               secretsOf(d.kind, settings)
@@ -295,8 +301,9 @@ function ProviderForm({
             </Fragment>
           );
         })}
+        {moved && <p className="notice warn">{secretAgain('secret part')}.</p>}
         {/* AFS-261: a sign-in changed to one whose parts are not kept asks for its own. */}
-        {d.replace || !secretsOf(d.kind, d.settings).every((n) => d.has.includes(n)) ? (
+        {asks(d.settings) ? (
           secretsOf(d.kind, d.settings).map((name) =>
             PEM.has(name) ? (
               <div key={name}>

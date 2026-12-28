@@ -23,7 +23,7 @@ import { planWithVaulted } from '../inventory/vaulted';
 import { type Revealed, reveal } from '../secrets/credentials';
 import type { MasterKey } from '../secrets/masterKey';
 import type { SecretResolver } from '../secrets/providers/resolver';
-import { answerToRead, isAnswer, isOldAnswer } from './answer';
+import { answerToRead, answerToShow, isAnswer, isOldAnswer } from './answer';
 import {
   allNames,
   bindingsOf,
@@ -372,7 +372,9 @@ export class WorkspaceInventories {
     const row = await this.row(id);
     // AFS-426: a dynamic one's hosts are its newest good answer; its text, the configuration.
     const tree =
-      row.kind === 'dynamic' ? ((await this.answer(row))?.text ?? 'all: {}\n') : row.text;
+      row.kind === 'dynamic'
+        ? answerToShow((await this.answer(row))?.text ?? 'all: {}\n')
+        : row.text;
     const { model, hostVarsLeftOut } = await modelOfText(tree, host);
     return {
       inventory: await this.view(row),
@@ -551,7 +553,7 @@ export class WorkspaceInventories {
         files: [
           { path: sourceFile(next).file, lines: lineDiff(row.text, next, sourceFile(next).file) },
         ],
-        model: (await modelOfText(answer?.text ?? 'all: {}\n')).model,
+        model: (await modelOfText(answerToShow(answer?.text ?? 'all: {}\n'))).model,
         text: shownText(next),
         next,
       };

@@ -191,7 +191,21 @@ export function registerCredentials(app: FastifyInstance, deps: SecretDeps): voi
           error: 'forbidden',
           message: 'It reads from a secret provider: an administrator changes it',
         });
-      refuseChanged('The credential', was, before && (await shownRefs(db, [before], true))[0]);
+      refuseChanged(
+        'The credential',
+        was,
+        before,
+        ['name', 'description', 'fields', 'has', 'refs'],
+        // Which provider and where in it; not the provider's own name, shown with it.
+        (field, value) =>
+          field === 'refs' && value && typeof value === 'object'
+            ? Object.fromEntries(
+                Object.entries(value as NonNullable<typeof before>['refs'] & object).map(
+                  ([name, ref]) => [name, [ref?.provider, ref?.path]],
+                ),
+              )
+            : value,
+      );
       const changed = (
         await shownRefs(db, [await updateCredential(db, key, request.params.id, change)], true)
       )[0] as NonNullable<Awaited<ReturnType<typeof getCredential>>>;

@@ -8,6 +8,7 @@ import type { Kysely } from 'kysely';
 import type { Schema } from '../../db/schema';
 import type { Logger } from '../../log';
 import type { MasterKey } from '../../secrets/masterKey';
+import { hideSaid } from '../../secrets/said';
 import { applySource, ExternalError, makeAccount } from '../external';
 import { getUser, otherAdmins } from '../users';
 import {
@@ -88,6 +89,12 @@ export class LdapSignIn {
       await conn.close();
       throw e;
     }
+  }
+
+  /** Why it failed, without the service account's password, which a directory may quote. */
+  private async words(e: unknown, d: Directory): Promise<string> {
+    const password = await bindPassword(this.deps.db, this.deps.key, d.id).catch(() => undefined);
+    return hideSaid(directoryWords(e, d), [password]);
   }
 
   private attrs(d: Directory): string[] {
@@ -422,7 +429,7 @@ export class LdapSignIn {
         message = `${message}. Not disabled: ${kept.join(', ')}, the only administrator left, whom the directory no longer lets in. Make another administrator, then sync again`;
     } catch (e) {
       this.deps.log.error({ err: e, directory: d.key }, 'A directory sync failed');
-      message = `${disabled ? `Stopped before the end, ${disabled} disabled` : 'Not synced, nobody disabled'}. ${directoryWords(e, d)}`;
+      message = `${disabled ? `Stopped before the end, ${disabled} disabled` : 'Not synced, nobody disabled'}. ${await this.words(e, d)}`;
     } finally {
       await conn?.close();
     }
@@ -474,7 +481,7 @@ export class LdapSignIn {
         },
       };
     } catch (e) {
-      return { ok: false, message: directoryWords(e, d) };
+      return { ok: false, message: await this.words(e, d) };
     } finally {
       await conn?.close();
     }

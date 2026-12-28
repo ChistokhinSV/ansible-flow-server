@@ -322,6 +322,209 @@ describe('a save made on settings changed since (R1T6-2)', () => {
   });
 });
 
+describe('an object sent back as it was read (R2T4-4)', () => {
+  /** Read as a list and alone, sent back whole; then changed by another, which still refuses. */
+  const roundTrip = async (
+    read: { list?: string; one?: string; in?: string },
+    at: { url: string; method?: string },
+    mine: Record<string, unknown>,
+    theirs: Record<string, unknown>,
+  ) => {
+    const id = at.url.split('/').pop();
+    const readings: (() => Promise<Record<string, unknown>>)[] = [];
+    if (read.list) {
+      const url = read.list;
+      readings.push(async () => {
+        const { body } = await call('GET', url);
+        return (Array.isArray(body) ? body : Object.values(body).flat()).find(
+          (x: { id?: string }) => x?.id === id,
+        );
+      });
+    }
+    if (read.one) {
+      const url = read.one;
+      readings.push(async () => {
+        const { body } = await call('GET', url);
+        return read.in ? body[read.in] : body;
+      });
+    }
+    for (const reading of readings) {
+      const was = await reading();
+      expect(was, at.url).toBeTruthy();
+      const saved = await call(at.method ?? 'PATCH', at.url, { ...mine, was });
+      expect(saved.status, `${at.url} ${JSON.stringify(saved.body)}`).toBeLessThan(300);
+      const seen = await reading();
+      await made(at.url, { ...mine, ...theirs }, at.method ?? 'PATCH');
+      const stale = await call(at.method ?? 'PATCH', at.url, { ...mine, was: seen });
+      expect(stale.status, at.url).toBe(409);
+      expect(Object.keys(stale.body.now), at.url).toEqual(Object.keys(theirs));
+      // Back, for the next reading.
+      const back = Object.fromEntries(Object.keys(theirs).map((k) => [k, seen[k] ?? null]));
+      await made(at.url, { ...mine, ...back }, at.method ?? 'PATCH');
+    }
+  };
+
+  it('is no change by someone else, for every object that takes `was`', async () => {
+    const net = (await call('GET', '/workspaces/net')).body.id;
+    const credential = await made('/workspaces/net/credentials', {
+      name: 'Used key',
+      kind: 'login',
+      fields: { username: 'netops' },
+      secret: { password: 'fictional-3' },
+    });
+    const { worker } = await made('/admin/workers', {
+      name: 'round-1',
+      tags: ['b', 'a'],
+      workspaces: [net],
+      slots: 2,
+    });
+    const oper = await made(`/projects/${project}/operations`, {
+      name: 'Round trip',
+      flowFile: FILE,
+      mode: 'check',
+      inventory: 'scope.ini',
+      credentials: [credential.id],
+      notify: { when: 'failed', to: ['dana'] },
+      targets: [{ worker: worker.id }, { tags: ['lab'], when: ['offline'], waitMinutes: 3 }],
+      inputs: { devices: ['fw-01'], tag: '' },
+    });
+    const own = `/operations/${oper.id}`;
+    await roundTrip(
+      { one: own, list: `/projects/${project}/operations` },
+      { url: own },
+      { description: 'By night' },
+      { limit: 'fw-01' },
+    );
+    const s = await made(`${own}/schedules`, { name: 'N', kind: 'cron', cron: '0 3 * * *' });
+    await roundTrip(
+      { list: `${own}/schedules` },
+      { url: `${own}/schedules/${s.id}` },
+      { name: 'Nightly' },
+      { enabled: false },
+    );
+    await made(`${own}/publication`, FORM, 'PUT');
+    await roundTrip(
+      { one: `${own}/publication`, in: 'publication' },
+      { url: `${own}/publication`, method: 'PUT' },
+      { title: FORM.title, summary: FORM.summary, asked: FORM.asked, mode: 'check' },
+      { enabled: false },
+    );
+
+    await roundTrip(
+      { list: '/workspaces/net/credentials', one: `/credentials/${credential.id}` },
+      { url: `/credentials/${credential.id}` },
+      { description: 'Read only' },
+      { name: 'Renamed key' },
+    );
+    await roundTrip(
+      { list: '/admin/workers', one: `/admin/workers/${worker.id}` },
+      { url: `/admin/workers/${worker.id}` },
+      { slots: 3 },
+      { tags: ['c'] },
+    );
+    const mappings = [
+      { value: 'flows', admin: true },
+      { value: 'edge', admin: true },
+    ];
+    const sso = await made('/admin/oidc-providers', {
+      key: 'round',
+      name: 'Round SSO',
+      issuer: 'https://login.example.com/realms/round',
+      clientId: 'afs',
+      clientSecret: 'fictional-4',
+      mappings,
+    });
+    await roundTrip(
+      { list: '/admin/oidc-providers', one: `/admin/oidc-providers/${sso.id}` },
+      { url: `/admin/oidc-providers/${sso.id}` },
+      { name: 'Round' },
+      { enabled: !sso.enabled },
+    );
+    const ldap = await made('/admin/ldap-directories', {
+      key: 'round',
+      name: 'Round LDAP',
+      url: 'ldaps://ldap.example.com:636',
+      userBase: 'ou=people,dc=example,dc=com',
+      bindDn: 'cn=afs,dc=example,dc=com',
+      bindPassword: 'fictional-5',
+      mappings,
+    });
+    await roundTrip(
+      { list: '/admin/ldap-directories', one: `/admin/ldap-directories/${ldap.id}` },
+      { url: `/admin/ldap-directories/${ldap.id}` },
+      { name: 'Round' },
+      { syncMinutes: 45 },
+    );
+    const vault = await made('/admin/secret-providers', {
+      key: 'round',
+      name: 'Round vault',
+      kind: 'conjur',
+      settings: { address: 'https://conjur.example.com', account: 'corp', login: 'host/afs' },
+      secret: { apiKey: 'fictional-6' },
+      workspaces: [net],
+    });
+    await roundTrip(
+      { list: '/admin/secret-providers', one: `/admin/secret-providers/${vault.id}` },
+      { url: `/admin/secret-providers/${vault.id}` },
+      { name: 'Round' },
+      { workspaces: [] },
+    );
+
+    const nina = await made('/users', { login: 'nina', name: 'Nina', password: PASSWORD });
+    await roundTrip(
+      { list: '/users' },
+      { url: `/users/${nina.id}` },
+      { name: 'Nina Berg' },
+      { email: 'nina@example.com' },
+    );
+    const olga = await made('/users', { login: 'olga', name: 'Olga', password: PASSWORD });
+    const group = await made('/groups', { name: 'round' });
+    await roundTrip(
+      { list: '/groups', one: `/groups/${group.id}` },
+      { url: `/groups/${group.id}` },
+      { email: 'round@example.com' },
+      { name: 'round-2' },
+    );
+    const members = `/groups/${group.id}/members`;
+    await made(members, { users: [nina.id, olga.id] }, 'PUT');
+    const read = (await call('GET', `/groups/${group.id}`)).body;
+    await made(
+      members,
+      { users: [nina.id], was: { ...read, members: [...read.members].reverse() } },
+      'PUT',
+    );
+    refusedWith(await call('PUT', members, { users: [], was: read }), { members: ['nina'] });
+  });
+
+  it('a provider renamed since does not change a credential that reads from it', async () => {
+    const net = (await call('GET', '/workspaces/net')).body.id;
+    const vault = await made('/admin/secret-providers', {
+      key: 'renamed',
+      name: 'Corp vault',
+      kind: 'conjur',
+      settings: { address: 'https://conjur.example.com', account: 'corp', login: 'host/afs' },
+      secret: { apiKey: 'fictional-7' },
+      workspaces: [net],
+    });
+    const refs = { password: { provider: 'renamed', variable: 'net/edge' } };
+    const c = await made('/workspaces/net/credentials', {
+      name: 'From the vault',
+      kind: 'login',
+      fields: { username: 'netops' },
+      secret: {},
+      refs,
+    });
+    const was = (await call('GET', `/credentials/${c.id}`)).body;
+    expect(was.refs.password.providerName).toBe('Corp vault');
+    await made(`/admin/secret-providers/${vault.id}`, { name: 'New vault' }, 'PATCH');
+    await made(`/credentials/${c.id}`, { description: 'Edge', was }, 'PATCH');
+    const other = { password: { provider: 'renamed', variable: 'net/core' } };
+    await made(`/credentials/${c.id}`, { refs: other }, 'PATCH');
+    const stale = await call('PATCH', `/credentials/${c.id}`, { description: 'x', was });
+    expect(Object.keys(stale.body.now).sort()).toEqual(['description', 'refs']);
+  });
+});
+
 describe('an input renamed in the flow (R1T6-10)', () => {
   it('the update says the field the form loses; after it the form says it is not there', async () => {
     const real = await made(op('/publication'), { ...FORM, mode: 'real', follow: false }, 'PUT');

@@ -7,6 +7,7 @@ import type { Kysely } from 'kysely';
 import type { Schema } from '../../db/schema';
 import { open, seal } from '../crypto';
 import type { MasterKey } from '../masterKey';
+import { sameServer, secretAgain } from '../sameServer';
 import type { Connection } from './clients';
 import {
   PROVIDER_KEY,
@@ -348,7 +349,8 @@ export async function updateSecretProvider(
     has = Object.keys(secret).sort();
     set.has_json = JSON.stringify(has);
     set.secret_enc = has.length ? seal(key, JSON.stringify(secret), providerContext(id)) : null;
-  }
+  } else if (has[0] && !sameServer(before.settings.address, settings.address))
+    throw invalid(has[0], secretAgain('secret part'));
   const missing = missingSecret(before.kind, settings, has);
   if (missing) throw invalid(missing[0], missing[1]);
   if (input.workspaces !== undefined) {

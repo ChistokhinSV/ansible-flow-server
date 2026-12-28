@@ -81,3 +81,10 @@ export interface NotifySettings {
   /** Where links point; absent: messages carry no links (AFS_PUBLIC_URL is not set). */
   publicUrl?: string;
 }
+
+/**
+ * R2T4-7: the mail server a password is sent to, as an address to compare with another; the
+ * security counts as its scheme, and an unset port is the one it means.
+ */
+export const smtpAddress = (s: { host: string; port?: number; security: SmtpSecurity }): string =>
+  `${s.security}://${s.host.trim()}:${s.port ?? (s.security === 'tls' ? 465 : 587)}`;

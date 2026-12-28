@@ -2,6 +2,7 @@
 // server's own pages: a syslog receiver (a SIEM) or an OpenTelemetry collector. Each destination
 // says how it goes (what waits, since when, what was dropped, the last error), and can be tested.
 import { useId, useState } from 'react';
+import { sameServer, secretAgain } from '../server/secrets/sameServer';
 import { api, type Sink, type SinkInput, type SinkTest } from './api';
 import { ask } from './confirm';
 import {
@@ -112,6 +113,9 @@ function SinkForm({ sink, onDone }: { sink?: Sink; onDone(saved?: Sink): void })
   const [headers, setHeaders] = useState<Header[]>(
     ot?.headers.map((h, i) => ({ key: i, name: h, value: '', kept: true })) ?? [],
   );
+  // R2T4-7: a header's value was given for one collector: another asks for it again.
+  const moved = !!ot && !sameServer(ot.endpoint, endpoint);
+  const again = moved ? headers.find((h) => h.kept && !h.value) : undefined;
   const [maxBacklog, setMaxBacklog] = useState(String(sink?.maxBacklog ?? 100000));
   const [maxAgeDays, setMaxAgeDays] = useState(String(sink?.maxAgeDays ?? 7));
   const typeId = useId();
@@ -255,6 +259,7 @@ function SinkForm({ sink, onDone }: { sink?: Sink; onDone(saved?: Sink): void })
             <small className="muted">
               Sent with each request (e.g. Authorization or api-key); kept encrypted.
             </small>
+            {again && <p className="notice warn">{secretAgain(`value of ${again.name}`)}.</p>}
             {/* AFS-262: each box says what goes in it, not only to a screen reader. */}
             {headers.map((h, i) => (
               <div className="row header-row" key={h.key}>
@@ -277,7 +282,7 @@ function SinkForm({ sink, onDone }: { sink?: Sink; onDone(saved?: Sink): void })
                   type="password"
                   autoComplete="off"
                   value={h.value}
-                  placeholder={h.kept ? 'kept: type to replace' : 'Bearer …'}
+                  placeholder={h.kept && !moved ? 'kept: type to replace' : 'Bearer …'}
                   onChange={(e) =>
                     setHeaders(
                       headers.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)),

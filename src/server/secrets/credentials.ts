@@ -15,6 +15,7 @@ import { resealSettings } from '../settings/settings';
 import { resealSinks } from '../stream/store';
 import { open, seal } from './crypto';
 import {
+  ADDRESS_FIELD,
   type CredentialKind,
   envNameProblem,
   fieldProblem,
@@ -36,6 +37,7 @@ import {
   refProblem,
   type SecretRef,
 } from './providers/types';
+import { sameServer, secretAgain } from './sameServer';
 
 export type { CredentialKind } from './kinds';
 export { GIT_KINDS, KINDS } from './kinds';
@@ -481,6 +483,12 @@ export async function updateCredential(
       names: JSON.parse(row.has_json) as string[],
       secretKept: change.secret === undefined && change.refs === undefined,
     });
+    const at = ADDRESS_FIELD[kind];
+    const kept = change.secret === undefined ? Object.keys(good.secret)[0] : undefined;
+    if (at && kept) {
+      const before = JSON.parse(row.fields_json) as Record<string, string>;
+      if (!sameServer(before[at], good.fields[at])) throw invalid(secretAgain(kept), kept);
+    }
     set.fields_json = JSON.stringify(good.fields);
     if (change.secret !== undefined || change.refs !== undefined) {
       set.has_json = JSON.stringify(
