@@ -221,7 +221,13 @@ describe('the inventory tab', () => {
       base: COMMIT,
       preview: true,
       ops: [
-        { op: 'set_var', host: 'sw-edge-01', key: 'ansible_password', value: 'new-secret-1' },
+        {
+          op: 'set_var',
+          host: 'sw-edge-01',
+          key: 'ansible_password',
+          value: 'new-secret-1',
+          file: FILE,
+        },
         { op: 'add_host', host: 'sw-edge-03', group: 'edge' },
       ],
     });
@@ -437,7 +443,13 @@ describe('the inventory change set (AFS-302)', () => {
     await waitFor(() => {
       const last = sent('POST /projects/p1/inventory/changes').at(-1) as { ops: unknown[] };
       expect(last.ops).toEqual([
-        { op: 'set_var', host: 'sw-edge-01', key: 'ansible_password', value: VAULTED },
+        {
+          op: 'set_var',
+          host: 'sw-edge-01',
+          key: 'ansible_password',
+          value: VAULTED,
+          file: FILE,
+        },
         { op: 'set_var', host: 'sw-edge-01', key: 'api_token', value: VAULTED },
       ]);
     });
@@ -476,7 +488,7 @@ describe('the inventory change set (AFS-302)', () => {
     fireEvent.click(within(form).getByRole('button', { name: 'Replace' }));
     await waitFor(() => expect(sent('POST /projects/p1/inventory/changes')).toHaveLength(1));
     expect((sent('POST /projects/p1/inventory/changes')[0] as { ops: unknown[] }).ops).toEqual([
-      { op: 'remove_var', host: 'sw-edge-01', key: 'ansible_password' },
+      { op: 'remove_var', host: 'sw-edge-01', key: 'ansible_password', file: FILE },
       {
         op: 'set_var',
         host: 'sw-edge-01',
@@ -485,6 +497,48 @@ describe('the inventory change set (AFS-302)', () => {
         where: 'file',
       },
     ]);
+  });
+
+  it('changes and removes a variable in the file of its row, when two set it', async () => {
+    const VARS = 'inventories/host_vars/sw-edge-01.yml';
+    const get = routes['GET /projects/p1/inventory'] as () => { body: Record<string, unknown> };
+    const both = () => {
+      const m = model();
+      (m.hosts[0] as { vars: unknown[] }).vars.push(
+        v('mtu', '1500', { value: 1500 }),
+        v('mtu', '9216', { value: 9216, file: VARS, where: 'host_vars', line: 0 }),
+      );
+      return m;
+    };
+    routes['GET /projects/p1/inventory'] = () => ({ body: { ...get().body, model: both() } });
+    const changes = 'POST /projects/p1/inventory/changes';
+    routes[changes] = (body) => ({
+      body: {
+        base: COMMIT,
+        lines: (body as { ops: unknown[] }).ops.map(() => 'Set mtu.'),
+        files: [],
+        model: both(),
+      },
+    });
+    await open();
+    const ops = () => (sent(changes).at(-1) as { ops: unknown[] } | undefined)?.ops ?? [];
+    for (const [i, file] of [FILE, VARS].entries()) {
+      const input = screen.getAllByLabelText('Value of mtu')[i] as HTMLInputElement;
+      fireEvent.change(input, { target: { value: '1400' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await waitFor(() => expect(ops()).toHaveLength(i + 1));
+      expect(ops()[i]).toEqual({
+        op: 'set_var',
+        host: 'sw-edge-01',
+        key: 'mtu',
+        value: 1400,
+        file,
+      });
+    }
+    vi.stubGlobal('confirm', () => true);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Remove mtu' })[0] as HTMLElement);
+    await waitFor(() => expect(ops()).toHaveLength(3));
+    expect(ops()[2]).toEqual({ op: 'remove_var', host: 'sw-edge-01', key: 'mtu', file: FILE });
   });
 
   it('a text stays a text when it is typed over (AFD-507)', async () => {

@@ -19,8 +19,9 @@ repository that reads as an inventory, such as `lab.ini` (a playbook, a `tox.ini
 file does not). The tab starts at the one `ansible.cfg` names, else one an operation uses,
 else the first.
 
-A folder is read as Ansible reads a directory inventory: every file in it, with `host_vars/` and
-`group_vars/` beside it.
+A folder is read as Ansible reads a directory inventory: every file in it, `.ini` files too, with
+`host_vars/` and `group_vars/` beside it. Notes, backups and `.cfg` files are skipped, or what
+`inventory_ignore_extensions` in `ansible.cfg` says.
 
 A project with no inventory offers **New inventory**: an empty YAML inventory at
 `inventories/hosts.yml`, or at a path you type. It is a commit of its own.
@@ -35,10 +36,13 @@ A project with no inventory offers **New inventory**: an empty YAML inventory at
   - its groups (for a host), or its children and hosts (for a group);
   - its variables: name, value, and where each is written. A variable can be written in the
     inventory file, in `host_vars/` or in `group_vars/` (a file, or a file in a folder named after
-    the host or group).
+    the host or group). Written in several of them, it has a row for each, and the last row is the
+    value a run uses.
 
 Problems Ansible would refuse in the files (a host written in two forms, a group name Ansible warns
-about) are listed above the tree, with the file and line.
+about) are listed above the tree, with the file and line. So are variables files Ansible does not
+read, such as `group_vars/core.yml` beside a folder `group_vars/core/`, and files too large to read
+here.
 
 ### What cannot be changed here, and why
 
@@ -119,7 +123,8 @@ With `rw` on the workspace:
   inventory line holds simple values only: in an INI inventory a list or map "next to the others"
   goes to `host_vars/` (or `group_vars/`), and the form says so; with the inventory file picked,
   the form says why and **Add** waits.
-- The **×** on a variable's row removes it.
+- The **×** on a variable's row removes it. A row's value and its **×** change the file the row
+  names, and no other.
 
 A name Ansible refuses ("bad name!"), or a host or group the inventory has already, is said under
 the form and never joins the change set: **Add** waits until the name is right. The same goes for

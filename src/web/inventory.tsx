@@ -63,6 +63,11 @@ import {
 
 type Op = InventoryChangeOp;
 
+/** A variable's change in the file of its row: the name can be written in others too. */
+const inFile = (op: Extract<Op, { op: 'set_var' | 'remove_var' }>, file: string): Op =>
+  // `file` is newer than the types of the designer release this may be built with.
+  ({ ...op, ...{ file } });
+
 export interface InventoryAnswer extends InventoryView {
   branch: string;
   commit: string;
@@ -156,7 +161,7 @@ type Form =
   | { kind: 'move' }
   | { kind: 'add-to-group' }
   | { kind: 'add-var' }
-  | { kind: 'replace'; key: string };
+  | { kind: 'replace'; key: string; file: string };
 
 export function InventoryPage({
   me,
@@ -1676,21 +1681,35 @@ function Variables({
     ? baseModel?.hosts.find((h) => h.name === host.name)?.vars
     : baseModel?.groups.find((g) => g.name === group?.name)?.vars;
   const stateOf = (v: ModelVar) => {
-    const was = before?.find((b) => b.key === v.key);
-    return !was ? 'new' : was.text !== v.text || was.file !== v.file ? 'changed' : undefined;
+    const same = before?.find((b) => b.key === v.key && b.file === v.file);
+    if (same) return same.text !== v.text ? 'changed' : undefined;
+    // Moved: its row before is there no more. Else it is one more place for the name.
+    return before?.some(
+      (b) => b.key === v.key && !vars.some((n) => n.key === b.key && n.file === b.file),
+    )
+      ? 'changed'
+      : 'new';
   };
   /**
    * AFS-520: the encrypted value in place of the plain one. No INI line holds one, so there it
    * goes to a variables file; written in another place than now, the plain value is taken out of
    * the old one, or it would stay readable there.
    */
-  const setEncrypted = (key: string, value: string, asked?: 'file' | 'inventory') => {
-    const was = vars.find((v) => v.key === key);
+  const setEncrypted = (
+    key: string,
+    value: string,
+    asked?: 'file' | 'inventory',
+    file?: string,
+  ) => {
+    // Of several, the last is the one a run uses.
+    const was = vars.findLast((v) => v.key === key && (!file || v.file === file));
     const to = asked ?? (ini ? 'file' : undefined);
     const stays = was && (!to || (was.where === 'inventory') === (to === 'inventory'));
     onOps([
-      ...(was && !stays ? [{ op: 'remove_var', ...target, key } as Op] : []),
-      { op: 'set_var', ...target, key, value, ...(to && !stays ? { where: to } : {}) } as Op,
+      ...(was && !stays ? [inFile({ op: 'remove_var', ...target, key }, was.file)] : []),
+      was && stays
+        ? inFile({ op: 'set_var', ...target, key, value }, was.file)
+        : { op: 'set_var', ...target, key, value, ...(to ? { where: to } : {}) },
     ]);
   };
   return (
@@ -1716,11 +1735,13 @@ function Variables({
                 v={v}
                 state={baseModel ? stateOf(v) : undefined}
                 mayChange={mayChange && !v.readOnly}
-                onSet={(value) => onOps([{ op: 'set_var', ...target, key: v.key, value }])}
-                onReplace={() => setForm({ kind: 'replace', key: v.key })}
+                onSet={(value) =>
+                  onOps([inFile({ op: 'set_var', ...target, key: v.key, value }, v.file)])
+                }
+                onReplace={() => setForm({ kind: 'replace', key: v.key, file: v.file })}
                 onRemove={async () => {
                   if (await ask(`Remove ${v.key} from ${v.file}?`, { yes: 'Remove', danger: true }))
-                    onOps([{ op: 'remove_var', ...target, key: v.key }]);
+                    onOps([inFile({ op: 'remove_var', ...target, key: v.key }, v.file)]);
                 }}
               />
             ))}
@@ -1733,10 +1754,12 @@ function Variables({
         <ReplaceSecret
           name={form.key}
           vaults={vaults}
-          onEncrypted={(text) => setEncrypted(form.key, text)}
+          onEncrypted={(text) => setEncrypted(form.key, text, undefined, form.file)}
           onCancel={() => setForm(undefined)}
           onSet={(value) =>
-            onOps([holdInMemory({ op: 'set_var', ...target, key: form.key, value })])
+            onOps([
+              holdInMemory(inFile({ op: 'set_var', ...target, key: form.key, value }, form.file)),
+            ])
           }
         />
       )}
@@ -1750,9 +1773,11 @@ function Variables({
             vaults={vaults}
             onEncrypted={setEncrypted}
             onCancel={() => setForm(undefined)}
-            onAdd={(key, value, where) =>
-              onOps([{ op: 'set_var', ...target, key, value, ...(where ? { where } : {}) }])
-            }
+            onAdd={(key, value, where) => {
+              const was = where ? undefined : vars.findLast((v) => v.key === key && !v.readOnly);
+              const op = { op: 'set_var' as const, ...target, key, value };
+              onOps([was ? inFile(op, was.file) : { ...op, ...(where ? { where } : {}) }]);
+            }}
           />
         ) : (
           <button
