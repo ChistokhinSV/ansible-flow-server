@@ -78,6 +78,29 @@ for (const [name, config] of databases) {
       expect((await listWorkspaces(db()))[0]?.projects).toBe(1);
       await expect(deleteWorkspace(db(), net.id)).rejects.toMatchObject({ code: 'not_empty' });
       await deleteProject(db(), (await listProjects(db(), net.id))[0]?.id ?? '');
+      // R3T7-5: a credential left behind is named, not a "could not do this".
+      const at = new Date().toISOString();
+      await db()
+        .insertInto('credential')
+        .values({
+          id: 'c1',
+          workspace_id: net.id,
+          name: 'netops-ssh',
+          kind: 'login',
+          fields_json: '{}',
+          has_json: '[]',
+          refs_json: null,
+          description: null,
+          secret_enc: 'x',
+          created_at: at,
+          updated_at: at,
+        })
+        .execute();
+      await expect(deleteWorkspace(db(), net.id)).rejects.toMatchObject({
+        code: 'not_empty',
+        message: 'The workspace still has credentials: netops-ssh. Delete them first',
+      });
+      await db().deleteFrom('credential').where('id', '=', 'c1').execute();
       await deleteWorkspace(db(), net.id);
       expect(await listWorkspaces(db())).toEqual([]);
       await expect(deleteWorkspace(db(), net.id)).rejects.toMatchObject({ code: 'not_found' });

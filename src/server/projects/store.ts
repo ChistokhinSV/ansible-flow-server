@@ -205,6 +205,21 @@ export async function deleteWorkspace(db: Db, id: string): Promise<void> {
         'not_empty',
         'The workspace still has execution environments: delete them first',
       );
+    // R3T7-5: a secret is not deleted by the way: which ones there are is said.
+    const credentials = await trx
+      .selectFrom('credential')
+      .select('name')
+      .where('workspace_id', '=', id)
+      .orderBy('name')
+      .execute();
+    if (credentials.length) {
+      const names = credentials.slice(0, 5).map((c) => c.name);
+      const more = credentials.length - names.length;
+      throw new ProjectError(
+        'not_empty',
+        `The workspace still has credentials: ${names.join(', ')}${more ? ` and ${more} more` : ''}. Delete them first`,
+      );
+    }
     // AFS-424: its inventories and their versions go with it (no project can use them now).
     const inventories = trx
       .selectFrom('workspace_inventory')
