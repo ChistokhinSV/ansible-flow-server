@@ -19,7 +19,7 @@ import {
 } from '../server/secrets/providers/types';
 import { sameServer, secretAgain } from '../server/secrets/sameServer';
 import { api } from './api';
-import { useChangedSince, wasOf } from './changedSince';
+import { settingWords, useChangedSince, wasOf } from './changedSince';
 import { ask } from './confirm';
 import { followKey } from './flowFiles';
 import {
@@ -171,7 +171,12 @@ function ProviderForm({
     words: (field, value) =>
       field === 'workspaces' && Array.isArray(value) && value.length
         ? value.map((id) => workspaces.find((w) => w.id === id)?.name ?? id).join(', ')
-        : undefined,
+        : field === 'settings' && value && typeof value === 'object'
+          ? // By the names the form gives them, not the keys they are kept under (R3T6-16).
+            settingWords(
+              Object.fromEntries(Object.entries(value).map(([k, v]) => [SETTING_LABEL[k] ?? k, v])),
+            )
+          : undefined,
   });
   return (
     <section

@@ -1433,7 +1433,7 @@ function PublicationCommit({
                 ? ` (${data.commits.length}${data.more ? '+' : ''} newer commit${data.commits.length === 1 && !data.more ? '' : 's'})`
                 : ''
             }.`
-          : `It runs the newest commit of ${data.branch ?? 'its branch'}.`}
+          : `That is the newest commit of ${data.branch ?? 'its branch'} now. A later one is taken only when you choose it here.`}
       </p>
       {behind && !open && (
         <button

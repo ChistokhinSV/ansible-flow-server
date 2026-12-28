@@ -114,7 +114,7 @@ export function settingWords(v: unknown): string {
       .map(
         ([k, x]) => `${k}: ${typeof x === 'boolean' ? x : x === '' ? '(empty)' : settingWords(x)}`,
       )
-      .join(', ');
+      .join('; ');
   return String(v);
 }
 
