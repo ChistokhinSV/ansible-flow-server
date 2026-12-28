@@ -2654,7 +2654,7 @@ export const ANSWERS = {
     anyOf: [
       obj(
         { commit: str },
-        { unchanged: { const: true }, coAuthors: strings, added: strings },
+        { unchanged: { const: true }, coAuthors: strings, added: strings, leftOut: strings },
         'The commit made',
       ),
       obj(

@@ -1843,6 +1843,9 @@ export function DraftBar({
               ? `, with the sample's ${done.added.length} file${done.added.length === 1 ? '' : 's'}`
               : ''}
             {coAuthorWords(done.coAuthors)}.
+            {done.leftOut?.length
+              ? ` Not in it, as what they stood at is gone or was replaced: the comment${done.leftOut.length === 1 ? '' : 's'} ${done.leftOut.join(' ; ')}`
+              : ''}
           </>
         ),
       );

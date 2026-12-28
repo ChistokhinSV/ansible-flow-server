@@ -9,8 +9,10 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { type FlowCommand, planCommand } from '@ansible-flow/core/flow/commands';
 import { parseFlow } from '@ansible-flow/core/flow/document';
-import type { FlowDocument } from '@ansible-flow/core/flow/types';
+import { createIdFactory } from '@ansible-flow/core/flow/ids';
+import type { FlowDocument, FlowNode } from '@ansible-flow/core/flow/types';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { parse, stringify } from 'yaml';
@@ -273,6 +275,195 @@ describe('editing a flow together', () => {
     // The branch's other change is kept; the draft's side of the conflict is taken.
     expect(titleIn(saved, PING)).toBe('Ping each host');
     expect(titleIn(saved, HELLO)).toBe('Say hi');
+  });
+
+  /** `change` pushed to the source by a colleague, past the server. */
+  const colleague = (change: (text: string) => string) => {
+    const clone = mkdtempSync(join(root, 'colleague-'));
+    execFileSync('git', ['clone', '--quiet', bare, clone]);
+    const path = join(clone, FILE);
+    const before = readFileSync(path, 'utf8');
+    const text = change(before);
+    expect(text).not.toBe(before);
+    writeFileSync(path, text);
+    const g = (...args: string[]) => execFileSync('git', args, { cwd: clone });
+    g('-c', 'user.name=Dana', '-c', 'user.email=dana@example.net', 'commit', '-qam', 'Elsewhere');
+    g('push', '--quiet', 'origin', 'HEAD:main');
+  };
+  const blob = (commit: string) =>
+    execFileSync('git', ['show', `${commit}:${FILE}`], { cwd: bare, encoding: 'utf8' });
+  const open = async (who = 'mia') =>
+    (await call(who, 'POST', `/projects/${project.id}/drafts?path=${FILE}`)).json.id as string;
+  const textOf = async (id: string) =>
+    (
+      await database.db
+        .selectFrom('flow_draft')
+        .select('text')
+        .where('id', '=', id)
+        .executeTakeFirstOrThrow()
+    ).text;
+
+  it('comments pushed while a draft is open stay after Save; one without a place is named (R3T5-4)', async () => {
+    let id = await open();
+    await call('mia', 'POST', `/drafts/${id}/commands`, retitle(HELLO, 'Say hi again'));
+    colleague((t) =>
+      `# CHG0012: do not raise any timeout\n${t}`.replace(
+        /^( *)title: Ping each host$/m,
+        '$1# asked for by the NOC\n$1title: Ping every host # was: each',
+      ),
+    );
+    const saved = await call('mia', 'POST', `/drafts/${id}/save`, {});
+    expect(saved.status).toBe(200);
+    expect(saved.json.leftOut).toBeUndefined();
+    const text = blob(saved.json.commit);
+    for (const c of ['# CHG0012: do not', '# asked for by the NOC', 'every host # was: each'])
+      expect(text).toContain(c);
+    expect(titleIn(text, HELLO)).toBe('Say hi again');
+
+    id = await open();
+    const added = await call('mia', 'POST', `/drafts/${id}/commands`, {
+      command: { kind: 'addNode', type: 'task', title: 'For a moment' },
+    });
+    expect(added.status).toBe(200);
+    expect((await call('mia', 'POST', `/drafts/${id}/save`, {})).status).toBe(200);
+    id = await open();
+    const extra = (parse(await textOf(id)).nodes as { id: string; title: string }[]).find(
+      (n) => n.title === 'For a moment',
+    )?.id;
+    await call('mia', 'POST', `/drafts/${id}/commands`, {
+      command: { kind: 'deleteNodes', ids: [extra] },
+    });
+    colleague((t) =>
+      t.replace(/^( *)title: For a moment$/m, '$1# keep until March\n$1title: For a moment'),
+    );
+    const named = await call('mia', 'POST', `/drafts/${id}/save`, {});
+    expect(named.status).toBe(200);
+    expect(named.json.leftOut).toEqual(['# keep until March']);
+    expect(titleIn(blob(named.json.commit), extra as string)).toBeUndefined();
+  });
+
+  it('a merge that would break the flow is refused, the branch and the draft stay (R3T5-6)', async () => {
+    const id = await open();
+    await call('mia', 'POST', `/drafts/${id}/commands`, {
+      command: { kind: 'updateNode', id: HELLO, patch: { key: 'same-key' } },
+    });
+    colleague((t) => {
+      const doc = parse(t);
+      doc.nodes.find((n: { id: string }) => n.id === PING).key = 'same-key';
+      return stringify(doc);
+    });
+    const mine = await textOf(id);
+    const head = () => execFileSync('git', ['rev-parse', 'main'], { cwd: bare, encoding: 'utf8' });
+    const before = head();
+    for (const how of [{}, { force: true }]) {
+      const refused = await call('mia', 'POST', `/drafts/${id}/save`, how);
+      expect(refused.json).toMatchObject({ error: 'refused' });
+      expect(refused.json.message).toMatch(
+        /Nothing is saved.*Duplicate key "same-key".*Your draft is kept/,
+      );
+    }
+    expect(head()).toBe(before);
+    expect(await textOf(id)).toBe(mine);
+    // Undone in the draft, it saves.
+    expect((await call('mia', 'POST', `/drafts/${id}/undo`, {})).status).toBe(200);
+    expect((await call('mia', 'POST', `/drafts/${id}/save`, {})).status).toBe(200);
+  });
+
+  it('one library copy updated by two people is saved once, or not at all (R3T5-6)', async () => {
+    const made = createIdFactory();
+    const [first, second, at] = [made(), made(), made()];
+    const version = (v: number) => {
+      const step = (id: string, key: string) => ({
+        id,
+        key,
+        type: 'task',
+        title: key,
+        status: 'implemented',
+        impl: { kind: 'module', ref: 'ansible.builtin.command', params: { cmd: `echo v${v}` } },
+      });
+      const nodes = [step(first, 'w'), ...(v > 1 ? [step(second, 'w2')] : [])];
+      return {
+        id: at,
+        key: 'mark',
+        type: 'subflow',
+        title: 'Mark',
+        subflow: {
+          nodes,
+          edges:
+            v > 1
+              ? [
+                  {
+                    id: made(),
+                    from: { node: first, port: 'ok_hosts' },
+                    to: { node: second, port: 'in' },
+                  },
+                ]
+              : [],
+          boundary: {
+            in: first,
+            outputs: {
+              ok_hosts: [{ node: nodes.at(-1)?.id, port: 'ok_hosts' }],
+              failed_hosts: nodes.map((n) => ({ node: n.id, port: 'failed_hosts' })),
+            },
+          },
+        },
+      } as unknown as FlowNode;
+    };
+    const from = 'afs://net/library/shared.flow.yaml#mark';
+    const markIn = (text: string) =>
+      (parse(text).nodes as FlowNode[]).find((n) => n.key === 'mark') as FlowNode;
+    const update = (text: string, v: number): FlowCommand => ({
+      kind: 'updateReference',
+      id: markIn(text).id,
+      version: v,
+      source: version(v),
+    });
+    let id = await open();
+    if (parse(await textOf(id)).schema_version < 2)
+      await call('mia', 'POST', `/drafts/${id}/commands`, { command: { kind: 'upgradeFormat' } });
+    const put = await call('mia', 'POST', `/drafts/${id}/commands`, {
+      command: { kind: 'addReference', from, version: 1, source: version(1) },
+    });
+    expect(put.status).toBe(200);
+    expect((await call('mia', 'POST', `/drafts/${id}/save`, {})).status).toBe(200);
+
+    // Both take version 2.
+    id = await open();
+    await call('mia', 'POST', `/drafts/${id}/commands`, {
+      command: update(await textOf(id), 2),
+    });
+    colleague((t) => planCommand(t, update(t, 2), { newId: made }).text);
+    let saved = await call('mia', 'POST', `/drafts/${id}/save`, {});
+    if (saved.status !== 200) {
+      // A designer that gives each Update steps of its own: said at once, not asked.
+      expect(saved.json).toMatchObject({ error: 'refused' });
+      expect(saved.json.message).toMatch(/Nothing is saved.*undo your change/);
+      expect((await call('mia', 'POST', `/drafts/${id}/undo`, {})).status).toBe(200);
+      saved = await call('mia', 'POST', `/drafts/${id}/save`, {});
+    }
+    expect(saved.status).toBe(200);
+    expect(markIn(blob(saved.json.commit)).subflow?.nodes?.map((n) => n.key)).toEqual(['w', 'w2']);
+
+    // Two versions: never both in one copy.
+    id = await open();
+    await call('mia', 'POST', `/drafts/${id}/commands`, {
+      command: update(await textOf(id), 3),
+    });
+    colleague((t) => planCommand(t, update(t, 4), { newId: made }).text);
+    const asked = await call('mia', 'POST', `/drafts/${id}/save`, {});
+    if (asked.json.error === 'conflict') {
+      expect(asked.json.conflicts).toEqual([
+        expect.objectContaining({ draft: 'version 3', branch: 'version 4' }),
+      ]);
+      const chosen = await call('mia', 'POST', `/drafts/${id}/save`, {
+        choices: { [asked.json.conflicts[0].id]: 'branch' },
+      });
+      expect(chosen.status).toBe(200);
+      expect(markIn(blob(chosen.json.commit)).ref?.version).toBe(4);
+    } else {
+      expect(asked.json).toMatchObject({ error: 'refused' });
+      expect((await call('mia', 'DELETE', `/drafts/${id}`)).status).toBeLessThan(300);
+    }
   });
 
   it('a flow with the marks of a git merge says so, with the line, where it is opened', async () => {
