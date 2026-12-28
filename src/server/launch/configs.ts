@@ -29,7 +29,7 @@ import {
 import type { CredentialKind } from '../secrets/credentials';
 import { KIND_NAME } from '../secrets/kinds';
 import { readHostList } from './hostNames';
-import { valueText } from './values';
+import { emptyValue, valueText } from './values';
 
 export type RunMode = 'check' | 'real';
 
@@ -471,6 +471,8 @@ export class LaunchConfigs {
           key,
         );
       const text = valueText(value, field.type);
+      // An empty start value is one: its launches are given it empty.
+      if (!text.trim() && emptyValue(field.type) !== undefined) continue;
       const read =
         field.type === 'host_list' ? readHostList(text, undefined) : parseInput(field.type, text);
       if ('error' in read) throw invalid(`${key}: ${read.error}`, key);

@@ -9,7 +9,7 @@ import type { HostMessage } from '@ansible-flow/core/protocol';
 import type { LaunchField, LaunchPlan } from '@ansible-flow/core/run/launch';
 import { type FailureFilters, type PointSpec, pointNode } from '@ansible-flow/core/run/step';
 import type { FactsReply } from '../server/launch/facts';
-import { valueText } from '../server/launch/values';
+import { emptyValue, valueText } from '../server/launch/values';
 import type { LaunchCheck, LaunchForm } from './api';
 import { noHostWhy } from './noHost';
 import { movedWords, planChangedWords, screenFacts } from './planWords';
@@ -73,6 +73,18 @@ const call = (url: string, body?: unknown): Promise<Reply> =>
     data: await reply.json().catch(() => undefined),
   }));
 
+/**
+ * What the dialog gives a run. It leaves a field that is empty out: one that had a text was emptied,
+ * and goes as that, so the operation's start value does not come back.
+ */
+const givenOf = (fields: readonly LaunchField[], inputs: Record<string, unknown>) => ({
+  ...Object.fromEntries(
+    fields
+      .filter((f) => !f.secret && f.text.trim() && !(f.name in inputs))
+      .map((f) => [f.name, '']),
+  ),
+  ...texts(inputs),
+});
 /** The dialog's values as the server reads typed inputs: text per input. */
 const texts = (inputs: Record<string, unknown>) =>
   Object.fromEntries(Object.entries(inputs).map(([name, value]) => [name, valueText(value)]));
@@ -214,7 +226,7 @@ export function launcher(deps: LauncherDeps) {
   ): Promise<void> {
     const dialog = open.get(token);
     if (!dialog) return;
-    const typed = texts(inputs);
+    const typed = givenOf(dialog.form.fields, inputs);
     // The dialog again, with what was typed (secrets typed again), and why when it did not start.
     const again = (notice?: string) => {
       const plan: LaunchPlan = {
@@ -347,7 +359,17 @@ export function launcher(deps: LauncherDeps) {
       credentials: from.credentials,
       notify: from.notify ?? null,
       mode: dialog.plan.mode,
-      inputs,
+      inputs: {
+        ...Object.fromEntries(
+          dialog.form.fields
+            .filter((f) => !f.secret && !f.required && f.text.trim() && !(f.name in inputs))
+            .flatMap((f) => {
+              const empty = emptyValue(f.type);
+              return empty === undefined ? [] : [[f.name, empty]];
+            }),
+        ),
+        ...inputs,
+      },
     }).catch(() => undefined);
     if (reply?.ok) return notify('info', `Saved as the operation "${name}".`);
     notify(

@@ -966,6 +966,8 @@ export function fillAction(
         };
     }
     if (f.required && !value) missing.push(f.name);
+    // Left as it started, empty: not given.
+    if (!value && !f.required && given[f.name] === undefined && !f.text.trim()) continue;
     texts[f.name] = value;
   }
   return { texts, missing };

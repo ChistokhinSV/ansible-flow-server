@@ -22,6 +22,30 @@ export function valueText(value: unknown, type?: string): string {
 }
 
 /**
+ * What an input given as an empty text or list gives the run; undefined for a kind that has no empty
+ * value (a number, a yes or no): it is then not given.
+ */
+export function emptyValue(type: string | undefined): unknown {
+  if (type === 'list' || type === 'host_list') return [];
+  if (type === 'dict') return {};
+  return type === 'string' || type === 'any' || type === undefined ? '' : undefined;
+}
+
+/**
+ * The texts of a form as a launch sends them. A field that started empty and stayed so is not given;
+ * one that had a value and was emptied is given empty, so its start value does not come back.
+ */
+export function givenTexts(
+  texts: Record<string, string>,
+  fields: readonly { name: string; text: string }[],
+): Record<string, string> {
+  const start = new Map(fields.map((f) => [f.name, f.text]));
+  return Object.fromEntries(
+    Object.entries(texts).filter(([name, text]) => text.trim() || start.get(name)?.trim()),
+  );
+}
+
+/**
  * The value a field's text stands for: one of `known` (the flow's default, the start value, an
  * earlier run's), when the text is that value's own; else what the text was read as, `read`.
  */

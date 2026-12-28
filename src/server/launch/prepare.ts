@@ -41,7 +41,7 @@ import { stepDevicesOf } from './reach';
 import { type SavedAt, savedAt } from './savedAt';
 import type { StepDevices } from './stepDevices';
 import { type TypedHosts, typedHostsOf } from './typedHosts';
-import { givenValue, valueText } from './values';
+import { emptyValue, givenValue, valueText } from './values';
 import {
   type DroppedDevice,
   playbookSteps,
@@ -63,7 +63,12 @@ export interface LaunchRequest {
   dev?: string;
   /** AFS-504: the values some of the texts were made of (an earlier run's): a text left as it was is its value. */
   values?: Record<string, unknown>;
-  /** The inputs as typed: text per input, read as the input's type. */
+  /**
+   * AFS-504: only what `inputs` has is given: one missing there was not given to the earlier run
+   * either, and does not take the operation's start value of today.
+   */
+  exact?: true;
+  /** The inputs as typed: text per input, read as the input's type. An empty one is given empty. */
   inputs?: Record<string, string>;
   limit?: string;
   /**
@@ -512,7 +517,7 @@ export async function prepareLaunch(
       field.name,
       (field.stored ? request.inputs?.[field.name] || stored[field.name] : undefined) ??
         request.inputs?.[field.name] ??
-        field.text,
+        (request.exact && !field.secret ? '' : field.text),
     ]),
   );
   const lists = await readHostLists(fields, typed, namesOf, request.values);
@@ -536,6 +541,16 @@ export async function prepareLaunch(
             flow.doc.flow.inputs?.[field.name]?.default,
           ],
         );
+  // An empty value is a value: left out, an inventory's of the same name took its place.
+  if ('inputs' in read)
+    for (const field of fields) {
+      if (field.secret || texts[field.name]?.trim()) continue;
+      const given = request.inputs?.[field.name] !== undefined;
+      const start = config.inputs[field.name] ?? flow.doc.flow.inputs?.[field.name]?.default;
+      const empty = emptyValue(field.type);
+      if (empty !== undefined && (given || (start !== undefined && !request.exact)))
+        read.inputs[field.name] = empty;
+    }
   if ('error' in read && !problems.some((p) => p.field === read.field))
     problems.push({ field: read.field, message: read.error });
   // AFS-427: hosts typed at launch join a named inventory: a workspace one or a file.
@@ -664,7 +679,7 @@ export async function prepareLaunch(
     doc: flow.doc,
     inputs: Object.fromEntries(
       [
-        // An input left empty runs with the flow's own default.
+        // An input not given runs with the flow's own default.
         ...Object.entries(flow.doc.flow.inputs ?? {}).map(([n, f]) => [n, f?.default] as const),
         ...Object.entries(read.inputs),
       ].filter(([n, v]) => !secret.has(n) && v !== undefined),

@@ -67,6 +67,7 @@ describe('filling an action (the seam AFS-176 links use)', () => {
       missing: [],
     });
     expect(fillAction(fields, {})).toMatchObject({ missing: ['devices'] });
+    expect(fillAction(fields, { devices: '[]' })).toMatchObject({ missing: ['devices'] });
     expect(fillAction(fields, { retries: '5' })).toMatchObject({ field: 'retries' });
     expect(fillAction(fields, { devices: 'sw-9' })).toMatchObject({
       field: 'devices',

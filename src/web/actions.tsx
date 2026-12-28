@@ -11,6 +11,7 @@ import {
   UNSAVED_WORDS,
 } from '../server/actions/types';
 import { hostNames, hostText } from '../server/launch/hostNames';
+import { givenTexts } from '../server/launch/values';
 import { ActionLinks, ValueLink } from './actionLinks';
 import {
   type Action,
@@ -1018,7 +1019,7 @@ export function ActionFormView({
           return;
         }
       }
-      navigate(await startAction(id, values, from, f));
+      navigate(await startAction(id, givenTexts(values, f.fields), from, f));
     } catch (e) {
       const now = movedForm(e);
       if (now) {

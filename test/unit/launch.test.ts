@@ -499,6 +499,62 @@ for (const [name, config] of databases) {
       expect(got.launch.inputs).toMatchObject({ on: false, num: 5, vlans: [{ id: 1 }] });
     });
 
+    it('an input given empty reaches the run empty; one not given takes its start value (R1T2-8)', async () => {
+      source.commit(
+        {
+          'empty.flow.yaml': fixture('hello.flow.yaml').replace(
+            '    devices:',
+            [
+              '    backup_ip: {type: string, default: 192.0.2.7}',
+              '    servers: {type: list, default: [192.0.2.7]}',
+              "    note: {type: string, default: ''}",
+              '    comment: {type: string}',
+              '    count: {type: integer, default: 4}',
+              '    devices:',
+            ].join('\n'),
+          ),
+        },
+        'Empty values',
+      );
+      await sync.sync(project.id);
+      const config = await configs.create(project.id, {
+        name: 'With empty values',
+        flowFile: 'empty.flow.yaml',
+        inputs: { devices: ['fw-edge-01'], servers: ['192.0.2.8'] },
+      });
+      const inputs = async (request: Parameters<typeof prepareLaunch>[2]) => {
+        const got = await prepareLaunch(deps(), config, request);
+        if (!got.ok) throw new Error(JSON.stringify(got.problems));
+        return got.launch.inputs;
+      };
+      expect(await inputs({})).toEqual({
+        devices: ['fw-edge-01'],
+        backup_ip: '192.0.2.7',
+        servers: ['192.0.2.8'],
+        note: '',
+        count: 4,
+      });
+      // A number has no empty value: it is not given, and nothing takes its place.
+      expect(
+        await inputs({ inputs: { backup_ip: '', servers: '', comment: '', count: '' } }),
+      ).toEqual({
+        devices: ['fw-edge-01'],
+        backup_ip: '',
+        servers: [],
+        note: '',
+        comment: '',
+      });
+      expect(await inputs({ inputs: { servers: '[]' } })).toMatchObject({ servers: [] });
+      // A run again: what the first one did not have is not filled in from today's start values.
+      expect(await inputs({ inputs: { devices: 'fw-edge-02' }, exact: true })).toEqual({
+        devices: ['fw-edge-02'],
+      });
+      const list = await prepareLaunch(deps(), config, { inputs: { devices: '[]' } });
+      expect(!list.ok && list.problems).toEqual([
+        { field: 'devices', message: 'devices is required' },
+      ]);
+    });
+
     it('lists everything that stands in the way of a launch', async () => {
       const [config] = await configs.list(project.id);
       const why = async (request: Parameters<typeof prepareLaunch>[2]) => {

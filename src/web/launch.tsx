@@ -20,7 +20,7 @@ import { errorsLead, type FlowError } from '../server/flowErrors';
 import type { FactsReply } from '../server/launch/facts';
 import { hostNames, hostText } from '../server/launch/hostNames';
 import { type StepDevices, stepDevicesWords } from '../server/launch/stepDevices';
-import { valueText } from '../server/launch/values';
+import { emptyValue, givenTexts, valueText } from '../server/launch/values';
 import { type CredentialKind, KIND_NAME as KIND_LABEL } from '../server/secrets/kinds';
 import { atLeast, flowLevel, useProjectAccess } from './access';
 import { LaunchFormSection } from './actionEdit';
@@ -1699,19 +1699,22 @@ export function LaunchConfigPage({
     ...(extraNow.length
       ? { typedHosts: { hosts: extraNow, ...(extraGroup ? { group: extraGroup } : {}) } }
       : {}),
-    inputs: {
-      ...Object.fromEntries(
-        Object.entries(texts).filter(
-          ([name]) =>
-            fields.some((f) => f.name === name) &&
-            // A value kept from a run ("Change and run") of an input the form does not ask.
-            !(launchForm?.limited && !asked.some((a) => a.name === name)),
+    inputs: givenTexts(
+      {
+        ...Object.fromEntries(
+          Object.entries(texts).filter(
+            ([name]) =>
+              fields.some((f) => f.name === name) &&
+              // A value kept from a run ("Change and run") of an input the form does not ask.
+              !(launchForm?.limited && !asked.some((a) => a.name === name)),
+          ),
         ),
-      ),
-      // What an asked field shows is what runs: a host list starts with the form's own value,
-      // not the configuration's.
-      ...Object.fromEntries(asked.map((a) => [a.name, texts[a.name] ?? a.text])),
-    },
+        // What an asked field shows is what runs: a host list starts with the form's own value,
+        // not the configuration's.
+        ...Object.fromEntries(asked.map((a) => [a.name, texts[a.name] ?? a.text])),
+      },
+      fields,
+    ),
   });
   const formErrors =
     form.failure instanceof ApiError
@@ -2014,7 +2017,21 @@ export function LaunchConfigPage({
       return;
     }
     try {
-      const changed = await api.changeLaunchConfig(c.id, { inputs: read.inputs });
+      // One that was emptied is kept empty: left out, the flow's default came back.
+      const emptied = Object.fromEntries(
+        fields.flatMap((f) => {
+          const now = texts[f.name];
+          const value = emptyValue(f.type);
+          return f.secret || f.required || now === undefined || now.trim() || !f.text.trim()
+            ? []
+            : value === undefined
+              ? []
+              : [[f.name, value]];
+        }),
+      );
+      const changed = await api.changeLaunchConfig(c.id, {
+        inputs: { ...read.inputs, ...emptied },
+      });
       config.reload();
       // The kept values are the form's start values now: no longer unsaved.
       form.reload();
