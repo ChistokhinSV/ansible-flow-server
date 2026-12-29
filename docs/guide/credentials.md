@@ -44,6 +44,9 @@ secret provider, an OpenID Connect provider, a directory, a stream's headers and
   signs in and pulls the image first. The part after an approval goes on all the same when the very
   image the first part ran in is still on that machine; its output says so. A registry that refuses
   the sign-in or the image ends the run there too.
+- **A Git credential stays with its host.** A `git_token` or a `login` is sent to the scheme, host and
+  port of the project's repository address and nowhere else, also when that host
+  [redirects](workspaces-and-projects.md#hosted-vs-mirrored-projects).
 - **Passwords are data.** A password or a user name with `{{` in it is given to Ansible as it is and is
   never read as a template.
 

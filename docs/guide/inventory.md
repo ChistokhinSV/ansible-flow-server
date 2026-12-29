@@ -324,7 +324,8 @@ The server reads it with `ansible-inventory` in a container on its own engine:
   image.
 - **Reads with**: env and NetBox credentials of the workspace. An env credential's variables are
   given to the plugin as they are; a NetBox credential gives `NETBOX_API` and `NETBOX_TOKEN`. Keep
-  tokens there, not in the configuration.
+  tokens there, not in the configuration. Give the address the source itself answers at: the plugin
+  signs in, not the server, and NetBox's follows a redirect with the token.
 - **How often**: every hour by default, from every 15 minutes to every day, or only when asked.
   **Read now** reads it at once, and a saved change of its configuration or settings is read soon.
 - **How long**: a read that takes longer than 5 minutes is stopped, with its container, and counts as
