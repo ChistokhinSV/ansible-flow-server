@@ -61,6 +61,7 @@ import { registryOf } from '../../src/server/runs/registry';
 import { hostSteps } from '../../src/server/runs/routes';
 import { rootFromGenerated, writeGenerated } from '../../src/server/runs/workdir';
 import { createCredential, updateCredential } from '../../src/server/secrets/credentials';
+import { seal } from '../../src/server/secrets/crypto';
 import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
 import { createSecretProvider } from '../../src/server/secrets/providers/store';
 import { FakeEngine } from './helpers/engine';
@@ -1822,6 +1823,12 @@ describe('a run', () => {
       CONTAINER_HOST: 'tcp://192.0.2.66:2376',
       https_proxy: 'http://proxy.example.net:3128',
       SITE_TOKEN: 'two\nlines',
+      // The usual names of a team's own keys and files: many lines, as before.
+      SSH_PRIVATE_KEY: '-----BEGIN KEY-----\nabc\n-----END KEY-----\n',
+      GOOGLE_APPLICATION_CREDENTIALS_JSON: '{\n  "type": "service_account"\n}',
+      SSH_KNOWN_HOSTS: 'sw-edge-01 ssh-ed25519 AAAA\nfw-01 ssh-ed25519 AAAB',
+      SSL_CA_BUNDLE_PEM: 'one\ntwo',
+      REGISTRY_CA: 'one\ntwo',
     };
     const given = await createCredential(database.db, key, project.workspace, {
       name: 'engine variables',
@@ -1875,11 +1882,81 @@ describe('a run', () => {
     );
     expect(reaches).toEqual(Object.keys(values));
     for (const [name, value] of Object.entries(values))
-      if (name !== 'SITE_TOKEN') expect(got?.env[name], name).not.toBe(value);
+      if (!value.includes('\n')) expect(got?.env[name], name).not.toBe(value);
     // In no argument, and the file is gone after.
     expect(got?.args.join(' ')).not.toContain('192.0.2.66');
     const file = got?.args[(got?.args.indexOf('--env-file') ?? 0) + 1] ?? '';
     expect(existsSync(file)).toBe(false);
+  });
+
+  it('a variable no run can be given is refused when saved and at launch, and a run that has it says so (R6T2-3)', async () => {
+    const db = database.db;
+    const lines = { DOCKER_AUTH_CONFIG: '{\n"auths": {}\n}' };
+    const save = (name: string, secret: Record<string, string>) =>
+      createCredential(db, key, project.workspace, { name, kind: 'env', secret });
+    await expect(save('new lines', lines)).rejects.toThrow(
+      /DOCKER_AUTH_CONFIG has a value of more than one line.*another name/,
+    );
+    // One saved before the check.
+    const old = await save('old lines', { DOCKER_AUTH_CONFIG: 'x', OTHER: 'other-S3CR3T' });
+    await db
+      .updateTable('credential')
+      .set({
+        secret_enc: seal(
+          key,
+          JSON.stringify({ ...lines, OTHER: 'other-S3CR3T' }),
+          `credential:${old.id}`,
+        ),
+      })
+      .where('id', '=', old.id)
+      .execute();
+    // It can still be renamed; its values given again are looked at.
+    await updateCredential(db, key, old.id, { name: 'older lines' });
+    await expect(updateCredential(db, key, old.id, { secret: lines })).rejects.toThrow(
+      /more than one line/,
+    );
+    const configs = new LaunchConfigs(db, git);
+    const c = (await configs.get(config)) as NonNullable<Awaited<ReturnType<typeof configs.get>>>;
+    const launching = (deps: Partial<Parameters<typeof prepareLaunch>[0]>) =>
+      prepareLaunch(
+        { db, git, sync, ...deps },
+        { ...c, credentials: [old.id] },
+        { inputs: { api_token: 'input-S3CR3T' } },
+      );
+    const refused = await launching({ queue });
+    expect(refused.ok ? [] : refused.problems).toEqual([
+      {
+        field: 'credentials',
+        message: expect.stringMatching(/^The credential "older lines": DOCKER_AUTH_CONFIG has/),
+      },
+    ]);
+    // Queued before the upgrade: the reason is the run's error and in its output, though the
+    // designer's runner drops the words of what it could not start.
+    const queued = await launching({});
+    if (!queued.ok) throw new Error(JSON.stringify(queued.problems));
+    const run = await queue.enqueue(
+      queued.launch,
+      withoutSecrets(queued.launch, queued.form.fields).inputs,
+      { id: 'u1', login: 'dana' },
+      'Hello',
+    );
+    const { ex } = executor(async (request, hooks) => {
+      const options = request.env.kind === 'container' ? request.env.options : [];
+      const args = ['run', '--rm', ...options, 'img', 'x'];
+      try {
+        await hooks.execute?.({ command: 'docker', args, env: {} }, {}, () => false);
+      } catch {}
+      return { state: 'error', error: 'The run could not be started', rc: undefined };
+    });
+    await ex.start();
+    await ended(run.id);
+    await ex.stop();
+    const why = /^Not started: DOCKER_AUTH_CONFIG has a value of more than one line/;
+    expect(await queue.get(run.id)).toMatchObject({
+      state: 'failed',
+      error: expect.stringMatching(why),
+    });
+    expect(readFileSync(ex.outputFile(run.id), 'utf8')).toContain('Not started: DOCKER_AUTH');
   });
 
   it("with rootless podman, the image's user is the server's (AFS-36)", () => {

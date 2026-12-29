@@ -5,19 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-
-/**
- * What the docker and podman clients read, and what decides how any program starts. Whole families,
- * so a setting a newer client learns is among them; one too many only takes the other way in.
- */
-const CLIENT_READS = [
-  /^_?(DOCKER|CONTAINERS?|PODMAN|BUILDAH|BUILDKIT|BUILDX|COMPOSE|MOBY|REGISTRY|STORAGE|NETAVARK|CRUN)_/i,
-  /^(HTTPS?|ALL|FTP|NO)_PROXY$/i,
-  /^(LD|DYLD|XDG|DBUS|SSL|OTEL|NOTIFY|LISTEN|SSH)_/i,
-  /^(PATH|HOME|TMP|TEMP|TMPDIR|USERPROFILE|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES|SYSTEMROOT|PATHEXT)$/i,
-  /^GO[A-Z]/i,
-];
-export const steersClient = (name: string): boolean => CLIENT_READS.some((r) => r.test(name));
+import { envValueProblem, steersClient } from '../secrets/kinds';
 
 export interface ApartFromClient {
   args: string[];
@@ -40,11 +28,10 @@ export async function apartFromClient(
   const run = args.indexOf('run');
   if (!names.size || run < 0) return { args, env, done: async () => undefined };
   const lines = [...names].map((name) => {
-    // The file has a line for each variable and no way to write a line end.
-    if (/[\r\n\0]/.test(given[name] ?? ''))
-      throw new Error(
-        `The variable ${name} of a credential has more than one line. The container engine's own client reads this name too, so it is given to the run in a way that takes one line only: write its value on one line`,
-      );
+    // The file has a line for each variable and no way to write a line end. Saving and launching
+    // refuse it: this one was read from a secret provider, or is of a run queued before.
+    const problem = envValueProblem(name, given[name] ?? '');
+    if (problem) throw new Error(problem);
     return `${name}=${given[name]}\n`;
   });
   await mkdir(dir, { recursive: true, mode: 0o700 });

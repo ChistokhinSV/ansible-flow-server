@@ -1817,6 +1817,20 @@ export class Executor implements Stepper {
       const ownInventory = job.inventoryText !== undefined && !creds.inventoryFile;
       const inventoryArg = typedHosts ? undefined : mainInventory;
       let agentFailure: string | undefined;
+      /** What fails before the container starts is the run's error: the designer drops the words. */
+      const told =
+        <A extends unknown[]>(start: (...args: A) => Promise<Execution>) =>
+        async (...args: A): Promise<Execution> => {
+          try {
+            return await start(...args);
+          } catch (e) {
+            const reason = hide((e as Error).message, hidden);
+            agentFailure = `${laterPart ? 'Stopped before its next part' : 'Not started'}: ${reason}`;
+            line(agentFailure);
+            say.error({ why: reason }, 'A run could not be started');
+            throw new Error(reason);
+          }
+        };
       /** Runs one playbook of the flow: the whole flow, or one of its segments (AFS-28). */
       /** AFS-177: a step-by-step run's pause, as the run goes: kept in its record and its output. */
       const notePause = (
@@ -1910,7 +1924,7 @@ export class Executor implements Stepper {
             },
             log: line,
             // The engine gets the container's variables in its own environment, not as arguments.
-            execute: async (spec, processEnv) => {
+            execute: told(async (spec, processEnv) => {
               ansibleRan = true;
               // Ansible in the image writes its events into the run's folder: as its own user,
               // which is not the server's when the server runs as root (found on the lab VM).
@@ -2003,7 +2017,7 @@ export class Executor implements Stepper {
                 terminate: () => started.terminate(),
                 exit: inventoryFile ? exit.finally(() => rm(inventoryFile, { force: true })) : exit,
               } satisfies Execution;
-            },
+            }),
           },
         );
         const events = await readFile(join(folder(runId), 'events.jsonl'), 'utf8').catch(() => '');

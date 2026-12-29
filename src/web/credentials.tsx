@@ -12,6 +12,7 @@ import {
   BECOME_METHODS,
   type CredentialKind,
   envNameProblem,
+  envValueProblem,
   fieldProblem,
   GIT_KINDS,
   KIND_NAME,
@@ -534,6 +535,8 @@ function CredentialForm({
         // AFS-150: an empty value is most likely one forgotten (a Replace gives them all again).
         if (!v.value && !v.ref)
           refuse(`variable-value-${i}`, `${n} has no value: give one, or remove it.`);
+        const unfit = v.ref ? undefined : envValueProblem(n, v.value);
+        if (unfit) refuse(`variable-value-${i}`, unfit);
         const before = seen.get(n);
         if (before !== undefined)
           refuse(

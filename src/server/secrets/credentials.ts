@@ -19,6 +19,7 @@ import {
   ADDRESS_FIELD,
   type CredentialKind,
   envNameProblem,
+  envValueProblem,
   fieldProblem,
   fieldValue,
   GIT_KINDS,
@@ -28,6 +29,7 @@ import {
   privateKeyProblem,
   SPEC,
   sshUserProblem,
+  steersClient,
 } from './kinds';
 import type { MasterKey } from './masterKey';
 import { SecretReadError } from './providers/http';
@@ -155,9 +157,9 @@ function checked(
   fromProvider: string[] = [],
   /**
    * AFS-498: what a saved credential has already: the names of its variables (kept, whatever they
-   * are), and whether its secret stays as it is (a locked key saved before can still be renamed).
+   * are), and whether its secret stays as it is (a locked key saved before can still be renamed; `valuesKept`: its values, whatever its references).
    */
-  saved: { names?: string[]; secretKept?: boolean; username?: string } = {},
+  saved: { names?: string[]; secretKept?: boolean; valuesKept?: boolean; username?: string } = {},
 ): { fields: Record<string, string>; secret: Record<string, string> } {
   const spec = SPEC[kind];
   if (!spec) throw invalid(`There is no kind ${kind}: use one of ${KINDS.join(', ')}`);
@@ -185,6 +187,8 @@ function checked(
       text(secret[name], `The value of ${name}`, MAX_VALUE);
       // AFS-150: a variable set to nothing is most likely a value forgotten.
       if (secret[name] === '') throw invalid(`${name} has no value: give one, or remove it`);
+      const problem = saved.valuesKept ? undefined : envValueProblem(name, secret[name] ?? '');
+      if (problem) throw invalid(problem);
     }
     return { fields: {}, secret };
   }
@@ -516,6 +520,7 @@ export async function updateCredential(
     const good = checked(kind, fields, secret, Object.keys(refs), {
       names: JSON.parse(row.has_json) as string[],
       secretKept: change.secret === undefined && change.refs === undefined,
+      valuesKept: change.secret === undefined,
       username: before.fields.username,
     });
     const at = ADDRESS_FIELD[kind];
@@ -643,6 +648,39 @@ export async function reveal(
     secret,
     ...(Object.keys(from).length ? { from } : {}),
   };
+}
+
+/**
+ * Why a run cannot be given the variables of these credentials: one saved before its value was
+ * refused. What a provider holds is read only when the run starts, and said then.
+ */
+export async function variablesProblem(
+  db: Db,
+  key: MasterKey,
+  ids: readonly string[],
+): Promise<string | undefined> {
+  if (!ids.length) return undefined;
+  const rows = await db
+    .selectFrom('credential')
+    .select(['id', 'name', 'has_json', 'secret_enc'])
+    .where('id', 'in', ids)
+    .where('kind', '=', 'env')
+    .execute();
+  for (const row of rows) {
+    if (!(JSON.parse(row.has_json) as string[]).some(steersClient)) continue;
+    let values: Record<string, string>;
+    try {
+      values = JSON.parse(open(key, row.secret_enc, context(row.id)));
+    } catch {
+      // It does not open: the run says so itself.
+      continue;
+    }
+    for (const [name, value] of Object.entries(values)) {
+      const problem = envValueProblem(name, value);
+      if (problem) return `The credential "${row.name}": ${problem}`;
+    }
+  }
+  return undefined;
 }
 
 /**

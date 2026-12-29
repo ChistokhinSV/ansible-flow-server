@@ -38,6 +38,7 @@ import type { PreparedLaunch, StepAsked } from '../launch/prepare';
 import { keepStoredInputs, openStoredInputs } from '../launch/storedInputs';
 import type { TypedHosts } from '../launch/typedHosts';
 import { serverMeta } from '../meta';
+import { variablesProblem } from '../secrets/credentials';
 import { open, seal } from '../secrets/crypto';
 import type { MasterKey } from '../secrets/masterKey';
 import { withSecretsNamed } from './carry';
@@ -818,6 +819,11 @@ export class RunQueue {
   /** AFS-400: a configuration's stored secret inputs, opened for a launch. Never log this. */
   storedInputs(config: string): Promise<Record<string, string>> {
     return openStoredInputs(this.db, this.key, config);
+  }
+
+  /** Why a run cannot take the variables of these credentials: said before it is queued. */
+  variablesProblem(credentials: readonly string[]): Promise<string | undefined> {
+    return variablesProblem(this.db, this.key, credentials);
   }
 
   /** AFS-400: stores (or, with null, forgets) secret inputs of a configuration. */

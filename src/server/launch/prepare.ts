@@ -332,7 +332,8 @@ export interface PrepareDeps {
    * AFS-330: with the queue, a launch no target of whose configuration has a registered worker
    * that may run the workspace is refused (ADR-0041 §2, "No match at launch").
    */
-  queue?: Pick<RunQueue, 'targetProblem'> & Partial<Pick<RunQueue, 'storedInputs'>>;
+  queue?: Pick<RunQueue, 'targetProblem'> &
+    Partial<Pick<RunQueue, 'storedInputs' | 'variablesProblem'>>;
   /**
    * AFS-45: with it, a real run of a configuration that needs passing scenarios is refused
    * unless the flow's scenarios at the commit passed in Ansible (ADR-0041 §5).
@@ -666,6 +667,8 @@ export async function prepareLaunch(
         message:
           'This operation has more than one vault password, and a run takes one: take the others out of the operation. Nothing was started.',
       });
+    const unfit = await deps.queue?.variablesProblem?.(config.credentials);
+    if (unfit) problems.push({ field: 'credentials', message: unfit });
   }
   const nowhere = await deps.queue?.targetProblem(config.id, project.workspace);
   if (nowhere) problems.push({ field: 'targets', message: nowhere });
