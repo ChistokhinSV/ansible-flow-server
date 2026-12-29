@@ -1680,6 +1680,28 @@ describe('AFS-208: launching says what it is about', () => {
     expect(questions[0]).toMatch(/^Run Firewall upgrade for real at commit bbbbbbb of branch lab/);
   });
 
+  it('R7W-3: the Launch tab says that the published form is stopped, though its own commit fits', async () => {
+    const OLD = 'c'.repeat(40);
+    const pinned = { ...form, published: { title: 'Upgrade', commit: OLD } };
+    routes = {
+      ...common(dana),
+      'GET /operations/c1/form?': () => ({ body: pinned }),
+      [`GET /operations/c1/form?commit=${COMMIT}`]: () => ({ body: pinned }),
+      [`GET /operations/c1/form?commit=${OLD}`]: () => ({
+        body: { ...pinned, commit: OLD, unused: [{ name: 'location', why: 'gone' }] },
+      }),
+      'GET /operations/c1/publication/update': () => ({
+        body: { pinned: OLD, latest: COMMIT, commits: [], files: [] },
+      }),
+    };
+    window.history.replaceState(null, '', '/w/net/core/launch/c1');
+    render(<App />);
+    expect(await screen.findByText(/^Its published form does not run/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Update to latest' }).getAttribute('href')).toBe(
+      '/w/net/core/launch/c1/settings#update-latest',
+    );
+  });
+
   it('settings saved read the inventory again on the Launch tab', async () => {
     let now = config;
     routes = {

@@ -35,7 +35,8 @@ import { midnight, runAddress } from './home';
 import { type HostOutcomeLine, HostOutcomes } from './hostOutcomes';
 import { LiveStream } from './liveStream';
 import { formChangedWords } from './planWords';
-import { holdUnsaved, Link, navigate, useSearch, useUnsaved } from './router';
+import { UPDATE_LATEST } from './publishedValues';
+import { holdUnsaved, Link, navigate, useHash, useSearch, useUnsaved } from './router';
 import { statusWords } from './runReport';
 import { StateBadge, useMarkFailedRead } from './runs';
 import { useHere } from './startHold';
@@ -1398,13 +1399,31 @@ function PublicationCommit({
   const box = useRef<HTMLDivElement>(null);
   const at = (what: string) => () => box.current?.querySelector<HTMLElement>(what);
   const data = state.data;
+  // R7W-3: the notice on the values (publishedValues.tsx) leads here with the preview open.
+  const asked = useHash() === `#${UPDATE_LATEST}` && !!data?.pinned && data.latest !== data.pinned;
+  useEffect(() => {
+    if (!asked) return;
+    setOpen(true);
+    box.current?.scrollIntoView?.({ block: 'center' });
+    land(() => box.current?.querySelector<HTMLElement>('[data-update-to]'));
+  }, [asked, land]);
+  /** Done or cancelled: the address no longer asks, so the same link opens it again. */
+  const close = () => {
+    setOpen(false);
+    if (window.location.hash === `#${UPDATE_LATEST}`)
+      window.history.replaceState(
+        window.history.state,
+        '',
+        `${window.location.pathname}${window.location.search}`,
+      );
+  };
   if (!data) return null;
   const pinTo = async (to: string) => {
     setBusy(true);
     setError(undefined);
     try {
       await api.updatePublication(config, to);
-      setOpen(false);
+      close();
       onChange();
       land(at('[data-commit-words]'));
     } catch (e) {
@@ -1489,7 +1508,8 @@ function PublicationCommit({
           )}
           {!!data.unused?.length && (
             <p className="warn-text" data-unused-values>
-              Start values it no longer uses: {data.unused.join(', ')}.
+              Start values with no input there: {data.unused.join(', ')}. The form does not run at
+              that commit until they are removed or moved to another input.
             </p>
           )}
           {data.unread && (
@@ -1518,7 +1538,7 @@ function PublicationCommit({
               type="button"
               disabled={busy}
               onClick={() => {
-                setOpen(false);
+                close();
                 land(at('[data-update-latest]'));
               }}
             >

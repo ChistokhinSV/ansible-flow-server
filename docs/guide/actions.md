@@ -72,8 +72,12 @@ main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when i
   change; **Update to 4b81c07d9a2e** then runs that commit, and only that one: if the branch
   moved again in between, nothing changes and the list is read again. The audit log records each
   update. An input the flow renamed or removed takes its field off the form: the list says which
-  fields the form loses and which start values are no longer used, and afterwards the summary says
+  fields the form loses and which start values have no input there, and afterwards the summary says
   what is **Not on the form** until you change the form to ask for the new input.
+  The operation has one set of start values for both commits. While they fit only the published or
+  only the newest one, the **Launch** tab and Settings say which, with **Update to latest** beside it.
+  Moving or removing a value that the published form still runs with asks first: the form may then
+  wait for the update.
   To run the branch's newest commit instead, tick **Follow its branch** in the form: that
   is a choice you make. A published operation made before this keeps following its branch until
   someone chooses; its Settings offer **Run only** the commit it runs now. Check-only published

@@ -84,7 +84,11 @@ export function LaunchFormSection({ config }: { config: string }) {
           heading="Operation's form"
           inputs={form.data?.fields ?? []}
           workspace={place.workspaceKey}
-          onChange={state.reload}
+          onChange={() => {
+            state.reload();
+            // Which commit is published, for the values below.
+            form.reload();
+          }}
           values={(a) => (
             <ActionValues
               config={config}
@@ -93,6 +97,7 @@ export function LaunchFormSection({ config }: { config: string }) {
               action={a}
               inputs={form.data?.fields ?? []}
               unused={form.data?.unused}
+              commit={form.data?.commit}
               published={form.data?.published?.commit}
               onSettled={form.reload}
             />

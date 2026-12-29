@@ -18,6 +18,9 @@ export function UnusedValues({
   fields,
   published,
   mayChange,
+  at,
+  waiting,
+  before,
   onChanged,
 }: {
   config: string;
@@ -30,6 +33,12 @@ export function UnusedValues({
   /** The commit its form is pinned to, when it is. */
   published?: string | undefined;
   mayChange: boolean;
+  /** R7W-3: the commit these fields are of, in words, when it is not the only one that counts. */
+  at?: string;
+  /** What a press would do is not known yet: none is offered. */
+  waiting?: boolean;
+  /** Asked before a press changes anything; false: it does not. */
+  before?(value: UnusedValue, to?: string): Promise<boolean>;
   onChanged(): void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -39,8 +48,9 @@ export function UnusedValues({
   const free = fields.filter((f) => !f.secret && !(f.name in inputs)).map((f) => f.name);
   const change = async (value: UnusedValue, to?: string) => {
     if (busy) return;
-    setBusy(true);
     setError(undefined);
+    if (before && !(await before(value, to))) return;
+    setBusy(true);
     try {
       if (value.stored)
         await api.changeLaunchConfig(config, { storedInputs: { [value.name]: null } });
@@ -79,10 +89,10 @@ export function UnusedValues({
                 : u.why === 'secret'
                   ? ', which is a secret input now and takes none'
                   : ', which is not a secret input any more'}
-              . It does not start until this is settled, so the flow's own default is not used in
-              its place.
+              {at ? `, at ${at}` : ''}. {at ? 'A run of it' : 'It'} does not start until this is
+              settled, so the flow's own default is not used in its place.
             </p>
-            {mayChange && (
+            {mayChange && !waiting && (
               <div className="actions">
                 <button type="button" disabled={busy} onClick={() => void change(u)}>
                   Remove {u.name}

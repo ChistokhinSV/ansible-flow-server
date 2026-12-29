@@ -57,6 +57,7 @@ import { launchHeld } from './heldDevices';
 import { Missing, MissingProject, NotRead, notRead } from './help';
 import { noHostWhy } from './noHost';
 import { movedWords, planChangedWords, screenFacts } from './planWords';
+import { OperationValues } from './publishedValues';
 import { Link, navigate, useUnsaved } from './router';
 import { ModeBadge, OlderRuns, RunList, RunWords, useRunPages } from './runs';
 import {
@@ -99,7 +100,6 @@ import {
   useReveal,
   WorkspaceName,
 } from './ui';
-import { UnusedValues } from './unusedValues';
 import { InventoryWords, workspaceInventoryApi } from './workspaceInventories';
 
 type LaunchField = LaunchForm['fields'][number];
@@ -2651,13 +2651,13 @@ export function LaunchConfigPage({
                   />
                 )}
                 {form.data && (
-                  <UnusedValues
+                  <OperationValues
                     config={c.id}
                     name={c.name}
                     inputs={c.inputs}
-                    unused={form.data.unused}
-                    fields={form.data.fields}
+                    form={form.data}
                     published={form.data.published?.commit}
+                    settings={`${here}/settings`}
                     mayChange={mayManage}
                     onChanged={() => {
                       setError(undefined);

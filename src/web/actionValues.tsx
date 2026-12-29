@@ -11,9 +11,9 @@ import { valueText } from '../server/launch/values';
 import { atLeast, useProjectAccess } from './access';
 import { type Action, ApiError, api } from './api';
 import { useChangedSince } from './changedSince';
+import { OperationValues } from './publishedValues';
 import { holdUnsaved, Link } from './router';
 import { Labelled, Loading, messageOf, useFocusLanding, useLoad } from './ui';
-import { UnusedValues } from './unusedValues';
 
 /** A flow input as the launch form reads it. */
 export interface ValueInput {
@@ -81,6 +81,7 @@ export function ActionValues({
   action,
   inputs,
   unused,
+  commit,
   published,
   onSettled,
 }: {
@@ -91,6 +92,8 @@ export function ActionValues({
   inputs: ValueInput[];
   /** R6T7-4: values it keeps that the flow has no input for. */
   unused?: UnusedValue[] | undefined;
+  /** The commit the inputs were read at. */
+  commit?: string | undefined;
   published?: string | undefined;
   onSettled?(): void;
 }) {
@@ -238,13 +241,13 @@ export function ActionValues({
         These are the start values of the operation <Link to={configPage}>{configName}</Link>: a
         launch from its Launch tab starts with them too.
       </p>
-      <UnusedValues
+      <OperationValues
         config={config}
         name={configName}
         inputs={startValues}
-        unused={unused}
-        fields={inputs}
+        form={{ ...(commit ? { commit } : {}), fields: inputs, unused }}
         published={published}
+        settings={`${configPage}/settings`}
         mayChange={mayChange}
         onChanged={() => {
           stored.reload();
