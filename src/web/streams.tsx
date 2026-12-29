@@ -37,7 +37,7 @@ function Check({
   name?: string;
 }) {
   return (
-    <label className="check">
+    <label className="choice">
       <input
         type="checkbox"
         name={name}
