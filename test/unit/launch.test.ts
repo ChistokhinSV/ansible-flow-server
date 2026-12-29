@@ -1121,6 +1121,7 @@ describe('a host list typed as JSON (AFS-191)', () => {
     const asked: unknown[] = [];
     const client = namedTargets({
       call: async (_m: string, p: { targets: string[] }) => {
+        if (_m === 'inventory_tree') return { groups: [{ name: 'spare' }] };
         asked.push(p.targets);
         return { unknown: p.targets.slice(0, 1) };
       },
@@ -1129,6 +1130,27 @@ describe('a host list typed as JSON (AFS-191)', () => {
       unknown: ['core 01'],
     });
     expect(asked).toEqual([['core 01,', 'web-01']]);
+  });
+  it('the probe calls a group without hosts no unknown name (R4T2-1)', async () => {
+    const noHosts = new Set<string>();
+    const client = namedTargets(
+      {
+        call: async (method: string, p: { targets: string[] }) =>
+          method === 'inventory_tree'
+            ? { groups: [{ name: 'all' }, { name: 'spare' }, { name: 'edge' }] }
+            : { unknown: p.targets },
+      },
+      noHosts,
+    );
+    const targets = ['spare', 'ghost', 'spa*', 'edge:!fw-01', 'x*'];
+    expect(await client.call('inventory', { targets })).toEqual({
+      unknown: ['ghost', 'edge:!fw-01', 'x*'],
+    });
+    expect([...noHosts]).toEqual(['spare', 'spa*']);
+    // On its own a pattern is cut at its colons, and only then.
+    for (const alone of ['edge:!fw-01', 'edge:&spare', 'edge:&ghost'])
+      await client.call('inventory', { targets: [alone] });
+    expect([...noHosts].slice(2)).toEqual(['edge:!fw-01', 'edge:&spare']);
   });
 });
 

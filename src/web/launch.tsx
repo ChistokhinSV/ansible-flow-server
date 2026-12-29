@@ -705,6 +705,12 @@ function TargetsWarning({
         {facts.count === 0 ? '. No host would run.' : ''}
       </small>
     );
+  if (facts?.count && facts.empty?.length)
+    return (
+      <small className="muted" data-empty-groups role="status">
+        No hosts in {facts.empty.join(', ')}: nothing runs there.
+      </small>
+    );
   if (facts && facts.count === 0)
     return (
       <small className="warn-text" data-unknown-hosts role="status">

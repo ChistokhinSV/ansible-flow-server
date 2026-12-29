@@ -518,7 +518,9 @@ first step as "Not started", with the file and Ansible's reason, and no device i
 the run was started for (picked, named in the limit, or in a group as the server reads it) that is not
 in the inventory Ansible read did not run: the run ends **failed**, also when all went well on the
 others, and names it wherever its result is shown. A host the run adds itself (`add_host`) counts as
-there. On a remote worker this needs a worker of this version.
+there. A group with no host in it today is no missing name: the run goes well on its other targets and
+its output says so; with no host at all it fails. On a remote worker this needs a worker of this
+version.
 
 **A credential changed after the launch**: a run that waited in the queue does not start when a
 credential it uses (its workspace inventory's too) was changed or deleted since: it fails as "Not

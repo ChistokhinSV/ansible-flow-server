@@ -179,6 +179,9 @@ const ofFacts = (template: string, own: ReadonlySet<string>) =>
   );
 
 const short = (v: string) => (v.length > 60 ? `${v.slice(0, 57)}...` : v);
+const listed = (names: readonly string[]) =>
+  names.slice(0, 4).map(short).join(', ') +
+  (names.length > 4 ? ` and ${names.length - 4} more` : '');
 
 /**
  * Reads a playbook and everything it pulls in that the repository has: imported playbooks, roles
@@ -933,7 +936,7 @@ export function wrappedDevices(input: WrappedInput): WrappedDevices {
             .map((d) => `${d.name} (${d.why})`)
             .slice(0, 3)
             .join(', ')}`
-        : 'None of the picked devices can run',
+        : `None of the picked devices can run: ${listed(pickNames)} ${pickNames.length === 1 ? 'has' : 'have'} no hosts in ${input.inventoryName ?? 'the inventory'}`,
       'targets',
     );
 

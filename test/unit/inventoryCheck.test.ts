@@ -40,6 +40,20 @@ describe('the names a run is started for', () => {
     expect(wanted(run(['all']), undefined)).toEqual({ names: [], read: [] });
   });
 
+  it('are also those between the colons of a pattern, when the inventory lacks them (R4T2-1)', () => {
+    const names = (target: string) => wanted(run([target]), undefined, inventory).names;
+    expect(names('fw-01:ghost')).toEqual(['ghost']);
+    expect(names('edge:empty')).toEqual([]);
+    expect(names('edge:!ghost')).toEqual([]);
+    expect(names('fw-0[1:9]')).toEqual([]);
+    // Among others Ansible takes such an item for one name, and ignores it.
+    expect(wanted(run(['fw-01:fw-02', 'sw-01', '!fw-02']), undefined, inventory).names).toEqual([
+      'fw-01:fw-02',
+      'sw-01',
+    ]);
+    expect(wanted(run(['empty', 'edge']), undefined, inventory).names).toEqual(['empty', 'edge']);
+  });
+
   it('are narrowed by the limit, whose own names count too', () => {
     expect(
       wanted(run(['edge', 'ghost'], { limit: 'fw-01,typo' }), undefined, inventory).names,
@@ -73,12 +87,25 @@ describe('the names a run is started for', () => {
 });
 
 it('a name the run added itself is not missing at its end', () => {
-  const said = (missing: string[]) => JSON.stringify({ event: 'inventory', missing });
+  const said = (missing: string[], empty: string[] = []) =>
+    JSON.stringify({ event: 'inventory', missing, empty });
+  const more = { empty: [], checked: true };
   const lines = [said(['new-vm', 'ghost'])];
-  expect(missingSaid(lines.join('\n'))).toEqual({ missing: ['new-vm', 'ghost'], added: [] });
+  expect(missingSaid(lines.join('\n'))).toEqual({
+    missing: ['new-vm', 'ghost'],
+    added: [],
+    ...more,
+  });
   lines.push(said(['ghost']));
-  expect(missingSaid(lines.join('\n'))).toEqual({ missing: ['ghost'], added: ['new-vm'] });
-  expect(missingSaid('{"event":"inventory","missi')).toEqual({ missing: [], added: [] });
+  expect(missingSaid(lines.join('\n'))).toEqual({ missing: ['ghost'], added: ['new-vm'], ...more });
+  // R4T2-1: nothing missing is an answer too; a line cut short is none.
+  const none = { missing: [], added: [] };
+  expect(missingSaid(said([], ['spare']))).toEqual({ ...none, empty: ['spare'], checked: true });
+  expect(missingSaid('{"event":"inventory","missi')).toEqual({
+    ...none,
+    empty: [],
+    checked: false,
+  });
 });
 
 it('puts its own check beside the one of a designer that has it: only a run that asks has that', async () => {

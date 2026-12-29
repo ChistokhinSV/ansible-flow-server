@@ -8,6 +8,7 @@ import {
   noHostWhy,
   pathOf,
   plainStepLine,
+  saysMissing,
   skippedTarget,
   stoppedBy,
   titleOf,
@@ -65,6 +66,25 @@ describe('a run in words (AFS-147)', () => {
     expect(
       noHostWhy({ targets: ['fw-01', 'fw-02'], limitHosts: ['fw-02'], skipped: ['fw-02'] }),
     ).toBe('No host ran: fw-02 is not in the inventory');
+  });
+
+  it('a group without hosts is there, whatever held the run to it (R4T2-1)', () => {
+    const words = 'No host ran: spare has no hosts in the inventory hosts.yml';
+    const run = { targets: ['edge', 'spare'], inventory: 'hosts.yml' };
+    expect(noHostWhy({ ...run, limitHosts: ['spare'] })).toBe(words);
+    expect(noHostWhy({ ...run, limit: 'spare' })).toBe(words);
+    expect(noHostWhy({ ...run, limitHosts: ['fw-09'] })).toMatch(/held to \(fw-09\) is one of/);
+    expect(noHostWhy({ ...run, limit: 'core' })).toMatch(/the limit core matched none/);
+  });
+
+  it('a name that is gone is said once (R4T2-6)', () => {
+    const gone = ['edge'];
+    expect(saysMissing(noHostWhy({ targets: ['edge'], skipped: gone }), gone)).toBe(true);
+    expect(saysMissing(noHostWhy({ targets: ['edge', 'a'], skipped: gone }), gone)).toBe(true);
+    expect(saysMissing('No host ran: the limit edge matched none of the targets', gone)).toBe(
+      false,
+    );
+    expect(saysMissing('1 of 2 hosts failed at edge', gone)).toBe(false);
   });
 
   it('a run that ended before any task says no device is half-way (R3T2-8)', () => {
