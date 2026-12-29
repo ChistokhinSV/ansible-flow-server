@@ -148,8 +148,9 @@ const PYTHON =
 /** The run's command with the check before its ansible-playbook, which starts only if it passes. */
 export function withGuard(args: readonly string[]): string[] {
   const script = args.at(-1) ?? '';
-  // After the setup of its secret files, when it has one: a vaulted inventory needs the password.
-  const start = /(?:^|&& )(?=ansible-playbook )/.exec(script);
+  // After what the designer puts before it: its traps and, when it has one, the setup of its secret
+  // files (a vaulted inventory needs the password).
+  const start = /(?:^|&& |; )(?=ansible-playbook )/.exec(script);
   if (args.at(-3) !== 'sh' || args.at(-2) !== '-c' || !start)
     throw new Error('The run command has no ansible-playbook to check the limit of');
   const at = start.index + start[0].length;
