@@ -81,3 +81,17 @@ it('R5T8-1: a switch saved is still on after another tab', async () => {
   rerender(page('-/access'));
   expect((await box()).checked).toBe(true);
 });
+
+it.each([
+  ['credentials', 'Add credential'],
+  ['environments', 'Add environment'],
+  ['inventories', 'Add inventory'],
+] as const)('R5T8-4: the open form of %s does not move to another workspace', async (tab, add) => {
+  const { rerender } = render(<Workspace me={me} workspace="network" tab={`-/${tab}`} />);
+  fireEvent.click(await screen.findByRole('button', { name: add }));
+  const name = await screen.findByLabelText('Name');
+  fireEvent.change(name, { target: { value: 'net-admin' } });
+  rerender(<Workspace me={me} workspace="datacentre" tab={`-/${tab}`} />);
+  await screen.findByRole('heading', { name: 'Datacentre' });
+  expect(screen.queryByLabelText('Name')).toBeNull();
+});

@@ -2408,6 +2408,7 @@ export function LaunchConfigPage({
         <ConfigRuns config={c} me={me} />
       ) : tab === 'schedules' ? (
         <SchedulesSection
+          key={c.id}
           config={c.id}
           form={form.data}
           takes={{
@@ -2435,8 +2436,8 @@ export function LaunchConfigPage({
               />
             </section>
             {/* AFS-401: the configuration as an action: its launch form, with its other settings. */}
-            <LaunchFormSection config={c.id} />
-            <DeleteConfig config={c} to={base(workspace, key)} />
+            <LaunchFormSection key={`f-${c.id}`} config={c.id} />
+            <DeleteConfig key={`d-${c.id}`} config={c} to={base(workspace, key)} />
           </>
         ) : (
           <>
@@ -2444,7 +2445,7 @@ export function LaunchConfigPage({
               <SettingsFacts config={c} project={project.data} workspace={workspace} />
               <p className="muted">Changing them needs read and write on this flow.</p>
             </section>
-            <LaunchFormSection config={c.id} />
+            <LaunchFormSection key={`f-${c.id}`} config={c.id} />
           </>
         )
       ) : (
