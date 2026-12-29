@@ -474,7 +474,7 @@ export function registerRuns(
           return reply.code(400).send({
             error: 'invalid',
             message:
-              'The filter config is operation since Ansible Flow Server 1.4: ask ?operation=<id>',
+              'The filter config is operation since Ansible Flow Server 2.0: ask ?operation=<id>',
             field: 'config',
           });
       },
