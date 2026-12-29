@@ -86,8 +86,13 @@ main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when i
   picked, and are named in **What would run**. Whatever sends a task to another address than the
   inventory's is refused: `ansible_host` or the ssh arguments (`ansible_ssh_common_args` and its
   like) set by a step, a role with its variable files or a wrapped playbook, or built in the
-  inventory from an input or from something the run sets. The same holds for what chooses the way to
-  a device (`ansible_connection`, `ansible_port`, `ansible_network_os` and their like, also as
+  inventory from an input or from something the run sets. A module of the repository that answers with
+  `ansible_facts` can set any variable: when an input goes into it, an address built from a variable
+  is refused too, and with a module of a collection that is not a public one, an address built from
+  a variable some of the devices do not have. An address read outside the inventory
+  (`lookup('file', ...)`, `pipe`, `env`, `url` and other lookups, or a file that is there or not) is
+  refused as well; a password may come from one. The same holds for what chooses the way to
+  a device (`ansible_connection`, `ansible_port` and their like, but not `ansible_network_os`, also as
   `connection` or `port` of a step): a fixed value, or one the inventory has per host or group, is
   fine; one built from an input is refused, and the reason names the variable to give a fixed value.
   A name put together in a template (`lookup('vars', 'mgmt_' ~ site)`) is refused when it can be an
@@ -95,7 +100,9 @@ main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when i
   it imports, are held to the same rule as the inventory's. A `group_by` whose group an input names
   is refused when that group sets an address or the way to a device; the same holds for a group named by
   a step's result when an input goes into that step and the devices are not all in the group already
-  (a lookup by site whose groups hold time servers goes on). The variables of a dynamic inventory's
+  (a lookup by site whose groups hold time servers goes on, and so does a group by the system a device
+  names whose `ansible_connection` is `ssh`, `paramiko`, `network_cli`, `netconf` or `httpapi`, when the
+  inventory has no address, port or proxy for one of these alone). The variables of a dynamic inventory's
   groups cannot be read before the run, so there both are refused, unless the name has a text of its own
   that no known group has (`wave_{{ site }}`). One by the device's facts is
   fine, and so is one written out whose group has fixed ssh arguments that only say how to talk to a
@@ -104,7 +111,8 @@ main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when i
   fact) as something the run sets. A step whose devices only the run can
   tell (a template that is not one of the inputs, a pattern, a group of a dynamic inventory, a role
   the repository does not have, `add_host`, `include_vars` of a file named by anything but the
-  host's facts, variable files of a role encrypted as a whole) is refused with the reason: name the host in the flow or
+  host's facts or a value that is fixed text in the inventory or the playbook
+  (`vars/{{ net_os }}.yml`, also for `include_tasks` and `vars_files`: every file it can be is read), variable files of a role encrypted as a whole) is refused with the reason: name the host in the flow or
   in an input. An input that a run leaves out counts as one of those: the inventory may have a
   variable of that name. A file of the repository that was not read (an inventory, `group_vars`,
   `host_vars`, a role or a task file that is over the size limit or not text) is refused

@@ -2,6 +2,7 @@
 // commit, the flow, the inputs read as the flow's types, the hosts it targets. Nothing runs
 // here; the answer is what a run is made from, or everything that stands in its way.
 
+import posix from 'node:path/posix';
 import { effectiveTargets } from '@ansible-flow/core/engine/targets';
 import { modelOf } from '@ansible-flow/core/flow/model';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
@@ -38,14 +39,16 @@ import type { RunQueue } from '../runs/queue';
 import type { ScenarioChecks } from '../scenarios/checks';
 import { approvalProblem } from './approvalPlaces';
 import { type ConfigTarget, flowAt, fullCommit, type LaunchConfig, type RunMode } from './configs';
+import { type Fixed, fixedFor, type NamedFile } from './fixedNames';
 import { type Happens, happensOf } from './happens';
 import { limitProblem, readHostList, wholeLimit } from './hostNames';
 import { insideSteps } from './insideSteps';
 import { askedDevices, narrowed, notAmong } from './narrowed';
 import { readExact, shownNumbers } from './numbers';
-import { stepDevicesOf } from './reach';
+import { movesDevices, NAMED_FILE, stepDevicesOf } from './reach';
 import { commitReader, readInventoryVars } from './reading';
 import { type SavedAt, savedAt } from './savedAt';
+import type { ModuleTask } from './setters';
 import type { StepDevices } from './stepDevices';
 import { type TypedHosts, typedHostsOf } from './typedHosts';
 import { emptyValue, givenValue, runsWhenEmpty, valueText } from './values';
@@ -53,6 +56,8 @@ import { type Assigned, type GroupBy, mergeAssigned, type WaySet } from './ways'
 import {
   CONTROLLER,
   type DroppedDevice,
+  ONLY_THEN,
+  type PlaybookReading,
   playbookSteps,
   readPlaybook,
   wrappedDevices,
@@ -732,13 +737,89 @@ export async function prepareLaunch(
   const groupBys: GroupBy[] = [];
   const loopTexts: Assigned = new Map();
   const results: Assigned = new Map();
+  const modules: ModuleTask[] = [];
+  const named: NamedFile[] = [];
   const playbooks = playbookSteps(flow.doc);
-  if (playbooks.length) {
-    const readings = await Promise.all(
-      [...new Set(playbooks.map((n) => n.impl?.ref ?? ''))].map((ref) =>
-        readPlaybook(readText, ref, scoped ? files : undefined),
-      ),
+  /** The inventory's variables, with those beside the playbooks. */
+  const readVars = async () => {
+    const cfg = kept || inventory ? undefined : await readText('ansible.cfg');
+    const said = typeof cfg === 'string' ? commentedSources(cfg) : undefined;
+    const got = await readInventoryVars(
+      deps.git,
+      project.id,
+      commit,
+      await treeOf(),
+      kept
+        ? { own: (await inventoryFs(kept.text).read(INVENTORY_FILE)) ?? '' }
+        : { inventory: inventory ?? said?.[0] ?? '' },
+      await namesOf(),
+      [...dirs],
     );
+    return said && said.length > 1
+      ? {
+          ...got,
+          unread: [...got.unread, 'ansible.cfg has a comment behind several inventories'],
+        }
+      : got;
+  };
+  if (playbooks.length) {
+    const refs = [...new Set(playbooks.map((n) => n.impl?.ref ?? ''))];
+    for (const ref of refs) dirs.add(posix.dirname(posix.normalize(ref)));
+    // R6T2-7: a file named by a value of the inventory is read as one with a fixed name.
+    let values: Promise<Fixed | undefined> | undefined;
+    const fixed = () => {
+      values ??= (async () => {
+        const names = await namesOf();
+        const own = effectiveTargets(modelOf(flow.doc)).size > 0;
+        const hosts = names && !own ? hostsOf(targets.join(','), names) : undefined;
+        const sure = hosts && !hosts.unknown.length && !hosts.patterns.length;
+        const { defs, unread } = await readVars();
+        const on = sure ? hosts.hosts : undefined;
+        return unread.length ? undefined : fixedFor(names, defs, on, movesDevices(flow.doc));
+      })();
+      return values;
+    };
+    const readAll = (listed?: typeof files, more: Partial<Fixed> = {}) =>
+      Promise.all(
+        refs.map((ref) =>
+          readPlaybook(readText, ref, listed, async () => {
+            const got = await fixed();
+            return got && { ...got, ...more, moves: got.moves || !!more.moves };
+          }),
+        ),
+      );
+    const byName = (all: readonly PlaybookReading[]) =>
+      all.some((r) => r.named?.length || r.refused.some((why) => why.endsWith(ONLY_THEN)));
+    let readings = await readAll(scoped ? files : undefined);
+    const beside = dirs.size;
+    for (const dir of readings.flatMap((r) => [...(r.dirs ?? [])])) dirs.add(dir);
+    if (dirs.size > beside && byName(readings)) {
+      values = undefined;
+      readings = await readAll(scoped ? files : undefined);
+    }
+    // Without a scope what the playbook sets is not gathered: a second look says it is only fixed.
+    if (!scoped && byName(readings)) {
+      const whole = await readAll(files);
+      const all: Assigned = new Map();
+      for (const r of whole) mergeAssigned(all, r.sets);
+      const by = whole.flatMap((r) => r.groupBys ?? []);
+      readings = await readAll(undefined, { sets: all, moves: by.length > 0 });
+      const seen = await stepDevicesOf({
+        doc: flow.doc,
+        inputs: read.inputs,
+        inventory: namesOf,
+        read: readText,
+        files,
+        sets: all,
+        groupBys: by,
+        modules: whole.flatMap((r) => r.modules ?? []),
+        named: whole.flatMap((r) => r.named ?? []),
+        devices: targets,
+        reading: readVars,
+      });
+      for (const { to, unknown } of seen)
+        if (to === NAMED_FILE && unknown) readings[0]?.refused.push(unknown);
+    }
     for (const r of readings) {
       mergeAssigned(sets, r.sets);
       ways.push(...(r.ways ?? []));
@@ -747,6 +828,8 @@ export async function prepareLaunch(
       groupBys.push(...(r.groupBys ?? []));
       mergeAssigned(loopTexts, r.loopTexts);
       mergeAssigned(results, r.results);
+      modules.push(...(r.modules ?? []));
+      named.push(...(r.named ?? []));
     }
     // Ansible gives a prompt nobody answers no value: a template wrote the word "None" on a device.
     // Only an extra variable answers it, and those are the flow's inputs: not a step's own variables.
@@ -829,28 +912,10 @@ export async function prepareLaunch(
           groupBys,
           loopTexts,
           results,
+          modules,
           devices: targets,
-          reading: async () => {
-            const cfg = kept || inventory ? undefined : await readText('ansible.cfg');
-            const said = typeof cfg === 'string' ? commentedSources(cfg) : undefined;
-            const got = await readInventoryVars(
-              deps.git,
-              project.id,
-              commit,
-              await treeOf(),
-              kept
-                ? { own: (await inventoryFs(kept.text).read(INVENTORY_FILE)) ?? '' }
-                : { inventory: inventory ?? said?.[0] ?? '' },
-              await namesOf(),
-              [...dirs],
-            );
-            return said && said.length > 1
-              ? {
-                  ...got,
-                  unread: [...got.unread, 'ansible.cfg has a comment behind several inventories'],
-                }
-              : got;
-          },
+          named,
+          reading: readVars,
         }
       : {}),
   });

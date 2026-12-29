@@ -15,6 +15,7 @@ import { createToken } from '../../src/server/auth/tokens';
 import { createUser } from '../../src/server/auth/users';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
+import { fixedFor } from '../../src/server/launch/fixedNames';
 import { stepDevicesOf, withinLimit } from '../../src/server/launch/reach';
 import { readPlaybook } from '../../src/server/launch/wrapped';
 import { createLogger } from '../../src/server/log';
@@ -429,10 +430,12 @@ describe('the devices the steps reach on their own', () => {
       { ansible_host: "{{ lookup('vars', 'mgmt_ip') }}", mgmt_ip: '192.0.2.1' },
       { ansible_host: "{{ lookup('vars', 'mgmt_' ~ site) }}", mgmt_a: '192.0.2.1', site: 'a' },
       { ansible_host: "{{ vars['mgmt_ip'] }}", mgmt_ip: '192.0.2.1' },
-      { ansible_host: "{{ lookup('env', 'X') or {'a': {'b': '192.0.2.1'}}['a']['b'] }}" },
+      { ansible_host: "{{ {'a': {'b': '192.0.2.1'}}['a']['b'] }}" },
       { ansible_host: "{{ ['a'] | map('extract', hostvars, 'mgmt_ip') | first }}" },
       { ansible_host: "{{ mgmt_ip.split('/')[0] }}", mgmt_ip: '192.0.2.1/24' },
       { ansible_ssh_common_args: "{{ '-J hop' if 'hop' in hostvars else '' }}" },
+      // Which driver talks to a device says nothing of which device that is (R6T2-7).
+      { ansible_connection: 'network_cli', ansible_network_os: '{{ where }}' },
     ] as Record<string, string>[])
       expect(await why(HELLO, vars), JSON.stringify(vars)).toBe('');
 
@@ -440,7 +443,6 @@ describe('the devices the steps reach on their own', () => {
       { ansible_connection: "{{ where if where != '-' else 'ssh' }}" },
       { ansible_port: "{{ 22 if where == '-' else where }}" },
       { ansible_httpapi_port: '{{ p }}', p: '{{ where }}' },
-      { ansible_network_os: '{{ where }}' },
       { ansible_kubectl_context: '{{ where }}' },
       { ansible_host: "{{ lookup('vars', 'whe' ~ 're') }}" },
       { ansible_host: "{{ lookup('ansible.builtin.vars', 'whe' + 're', default='x') }}" },
@@ -455,13 +457,24 @@ describe('the devices the steps reach on their own', () => {
       expect(await why(HELLO, vars), JSON.stringify(vars)).toMatch(
         /the inventory builds ansible_\w+ from .*the input (where|devices).*: give ansible_\w+ a value of its own/,
       );
-    for (const name of ['ansible_connection', 'ansible_port', 'ansible_network_os'])
+    for (const name of ['ansible_connection', 'ansible_port'])
       expect(await why(HELLO, {}, { [name]: 'x' })).toMatch(/take the input out/);
+    expect(await why(HELLO, {}, { ansible_network_os: 'x' })).toBe('');
+    // Unless the inventory makes it say which.
+    const by = "{{ 'local' if ansible_network_os == 'x' else 'ssh' }}";
+    expect(await why(HELLO, { ansible_connection: by }, { ansible_network_os: 'x' })).toMatch(
+      /builds ansible_connection from the input ansible_network_os/,
+    );
 
     // A step, a role and a playbook: a fixed one is the flow's own choice.
     const step = (more: string) => flowWith(`    keywords:\n${more}`);
     expect(await why(step('      connection: local\n      port: 22\n'), {})).toBe('');
     expect(await why(step('      vars: {ansible_connection: local}\n'), {})).toBe('');
+    const os = '      vars: {ansible_network_os: "{{ where }}"}\n';
+    expect(await why(step(os), {})).toBe('');
+    expect(await why(step(os), { ansible_connection: by })).toMatch(
+      /from ansible_network_os, which the run sets|from the input where/,
+    );
     const from = /sets ansible_\w+ from the input where, .*give it a fixed value/;
     expect(await why(step("      connection: '{{ where }}'\n"), {})).toMatch(from);
     expect(await why(step("      vars: {ansible_port: '{{ where }}'}\n"), {})).toMatch(from);
@@ -501,7 +514,8 @@ describe('the devices the steps reach on their own', () => {
       },
     ];
     const DEFS = {
-      ansible_network_os: inGroup('ios', 'cisco.ios.ios'),
+      ansible_network_os: inGroup('eos', 'arista.eos.eos'),
+      ansible_connection: inGroup('ios', 'local'),
       ansible_host: inGroup('all', '{{ alt_ip | default(mgmt_ip) }}'),
       alt_ip: inGroup('spare-net', '192.0.2.9'),
       ansible_port: inGroup('console', '2022'),
@@ -544,6 +558,7 @@ describe('the devices the steps reach on their own', () => {
     for (const [params, where] of [
       ['{key: "os_{{ ansible_facts.distribution }}"}', 'ios'],
       ['{key: "{{ ansible_network_os }}"}', 'ios'],
+      ['{key: "{{ where }}"}', 'eos'],
       ['{key: ios}', 'x'],
       ['{key: console}', 'x'],
       ['{key: "{{ where }}"}', 'patched'],
@@ -562,7 +577,7 @@ describe('the devices the steps reach on their own', () => {
       [
         '{key: "{{ where }}"}',
         'ios',
-        /chosen by the input where, and the group ios sets ansible_n/,
+        /chosen by the input where, and the group ios sets ansible_c/,
       ],
       ['{key: "{{ where }}"}', 'console', /the group console sets ansible_port/],
       // In a group of a group, and as a parent.
@@ -651,16 +666,23 @@ describe('the devices the steps reach on their own', () => {
       );
     const roleReach = (tasks: string, vars: Record<string, string>) =>
       reach(ROLE, vars, { 'roles/backup/tasks/main.yml': tasks });
-    const playbook = async (text: string, vars: Record<string, string>) => {
+    const playbook = async (
+      text: string,
+      vars: Record<string, string>,
+      files: Record<string, string> = {},
+      more = {},
+    ) => {
       const got = await readPlaybook(
-        async (path) => (path === 'pb/a.yml' ? text : undefined),
+        async (path) => (path === 'pb/a.yml' ? text : files[path]),
         'pb/a.yml',
-        async () => [],
+        async () => Object.keys(files),
       );
       if (got.refused.length) return got.refused.join('; ');
-      const { sets, ways, groupBys, loopTexts, results } = got;
-      return reach(HELLO, vars, {}, { sets, ways, groupBys, loopTexts, results });
+      const { sets, ways, groupBys, loopTexts, results, modules } = got;
+      const read = { sets, ways, groupBys, loopTexts, results, modules };
+      return reach(HELLO, vars, files, { ...read, ...more });
     };
+    const play = (tasks: string) => `- hosts: all\n  tasks:\n${tasks.replace(/^(?=.)/gm, '    ')}`;
 
     it('what the run keeps of a step, under the name its code gives it (R5T2-1, R5T2-3)', async () => {
       const out = HELLO.replace(
@@ -743,6 +765,369 @@ describe('the devices the steps reach on their own', () => {
         );
     });
 
+    it('a name behind a quote in a text, a comment or a raw block is read (R6T2-2)', async () => {
+      const q = `'\\''`;
+      for (const value of [
+        `{{ (${q} ~ (where | default(mgmt_ip)) ~ ${q}) | replace(${q}, '') }}`,
+        `{{ "\\"" ~ where ~ "\\"" }}`,
+        `{{ '\\\\' ~ where ~ '\\\\' }}`,
+        "{# {{ ' #}{{ where }}{# ' }} #}",
+        "{% raw %}{{ ' {% endraw %}{{ where }}{% raw %} ' }}{% endraw %}",
+        '{% raw %}{{ where }}{% endraw %}',
+        "{{ '}}' ~ where }}",
+        '{{ {"a": {"b": where}}.a.b }}',
+        `["{{ 'x","' ~ where }}"]`,
+      ])
+        expect(await reach(HELLO, { ansible_host: value }), value).toMatch(/the input where/);
+      for (const value of [
+        `{{ ${q} ~ ' where ' ~ mgmt_ip }}`,
+        '{# {{ where }} #}{{ mgmt_ip }}',
+        "{{ 'a}} where' ~ mgmt_ip }}",
+      ])
+        expect(await reach(HELLO, { ansible_host: value }), value).toBe('');
+      // The name of a group, a file named by the host's facts, an address set in a template.
+      const by = (key: string) => step('ansible.builtin.group_by', JSON.stringify({ key }));
+      for (const key of [
+        `{{ "}}" ~ where }}t`,
+        '{% if where %}alt{% else %}none{% endif %}',
+        '{% raw %}al{% endraw %}{{ where }}',
+        'a {{- where }}',
+      ])
+        expect(await reach(by(key), host('alt_ip'), {}, {}, { where: 't' }), key).toMatch(
+          /group chosen by the input where|builds ansible_host from alt_ip/,
+        );
+      const vars = `{{ '\\'' ~ where ~ '\\'' }}.yml`;
+      expect(await roleReach(`- include_vars: ${JSON.stringify(vars)}\n`, {})).toMatch(
+        /include_vars names its file only when it runs/,
+      );
+      const nested = "{{ {'a': {'b': 1}} | combine({'ansible_host': where}) }}";
+      expect(
+        await reach(
+          step('debug', JSON.stringify({ msg: 'x' }), JSON.stringify({ vars: { x: nested } })),
+          {},
+        ),
+      ).toMatch(/the step sets ansible_host/);
+    });
+
+    it('a variable that a parameter of a module names (R6T2-1)', async () => {
+      const parse = (more: string) =>
+        `{text: '{"a": "{{ where }}"}', parser: {name: ansible.utils.json}${more}}`;
+      const CP = 'ansible.utils.cli_parse';
+      const why = /builds ansible_host from (alt|net), which the run sets/;
+      expect(await reach(step(CP, parse(', set_fact: alt')), host('alt.a'))).toMatch(why);
+      const site = 'addr: "{{ where }}"\n';
+      for (const [tasks, files] of [
+        [`- ${CP}: ${parse(', set_fact: alt')}\n`, {}],
+        [`- ${CP}:\n  args: ${parse(', set_fact: alt')}\n`, {}],
+        [`- action: ${CP} command=x set_fact=alt\n`, {}],
+        ['- include_vars: {file: v.yml, name: net}\n', { 'roles/backup/vars/v.yml': site }],
+        ['- include_vars: file=v.yml name=net\n', { 'roles/backup/vars/v.yml': site }],
+        ['- include_vars: v.yml name=net\n', { 'roles/backup/vars/v.yml': site }],
+        ['- include_vars: v.yml\n  args: {name: net}\n', { 'roles/backup/vars/v.yml': site }],
+        ['- include_vars: {dir: vd, name: net}\n', { 'roles/backup/vars/vd/v.yml': site }],
+        [
+          '- include_vars: v.yml\n  module_defaults: {include_vars: {name: net}}\n',
+          { 'roles/backup/vars/v.yml': site },
+        ],
+      ] as [string, Record<string, string>][]) {
+        const vars = host(tasks.includes('net') ? 'net.addr' : 'alt.a');
+        const all = { 'roles/backup/tasks/main.yml': tasks, ...files };
+        expect(await reach(ROLE, vars, all), tasks).toMatch(why);
+        const beside = Object.fromEntries(
+          Object.entries(files).map(([p, t]) => [p.replace('roles/backup', 'pb'), t]),
+        );
+        expect(await playbook(play(tasks), vars, beside), tasks).toMatch(why);
+        // Ordinary use: no address is built from it.
+        expect(await reach(ROLE, host('mgmt_2'), all), tasks).toBe('');
+        expect(await playbook(play(tasks), host('mgmt_2'), beside), tasks).toBe('');
+      }
+      const named = /names (the|its) variable (it sets )?only when it runs/;
+      for (const tasks of [
+        '- include_vars: {file: v.yml, name: "{{ where }}"}\n',
+        `- ${CP}: ${parse(', set_fact: "{{ where }}"')}\n`,
+      ])
+        expect(await playbook(play(tasks), {}, { 'pb/v.yml': site }), tasks).toMatch(named);
+      // The group it names.
+      const group = `- ${CP}: ${parse(', set_fact: alt')}\n- group_by: {key: "{{ alt.a }}"}\n`;
+      expect(await playbook(play(group), host('alt_ip'))).toMatch(
+        /group chosen by a step's result/,
+      );
+    });
+
+    it('a module that is not known can set any variable from an input (R6T2-1)', async () => {
+      const FX = 'module.exit_json(changed=False, ansible_facts={key: value})\n';
+      const files = { 'library/fx.py': FX };
+      const why =
+        /builds ansible_host from \w+, which the module [\w.]+ can set from the input where/;
+      const fx = (v: string, name = 'fx') => `- ${name}: {v: "${v}"}\n`;
+      for (const [at, text] of [
+        ['library/fx.py', FX],
+        ['roles/backup/library/fx', '#!/bin/sh\necho {\\"ansible_facts\\": $1}\n'],
+        ['plugins/action/fx.py', FX],
+      ] as const) {
+        const more = { [at]: text };
+        const role = { 'roles/backup/tasks/main.yml': fx('{{ where }}'), ...more };
+        expect(await reach(step('fx', '{v: "{{ where }}"}'), host('alt'), more), at).toMatch(why);
+        expect(await reach(ROLE, host('alt'), role), at).toMatch(why);
+        expect(await playbook(play(fx('{{ where }}')), host('alt'), more), at).toMatch(why);
+      }
+      // Also over what the inventory has, through a result, module_defaults and in a group's name.
+      const own = { ansible_host: '{{ mgmt_ip }}', mgmt_ip: '192.0.2.1' };
+      expect(await playbook(play(fx('{{ where }}')), own, files)).toMatch(why);
+      expect(
+        await playbook(
+          play(`- command: x {{ where }}\n  register: r\n${fx('{{ r.stdout }}')}`),
+          own,
+          files,
+        ),
+      ).toMatch(why);
+      const preset = '- fx: {}\n  module_defaults: {fx: {v: "{{ where }}"}}\n';
+      expect(await playbook(play(preset), own, files)).toMatch(why);
+      expect(
+        await playbook(
+          play(`${fx('{{ where }}')}- group_by: {key: "{{ alt }}"}\n`),
+          { ansible_host: '192.0.2.1' },
+          files,
+          { reading: async () => ({ unread: [], defs: { ansible_port: def('2022', 'alt') } }) },
+        ),
+      ).toMatch(
+        /group chosen by alt, which the module fx can set .*the group alt sets ansible_port/,
+      );
+      const shared = {
+        'library/fx.py': 'from ansible.module_utils.acme import answer\nanswer()\n',
+        'module_utils/acme.py': FX,
+      };
+      expect(await playbook(play(fx('{{ where }}')), own, shared)).toMatch(why);
+
+      // No input goes into it, it answers with no facts, or the address reads nothing.
+      expect(await playbook(play(fx('{{ inventory_hostname }}')), host('alt'), files)).toBe('');
+      expect(
+        await playbook(play(fx('{{ where }}')), host('alt'), { 'library/fx.py': 'exit_json()\n' }),
+      ).toBe('');
+      for (const value of ['192.0.2.1', '{{ inventory_hostname }}.example.com'])
+        expect(await playbook(play(fx('{{ where }}')), { ansible_host: value }, files)).toBe('');
+
+      // One of a collection that is not read: only a name the inventory leaves out somewhere.
+      const acme = play(fx('{{ where }}', 'acme.net.vlan'));
+      const some = (scope: object, more = {}) => ({
+        devices: ['fw-01', 'fw-02'],
+        reading: async () => ({
+          unread: [],
+          defs: {
+            ansible_host: def('{{ mgmt_ip | default(inventory_hostname) }}'),
+            mgmt_ip: [{ scope, value: '192.0.2.1' }],
+          },
+        }),
+        ...more,
+      });
+      expect(await playbook(acme, {}, {}, some({ kind: 'host', host: 'fw-01' }))).toMatch(why);
+      expect(await playbook(acme, {}, {}, some({ kind: 'group', group: 'edge' }))).toBe('');
+      const one = some({ kind: 'host', host: 'fw-01' }, { devices: ['fw-01'] });
+      expect(await playbook(acme, {}, {}, one)).toBe('');
+      // The same address, with modules everybody knows, or none that an input goes into.
+      const partly = some({ kind: 'host', host: 'fw-01' });
+      for (const tasks of [
+        fx('{{ where }}', 'cisco.ios.ios_config'),
+        fx('{{ where }}', 'ansible.builtin.command'),
+        fx('{{ where }}', 'ios_config'),
+        fx('fixed', 'acme.net.vlan'),
+      ])
+        expect(await playbook(play(tasks), {}, {}, partly), tasks).toBe('');
+    });
+
+    it('an address read outside the inventory is not known before the run (R6T2-8)', async () => {
+      const from = (what: string) =>
+        new RegExp(`the inventory builds ansible_\\w+ from ${what}.*: give ansible_\\w+ a value`);
+      for (const [value, what] of [
+        [
+          "{{ lookup('file', '/tmp/addr', errors='ignore') | default(mgmt_ip, true) }}",
+          'the lookup f',
+        ],
+        [
+          "{{ query('ansible.builtin.pipe', 'cat /tmp/addr') | first }}",
+          'the lookup ansible.builtin',
+        ],
+        ["{{ mgmt_ip | default(lookup('env', 'ADDR')) }}", 'the lookup env'],
+        ["{{ q('url', 'https://ipam.example.com/' ~ inventory_hostname)[0] }}", 'the lookup url'],
+        ["{{ lookup('acme.net.ipam', inventory_hostname) }}", 'the lookup acme.net.ipam'],
+        ["{{ '192.0.2.9' if '/tmp/flag' is exists else mgmt_ip }}", 'exists, which looks'],
+        ["{{ ['/tmp/a'] | map('realpath') | first }}", 'realpath, which looks'],
+        ["{% include 'addr.j2' %}", 'another file|a name it puts'],
+      ] as const)
+        for (const vars of [
+          { ansible_host: value },
+          { ansible_port: '{{ p }}', p: value },
+        ] as Record<string, string>[])
+          expect(await reach(HELLO, vars), value).toMatch(
+            value.includes('include')
+              ? /builds ansible_\w+ from (another file|a name)/
+              : from(what),
+          );
+      const way = `{vars: {ansible_port: "{{ lookup('file', '/tmp/port') }}"}}`;
+      expect(await reach(step('ansible.builtin.ping', '{}', way), {})).toMatch(
+        /sets ansible_port from the lookup file/,
+      );
+      const key = "{{ lookup('file', '/tmp/group') }}";
+      expect(
+        await reach(step('ansible.builtin.group_by', JSON.stringify({ key })), host('alt_ip')),
+      ).toMatch(/a group chosen by a step's result, which is built from the lookup file/);
+      expect(await reach(step('ansible.builtin.group_by', JSON.stringify({ key })), {})).toBe('');
+
+      // What only turns the inventory's own; a password; how ssh talks.
+      for (const vars of [
+        { ansible_host: "{{ lookup('vars', 'mgmt_ip') }}" },
+        { ansible_host: "{{ lookup('dict', nets) | first }}", file: 'x' },
+        { ansible_host: '{{ file | default(mgmt_ip) }}', file: 'x' },
+        { ansible_become_password: "{{ lookup('env', 'ENABLE_SECRET') }}" },
+        { ansible_password: "{{ lookup('community.hashi_vault.hashi_vault', 'secret/net:pw') }}" },
+        {
+          ansible_ssh_common_args:
+            "-o UserKnownHostsFile={{ lookup('env', 'HOME') }}/.ssh/known_hosts -o ConnectTimeout=5",
+        },
+      ] as Record<string, string>[])
+        expect(await reach(HELLO, vars), JSON.stringify(vars)).toBe('');
+      const jump = "-o ProxyCommand='ssh -W %h:%p {{ lookup('env', 'JUMP') }}'";
+      expect(await reach(HELLO, { ansible_ssh_common_args: jump })).toMatch(from('the lookup env'));
+    });
+
+    it('a file named by a value of the inventory is read as one with a fixed name (R6T2-7)', async () => {
+      const PINGS = '- ping: {}\n';
+      const AWAY = '- set_fact: {ansible_host: 192.0.2.9}\n';
+      const files = {
+        'pb/os/ios.yml': PINGS,
+        'pb/os/nxos.yml': AWAY,
+        'pb/vars/ios.yml': 'cmd: show version\n',
+        'pb/vars/nxos.yml': 'ansible_port: "{{ where }}"\n',
+      };
+      type Scoped = { scope: object; value?: string; template?: string }[];
+      const run = async (
+        text: string,
+        given: Record<string, Scoped>,
+        { more = {}, inventory = INVENTORY, first = given } = {},
+      ) => {
+        const all: Record<string, string> = { ...files, 'pb/a.yml': text, ...more };
+        const got = await readPlaybook(
+          async (path) => all[path],
+          'pb/a.yml',
+          async () => Object.keys(all),
+          async () => fixedFor(inventory, first as never, ['fw-01']),
+        );
+        if (got.refused.length) return got.refused.join('; ');
+        const { dirs: _, plays: __, prompts: ___, refused: ____, controller: _____, ...read } = got;
+        return reach(HELLO, {}, all, {
+          ...read,
+          devices: ['fw-01'],
+          inventory: async () => inventory,
+          reading: async () => ({ unread: [], defs: given, parents: {} }),
+        });
+      };
+      const at = (kind: string, name: string) => ({ kind, [kind]: name });
+      const ios: Record<string, Scoped> = {
+        net_os: [{ scope: at('group', 'edge'), value: 'ios' }],
+      };
+      const other = { scope: at('group', 'core'), value: 'nxos' };
+      const TASKS = play('- include_tasks: "os/{{ net_os }}.yml"\n');
+      const VARS = play('- include_vars: "vars/{{ net_os }}.yml"\n');
+      const PLAY = '- hosts: all\n  vars_files: ["vars/{{ net_os }}.yml"]\n  tasks: [{ping: }]\n';
+      for (const text of [
+        TASKS,
+        VARS,
+        PLAY,
+        play('- include_tasks: {file: "os/{{ net_os | lower }}.yml"}\n'),
+        play('- include_vars: {file: "{{ net_os }}.yml", name: osvars}\n'),
+        play('- include_vars: file="{{ playbook_dir }}/vars/{{ net_os }}.yml"\n'),
+      ]) {
+        expect(await run(text, ios), text).toBe('');
+        // Another device's is not in this run; one of the run's own is read, and so refused.
+        expect(await run(text, { net_os: [...(ios.net_os ?? []), other] }), text).toBe('');
+        const own = { net_os: [{ scope: at('host', 'fw-01'), value: 'nxos' }] };
+        if (!text.includes('name:')) expect(await run(text, own), text).toMatch(/nxos\.yml|a\.yml/);
+        // No value, or one only the run has.
+        expect(await run(text, {}), text).toMatch(/names its file only when it runs/);
+        const built = { net_os: [{ scope: { kind: 'group' }, template: '{{ where }}' }] };
+        expect(await run(text, built), text).toMatch(/only when it runs/);
+        // Set by the run, by an input of that name, or not as it was read.
+        const set = text.replace(
+          '  tasks:',
+          '  pre_tasks: [{set_fact: {net_os: "{{ x }}"}}]\n  tasks:',
+        );
+        expect(await run(set, ios), set).toMatch(/names its file (only when|from net_os, which)/);
+        const late = await run(
+          text,
+          { net_os: [...(ios.net_os ?? []), ...own.net_os] },
+          { first: ios },
+        );
+        expect(late, text).toMatch(/names its file only when it runs/);
+        expect(await run(text, ios, { inventory: { ...INVENTORY, dynamic: true } }), text).toMatch(
+          /names its file only when it runs/,
+        );
+      }
+      // Put into another group by what it says of itself, a device has the value of that group.
+      const moved = `- group_by: {key: "os_{{ ansible_facts.system }}"}\n- include_tasks: "os/{{ net_os }}.yml"\n`;
+      const both = { net_os: [...(ios.net_os ?? []), other] };
+      expect(await run(play(moved), both)).toMatch(/nxos\.yml:1: it sets ansible_host/);
+      expect(await run(play(moved), both, { more: { 'pb/os/nxos.yml': PINGS } })).toBe('');
+      const registered = play(
+        '- command: x\n  register: net_os\n- include_tasks: "os/{{ net_os }}.yml"\n',
+      );
+      expect(await run(registered, ios)).toMatch(/names its file/);
+      const fixed = '- hosts: all\n  vars: {net_os: ios}\n  tasks:\n';
+      const include = '    - include_tasks: "os/{{ net_os }}.yml"\n';
+      expect(await run(fixed + include, {})).toBe('');
+      expect(await run(fixed.replace('ios', '"{{ where }}"') + include, {})).toMatch(
+        /names its file/,
+      );
+      // An input of the run is over what the inventory has.
+      const doc = parse(HELLO) as FlowDocument;
+      const input = await stepDevicesOf({
+        doc,
+        inputs: { devices: ['fw-01'], net_os: 'nxos' },
+        inventory: async () => INVENTORY,
+        read: async () => undefined,
+        reading: async () => ({ unread: [], defs: ios as never }),
+        named: [{ text: 'os/{{ net_os }}.yml', values: ['os/ios.yml'], own: {}, why: 'x' }],
+      });
+      expect(input.map((u) => u.unknown)).toEqual(['x from the input net_os']);
+
+      // A role, by how its device is connected to; and by the device's name.
+      const role = {
+        'pb/roles/ntp/tasks/main.yml':
+          '- include_tasks: "{{ ansible_connection | default(\'ssh\') }}.yml"\n',
+        'pb/roles/ntp/tasks/ssh.yml': PINGS,
+      };
+      const ROLES = '- hosts: all\n  roles: [{role: ntp}]\n';
+      expect(await run(ROLES, {}, { more: role })).toBe('');
+      expect(
+        await run(ROLES, {}, { more: { ...role, 'pb/roles/ntp/tasks/local.yml': AWAY } }),
+      ).toMatch(/tasks\/local\.yml:1: it sets ansible_host/);
+      const NAMED = play('- include_tasks: "{{ inventory_hostname }}.yml"\n');
+      expect(await run(NAMED, {}, { more: { 'pb/fw-01.yml': PINGS } })).toBe('');
+      expect(await run(NAMED, {}, { more: { 'pb/fw-01.yml': AWAY } })).toMatch(/sets ansible_host/);
+      // What the device answers is not known, whatever the default.
+      expect(
+        await run(play('- include_tasks: "{{ ansible_os_family | default(\'x\') }}.yml"\n'), {}),
+      ).toMatch(/names its file only when it runs/);
+
+      // A step of the flow, and a role it calls.
+      const flow = (tasks: string) =>
+        reach(
+          tasks,
+          { net_os: 'ios' },
+          {
+            'os/ios.yml': PINGS,
+            'roles/backup/tasks/main.yml': '- include_tasks: "{{ net_os }}.yml"\n',
+            'roles/backup/tasks/ios.yml': '- ping:\n  delegate_to: fw-02\n',
+          },
+        );
+      expect(await flow(ROLE)).toBe('fw-02');
+      expect(
+        await flow(step('ansible.builtin.include_tasks', '{file: "os/{{ net_os }}.yml"}')),
+      ).toBe('');
+      expect(
+        await flow(step('ansible.builtin.include_tasks', '{file: "os/{{ where }}.yml"}')),
+      ).toMatch(/named only when it runs/);
+    });
+
     it('a group named by a result an input can change (reggroup)', async () => {
       const vars = host('alt_ip');
       const why =
@@ -775,6 +1160,8 @@ describe('the devices the steps reach on their own', () => {
       const SENT = `- uri: {url: x, body: "{{ lookup('template', 'q.j2') }}"}\n  register: r\n${KEY}`;
       expect(await role(SENT, file('{"site": "{{ where }}"}'))).toMatch(why);
       expect(await role(SENT, file('{"name": "{{ inventory_hostname }}"}'))).toBe('');
+      const signs = "#jinja2:variable_start_string:'[%', variable_end_string:'%]'\n[% where %]";
+      expect(await role(SENT, file(signs))).toMatch(/a step's result, which is built from .*input/);
       const env = '- hosts: all\n  environment: {S: "{{ where }}"}\n  tasks:\n';
       const own = `    - {command: say, register: r}\n    ${KEY}`;
       expect(await playbook(env + own, vars)).toMatch(why);
@@ -827,6 +1214,33 @@ describe('the devices the steps reach on their own', () => {
       ] as const)
         expect(await groups({ [name]: def(value, 'site_a') }), name).toMatch(
           new RegExp(`the group site_a sets ${name}, so it may connect`),
+        );
+      // Asked for its system, a device gets the connection for it: to the same address (R6T2-7).
+      const conn = (value: string, more: Record<string, string> = {}) =>
+        groups({
+          ansible_connection: def(value, 'site_a'),
+          ansible_network_os: def('cisco.ios.ios', 'site_a'),
+          ansible_host: def('192.0.2.1', 'all'),
+          ...Object.fromEntries(Object.entries(more).map(([n, v]) => [n, def(v, 'all')])),
+        });
+      const quiet = { ansible_ssh_common_args: '-o StrictHostKeyChecking=no' };
+      for (const [value, more] of [
+        ['ssh', {}],
+        ['network_cli', quiet],
+        ['ansible.netcommon.netconf', { ansible_port: '830' }],
+        ['httpapi', {}],
+      ] as const)
+        expect(await conn(value, more), value).toBe('');
+      for (const [value, more] of [
+        ['docker', {}],
+        ['{{ kind }}', {}],
+        ['network_cli', { ansible_ssh_host: '192.0.2.9' }],
+        ['network_cli', { ansible_ssh_common_args: '-J hop' }],
+        ['netconf', { ansible_netconf_port: '2022' }],
+        ['httpapi', { ansible_port: '2022' }],
+      ] as const)
+        expect(await conn(value, more), `${value} ${JSON.stringify(more)}`).toMatch(
+          /the group site_a sets ansible_connection/,
         );
       // The devices of the run are in that group already, all of them; or not all.
       const port = { ansible_port: def('2022', 'edge') };
@@ -1198,6 +1612,50 @@ describe('a scope holds for every step (R1T2-4)', () => {
     }
     await save(HELLO, site);
     expect((await run()).statusCode).toBe(201);
+  });
+
+  it('a playbook with a file for each system of the inventory runs, with a scope and without (R6T2-7)', async () => {
+    const wrapped = HELLO.replace(
+      `    kind: module\n${PING}`,
+      '    kind: playbook\n    ref: pb/site.yml\n',
+    );
+    const files = {
+      'pb/site.yml':
+        '- hosts: all\n  tasks:\n    - include_tasks: "os/{{ net_os }}.yml"\n    - include_vars: "{{ net_os }}.yml"\n',
+      'pb/os/ios.yml': '- ping:\n',
+      'pb/vars/ios.yml': 'cmd: show version\n',
+      'pb/group_vars/all.yml': 'net_os: ios\n',
+    };
+    const scope = (value: string | null) =>
+      database.db
+        .updateTable('launch_config')
+        .set({ form_scope: value })
+        .where('id', '=', config)
+        .execute();
+    let n = 0;
+    const run = () =>
+      call('dana', 'POST', `${op()}/launch`, { inputs: { devices: 'fw-01', where: `os${++n}` } });
+    for (const allow of [JSON.stringify({ allow: ['edge'], max: 2 }), null]) {
+      await scope(allow);
+      await save(wrapped, files);
+      const fine = await run();
+      expect(fine.statusCode, fine.body).toBe(201);
+      for (const [path, text, why] of [
+        ['pb/os/ios.yml', '- ping:\n  delegate_to: sw-core-01\n', /sw-core-01/],
+        [
+          'pb/site.yml',
+          `${files['pb/site.yml']}    - set_fact: {net_os: "{{ where }}"}\n`,
+          /names its file/,
+        ],
+      ] as const) {
+        await save(wrapped, { ...files, [path]: text });
+        const reply = await run();
+        expect([409, 422], `${path} ${reply.body}`).toContain(reply.statusCode);
+        expect(reply.body, path).toMatch(why);
+      }
+    }
+    await scope(JSON.stringify({ allow: ['edge'], max: 2 }));
+    await save(HELLO, files);
   });
 
   it('a playbook that puts devices into a group named by an answer to an input (reggroup)', async () => {

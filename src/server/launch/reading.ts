@@ -72,6 +72,27 @@ const template = (v: unknown) => {
   const text = typeof v === 'string' ? v : (JSON.stringify(v) ?? '');
   return /\{\{|\{%/.test(text) ? { template: text } : { value: text };
 };
+/**
+ * A value of an INI or TOML inventory, and as it is with its escapes read: Ansible reads a quoted
+ * one as Python does, and a quote may be written with one.
+ */
+const readings = (text: string) =>
+  text.includes('\\')
+    ? [
+        text,
+        text.replace(
+          /\\(?:x([\da-f]{2})|u([\da-f]{4})|U([\da-f]{8})|([0-7]{1,3})|(.))/gis,
+          (_, x?: string, u?: string, long?: string, octal?: string, c?: string) => {
+            const code = x ?? u ?? long;
+            if (code || octal) {
+              const n = Number.parseInt(code ?? octal ?? '', code ? 16 : 8);
+              return n <= 0x10ffff ? String.fromCodePoint(n) : '';
+            }
+            return c === 'n' || c === 't' || c === 'r' ? ' ' : (c ?? '');
+          },
+        ),
+      ]
+    : [text];
 const isMap = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v);
 
@@ -191,7 +212,7 @@ async function readNow(
     } else if (s.kind === 'ini') iniVars(text, add, within);
     else if (s.kind === 'toml')
       for (const m of text.matchAll(/([\w-]+)["']?\s*=\s*(?=(.*))/g))
-        add(m[1] ?? '', m[2] ?? '', { kind: 'group' });
+        for (const v of readings(m[2] ?? '')) add(m[1] ?? '', v, { kind: 'group' });
     else if (/^\s*use_extra_vars\s*:\s*["']?(true|yes|on|1)\b/im.test(text))
       unread.add(`${s.path} builds its hosts from the inputs of the run (use_extra_vars)`);
   }
@@ -302,10 +323,11 @@ function iniVars(
     if (section.endsWith(':vars')) {
       const eq = line.indexOf('=');
       if (eq > 0)
-        add(line.slice(0, eq).trim(), line.slice(eq + 1).trim(), {
-          kind: 'group',
-          group: section.slice(0, -':vars'.length),
-        });
+        for (const value of readings(line.slice(eq + 1).trim()))
+          add(line.slice(0, eq).trim(), value, {
+            kind: 'group',
+            group: section.slice(0, -':vars'.length),
+          });
       continue;
     }
     if (section.endsWith(':children')) {
@@ -316,7 +338,9 @@ function iniVars(
     const host = iniHost(line).name;
     for (const word of words) {
       const eq = word.indexOf('=');
-      if (eq > 0) add(word.slice(0, eq), word.slice(eq + 1), { kind: 'host', host });
+      if (eq > 0)
+        for (const value of readings(word.slice(eq + 1)))
+          add(word.slice(0, eq), value, { kind: 'host', host });
     }
   }
 }
