@@ -10,7 +10,7 @@ import type { FlowDocument, FlowNode } from '@ansible-flow/core/flow/types';
 import { parse } from 'yaml';
 import { groupHosts, hostsOf, type InventoryNames } from '../actions/store';
 import { hostNames, patternWords } from './hostNames';
-import { fixedParts, textsIn } from './jinja';
+import { fixedParts, piecesOf, textsIn } from './jinja';
 import type { InventoryReading } from './reading';
 import { type ModuleTask, namedVariables, openNames } from './setters';
 import type { StepDevices } from './stepDevices';
@@ -139,11 +139,11 @@ const givenTo = (
       (groupHosts(inventory?.groups ?? {}, scope.group) ?? []).includes(host);
 
 /** What the inventory builds an address, or the way to one, from. */
-const builtFrom = (name: string, turns: Turns) =>
+const builtFrom = (name: string, turns: Turns, outside = false) =>
   turnedBy(
     (turns.defs[name] ?? []).map((d) => d.template ?? d.value ?? ''),
     turns,
-    { fixed: !ADDRESS.test(name), seen: new Set([name]) },
+    { fixed: !ADDRESS.test(name), outside, seen: new Set([name]) },
   );
 
 /**
@@ -154,7 +154,7 @@ const builtFrom = (name: string, turns: Turns) =>
 function redirected(turns: Turns): string | undefined {
   for (const [name, own] of Object.entries(turns.defs)) {
     if (!ADDRESS.test(name) && !WAY.test(name)) continue;
-    const by = builtFrom(name, turns);
+    const by = builtFrom(name, turns, !own.every(({ template }) => ofEnvironment(name, template)));
     if (by) return `the inventory builds ${name} from ${by}: ${FIX(name)}`;
     for (const d of own) {
       const host = d.scope.kind === 'host' ? d.scope.host : undefined;
@@ -209,6 +209,21 @@ function onlyHow(name: string, value: string | undefined): boolean {
   return true;
 }
 
+/** Harmless ssh arguments with a value of the controller's environment: no step changes that. */
+const ofEnvironment = (name: string, value: string | undefined) => {
+  const texts = piecesOf(value ?? '');
+  return (
+    texts.every(
+      ({ kind, text }) =>
+        kind === 'text' ||
+        (kind === 'expression' &&
+          /^\s*(lookup|query|q)\(\s*(['"])(ansible\.builtin\.)?env\2\s*,\s*(['"])\w+\4\s*\)\s*$/.test(
+            text,
+          )),
+    ) && onlyHow(name, texts.map(({ kind, text }) => (kind === 'text' ? text : 'x')).join(''))
+  );
+};
+
 /**
  * R4T2-2: a `group_by` gives a device the variables of a group it was not in. Where an input chooses
  * the group, one that sets an address or the way to a device is refused, and what the others set is
@@ -251,7 +266,11 @@ function regrouped(
         direct.push([name, fill(name)]);
       }
       if (from || !TEMPLATE.test(name)) chosen.push(from ? fill(name) : name);
-      const made = from ? undefined : turnedBy([name], turns, { onlyInputs: true, results });
+      const made = from
+        ? undefined
+        : (turnedBy([name], turns, { onlyInputs: true, results }) ??
+          // What a step is given from a file says nothing of the device; the name of a group does.
+          turnedBy([name], turns, { onlyInputs: true, outside: true }));
       if (made) {
         through ??= made;
         answered.push(name);
@@ -829,7 +848,11 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
   }
   const redirects = opts.read ? redirected(turns) : undefined;
   for (const w of opts.read ? ways : []) {
-    const by = turnedBy([w.value], turns, { fixed: true, seen: new Set([w.name]) });
+    const by = turnedBy([w.value], turns, {
+      fixed: true,
+      outside: true,
+      seen: new Set([w.name]),
+    });
     if (!by) continue;
     const why = `${w.at || 'the step'} sets ${w.name} from ${by}, so it may connect to another device: give it a fixed value`;
     uses.set(why, {

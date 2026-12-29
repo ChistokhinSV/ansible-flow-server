@@ -89,7 +89,9 @@ main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when i
   inventory from an input or from something the run sets. A module of the repository that answers with
   `ansible_facts` can set any variable: when an input goes into it, an address built from a variable
   is refused too, and with a module of a collection that is not a public one, an address built from
-  a variable some of the devices do not have. The same holds for what chooses the way to
+  a variable some of the devices do not have. An address read outside the inventory
+  (`lookup('file', ...)`, `pipe`, `env`, `url` and other lookups, or a file that is there or not) is
+  refused as well; a password may come from one. The same holds for what chooses the way to
   a device (`ansible_connection`, `ansible_port`, `ansible_network_os` and their like, also as
   `connection` or `port` of a step): a fixed value, or one the inventory has per host or group, is
   fine; one built from an input is refused, and the reason names the variable to give a fixed value.

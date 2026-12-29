@@ -429,7 +429,7 @@ describe('the devices the steps reach on their own', () => {
       { ansible_host: "{{ lookup('vars', 'mgmt_ip') }}", mgmt_ip: '192.0.2.1' },
       { ansible_host: "{{ lookup('vars', 'mgmt_' ~ site) }}", mgmt_a: '192.0.2.1', site: 'a' },
       { ansible_host: "{{ vars['mgmt_ip'] }}", mgmt_ip: '192.0.2.1' },
-      { ansible_host: "{{ lookup('env', 'X') or {'a': {'b': '192.0.2.1'}}['a']['b'] }}" },
+      { ansible_host: "{{ {'a': {'b': '192.0.2.1'}}['a']['b'] }}" },
       { ansible_host: "{{ ['a'] | map('extract', hostvars, 'mgmt_ip') | first }}" },
       { ansible_host: "{{ mgmt_ip.split('/')[0] }}", mgmt_ip: '192.0.2.1/24' },
       { ansible_ssh_common_args: "{{ '-J hop' if 'hop' in hostvars else '' }}" },
@@ -918,6 +918,61 @@ describe('the devices the steps reach on their own', () => {
         fx('fixed', 'acme.net.vlan'),
       ])
         expect(await playbook(play(tasks), {}, {}, partly), tasks).toBe('');
+    });
+
+    it('an address read outside the inventory is not known before the run (R6T2-8)', async () => {
+      const from = (what: string) =>
+        new RegExp(`the inventory builds ansible_\\w+ from ${what}.*: give ansible_\\w+ a value`);
+      for (const [value, what] of [
+        [
+          "{{ lookup('file', '/tmp/addr', errors='ignore') | default(mgmt_ip, true) }}",
+          'the lookup f',
+        ],
+        [
+          "{{ query('ansible.builtin.pipe', 'cat /tmp/addr') | first }}",
+          'the lookup ansible.builtin',
+        ],
+        ["{{ mgmt_ip | default(lookup('env', 'ADDR')) }}", 'the lookup env'],
+        ["{{ q('url', 'https://ipam.example.com/' ~ inventory_hostname)[0] }}", 'the lookup url'],
+        ["{{ lookup('acme.net.ipam', inventory_hostname) }}", 'the lookup acme.net.ipam'],
+        ["{{ '192.0.2.9' if '/tmp/flag' is exists else mgmt_ip }}", 'exists, which looks'],
+        ["{{ ['/tmp/a'] | map('realpath') | first }}", 'realpath, which looks'],
+        ["{% include 'addr.j2' %}", 'another file|a name it puts'],
+      ] as const)
+        for (const vars of [
+          { ansible_host: value },
+          { ansible_port: '{{ p }}', p: value },
+        ] as Record<string, string>[])
+          expect(await reach(HELLO, vars), value).toMatch(
+            value.includes('include')
+              ? /builds ansible_\w+ from (another file|a name)/
+              : from(what),
+          );
+      const way = `{vars: {ansible_port: "{{ lookup('file', '/tmp/port') }}"}}`;
+      expect(await reach(step('ansible.builtin.ping', '{}', way), {})).toMatch(
+        /sets ansible_port from the lookup file/,
+      );
+      const key = "{{ lookup('file', '/tmp/group') }}";
+      expect(
+        await reach(step('ansible.builtin.group_by', JSON.stringify({ key })), host('alt_ip')),
+      ).toMatch(/a group chosen by a step's result, which is built from the lookup file/);
+      expect(await reach(step('ansible.builtin.group_by', JSON.stringify({ key })), {})).toBe('');
+
+      // What only turns the inventory's own; a password; how ssh talks.
+      for (const vars of [
+        { ansible_host: "{{ lookup('vars', 'mgmt_ip') }}" },
+        { ansible_host: "{{ lookup('dict', nets) | first }}", file: 'x' },
+        { ansible_host: '{{ file | default(mgmt_ip) }}', file: 'x' },
+        { ansible_become_password: "{{ lookup('env', 'ENABLE_SECRET') }}" },
+        { ansible_password: "{{ lookup('community.hashi_vault.hashi_vault', 'secret/net:pw') }}" },
+        {
+          ansible_ssh_common_args:
+            "-o UserKnownHostsFile={{ lookup('env', 'HOME') }}/.ssh/known_hosts -o ConnectTimeout=5",
+        },
+      ] as Record<string, string>[])
+        expect(await reach(HELLO, vars), JSON.stringify(vars)).toBe('');
+      const jump = "-o ProxyCommand='ssh -W %h:%p {{ lookup('env', 'JUMP') }}'";
+      expect(await reach(HELLO, { ansible_ssh_common_args: jump })).toMatch(from('the lookup env'));
     });
 
     it('a group named by a result an input can change (reggroup)', async () => {

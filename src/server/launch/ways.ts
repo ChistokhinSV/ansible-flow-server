@@ -352,6 +352,39 @@ function computed(code: string, statement: boolean): RegExp[] {
   return out;
 }
 
+/** Lookups that only turn what they are given: the others read files, the controller or the network. */
+const INSIDE =
+  /^((ansible\.(builtin|legacy|utils)|community\.general)\.)?(vars|items|dict|list|flattened|indexed_items|nested|together|sequence|subelements|random_choice|cartesian|index_of|get_path|to_paths)$/;
+const FILES = '(?:\\w+\\.)*(?:fileglob|expandvars|expanduser|realpath)';
+const TESTS =
+  '(?:\\w+\\.)*(?:exists|(?:is_)?(?:file|link|mount|same_file)|directory|is_dir|link_exists|resolvable)';
+const OUTSIDE = new RegExp(`\\|\\s*(${FILES})\\b|\\bis\\s+(?:not\\s+)?(${TESTS})\\b`);
+/** The same, given by name: `map('realpath')`, `select('exists')`. */
+const OUTSIDE_NAMED = new RegExp(
+  `\\|\\s*(?:map|select|reject|selectattr|rejectattr)\\s*\\([^)]*(['"])(${FILES}|${TESTS})\\1`,
+);
+
+/**
+ * R6T2-8: what a template reads that is neither the inventory nor the run's own: a step of the run
+ * may have written it before.
+ */
+function outsideOf(code: string, statement: boolean): string | undefined {
+  const mask = masked(code);
+  if (statement && /^[-+]?\s*(include|import|from|extends)\b/.test(code)) return 'another file';
+  for (const m of mask.matchAll(/(?<![\w.])(?:(?:lookup|query)\b|q(?=\s*\())(\s*\()?/g)) {
+    const from = (m.index ?? 0) + m[0].length;
+    const name = m[1]
+      ? LITERAL.exec(parts(code.slice(from, closing(mask, from - 1)), ',')[0] ?? '')
+      : undefined;
+    const kind = name?.[1] ?? name?.[2];
+    if (kind === undefined) return 'a lookup it names when it runs';
+    if (!INSIDE.test(kind)) return `the lookup ${kind}`;
+  }
+  const filter = OUTSIDE.exec(mask);
+  const named = filter?.[1] ?? filter?.[2] ?? OUTSIDE_NAMED.exec(code)?.[2];
+  return named && `${named}, which looks at the controller`;
+}
+
 export interface Turns {
   /** The inventory's variables. */
   defs: NonNullable<InventoryNames['defs']>;
@@ -386,10 +419,13 @@ export function turnedBy(
     onlyInputs = false,
     /** With `onlyInputs`: what the results are made of, by their names: an input there counts too. */
     results = undefined as Assigned | undefined,
+    /** What is read outside the inventory counts too. */
+    outside = false,
     seen = new Set<string>(),
   } = {},
 ): string | undefined {
   const pending = [...values];
+  let beyond: string | undefined;
   const known = (name: string) => {
     const given = sets.get(name);
     return !given || onlyInputs || (fixed && given.every((v) => v !== undefined));
@@ -416,6 +452,7 @@ export function turnedBy(
       read(word);
     }
     for (const { code, statement } of all) {
+      if (outside) beyond ??= outsideOf(code, statement);
       for (const fact of kept.length ? factsRead(code) : [])
         for (const name of kept) {
           if (!fact.test(name.slice(KEPT.length)) || seen.has(name)) continue;
@@ -440,5 +477,5 @@ export function turnedBy(
       }
     }
   }
-  return undefined;
+  return beyond;
 }
