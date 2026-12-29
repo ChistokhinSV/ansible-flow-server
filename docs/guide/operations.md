@@ -178,7 +178,8 @@ repositories and the output of runs are in the folder of one of them. The work b
 that was first. A second one serves its pages but takes no runs, for its own worker or for remote
 ones, fires no schedules and builds nothing; its log and the queue say so, and its `/readyz` is
 `degraded`. It also refuses to save files, to commit drafts, to change branches and to take a git
-push: the commit would be missing on the server that has the work. It takes the work over only when the first one has said nothing for two minutes, and
+push: the commit would be missing on the server that has the work. A remote worker that reaches it
+keeps its reports and sends them again, until it reaches the server that has the work. It takes the work over only when the first one has said nothing for two minutes, and
 gives it back when that one returns (within a minute); after a day it keeps it. A server that starts
 again on its own data folder does not wait for a crash or a stop of its own, nor does a new
 container started beside the old one on the same volume. A copy of a data folder counts as the same

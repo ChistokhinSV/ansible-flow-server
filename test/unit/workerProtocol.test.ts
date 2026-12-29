@@ -1683,6 +1683,137 @@ describe('AFS-472: a refused report, a lost answer, a full disk', () => {
     expect(askedFor.filter((id) => id === run.id)).toHaveLength(1);
   });
 
+  /** A job begun by hand, and what its worker may say of it. */
+  const begun = async (name: string) => {
+    const w = await registered(name);
+    const spent = await app.inject({
+      method: 'POST',
+      url: '/api/v1/workers/register',
+      payload: { registration: w.token, version: VERSION, engine: 'docker', os: 'linux' },
+    });
+    const token = spent.json().token as string;
+    const post = (url: string, payload: object, lease?: string, to = app) =>
+      to.inject({ method: 'POST', url, headers: headers(token, lease), payload });
+    await post('/api/v1/worker/heartbeat', { free: 2 });
+    const run = await launch(w.id, name);
+    const job = (await post('/api/v1/worker/claim', { free: 1 })).json();
+    await post(`/api/v1/worker/jobs/${run.id}/start`, { dir: 'r-1' }, job.token);
+    const say = (seq: number, items: object[], to = app) =>
+      post(`/api/v1/worker/jobs/${run.id}/events`, { seq, items }, job.token, to);
+    const seq = async () =>
+      (
+        await database.db
+          .selectFrom('run')
+          .select('events_seq')
+          .where('id', '=', run.id)
+          .executeTakeFirstOrThrow()
+      ).events_seq;
+    return { run, say, seq, folder: join(root, 'server', 'runs', project.id, 'workers', run.id) };
+  };
+  /** The database does not take the number of a batch while this goes on. */
+  const numberRefused = async (work: () => Promise<void>) => {
+    await sql`create trigger away before update of events_seq on run
+      begin select raise(abort, 'database is locked'); end`.execute(database.db);
+    try {
+      await work();
+    } finally {
+      await sql`drop trigger away`.execute(database.db);
+    }
+  };
+
+  it('CR-S4: a batch the disk did not take is not said to be kept, and comes again once', async () => {
+    const { run, say, seq, folder } = await begun('dc-crops-1');
+    const batch = [
+      { kind: 'output', text: 'TASK [one] ü\n' },
+      { kind: 'events', dir: 'r-1', text: '{"event":"play"}\n' },
+      { kind: 'output', text: 'TASK [two]\n' },
+    ];
+    // The events file cannot be written.
+    mkdirSync(join(folder, 'r-1', 'events.jsonl'), { recursive: true });
+    expect((await say(1, batch)).statusCode).toBeGreaterThanOrEqual(500);
+    expect(await seq()).toBe(0);
+    rmSync(join(folder, 'r-1', 'events.jsonl'), { recursive: true });
+    // A line of the server's own comes in between.
+    const file = join(root, 'server', 'output', `${run.id}.log`);
+    writeFileSync(file, '-- out of contact --\n', { flag: 'a' });
+    expect((await say(1, batch)).json()).toEqual({ kept: 1 });
+    expect(outputOf(run.id)).toBe('TASK [one] ü\n-- out of contact --\nTASK [two]\n');
+    expect(readFileSync(join(folder, 'r-1', 'events.jsonl'), 'utf8')).toContain('play');
+    expect((await say(1, batch)).json()).toEqual({ kept: 1 });
+    // Kept whole, and its number did not get in: nothing is there twice.
+    const next = [{ kind: 'output', text: 'TASK [three]\n' }];
+    await numberRefused(async () => {
+      expect((await say(2, next)).statusCode).toBeGreaterThanOrEqual(500);
+    });
+    // Sent again while the first is still being kept: one of them does it.
+    const both = await Promise.all([say(2, next), say(2, next)]);
+    expect(both.some((r) => r.statusCode === 200)).toBe(true);
+    expect(both.every((r) => [200, 503].includes(r.statusCode))).toBe(true);
+    expect((await say(2, next)).json()).toEqual({ kept: 2 });
+    expect(outputOf(run.id).match(/TASK \[\w+\]/g)).toEqual([
+      'TASK [one]',
+      'TASK [two]',
+      'TASK [three]',
+    ]);
+  });
+
+  it('CR-S4: the first batch of a late report that comes again is under one line of its own', async () => {
+    const { run, say } = await begun('dc-crops-2');
+    await database.db
+      .updateTable('run')
+      .set({ state: 'lost', lost_reason: 'limit', ended_at: new Date().toISOString() })
+      .where('id', '=', run.id)
+      .execute();
+    const batch = [{ kind: 'output', text: 'TASK [late]\n' }];
+    await numberRefused(async () => {
+      expect((await say(1, batch)).statusCode).toBeGreaterThanOrEqual(500);
+    });
+    expect((await say(1, batch)).json()).toEqual({ kept: 1 });
+    expect((await say(2, [{ kind: 'output', text: 'PLAY RECAP\n' }])).json()).toEqual({ kept: 2 });
+    expect(outputOf(run.id)).toMatch(
+      /^-- Received from dc-crops-2 [^\n]* --\nTASK \[late\]\nPLAY RECAP\n$/,
+    );
+    expect((await queue.contactRecord(run.id)).late?.events).toBe(2);
+  });
+
+  it('CR-S4: a server without the work of its database takes no report', async () => {
+    const { run, say, seq } = await begun('dc-crops-3');
+    let works = false;
+    const second = buildApp({
+      log: createLogger({ level: 'error', format: 'json', write: () => undefined }),
+      database,
+      instance: 'second',
+      workers: registry,
+      workerJobs: new WorkerJobs({
+        db: database.db,
+        queue,
+        git,
+        key,
+        log: createLogger({ level: 'error', format: 'json', write: () => undefined }),
+        dataDir: join(root, 'second'),
+        outputFile: (id) => join(root, 'second', 'output', `${id}.log`),
+        defaultImage: async () => 'afd-ee:2.19',
+        timeoutMinutes: () => 30,
+        recordInputs: () => true,
+      }),
+      runs: queue,
+      readiness: { dataDir: join(root, 'second'), engine: () => 'docker', works: () => works },
+    });
+    try {
+      const batch = [{ kind: 'output', text: 'TASK [one]\n' }];
+      const refused = await say(1, batch, second);
+      expect(refused.statusCode).toBe(503);
+      expect(refused.json()).toMatchObject({ error: 'other_server' });
+      expect(await seq()).toBe(0);
+      expect((await say(1, batch)).json()).toEqual({ kept: 1 });
+      expect(outputOf(run.id)).toBe('TASK [one]\n');
+      works = true;
+      expect((await say(2, batch, second)).json()).toEqual({ kept: 2 });
+    } finally {
+      await second.close();
+    }
+  });
+
   it('R2T1-1: masked names from a worker of an earlier version open no approval: the run ends', async () => {
     const w = await registered('dc-east-27');
     const spent = await app.inject({

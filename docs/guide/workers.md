@@ -79,6 +79,9 @@ that name it) and the images it holds, with its snapshot cache. It also lists:
   was lost. A [scenario check](scenarios.md) reads "scenario check" with its flow: it is not a run
   and has no number.
 
+A worker keeps each report until the server says that it has stored it, and sends it again when the
+server could not (a full disk, a restart).
+
 The images are the ones the worker's engine holds, sent with a heartbeat at most once a minute.
 
 Its buttons:
