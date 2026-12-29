@@ -18,6 +18,7 @@ import { sweepSessions } from './auth/sessions';
 import { setupAddress, setupCode } from './auth/setup';
 import { sweepTokens } from './auth/tokens';
 import { prunePreviews } from './awx/imports';
+import { checkStartBefore, wrongKey } from './beforeUpgrade';
 import { type Config, publicHost, withoutPassword } from './config';
 import { openDatabase, SERVER_NAME } from './db/database';
 import { migrate } from './db/migrations';
@@ -244,6 +245,8 @@ async function startHeld(
       migrate(database.db as never, {
         waiting: () =>
           log.info('Another server or command is changing the database: waiting until it is done'),
+        before: (db, applied) =>
+          checkStartBefore(given, options.env ?? {}, db as never, applied, startProbe),
       }),
     );
     log.info(
@@ -367,10 +370,7 @@ async function startHeld(
     try {
       await checkKey(database.db, masterKey);
     } catch (e) {
-      if (e instanceof SealError)
-        throw new Error(
-          `The master key is not the one this database's secrets were sealed with. ${e.message}. Give the server the right key (AFS_MASTER_KEY or AFS_MASTER_KEY_FILE).`,
-        );
+      if (e instanceof SealError) throw new Error(wrongKey(e));
       throw e;
     }
     const bound = await bindUsed(database.db);

@@ -753,21 +753,29 @@ export function gitAuthOf(
 const CHECK = 'secrets.check';
 const CHECK_TEXT = 'ansible-flow-server';
 
+/** Looks at the key as checkKey does, and writes nothing. `new`: the database knows no key yet. */
+export async function keyIsRight(
+  db: Db,
+  key: MasterKey | undefined,
+): Promise<'new' | 'same' | 'no key'> {
+  const row = await db
+    .selectFrom('setting')
+    .select('value')
+    .where('name', '=', CHECK)
+    .executeTakeFirst();
+  if (!row) return 'new';
+  if (!key) return 'no key';
+  open(key, row.value, CHECK);
+  return 'same';
+}
+
 /**
  * Makes sure the key is the one the stored secrets were sealed with. A new database remembers
  * the key (a sealed word, not the key). Throws a SealError when the key is another one: better
  * to refuse at start than to find out when a run needs a password.
  */
 export async function checkKey(db: Db, key: MasterKey): Promise<'new' | 'same'> {
-  const row = await db
-    .selectFrom('setting')
-    .select('value')
-    .where('name', '=', CHECK)
-    .executeTakeFirst();
-  if (row) {
-    open(key, row.value, CHECK);
-    return 'same';
-  }
+  if ((await keyIsRight(db, key)) === 'same') return 'same';
   await db
     .insertInto('setting')
     .values({ name: CHECK, value: seal(key, CHECK_TEXT, CHECK), updated_at: now() })

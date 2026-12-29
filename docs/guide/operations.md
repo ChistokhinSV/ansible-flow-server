@@ -218,7 +218,9 @@ From 1.3, follow [Upgrading from 1.3](upgrading.md) instead: it has these steps 
 3. Forward-only database migrations run automatically on startup (`changes=` in the startup log);
    check `/readyz`. They are made all together or not at all: when the start is interrupted (a
    killed container, a power cut), start the server again and they begin anew. A second server
-   started meanwhile waits until they are made.
+   started meanwhile waits until they are made. What would refuse the start is looked at first (the
+   master key, the ports, the certificate, the data folder's rights): then nothing is changed, and
+   the previous version still starts.
    **Remote workers** of another version finish the job they have and then take none: start them with
    the image of the server's version too, on their own data.
 4. **Rollback**: because database migrations are forward-only, stop the server, restore your

@@ -8,9 +8,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { auditCommand, changes } from './audit/cli';
 import { userCommand } from './auth/cli';
+import { checkKeyBefore } from './beforeUpgrade';
 import { type Config, ConfigError, loadConfig } from './config';
 import { openDatabase } from './db/database';
-import { migrate } from './db/migrations';
+import { type MigrateOptions, migrate } from './db/migrations';
 import { isOutage } from './db/outage';
 import { summarizeFlow } from './flows';
 import { lastGuard } from './lastGuard';
@@ -106,11 +107,16 @@ async function serve(config: Config): Promise<void> {
   process.on('SIGTERM', () => stop('SIGTERM'));
 }
 
+/** R7U-2: a command of a new version upgrades the database too: never with another master key. */
+const keyFirst = (config: Config): MigrateOptions => ({
+  before: async (db, applied) => void (await checkKeyBefore(config, db as never, applied)),
+});
+
 /** A user command works on the database directly, with or without a server running. */
 async function users(config: Config, args: string[]): Promise<number> {
   const database = openDatabase(config.database);
   try {
-    await migrate(database.db as never);
+    await migrate(database.db as never, keyFirst(config));
     return await userCommand(database.db, args);
   } catch (e) {
     console.error(`The database could not be used: ${(e as Error).message}`);
@@ -124,7 +130,7 @@ async function users(config: Config, args: string[]): Promise<number> {
 async function secrets(config: Config, args: string[]): Promise<number> {
   const database = openDatabase(config.database);
   try {
-    await migrate(database.db as never);
+    await migrate(database.db as never, keyFirst(config));
     return await secretsCommand(database.db, config, args);
   } catch (e) {
     console.error(`The secrets could not be used: ${(e as Error).message}`);
@@ -138,7 +144,7 @@ async function secrets(config: Config, args: string[]): Promise<number> {
 async function audited(config: Config, command: string, args: string[]): Promise<void> {
   const database = openDatabase(config.database);
   try {
-    await migrate(database.db as never);
+    await migrate(database.db as never, keyFirst(config));
     let osUser = 'unknown';
     try {
       osUser = userInfo().username;
