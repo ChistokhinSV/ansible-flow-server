@@ -793,7 +793,7 @@ export function UserPage({ id, me }: { id: string; me: User }) {
           </section>
           <div className="columns">
             <UserProfile key={`p-${user.id}`} user={user} me={me} onSaved={setUser} />
-            {!user.service && <SetPassword user={user} />}
+            {!user.service && <SetPassword key={`s-${user.id}`} user={user} />}
           </div>
           <TokensPanel
             key={`t-${user.id}`}
@@ -811,7 +811,7 @@ export function UserPage({ id, me }: { id: string; me: User }) {
             }
           />
           {/* Last on the page: the part that takes access away. */}
-          <Standing user={user} me={me} onChanged={setUser} />
+          <Standing key={`d-${user.id}`} user={user} me={me} onChanged={setUser} />
         </>
       )}
     </>
