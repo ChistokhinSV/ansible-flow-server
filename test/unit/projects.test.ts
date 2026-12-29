@@ -12,7 +12,7 @@ import type { Config } from '../../src/server/config';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
 import { createLogger } from '../../src/server/log';
-import { Git } from '../../src/server/projects/git';
+import { Git, GitError } from '../../src/server/projects/git';
 import {
   createProject,
   createWorkspace,
@@ -388,6 +388,63 @@ describe('bringing a project up to date', () => {
     expect(await first).toBe(2);
     expect((await getProject(database.db, silent.id))?.commit).toBe(commit);
   });
+
+  // R6T4-3: at most 8 looks were begun each 15 seconds, so many projects waited for minutes.
+  it('looks at all that are due in one round, 8 at once, and silent ones keep one place each', async () => {
+    const first = await project({ pollSeconds: 60 });
+    const more = (key: string) =>
+      createProject(
+        database.db,
+        first.workspace,
+        { key, name: key, gitUrl: repo.dir, pollSeconds: 60 },
+        true,
+      );
+    const all = [first];
+    for (let i = 0; i < 29; i++) all.push(await more(`well${i}`));
+    const silent = new Set(all.slice(0, 10).map((p) => p.id));
+    let answers = false;
+    let release = () => {};
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    const asked: string[] = [];
+    let now = 0;
+    let most = 0;
+    let eight = () => {};
+    const together = new Promise<void>((r) => {
+      eight = r;
+    });
+    const fetch = git.fetch.bind(git);
+    git.fetch = async (id, ...rest) => {
+      asked.push(id);
+      most = Math.max(most, ++now);
+      try {
+        // The first ones wait for each other, so that they are at work at one time.
+        if (now === 8) eight();
+        await together;
+        await new Promise((r) => setTimeout(r, 5));
+        if (!answers && silent.has(id)) throw new GitError('Git did not finish in 120 seconds');
+        if (answers && silent.has(id)) await held;
+        await fetch(id, ...rest);
+      } finally {
+        now--;
+      }
+    };
+    expect(await sync.tick()).toBe(30);
+    expect(new Set(asked).size).toBe(30);
+    expect(most).toBe(8);
+    // Ten silent ones, asked for longest ago: the others still have their look in this round.
+    answers = true;
+    asked.length = 0;
+    const round = sync.tick(new Date(Date.now() + 61_000));
+    await expect
+      .poll(() => asked.filter((id) => !silent.has(id)).length, { timeout: 40_000 })
+      .toBe(20);
+    expect(asked.filter((id) => silent.has(id)).length).toBe(4);
+    release();
+    expect(await round).toBe(30);
+    expect(new Set(asked).size).toBe(30);
+  }, 60_000);
 
   it("a deleted project's mirror is removed", async () => {
     const made = await project();
