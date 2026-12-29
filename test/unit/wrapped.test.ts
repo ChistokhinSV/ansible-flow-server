@@ -108,7 +108,9 @@ describe('readPlaybook', () => {
       '    - ping:\n      vars: &v {ansible_host: 192.0.2.9}\n      vars: {}\n    - ping:\n      vars: *v\n',
     ])
       expect(await refused(more), more).toMatch(/delegated to sw-01|sets ansible_host/);
-    expect(await refused('    - ping: [\n')).toMatch(/is not YAML that can be read/);
+    // Ansible takes one document from a file: what is under a second one would go unseen.
+    for (const more of ['    - ping: [\n', '    - ping:\n---\n- hosts: sw-01\n'])
+      expect(await refused(more), more).toMatch(/is not YAML that can be read/);
   });
 
   it('names the prompts nobody can answer, in an imported playbook too (R1T2-9)', async () => {

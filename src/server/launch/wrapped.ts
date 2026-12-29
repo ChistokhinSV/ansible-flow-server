@@ -255,7 +255,6 @@ function asAnsible(text: string, lineCounter?: LineCounter): Document {
   const of = parseDocument(text, {
     ...(lineCounter ? { lineCounter } : {}),
     uniqueKeys: false,
-    logLevel: 'silent',
   });
   visit(of, {
     Map(_, map) {
