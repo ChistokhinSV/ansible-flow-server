@@ -106,6 +106,7 @@ import type { Sink, SinkInput, SinkTest } from '../server/stream/types';
 import type { CertificateInfo, CertificateState } from '../server/tls/types';
 import { answerWords } from './answer';
 import { BOM, utf8Text } from './fileText';
+import { START_UNKNOWN, startOnce } from './startOnce';
 
 /** Where a list of runs goes on after a run: what `before` takes for the next page. */
 export { runCursor } from '../server/runs/cursor';
@@ -244,50 +245,89 @@ export async function call<T>(
 ): Promise<T> {
   let reply: Response;
   try {
-    // AFS-454: an address of no API version (/api/meta) goes as it is.
-    reply = await fetch(path.startsWith('/api/') ? path : `/api/v2${path}`, {
-      method,
-      credentials: 'same-origin',
-      // AFS-58: a file (an archive) goes as it is, typed by its name.
-      headers:
-        body === undefined
-          ? { ...extra }
-          : {
-              ...extra,
-              'content-type':
-                body instanceof Blob
-                  ? /\.zip$/i.test((body as File).name ?? '')
-                    ? 'application/zip'
-                    : 'application/gzip'
-                  : 'application/json',
-            },
-      ...(body === undefined ? {} : { body: body instanceof Blob ? body : JSON.stringify(body) }),
-    });
+    reply = await request(method, path, body, extra);
   } catch {
     throw new ApiError(0, 'unreachable', 'The server does not answer. Check your connection.');
   }
   if (reply.status === 204) return undefined as T;
   const data = await reply.json().catch(() => undefined);
   if (reply.ok) return data as T;
-  // A session that ended while the page was open; not the answer to a wrong password.
-  if (reply.status === 401 && path !== '/session') onSignedOut();
-  throw new ApiError(
-    reply.status,
-    data?.error ?? 'error',
-    data?.message ?? answerWords(reply.status),
-    {
-      ...(typeof data?.field === 'string' ? { field: data.field } : {}),
-      ...(Array.isArray(data?.problems) ? { problems: data.problems } : {}),
-      ...(data?.form ? { form: data.form } : {}),
-      ...(Array.isArray(data?.conflicts) ? { conflicts: data.conflicts } : {}),
-      ...(Array.isArray(data?.files) ? { files: data.files } : {}),
-      ...(typeof data?.head === 'string' ? { head: data.head } : {}),
-      ...(Array.isArray(data?.errors) ? { errors: data.errors } : {}),
-      ...(typeof data?.run?.id === 'string' ? { run: data.run } : {}),
-      ...(data?.plan && typeof data.plan === 'object' ? { plan: data.plan } : {}),
-      ...(data?.now && typeof data.now === 'object' ? { now: data.now } : {}),
+  throw refusal(reply.status, data, path);
+}
+
+/**
+ * R5T8-2: starts a run (a POST that takes an Idempotency-Key), once: see startOnce.ts. `again`: the
+ * body of another run, when the person asks for one.
+ */
+async function start<T>(path: string, body?: unknown, again?: unknown): Promise<T> {
+  const answer = await startOnce(
+    path,
+    body,
+    async (given, key) => {
+      const reply = await request('POST', path, given, { 'idempotency-key': key }).catch(
+        () => undefined,
+      );
+      return (
+        reply && {
+          ok: reply.ok,
+          status: reply.status,
+          data: await reply.json().catch(() => undefined),
+          replayed: reply.headers?.get('idempotent-replayed') === 'true',
+        }
+      );
     },
+    again === undefined ? {} : { again },
   );
+  if (!answer) throw new ApiError(0, 'start_unknown', START_UNKNOWN);
+  if (answer.ok) return answer.data as T;
+  throw refusal(answer.status, answer.data as Refused, path);
+}
+
+const request = (
+  method: string,
+  path: string,
+  body?: unknown,
+  extra?: Record<string, string>,
+): Promise<Response> =>
+  // AFS-454: an address of no API version (/api/meta) goes as it is.
+  fetch(path.startsWith('/api/') ? path : `/api/v2${path}`, {
+    method,
+    credentials: 'same-origin',
+    // AFS-58: a file (an archive) goes as it is, typed by its name.
+    headers:
+      body === undefined
+        ? { ...extra }
+        : {
+            ...extra,
+            'content-type':
+              body instanceof Blob
+                ? /\.zip$/i.test((body as File).name ?? '')
+                  ? 'application/zip'
+                  : 'application/gzip'
+                : 'application/json',
+          },
+    ...(body === undefined ? {} : { body: body instanceof Blob ? body : JSON.stringify(body) }),
+  });
+
+// biome-ignore lint/suspicious/noExplicitAny: a refusal's body, each part looked at before use
+type Refused = any;
+
+/** What the server refused, as the pages take it. */
+function refusal(status: number, data: Refused, path: string): ApiError {
+  // A session that ended while the page was open; not the answer to a wrong password.
+  if (status === 401 && path !== '/session') onSignedOut();
+  return new ApiError(status, data?.error ?? 'error', data?.message ?? answerWords(status), {
+    ...(typeof data?.field === 'string' ? { field: data.field } : {}),
+    ...(Array.isArray(data?.problems) ? { problems: data.problems } : {}),
+    ...(data?.form ? { form: data.form } : {}),
+    ...(Array.isArray(data?.conflicts) ? { conflicts: data.conflicts } : {}),
+    ...(Array.isArray(data?.files) ? { files: data.files } : {}),
+    ...(typeof data?.head === 'string' ? { head: data.head } : {}),
+    ...(Array.isArray(data?.errors) ? { errors: data.errors } : {}),
+    ...(typeof data?.run?.id === 'string' ? { run: data.run } : {}),
+    ...(data?.plan && typeof data.plan === 'object' ? { plan: data.plan } : {}),
+    ...(data?.now && typeof data.now === 'object' ? { now: data.now } : {}),
+  });
 }
 
 /** The part of a flow the pages read: its nodes, with shared subflows' sources (AFS-79). */
@@ -799,7 +839,7 @@ export const api = {
   cancelRun: (id: string) => call<Run>('POST', `/runs/${encodeURIComponent(id)}/cancel`),
   /** AFS-240: the run again; no body is 1.1's Run again (all hosts, as it was). */
   relaunchRun: (id: string, body?: RelaunchBody) =>
-    call<Run>('POST', `/runs/${encodeURIComponent(id)}/relaunch`, body),
+    start<Run>(`/runs/${encodeURIComponent(id)}/relaunch`, body),
   /** AFS-332: Give up on a run out of contact: it is lost now, and may be run again elsewhere. */
   giveUpRun: (id: string) => call<Run>('POST', `/runs/${encodeURIComponent(id)}/give-up`),
   /** AFS-214: what Run again offers: the run's host sets, its outcome line, risks, approvals. */
@@ -1001,7 +1041,7 @@ export const api = {
       `/schedule-times?${queryOf({ cron, timezone, check: '1' })}`,
     ),
   launch: (id: string, request: LaunchRequest & { step?: StepRequest; expect?: string }) =>
-    call<Run>('POST', `/operations/${encodeURIComponent(id)}/launch`, request),
+    start<Run>(`/operations/${encodeURIComponent(id)}/launch`, request),
 
   // AFS-175: actions, for whoever may run them.
   actions: () => call<ActionCard[]>('GET', '/operations/published'),
@@ -1028,18 +1068,21 @@ export const api = {
     devices?: string[],
     /** AFS-481: the fingerprint of the form the page showed. */
     seen?: string,
-  ) =>
-    call<{ id: string; number: number; state: string; progress: string }>(
-      'POST',
+  ) => {
+    const body = {
+      inputs,
+      ...(from ? { link: true, ...(from.reply ? { reply: from.reply } : {}) } : {}),
+      ...(again ? { again: true } : {}),
+      ...(devices ? { devices } : {}),
+      ...(seen ? { seen } : {}),
+    };
+    return start<{ id: string; number: number; state: string; progress: string }>(
       `/operations/published/${encodeURIComponent(id)}/run`,
-      {
-        inputs,
-        ...(from ? { link: true, ...(from.reply ? { reply: from.reply } : {}) } : {}),
-        ...(again ? { again: true } : {}),
-        ...(devices ? { devices } : {}),
-        ...(seen ? { seen } : {}),
-      },
-    ),
+      body,
+      // Asked already: the server need not ask about the run just before.
+      { ...body, again: true },
+    );
+  },
   /** AFS-176: what a link to an action gives (its query as the link has it). Nothing runs. */
   actionLink: (id: string, query: string) =>
     call<ActionLink>(

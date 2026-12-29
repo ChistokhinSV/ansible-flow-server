@@ -1,0 +1,103 @@
+// R5T8-2: a start whose answer is lost. The server here makes one run per Idempotency-Key and
+// loses the answers it is told to.
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { api } from '../../src/web/api';
+
+let runs: { id: string; number: number; mode: string }[];
+let keys: Map<string, { body: string; run: (typeof runs)[number] }>;
+/** How many of the next answers do not arrive; the run is made all the same. */
+let lose: number;
+let asked: string[];
+let says: boolean;
+
+beforeEach(() => {
+  runs = [];
+  keys = new Map();
+  lose = 0;
+  asked = [];
+  says = false;
+  window.sessionStorage.clear();
+  vi.useFakeTimers();
+  vi.stubGlobal('confirm', (text: string) => {
+    asked.push(text);
+    return says;
+  });
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    const key = (init.headers as Record<string, string>)['idempotency-key'];
+    const body = String(init.body);
+    const had = key ? keys.get(key) : undefined;
+    const run = had?.run ?? { id: `r${runs.length + 1}`, number: runs.length + 1, mode: 'real' };
+    if (had && had.body !== body)
+      return new Response(JSON.stringify({ error: 'idempotency_mismatch', message: 'x' }), {
+        status: 409,
+      });
+    if (!had) runs.push(run);
+    if (key) keys.set(key, { body, run });
+    if (lose-- > 0) throw new TypeError('Failed to fetch');
+    return new Response(JSON.stringify(run), {
+      status: 201,
+      headers: had ? { 'idempotent-replayed': 'true' } : {},
+    });
+  });
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+const ways: [string, () => Promise<{ id: string }>][] = [
+  ['a launch', () => api.launch('c1', { mode: 'real' })],
+  ['Run again', () => api.relaunchRun('r0', { hosts: 'failed' } as never)],
+  ['a published operation', () => api.runAction('c1', { devices: 'fw-01' })],
+];
+/** The promise's end, with the waits between the resends gone by. */
+const ended = async <T,>(work: Promise<T>) => {
+  const end = work.then(
+    (v) => ({ v }),
+    (e: Error) => ({ e: e.message }),
+  );
+  await vi.advanceTimersByTimeAsync(20_000);
+  return (await end) as { v?: T; e?: string };
+};
+
+it.each(ways)('%s: one lost answer is asked for again, and is the same run', async (_n, go) => {
+  lose = 1;
+  expect((await ended(go())).v?.id).toBe('r1');
+  expect(runs).toHaveLength(1);
+  expect(asked).toEqual([]);
+});
+
+it.each(ways)(
+  '%s: with no answer it says it does not know, and asks before another',
+  async (_n, go) => {
+    lose = 4;
+    expect((await ended(go())).e).toMatch(/not known whether the run started/);
+    expect(runs).toHaveLength(1);
+    // Pressed again: that run did start. No opens it.
+    expect((await ended(go())).v?.id).toBe('r1');
+    expect(asked).toEqual([
+      'The start before this one got no answer here, but it did start a run (run #1). Start another run, for real?',
+    ]);
+    expect(runs).toHaveLength(1);
+    // Heard of now: the next press is a new run, and asks nothing.
+    expect((await ended(go())).v?.id).toBe('r2');
+    expect(asked).toHaveLength(1);
+  },
+);
+
+it('yes starts another; other values are asked about too', async () => {
+  lose = 4;
+  await ended(api.launch('c1', { mode: 'real' }));
+  expect((await ended(api.launch('c1', { mode: 'check' }))).e).toMatch(/Nothing more was started/);
+  expect(asked[0]).toMatch(/did reach the server.*Start another run\?/);
+  says = true;
+  expect((await ended(api.launch('c1', { mode: 'check' }))).v?.id).toBe('r2');
+  expect(runs).toHaveLength(2);
+});
+
+it('two starts that were answered are two runs, with no question', async () => {
+  await ended(api.launch('c1', { mode: 'real' }));
+  await ended(api.launch('c1', { mode: 'real' }));
+  expect(runs).toHaveLength(2);
+  expect(asked).toEqual([]);
+});

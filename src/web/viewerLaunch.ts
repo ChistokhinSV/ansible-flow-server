@@ -14,6 +14,7 @@ import { emptyValue, valueText } from '../server/launch/values';
 import type { LaunchCheck, LaunchForm } from './api';
 import { noHostWhy } from './noHost';
 import { movedWords, planChangedWords, screenFacts } from './planWords';
+import { START_UNKNOWN, startOnce } from './startOnce';
 
 export interface ConfigChoice {
   id: string;
@@ -58,19 +59,24 @@ export interface LauncherDeps {
 }
 
 type Reply = { ok: boolean; status: number; data: unknown };
-const call = (url: string, body?: unknown): Promise<Reply> =>
+const call = (
+  url: string,
+  body?: unknown,
+  extra?: Record<string, string>,
+): Promise<Reply & { replayed?: boolean }> =>
   fetch(url, {
     credentials: 'same-origin',
     ...(body === undefined
       ? {}
       : {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', ...extra },
           body: JSON.stringify(body),
         }),
   }).then(async (reply) => ({
     ok: reply.ok,
     status: reply.status,
+    replayed: reply.headers?.get('idempotent-replayed') === 'true',
     data: await reply.json().catch(() => undefined),
   }));
 
@@ -316,8 +322,20 @@ export function launcher(deps: LauncherDeps) {
       return renew(
         'Nothing ran: the hosts of what you typed were not read yet. Look at the hosts it names now, then run it.',
       );
-    const reply = await call(`${at}/launch`, { ...body, expect, ...stepBody(step, debug) }).catch(
-      () => undefined,
+    // R5T8-2: once, though its answer be lost.
+    const reply = await startOnce(
+      `/operations/${encodeURIComponent(dialog.config)}/launch`,
+      { ...body, expect, ...stepBody(step, debug) },
+      (given, key) =>
+        call(`${at}/launch`, given, { 'idempotency-key': key }).catch(() => undefined),
+      {
+        // The dialog's own no is Cancel: the question says what it does.
+        ask: (question, { yes, no }) =>
+          (deps.askYes ?? askYes)(
+            no === 'Cancel' ? question : `${question} Cancel opens that run.`,
+            yes ?? 'Start another',
+          ),
+      },
     );
     const refused = reply?.data as { error?: string; plan?: Record<string, unknown> } | undefined;
     if (refused?.error === 'plan_changed') return renew(planChangedWords(now, refused.plan));
@@ -327,7 +345,7 @@ export function launcher(deps: LauncherDeps) {
       deps.launched((reply.data as { id: string }).id);
       return;
     }
-    again(reply ? why(reply, 'The run did not start') : 'The server does not answer');
+    again(reply ? why(reply, 'The run did not start') : START_UNKNOWN);
   }
 
   /** The page that adds a configuration of this flow, in its workspace and project. */

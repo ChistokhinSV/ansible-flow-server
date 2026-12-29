@@ -186,7 +186,9 @@ Open an operation's **Launch** tab (or click **Run** directly on a flow's canvas
   the commit, the devices, the inventory, the image or the credentials changed since, nothing
   runs: the page says what changed (_commit 9f2c1e7 → 4b81c07_), shows it as it is now, and the
   next press asks about that. **Run** on the canvas does the same in its dialog. When what would
-  run cannot be read, nothing starts. Use
+  run cannot be read, nothing starts. When the server's answer to a launch is lost, the page asks
+  for it again for a few seconds; with no answer it says that it does not know whether the run
+  started, and the next press shows a run that did start before it offers another. Use
   **Keep as start values** (`rw`) to save non-secret form edits back to the operation. Launching
   another branch or commit than the operation's requires `rw`. The start values, the hosts offered
   and the devices named are then read at that branch or commit, once you leave its field.
