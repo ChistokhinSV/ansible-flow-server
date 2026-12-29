@@ -14,6 +14,7 @@ import {
   type ProjectAccess,
   type WhoCan,
 } from './api';
+import { Link, useUnsaved } from './router';
 import {
   InPlace,
   Loading,
@@ -287,8 +288,11 @@ export function WorkspaceAccess({
   selfApprove = false,
   operatorsDebug = false,
   requireScenarios = false,
+  onSwitched,
 }: {
   workspace: string;
+  /** A switch was saved: the page's workspace is read again, for when this opens anew. */
+  onSwitched?: () => void;
   selfApprove?: boolean;
   /** AFS-179: operators may start debug runs. */
   operatorsDebug?: boolean;
@@ -313,6 +317,7 @@ export function WorkspaceAccess({
     try {
       await save(on);
       setSwitched({ ok: true, text: `Saved: ${what} ${on ? 'on' : 'off'}.` });
+      onSwitched?.();
     } catch (err) {
       show(!on);
       setSwitched({ ok: false, text: `Not saved (${what}): ${messageOf(err)}` });
@@ -436,6 +441,8 @@ export function WorkspaceAccess({
   const [level, setLevel] = useState<Level>('ro');
   // AFS-84: giving access is opened when wanted; who can do what is what the page is read for.
   const [giving, setGiving] = useState(false);
+  // R5T8-6: a choice made in the open form is asked about before the page is left.
+  useUnsaved(giving && !!(input.principal || input.project));
   const id = useId();
   const reload = () => {
     grants.reload();
@@ -912,6 +919,12 @@ export function WorkspaceAccess({
                   ))}
                 </optgroup>
               </select>
+              {users.data?.every((u) => u.admin) && groups.data?.length === 0 && (
+                <small className="muted">
+                  Nobody to choose yet: administrators may do everything already. Add a person or a
+                  group under <Link to="/admin/people">People</Link>.
+                </small>
+              )}
             </div>
             <fieldset className="choices">
               <legend>Level</legend>

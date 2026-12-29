@@ -34,7 +34,7 @@ import { midnight, runAddress } from './home';
 import { type HostOutcomeLine, HostOutcomes } from './hostOutcomes';
 import { LiveStream } from './liveStream';
 import { formChangedWords } from './planWords';
-import { holdUnsaved, Link, navigate, useSearch } from './router';
+import { holdUnsaved, Link, navigate, useSearch, useUnsaved } from './router';
 import { statusWords } from './runReport';
 import { StateBadge, useMarkFailedRead } from './runs';
 import {
@@ -983,6 +983,8 @@ export function ActionFormView({
     f.fields.map((x) => [x.name, typed[x.name] ?? start?.[x.name] ?? x.text]),
   );
   const given = only ? f.fields.filter((x) => !only.includes(x.name)) : [];
+  // R5T8-6: what was typed or picked is asked about before the page is left, as on other forms.
+  const release = useUnsaved(f.fields.some((x) => values[x.name] !== (start?.[x.name] ?? x.text)));
 
   const showMoved = (now: ActionFormData) => {
     setError(formChangedWords(f, now));
@@ -1051,7 +1053,9 @@ export function ActionFormView({
           return;
         }
       }
-      navigate(await startAction(id, givenTexts(values, f.fields), from, f));
+      const progress = await startAction(id, givenTexts(values, f.fields), from, f);
+      release();
+      navigate(progress);
     } catch (e) {
       const now = movedForm(e);
       if (now) {
@@ -1669,13 +1673,11 @@ export function ConfigActionSection({
     done: (now) => {
       setSaved(action ? 'The published operation is changed.' : 'It is published now.');
       close();
-      // AFS-413: a first publish ends on the operation's form as its runners see it.
-      if (!action && now.enabled) {
-        navigate(`/operations/${encodeURIComponent(config)}#published`);
-        return;
-      }
       state.reload();
       onChange?.();
+      // AFS-413: a first publish ends on the operation's form as its runners see it. R5T8-7: a
+      // person may stay (typing elsewhere on this page), so the section is read again first.
+      if (!action && now.enabled) navigate(`/operations/${encodeURIComponent(config)}#published`);
     },
     drop: () => {
       close();
@@ -2139,7 +2141,8 @@ export function ConfigActionSection({
               <legend>Device scope</legend>
               <p className="hint">
                 Every run of this operation stays inside it: this form, links, the API, schedules,
-                Run again. A launch outside it is refused before it starts. Empty: no scope.
+                Run again. A launch outside it is refused before it starts. A scope needs both
+                fields; both empty: no scope.
               </p>
               <label>
                 Groups, hosts or patterns it may run on
@@ -2359,10 +2362,14 @@ function ActionGrants({
     setBusy(true);
     setNote(undefined);
     try {
-      const g = await api.grantAction(
-        config,
-        kind === 'user' ? { user: who.trim() } : { group: who.trim() },
-      );
+      // R5T8-9: a person's full name, as the list beside it shows, stands for their login when it
+      // is one person's.
+      const typed = who.trim();
+      const named = people?.users.some((u) => u.login === typed)
+        ? []
+        : (people?.users.filter((u) => u.name.toLowerCase() === typed.toLowerCase()) ?? []);
+      const login = named.length === 1 && named[0] ? named[0].login : typed;
+      const g = await api.grantAction(config, kind === 'user' ? { user: login } : { group: typed });
       setNote({
         ok: true,
         text: `${g.principal.type === 'group' ? `Group ${g.principal.name}` : g.principal.name} may run ${title} now.`,

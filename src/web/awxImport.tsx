@@ -8,7 +8,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { draftReasons } from '../server/awx/draftWords';
 import { refProblem } from '../server/projects/refName';
 import { atLeast, useProjectAccess } from './access';
-import { api, call, type User } from './api';
+import { api, call, create, type User } from './api';
 import { firstCheckOffer } from './firstCheck';
 import { Link, navigate } from './router';
 import {
@@ -420,21 +420,17 @@ export function AwxImportPage({
   const runImport = () =>
     act(async () => {
       if (!preview) return;
-      const made = await call<Imported>(
-        'POST',
-        `/awx-imports/${encodeURIComponent(preview.id)}/import`,
-        {
-          branch,
-          // The configuration names the inventory shown picked, ansible.cfg's too.
-          inventories: Object.fromEntries(
-            Object.entries(inventories).map(([awx, v]) => [
-              awx,
-              inventoryValue(v, repo?.cfgInventory),
-            ]),
-          ),
-          credentials: Object.fromEntries(Object.entries(credMap).filter(([, v]) => v)),
-        },
-      );
+      const made = await create<Imported>(`/awx-imports/${encodeURIComponent(preview.id)}/import`, {
+        branch,
+        // The configuration names the inventory shown picked, ansible.cfg's too.
+        inventories: Object.fromEntries(
+          Object.entries(inventories).map(([awx, v]) => [
+            awx,
+            inventoryValue(v, repo?.cfgInventory),
+          ]),
+        ),
+        credentials: Object.fromEntries(Object.entries(credMap).filter(([, v]) => v)),
+      });
       setDone(made);
       setStep(3);
     });

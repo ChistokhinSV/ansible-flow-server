@@ -7,7 +7,7 @@
 import { SCRIPT_RUNS_TEXT, type ScriptField } from '@ansible-flow/core/flow/scriptFields';
 import { useId, useState } from 'react';
 import { freeOperationName } from '../server/firstCheck/names';
-import { call, type LaunchConfig, type Project } from './api';
+import { call, create, type LaunchConfig, type Project } from './api';
 import {
   type FirstCheckDone,
   type FirstCheckOffer,
@@ -98,8 +98,7 @@ export function MakeOperationSheet({
     setBusy(true);
     setProblem(undefined);
     try {
-      const made = await call<FirstCheckDone>(
-        'POST',
+      const made = await create<FirstCheckDone>(
         `/projects/${encodeURIComponent(project.id)}/make-operation`,
         {
           ...('flow' in from ? { flow: from.flow } : { [what]: path, name: named }),

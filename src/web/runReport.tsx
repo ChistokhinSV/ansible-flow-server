@@ -13,6 +13,7 @@ import {
   outcomeText,
   useCountHosts,
 } from './hostOutcomes';
+import { Link } from './router';
 import { SummaryText } from './summaryText';
 import { Loading, useLoad } from './ui';
 
@@ -179,6 +180,18 @@ const cellText = (v: unknown) => {
   return t === undefined ? '' : t;
 };
 
+/** R5T8-9: a run keeps no host keys from one run to the next: where the guide says what to do. */
+export function HostKeyHelp({ texts }: { texts: readonly (string | undefined)[] }) {
+  return texts.some((t) => t?.includes('Host key verification failed')) ? (
+    <p className="muted" data-host-key-help>
+      A run knows only the host keys you give it.{' '}
+      <Link to="/help/guide/credentials.md#host-keys-of-the-hosts-a-run-manages">
+        How to give runs the hosts' keys
+      </Link>
+    </p>
+  ) : null;
+}
+
 /**
  * The devices as a table: outcome, effect (AFS-439), recovery, the step it stopped at, the first error, one column
  * per flow output; filtered by where they ended (the counts), exported as CSV.
@@ -303,6 +316,7 @@ export function DeviceTable({
           </tbody>
         </table>
       </div>
+      <HostKeyHelp texts={shown.flatMap((l) => [l.reason?.text, l.error])} />
       {only && <Loading state={picked.state} />}
       {of > shown.length && !(only && picked.state.loading) && (
         <p className="muted small">

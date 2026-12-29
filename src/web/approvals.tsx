@@ -14,7 +14,7 @@ import {
 import { ApiError, api, type Gate } from './api';
 import { ask } from './confirm';
 import { clearRefused } from './refused';
-import { Link, navigate, useSearch } from './router';
+import { Link, navigate, useSearch, useUnsaved } from './router';
 import { SummaryText } from './summaryText';
 import {
   ago,
@@ -56,6 +56,8 @@ function DecideForm({
   // The visible words first (label in name), then the run.
   const named = (words: string) => (of ? { 'aria-label': `${words} for ${of}` } : {});
   const [comment, setComment] = useState('');
+  // R5T8-6: a comment begun is asked about before the page is left (the run's link on this card).
+  useUnsaved(!!comment.trim());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   // Decided elsewhere, or the page left, while it asks: the question goes with the card.

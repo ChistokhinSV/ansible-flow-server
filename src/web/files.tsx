@@ -12,7 +12,15 @@ import {
 } from 'react';
 import { changeWords, defaultMessage, whereAfter } from '../server/projects/changeWords';
 import { atLeast, ProjectYourAccess, useProjectAccess } from './access';
-import { ApiError, api, type FileChange, type FileEntry, type Project, type User } from './api';
+import {
+  ApiError,
+  answerLost,
+  api,
+  type FileChange,
+  type FileEntry,
+  type Project,
+  type User,
+} from './api';
 import { ArchiveRefused, archiveNames } from './archiveNames';
 import type { Editor } from './codeEditor';
 import { ask } from './confirm';
@@ -31,6 +39,7 @@ import { MakeOperationButton } from './makeOperation';
 import { ProjectStatus } from './pages';
 import { ROLE_FOLDER, roleEditAddress } from './roleEdit';
 import { Link, navigate, useSearch, useUnsaved } from './router';
+import { useSaveKey } from './saveKey';
 import { kindOf, type ThemeChoice } from './theme';
 import {
   AdminNames,
@@ -1166,8 +1175,13 @@ function BranchFiles({
         // AFS-232: and the header's commit and "looked at", as the server read them again.
         reread();
       }
+      // R5T8-9: the branch may have the changes: it is read again, and that is said.
+      const lost = answerLost(e);
+      if (lost) listing.reload();
       setSaid({
-        error: messageOf(e),
+        error: lost
+          ? `The server did not answer: it is not known whether the changes were saved to ${branch}. Look at the files above and in History before you save again.`
+          : messageOf(e),
         ...(e instanceof ApiError && e.details.files ? { files: e.details.files } : {}),
         ...(e instanceof ApiError && e.code === 'replaces' ? { replaces: true } : {}),
       });
@@ -1176,6 +1190,18 @@ function BranchFiles({
       setBusy(false);
     }
   };
+
+  // R5T8-5: Ctrl+S saves the change set, as the guide says; in a form of this page (a new name) it
+  // is that form's.
+  useSaveKey(
+    canEdit && set.changes.length > 0 && !busy && clashes.length === 0
+      ? () => {
+          const form = document.activeElement?.closest('form');
+          if (form) form.requestSubmit();
+          else void save();
+        }
+      : undefined,
+  );
 
   const editable =
     canEdit &&
@@ -1349,7 +1375,7 @@ function BranchFiles({
 
         <section
           className="panel files-view"
-          {...(selected ? { 'aria-labelledby': 'file' } : { 'aria-label': 'File' })}
+          {...(file || folder ? { 'aria-labelledby': 'file' } : { 'aria-label': 'File' })}
         >
           {!selected && (
             <p className="empty">

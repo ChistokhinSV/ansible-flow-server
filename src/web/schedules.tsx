@@ -8,6 +8,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { errorsLead } from '../server/flowErrors';
 import {
   ApiError,
+  answerLost,
   api,
   type LaunchForm,
   type Schedule,
@@ -17,7 +18,7 @@ import {
 import { useChangedSince, wasOf } from './changedSince';
 import { ask } from './confirm';
 import { FlowErrorsNote } from './launch';
-import { Link } from './router';
+import { closeForm, Link } from './router';
 import { ACTIVE, RunWords } from './runs';
 import {
   browserZone,
@@ -204,6 +205,7 @@ function ScheduleForm({
   takes,
   editing,
   onDone,
+  onUnknown,
   onCancel,
 }: {
   config: string;
@@ -212,6 +214,8 @@ function ScheduleForm({
   takes: Takes;
   editing?: Schedule;
   onDone(): void;
+  /** Whether it was added is not known: its answer was lost. */
+  onUnknown?: () => void;
   onCancel(): void;
 }) {
   const [input, setInput] = useState({
@@ -291,7 +295,11 @@ function ScheduleForm({
       onCancel={onCancel}
       onSubmit={async () => {
         if (editing) return changed.save();
-        await api.addSchedule(config, body());
+        await api.addSchedule(config, body()).catch((e: unknown) => {
+          // R5T8-8: it may be there: the list below says so once it is read again.
+          if (answerLost(e)) onUnknown?.();
+          throw e;
+        });
         onDone();
       }}
     >
@@ -593,7 +601,11 @@ export function SchedulesSection({
           Schedules
         </h2>
         {mayManage && open !== 'new' && (
-          <button type="button" data-opens="new" onClick={() => setOpen('new')}>
+          <button
+            type="button"
+            data-opens="new"
+            onClick={() => closeForm(open, () => setOpen('new'))}
+          >
             Add schedule
           </button>
         )}
@@ -602,7 +614,14 @@ export function SchedulesSection({
         {said}
       </p>
       {open === 'new' && (
-        <ScheduleForm config={config} form={form} takes={takes} onDone={done} onCancel={close} />
+        <ScheduleForm
+          config={config}
+          form={form}
+          takes={takes}
+          onDone={done}
+          onUnknown={list.poll}
+          onCancel={close}
+        />
       )}
       {error && (
         <p className="notice error" role="alert">
@@ -748,10 +767,12 @@ export function SchedulesSection({
                 type="button"
                 aria-label={`Change ${s.name}`}
                 data-opens={s.id}
-                onClick={() => {
-                  setError(undefined);
-                  setOpen(s.id);
-                }}
+                onClick={() =>
+                  closeForm(open, () => {
+                    setError(undefined);
+                    setOpen(s.id);
+                  })
+                }
               >
                 Change
               </button>

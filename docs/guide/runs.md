@@ -186,9 +186,12 @@ Open an operation's **Launch** tab (or click **Run** directly on a flow's canvas
   the commit, the devices, the inventory, the image or the credentials changed since, nothing
   runs: the page says what changed (_commit 9f2c1e7 → 4b81c07_), shows it as it is now, and the
   next press asks about that. **Run** on the canvas does the same in its dialog. When what would
-  run cannot be read, nothing starts. Use
+  run cannot be read, nothing starts. When the server's answer to a launch is lost, the page asks
+  for it again for a few seconds; with no answer it says that it does not know whether the run
+  started, and the next press shows a run that did start before it offers another. Use
   **Keep as start values** (`rw`) to save non-secret form edits back to the operation. Launching
-  another branch or commit than the operation's requires `rw`.
+  another branch or commit than the operation's requires `rw`. The start values, the hosts offered
+  and the devices named are then read at that branch or commit, once you leave its field.
 - **A secret input** (an API token, a licence key) is typed hidden and is never a start value.
   With `rw`, **Store this value** under it keeps what you typed with the operation:
   encrypted with the server's key, never shown again, masked in the run's output. Launches,
@@ -202,7 +205,7 @@ Open an operation's **Launch** tab (or click **Run** directly on a flow's canvas
 
 When the server is not heard for a while (the line is down, or silent), a page that follows something
 live says **Not up to date** and when it last heard. It tries again by itself, and the line goes away
-once it is up to date.
+once it is up to date. What the page showed stays meanwhile, and so does what you typed in it.
 
 Queued runs execute up to `AFS_MAX_RUNS` (default `4`) on the server's built-in worker and
 `AFS_MAX_RUNS_PER_PROJECT` (`1`) per project.

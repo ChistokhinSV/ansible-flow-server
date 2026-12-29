@@ -943,7 +943,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     C,
   )(
-    "The inventory's hosts and groups by name, for the host lists of its launch form",
+    "The inventory's hosts and groups by name, for the host lists of its launch form; with ref, commit or dev, as the inventory is there (rw on the flow)",
     json(ANSWERS.publishedHosts),
   ),
   'POST /api/v1/operations/:id/launch': S(

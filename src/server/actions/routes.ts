@@ -44,6 +44,7 @@ import type { SessionUser } from '../auth/sessions';
 import { onNewest, refuseChanged, WAS, type Was } from '../changedSince';
 import type { LaunchConfig } from '../launch/configs';
 import { flowAt, LaunchConfigs } from '../launch/configs';
+import { getDevBundle } from '../launch/dev';
 import { INPUT_VALUE, listInputs } from '../launch/listInputs';
 import {
   factsFingerprint,
@@ -133,6 +134,12 @@ const orWords = (names: string[]) =>
 const STATUS: Record<ActionError['code'], number> = { invalid: 400, not_found: 404, taken: 409 };
 const text = (max: number, min = 0) => ({ type: 'string', minLength: min, maxLength: max });
 const ID = { params: { type: 'object', properties: { id: text(64, 1) }, required: ['id'] } };
+/** Where the names are read: the operation's own commit without it. */
+const HOSTS_AT = {
+  type: 'object',
+  additionalProperties: false,
+  properties: { ref: text(200, 1), commit: text(40, 7), dev: text(80, 1) },
+};
 const NO_ACTION = { error: 'not_found', message: 'No such published operation' };
 const NO_RUN = { error: 'not_found', message: 'No such run' };
 const LOOK_MS = 1000;
@@ -726,32 +733,52 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
   /**
    * AFS-401 (ADR-0042 §5): the same names for the Launch tab of any configuration: the host
    * picker is not the card view's alone. Who may not change the flow reads what a runner of its
-   * launch form would.
+   * launch form would. A branch, commit or kept draft: the names as the form there has them, for
+   * who may launch there (rw on the flow).
    */
-  app.get<WithId>('/api/v1/operations/:id/hosts', { schema: ID }, async (request, reply) => {
-    // operator on its flow: checked before.
-    if (!signedIn(request, reply)) return reply;
-    const config = await configs.get(request.params.id);
-    if (!config) return reply.code(404).send({ error: 'not_found', message: 'No such operation' });
-    const [action, place, access] = await Promise.all([
-      getAction(db, config.id),
-      placeOf(db, config.id),
-      accessOf(db, request),
-    ]);
-    const full =
-      !!access &&
-      !!place &&
-      (access.admin || atLeast(access.onFlow(place.workspace, place.project, place.file), 'rw'));
-    const prepared = await prepareLaunch(deps, config, {}, false);
-    const answer = await hostsAnswer(
-      deps,
-      config,
-      prepared.form,
-      action?.enabled ? action : undefined,
-      !full,
-    );
-    return scopedHosts(deps, config, prepared.form, answer, !full);
-  });
+  app.get<WithId & { Querystring: { ref?: string; commit?: string; dev?: string } }>(
+    '/api/v1/operations/:id/hosts',
+    { schema: { ...ID, querystring: HOSTS_AT } },
+    async (request, reply) => {
+      // operator on its flow: checked before.
+      if (!signedIn(request, reply)) return reply;
+      const config = await configs.get(request.params.id);
+      if (!config)
+        return reply.code(404).send({ error: 'not_found', message: 'No such operation' });
+      const { ref, commit, dev } = request.query;
+      const [action, place, access] = await Promise.all([
+        getAction(db, config.id),
+        placeOf(db, config.id),
+        accessOf(db, request),
+      ]);
+      const full =
+        !!access &&
+        !!place &&
+        (access.admin || atLeast(access.onFlow(place.workspace, place.project, place.file), 'rw'));
+      if ((ref || commit || dev) && !full)
+        return reply.code(403).send({
+          error: 'forbidden',
+          message: 'Another branch or commit needs read and write on this flow',
+        });
+      const bundle = dev ? await getDevBundle(db, dev) : undefined;
+      if (dev && bundle?.project !== config.project)
+        return reply
+          .code(404)
+          .send({ error: 'not_found', message: 'No such dev bundle', field: 'dev' });
+      const at = bundle
+        ? { commit: bundle.commit, ...(bundle.flowFile ? { flowFile: bundle.flowFile } : {}) }
+        : { ...(ref ? { ref } : {}), ...(commit ? { commit } : {}) };
+      const prepared = await prepareLaunch(deps, config, at, false);
+      const answer = await hostsAnswer(
+        deps,
+        config,
+        prepared.form,
+        action?.enabled ? action : undefined,
+        !full,
+      );
+      return scopedHosts(deps, config, prepared.form, answer, !full);
+    },
+  );
 
   app.get<WithId>(
     '/api/v1/operations/published/:id/hosts',

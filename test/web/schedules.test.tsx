@@ -312,6 +312,41 @@ describe('schedules of an operation', () => {
     );
   });
 
+  it('R5T8-8: an add with no answer says it is not known, shows the list, and asks before a second', async () => {
+    let list: Record<string, unknown>[] = [];
+    const questions: string[] = [];
+    let yes = false;
+    vi.stubGlobal('confirm', (question: string) => {
+      questions.push(question);
+      return yes;
+    });
+    routes = page(dana, () => list);
+    const answering = globalThis.fetch;
+    let made = 0;
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+      if (init.method !== 'POST') return answering(url, init);
+      made += 1;
+      list = [...list, { ...weekdays, id: `n${made}`, name: 'Nightly check', upcoming: [] }];
+      throw new TypeError('Failed to fetch');
+    });
+    show(dana);
+    const box = await section();
+    fireEvent.click(await within(box).findByRole('button', { name: 'Add schedule' }));
+    fireEvent.change(within(box).getByLabelText('Name'), { target: { value: 'Nightly check' } });
+    fireEvent.change(within(box).getByLabelText('Cron'), { target: { value: '0 3 * * *' } });
+    fireEvent.click(within(box).getByRole('button', { name: 'Add schedule' }));
+    expect(await within(box).findByText(/not known whether this was added/)).toBeTruthy();
+    expect(await within(box).findByRole('article', { name: 'Nightly check' })).toBeTruthy();
+    expect(questions).toEqual([]);
+    fireEvent.click(within(box).getByRole('button', { name: 'Add schedule' }));
+    expect(await within(box).findByText('Not added again.')).toBeTruthy();
+    expect(questions).toEqual([expect.stringMatching(/may have been added already/)]);
+    expect(made).toBe(1);
+    yes = true;
+    fireEvent.click(within(box).getByRole('button', { name: 'Add schedule' }));
+    await waitFor(() => expect(made).toBe(2));
+  });
+
   it('a one-time At is on the clocks of the time zone given (AFS-139)', async () => {
     let list: Record<string, unknown>[] = [];
     routes = {

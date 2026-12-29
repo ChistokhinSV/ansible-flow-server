@@ -8,6 +8,7 @@
 // selects a step on the canvas.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from '../../src/web/app';
 import { discardQuestion, FlowPage, stillOnWords, summaryWords } from '../../src/web/flow';
 import { navigate } from '../../src/web/router';
 import { listenForSaveKey, SAVE_KEY } from '../../src/web/saveKey';
@@ -888,5 +889,41 @@ describe('checking a draft before saving it (AFS-403)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Check…' }));
     expect(await screen.findByText(/A check run needs an operation of this flow/)).toBeTruthy();
     expect(bodies['POST /drafts/d1/dev-bundle']).toBeUndefined();
+  });
+});
+
+describe('another flow opened while one is edited', () => {
+  it("shows that flow, not the first one's draft under its title", async () => {
+    window.scrollTo = () => undefined;
+    window.confirm = () => true;
+    const OTHER = 'flows/reboot.flow.yaml';
+    routes = {
+      ...base(),
+      'GET /session': () => ({
+        body: { id: 'u1', login: 'dana', name: 'Dana Whitfield', admin: false, groups: [] },
+      }),
+      'GET /projects/p1/flows': () => ({
+        body: { flows: [flow, { file: OTHER, key: 'reboot', name: 'Core reboot', version: 1 }] },
+      }),
+      'GET /projects/p1/access': () => ({
+        body: {
+          admin: false,
+          workspace: 'rw',
+          approve: false,
+          flows: { [FILE]: 'rw', [OTHER]: 'rw' },
+        },
+      }),
+      'POST /drafts/d1/save': () => ({ body: { commit: SAVED, coAuthors: [] } }),
+    };
+    window.history.replaceState(null, '', `/w/net/core/flow/${FILE}`);
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    await screen.findByRole('button', { name: 'Stop editing' });
+    act(() => navigate(`/w/net/core/flow/${OTHER}`));
+    await screen.findByRole('heading', { name: /Core reboot/ });
+    // Not the draft of the flow before: neither on the canvas, nor for Save.
+    expect(await screen.findByRole('button', { name: 'Edit' })).toBeTruthy();
+    expect(document.querySelector('iframe')?.getAttribute('src') ?? '').not.toContain('draft=d1');
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   });
 });

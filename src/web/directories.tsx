@@ -15,6 +15,7 @@ import { api } from './api';
 import { useChangedSince, wasOf } from './changedSince';
 import { ask } from './confirm';
 import { followKey } from './flowFiles';
+import { closeForm } from './router';
 import { MappingRows, mappingWords } from './signin';
 import { Field, Form, Labelled, Loading, messageOf, Time, useLoad, useOpenerLanding } from './ui';
 
@@ -402,6 +403,7 @@ export function DirectoriesSection({ groups }: { groups: Group[] }) {
       )}
       {editing && (
         <DirectoryForm
+          key={editing.id ?? 'new'}
           draft={editing}
           groups={groups}
           onCancel={() => {
@@ -459,7 +461,9 @@ export function DirectoriesSection({ groups }: { groups: Group[] }) {
               type="button"
               data-opens={d.id}
               aria-label={`Change ${d.name}`}
-              onClick={() => setEditing(draftOf(d))}
+              onClick={() => {
+                if (editing?.id !== d.id) closeForm(editing, () => setEditing(draftOf(d)));
+              }}
             >
               Change
             </button>

@@ -231,6 +231,12 @@ describe('approvals', () => {
     fireEvent.change(within(yours).getByLabelText(/^Comment/), {
       target: { value: 'Window confirmed' },
     });
+    // R5T8-6: a look at the run asks before the comment goes.
+    answer = false;
+    fireEvent.click(within(yours).getByRole('link', { name: 'Firewall upgrade #7' }));
+    await waitFor(() => expect(questions).toHaveLength(1));
+    expect(questions.pop()).toMatch(/^Leave this page\?/);
+    expect(window.location.pathname).toBe('/approvals');
     // AFS-133: Approve… asks once more, naming the run and what happens next. Keep waiting decides
     // nothing.
     answer = false;

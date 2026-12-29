@@ -5,6 +5,7 @@ import { useId, useState } from 'react';
 import { sameServer, secretAgain } from '../server/secrets/sameServer';
 import { api, type Sink, type SinkInput, type SinkTest } from './api';
 import { ask } from './confirm';
+import { closeForm } from './router';
 import {
   Field,
   Fold,
@@ -506,6 +507,7 @@ export function StreamsPage() {
               : `${TYPE_LABEL[editing.type]}: ${editing.name}`}
           </h2>
           <SinkForm
+            key={editing === 'new' ? 'new' : editing.id}
             {...(editing === 'new' ? {} : { sink: editing })}
             onDone={(saved) => {
               setEditing(undefined);
@@ -607,7 +609,10 @@ export function StreamsPage() {
                         type="button"
                         aria-label={`Change ${s.name}`}
                         data-opens={s.id}
-                        onClick={() => setEditing(s)}
+                        onClick={() => {
+                          if (editing === 'new' || editing?.id !== s.id)
+                            closeForm(editing, () => setEditing(s));
+                        }}
                       >
                         Change
                       </button>

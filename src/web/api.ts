@@ -105,7 +105,9 @@ import type { SettingChange, SettingsView } from '../server/settings/types';
 import type { Sink, SinkInput, SinkTest } from '../server/stream/types';
 import type { CertificateInfo, CertificateState } from '../server/tls/types';
 import { answerWords } from './answer';
+import { ask } from './confirm';
 import { BOM, utf8Text } from './fileText';
+import { START_UNKNOWN, startOnce } from './startOnce';
 
 /** Where a list of runs goes on after a run: what `before` takes for the next page. */
 export { runCursor } from '../server/runs/cursor';
@@ -244,50 +246,126 @@ export async function call<T>(
 ): Promise<T> {
   let reply: Response;
   try {
-    // AFS-454: an address of no API version (/api/meta) goes as it is.
-    reply = await fetch(path.startsWith('/api/') ? path : `/api/v2${path}`, {
-      method,
-      credentials: 'same-origin',
-      // AFS-58: a file (an archive) goes as it is, typed by its name.
-      headers:
-        body === undefined
-          ? { ...extra }
-          : {
-              ...extra,
-              'content-type':
-                body instanceof Blob
-                  ? /\.zip$/i.test((body as File).name ?? '')
-                    ? 'application/zip'
-                    : 'application/gzip'
-                  : 'application/json',
-            },
-      ...(body === undefined ? {} : { body: body instanceof Blob ? body : JSON.stringify(body) }),
-    });
+    reply = await request(method, path, body, extra);
   } catch {
     throw new ApiError(0, 'unreachable', 'The server does not answer. Check your connection.');
   }
   if (reply.status === 204) return undefined as T;
   const data = await reply.json().catch(() => undefined);
   if (reply.ok) return data as T;
-  // A session that ended while the page was open; not the answer to a wrong password.
-  if (reply.status === 401 && path !== '/session') onSignedOut();
-  throw new ApiError(
-    reply.status,
-    data?.error ?? 'error',
-    data?.message ?? answerWords(reply.status),
-    {
-      ...(typeof data?.field === 'string' ? { field: data.field } : {}),
-      ...(Array.isArray(data?.problems) ? { problems: data.problems } : {}),
-      ...(data?.form ? { form: data.form } : {}),
-      ...(Array.isArray(data?.conflicts) ? { conflicts: data.conflicts } : {}),
-      ...(Array.isArray(data?.files) ? { files: data.files } : {}),
-      ...(typeof data?.head === 'string' ? { head: data.head } : {}),
-      ...(Array.isArray(data?.errors) ? { errors: data.errors } : {}),
-      ...(typeof data?.run?.id === 'string' ? { run: data.run } : {}),
-      ...(data?.plan && typeof data.plan === 'object' ? { plan: data.plan } : {}),
-      ...(data?.now && typeof data.now === 'object' ? { now: data.now } : {}),
+  throw refusal(reply.status, data, path);
+}
+
+/** Makes sent from this page whose answer was lost, by address and name. */
+const unansweredMakes = new Set<string>();
+
+/**
+ * R5T8-8: makes something (a schedule, a credential). With the answer lost it may be there already:
+ * the page says that it does not know, and asks before the same is sent a second time.
+ */
+export async function create<T>(path: string, input: unknown): Promise<T> {
+  const of = input as { name?: string; login?: string; key?: string };
+  const make = `${path} ${of.name ?? of.login ?? of.key ?? JSON.stringify(input)}`;
+  if (
+    unansweredMakes.has(make) &&
+    !(await ask(
+      'The server did not answer the last time, so this may have been added already: look at the list first. Add it again?',
+      { yes: 'Add it again', cancelFirst: true },
+    ))
+  )
+    throw new ApiError(0, 'not_sent', 'Not added again.');
+  try {
+    const made = await call<T>('POST', path, input);
+    unansweredMakes.delete(make);
+    return made;
+  } catch (e) {
+    if (!(e instanceof ApiError) || !answerLost(e)) throw e;
+    unansweredMakes.add(make);
+    throw new ApiError(
+      e.status,
+      'unreachable',
+      'The server did not answer: it is not known whether this was added. Look at the list before you add it again.',
+    );
+  }
+}
+
+/** No answer of the server itself: none at all, or a proxy's for a server it did not reach. */
+export const answerLost = (e: unknown): boolean =>
+  e instanceof ApiError && (e.code === 'unreachable' || (e.status >= 500 && e.code === 'error'));
+
+/**
+ * R5T8-2: starts a run (a POST that takes an Idempotency-Key), once: see startOnce.ts. `again`: the
+ * body of another run, when the person asks for one.
+ */
+async function start<T>(path: string, body?: unknown, again?: unknown): Promise<T> {
+  const answer = await startOnce(
+    path,
+    body,
+    async (given, key) => {
+      const reply = await request('POST', path, given, { 'idempotency-key': key }).catch(
+        () => undefined,
+      );
+      return (
+        reply && {
+          ok: reply.ok,
+          status: reply.status,
+          data: await reply.json().catch(() => undefined),
+          replayed: reply.headers?.get('idempotent-replayed') === 'true',
+        }
+      );
     },
+    again === undefined ? {} : { again },
   );
+  if (!answer) throw new ApiError(0, 'start_unknown', START_UNKNOWN);
+  if (answer.ok) return answer.data as T;
+  throw refusal(answer.status, answer.data as Refused, path);
+}
+
+const request = (
+  method: string,
+  path: string,
+  body?: unknown,
+  extra?: Record<string, string>,
+): Promise<Response> =>
+  // AFS-454: an address of no API version (/api/meta) goes as it is.
+  fetch(path.startsWith('/api/') ? path : `/api/v2${path}`, {
+    method,
+    credentials: 'same-origin',
+    // AFS-58: a file (an archive) goes as it is, typed by its name.
+    headers:
+      body === undefined
+        ? { ...extra }
+        : {
+            ...extra,
+            'content-type':
+              body instanceof Blob
+                ? /\.zip$/i.test((body as File).name ?? '')
+                  ? 'application/zip'
+                  : 'application/gzip'
+                : 'application/json',
+          },
+    ...(body === undefined ? {} : { body: body instanceof Blob ? body : JSON.stringify(body) }),
+  });
+
+// biome-ignore lint/suspicious/noExplicitAny: a refusal's body, each part looked at before use
+type Refused = any;
+
+/** What the server refused, as the pages take it. */
+function refusal(status: number, data: Refused, path: string): ApiError {
+  // A session that ended while the page was open; not the answer to a wrong password.
+  if (status === 401 && path !== '/session') onSignedOut();
+  return new ApiError(status, data?.error ?? 'error', data?.message ?? answerWords(status), {
+    ...(typeof data?.field === 'string' ? { field: data.field } : {}),
+    ...(Array.isArray(data?.problems) ? { problems: data.problems } : {}),
+    ...(data?.form ? { form: data.form } : {}),
+    ...(Array.isArray(data?.conflicts) ? { conflicts: data.conflicts } : {}),
+    ...(Array.isArray(data?.files) ? { files: data.files } : {}),
+    ...(typeof data?.head === 'string' ? { head: data.head } : {}),
+    ...(Array.isArray(data?.errors) ? { errors: data.errors } : {}),
+    ...(typeof data?.run?.id === 'string' ? { run: data.run } : {}),
+    ...(data?.plan && typeof data.plan === 'object' ? { plan: data.plan } : {}),
+    ...(data?.now && typeof data.now === 'object' ? { now: data.now } : {}),
+  });
 }
 
 /** The part of a flow the pages read: its nodes, with shared subflows' sources (AFS-79). */
@@ -472,7 +550,7 @@ export const api = {
       `/workspaces/${encodeURIComponent(key)}`,
     ),
   addWorkspace: (input: { key: string; name: string; description?: string }) =>
-    call<Workspace>('POST', '/workspaces', input).then(workspacesChanged),
+    create<Workspace>('/workspaces', input).then(workspacesChanged),
   projects: (workspace: string) => {
     // AFS-195: a page and its breadcrumb ask at the same moment: one request, one answer (and
     // one refusal in the console for a project not shared).
@@ -502,7 +580,7 @@ export const api = {
       gitCredential?: string;
       sample?: string;
     },
-  ) => call<Project>('POST', `/workspaces/${encodeURIComponent(workspace)}/projects`, input),
+  ) => create<Project>(`/workspaces/${encodeURIComponent(workspace)}/projects`, input),
   /** AFS-58: the sample projects a hosted project can start from. */
   samples: () => call<{ key: string; name: string; description: string }[]>('GET', '/samples'),
   /** AFS-58: an empty hosted project's first commit: a sample, or an archive (zip, tar.gz). */
@@ -536,7 +614,7 @@ export const api = {
     call<{ branches: string[]; details?: Branch[] }>('GET', `/projects/${id}/branches`),
   /** AFS-59: a branch from a branch or a commit. */
   createBranch: (id: string, input: { name: string; from: string }) =>
-    call<{ name: string; commit: string }>('POST', `/projects/${id}/branches`, input),
+    create<{ name: string; commit: string }>(`/projects/${id}/branches`, input),
   /** AFS-59: `force` for a branch with commits that are not on the project's branch. */
   deleteBranch: (id: string, name: string, force = false) =>
     call<{ name: string; commit: string }>(
@@ -799,7 +877,7 @@ export const api = {
   cancelRun: (id: string) => call<Run>('POST', `/runs/${encodeURIComponent(id)}/cancel`),
   /** AFS-240: the run again; no body is 1.1's Run again (all hosts, as it was). */
   relaunchRun: (id: string, body?: RelaunchBody) =>
-    call<Run>('POST', `/runs/${encodeURIComponent(id)}/relaunch`, body),
+    start<Run>(`/runs/${encodeURIComponent(id)}/relaunch`, body),
   /** AFS-332: Give up on a run out of contact: it is lost now, and may be run again elsewhere. */
   giveUpRun: (id: string) => call<Run>('POST', `/runs/${encodeURIComponent(id)}/give-up`),
   /** AFS-214: what Run again offers: the run's host sets, its outcome line, risks, approvals. */
@@ -878,7 +956,7 @@ export const api = {
       /** AFS-241: secret parts taken from a secret provider. */
       refs?: Record<string, SecretRef>;
     },
-  ) => call<Credential>('POST', `/workspaces/${encodeURIComponent(workspace)}/credentials`, input),
+  ) => create<Credential>(`/workspaces/${encodeURIComponent(workspace)}/credentials`, input),
   /** `secret`, when given, replaces the whole secret part; left out, it stays. */
   changeCredential: (
     id: string,
@@ -911,7 +989,7 @@ export const api = {
     call<LaunchConfig[]>('GET', `/projects/${project}/operations`),
   launchConfig: (id: string) => call<LaunchConfig>('GET', `/operations/${encodeURIComponent(id)}`),
   addLaunchConfig: (project: string, input: LaunchConfigInput) =>
-    call<LaunchConfig>('POST', `/projects/${project}/operations`, input),
+    create<LaunchConfig>(`/projects/${project}/operations`, input),
   /** `storedInputs` (AFS-400): secret inputs to store, write-only; null forgets one. */
   changeLaunchConfig: (
     id: string,
@@ -936,7 +1014,7 @@ export const api = {
     call<Environment[]>('GET', `/workspaces/${encodeURIComponent(workspace)}/environments`),
   environment: (id: string) => call<Environment>('GET', `/environments/${encodeURIComponent(id)}`),
   addEnvironment: (workspace: string, input: EnvironmentInput) =>
-    call<Environment>('POST', `/workspaces/${encodeURIComponent(workspace)}/environments`, input),
+    create<Environment>(`/workspaces/${encodeURIComponent(workspace)}/environments`, input),
   changeEnvironment: (id: string, input: Partial<EnvironmentInput>) =>
     call<Environment>('PATCH', `/environments/${encodeURIComponent(id)}`, input),
   deleteEnvironment: (id: string) =>
@@ -981,7 +1059,7 @@ export const api = {
   schedules: (config: string) =>
     call<Schedule[]>('GET', `/operations/${encodeURIComponent(config)}/schedules`),
   addSchedule: (config: string, input: ScheduleInput) =>
-    call<Schedule>('POST', `/operations/${encodeURIComponent(config)}/schedules`, input),
+    create<Schedule>(`/operations/${encodeURIComponent(config)}/schedules`, input),
   changeSchedule: (
     config: string,
     id: string,
@@ -1003,7 +1081,7 @@ export const api = {
       `/schedule-times?${queryOf({ cron, timezone, check: '1' })}`,
     ),
   launch: (id: string, request: LaunchRequest & { step?: StepRequest; expect?: string }) =>
-    call<Run>('POST', `/operations/${encodeURIComponent(id)}/launch`, request),
+    start<Run>(`/operations/${encodeURIComponent(id)}/launch`, request),
 
   // AFS-175: actions, for whoever may run them.
   actions: () => call<ActionCard[]>('GET', '/operations/published'),
@@ -1012,8 +1090,14 @@ export const api = {
   actionHosts: (id: string) =>
     call<ActionHosts>('GET', `/operations/published/${encodeURIComponent(id)}/hosts`),
   /** AFS-401: the same names for the host lists of a configuration's Launch tab. */
-  configHosts: (id: string) =>
-    call<ActionHosts>('GET', `/operations/${encodeURIComponent(id)}/hosts`),
+  /** `at`: the branch, commit or kept draft the launch form is read at; without it, its own. */
+  configHosts: (id: string, at: { ref?: string; commit?: string; dev?: string } = {}) => {
+    const query = queryOf(at);
+    return call<ActionHosts>(
+      'GET',
+      `/operations/${encodeURIComponent(id)}/hosts${query ? `?${query}` : ''}`,
+    );
+  },
   runAction: (
     id: string,
     inputs: Record<string, string>,
@@ -1024,18 +1108,21 @@ export const api = {
     devices?: string[],
     /** AFS-481: the fingerprint of the form the page showed. */
     seen?: string,
-  ) =>
-    call<{ id: string; number: number; state: string; progress: string }>(
-      'POST',
+  ) => {
+    const body = {
+      inputs,
+      ...(from ? { link: true, ...(from.reply ? { reply: from.reply } : {}) } : {}),
+      ...(again ? { again: true } : {}),
+      ...(devices ? { devices } : {}),
+      ...(seen ? { seen } : {}),
+    };
+    return start<{ id: string; number: number; state: string; progress: string }>(
       `/operations/published/${encodeURIComponent(id)}/run`,
-      {
-        inputs,
-        ...(from ? { link: true, ...(from.reply ? { reply: from.reply } : {}) } : {}),
-        ...(again ? { again: true } : {}),
-        ...(devices ? { devices } : {}),
-        ...(seen ? { seen } : {}),
-      },
-    ),
+      body,
+      // Asked already: the server need not ask about the run just before.
+      { ...body, again: true },
+    );
+  },
   /** AFS-176: what a link to an action gives (its query as the link has it). Nothing runs. */
   actionLink: (id: string, query: string) =>
     call<ActionLink>(
@@ -1105,8 +1192,7 @@ export const api = {
     ),
   /** AFS-176: a signed link for a system with no person: its token, shown this once. */
   createActionToken: (config: string, name: string) =>
-    call<ActionToken & { token: string }>(
-      'POST',
+    create<ActionToken & { token: string }>(
       `/operations/${encodeURIComponent(config)}/publication/tokens`,
       { name },
     ),
@@ -1197,7 +1283,7 @@ export const api = {
   addGrant: (
     workspace: string,
     input: { user?: string; group?: string; level: GrantLevel; project?: string; flow?: string },
-  ) => call<Grant>('POST', `/workspaces/${encodeURIComponent(workspace)}/grants`, input),
+  ) => create<Grant>(`/workspaces/${encodeURIComponent(workspace)}/grants`, input),
   removeGrant: (id: string) => call<void>('DELETE', `/grants/${encodeURIComponent(id)}`),
   /** AFS-273: a grant's level changed in place (approve has none). */
   changeGrant: (id: string, level: Level) =>
@@ -1228,7 +1314,7 @@ export const api = {
   // Sign-in with OIDC providers (AFS-30).
   signInMethods: () => call<SignInMethods>('GET', '/auth/methods'),
   oidcProviders: () => call<Provider[]>('GET', '/admin/oidc-providers'),
-  addOidcProvider: (input: ProviderInput) => call<Provider>('POST', '/admin/oidc-providers', input),
+  addOidcProvider: (input: ProviderInput) => create<Provider>('/admin/oidc-providers', input),
   changeOidcProvider: (id: string, input: Partial<ProviderInput> & OnWas) =>
     call<Provider>('PATCH', `/admin/oidc-providers/${encodeURIComponent(id)}`, input),
   deleteOidcProvider: (id: string) =>
@@ -1241,8 +1327,7 @@ export const api = {
 
   // LDAP and Active Directory directories (AFS-31).
   directories: () => call<Directory[]>('GET', '/admin/ldap-directories'),
-  addDirectory: (input: DirectoryInput) =>
-    call<Directory>('POST', '/admin/ldap-directories', input),
+  addDirectory: (input: DirectoryInput) => create<Directory>('/admin/ldap-directories', input),
   changeDirectory: (id: string, input: Partial<DirectoryInput> & OnWas) =>
     call<Directory>('PATCH', `/admin/ldap-directories/${encodeURIComponent(id)}`, input),
   deleteDirectory: (id: string) =>
@@ -1260,7 +1345,7 @@ export const api = {
   // Secret providers (administrators, AFS-241).
   secretProviders: () => call<SecretProvider[]>('GET', '/admin/secret-providers'),
   addSecretProvider: (input: SecretProviderInput) =>
-    call<SecretProvider>('POST', '/admin/secret-providers', input),
+    create<SecretProvider>('/admin/secret-providers', input),
   changeSecretProvider: (id: string, input: Partial<SecretProviderInput> & OnWas) =>
     call<SecretProvider>('PATCH', `/admin/secret-providers/${encodeURIComponent(id)}`, input),
   deleteSecretProvider: (id: string) =>
@@ -1281,7 +1366,7 @@ export const api = {
     email?: string;
     admin?: boolean;
     service?: boolean;
-  }) => call<User>('POST', '/users', input),
+  }) => create<User>('/users', input),
   changeUser: (
     id: string,
     input: {
@@ -1306,12 +1391,12 @@ export const api = {
       mcpApprovals?: boolean;
       mcpRunControl?: boolean;
     },
-  ) => call<NewToken>('POST', `/users/${encodeURIComponent(id)}/tokens`, input),
+  ) => create<NewToken>(`/users/${encodeURIComponent(id)}/tokens`, input),
   revokeUserToken: (id: string, token: string) =>
     call<void>('DELETE', `/users/${encodeURIComponent(id)}/tokens/${encodeURIComponent(token)}`),
   group: (id: string) => call<Group>('GET', `/groups/${encodeURIComponent(id)}`),
   addGroup: (input: { name: string; email?: string; webhookUrl?: string }) =>
-    call<Group>('POST', '/groups', input),
+    create<Group>('/groups', input),
   changeGroup: (
     id: string,
     input: { name?: string; email?: string | null; webhookUrl?: string | null } & OnWas,
@@ -1345,7 +1430,7 @@ export const api = {
 
   // Event streaming (administrators, AFS-53).
   streams: () => call<Sink[]>('GET', '/admin/streams'),
-  addStream: (input: SinkInput) => call<Sink>('POST', '/admin/streams', input),
+  addStream: (input: SinkInput) => create<Sink>('/admin/streams', input),
   changeStream: (id: string, input: Partial<SinkInput>) =>
     call<Sink>('PATCH', `/admin/streams/${encodeURIComponent(id)}`, input),
   removeStream: (id: string) => call<void>('DELETE', `/admin/streams/${encodeURIComponent(id)}`),
@@ -1394,7 +1479,7 @@ export const api = {
     workspace?: string;
     mcpApprovals?: boolean;
     mcpRunControl?: boolean;
-  }) => call<NewToken>('POST', '/tokens', input),
+  }) => create<NewToken>('/tokens', input),
   revokeToken: (id: string) => call<void>('DELETE', `/tokens/${id}`),
 };
 

@@ -659,6 +659,7 @@ export function Workspace({
       )}
       {space.data && tab === '-/environments' && (
         <WorkspaceEnvironments
+          key={space.data.key}
           workspace={space.data.key}
           mayManage={space.data.level === 'admin' || space.data.level === 'rw'}
           admin={me.admin}
@@ -666,12 +667,18 @@ export function Workspace({
       )}
       {space.data && tab === '-/inventories' && (
         <WorkspaceInventories
+          key={space.data.key}
           workspace={space.data.key}
           mayChange={space.data.level === 'admin' || space.data.level === 'rw'}
         />
       )}
       {space.data && tab === '-/credentials' && (
-        <WorkspaceCredentials workspace={space.data.key} admin={manages} refsToo={me.admin} />
+        <WorkspaceCredentials
+          key={space.data.key}
+          workspace={space.data.key}
+          admin={manages}
+          refsToo={me.admin}
+        />
       )}
       {!me.admin && tab === '-/access' && (
         <p className="empty">
@@ -681,12 +688,15 @@ export function Workspace({
       {me.admin && space.data && tab === '-/access' && (
         <>
           <WorkspaceAccess
+            key={space.data.key}
             workspace={space.data.key}
+            onSwitched={space.reload}
             selfApprove={space.data.selfApprove}
             operatorsDebug={space.data.operatorsDebug}
             requireScenarios={space.data.requireScenarios}
           />
           <DeleteSection
+            key={`d-${space.data.key}`}
             what="workspace"
             name={space.data.name}
             keyword={space.data.key}
@@ -1783,12 +1793,24 @@ export function ProjectPage({
           {project.sync.error && <div className="bad-text">{project.sync.error}</div>}
         </dd>
       </dl>
-      {manages && <SourceAddress project={project} workspace={workspace} onSaved={found.reload} />}
+      {manages && (
+        <SourceAddress
+          key={`a-${project.id}`}
+          project={project}
+          workspace={workspace}
+          onSaved={found.reload}
+        />
+      )}
       {sshUrl(project.gitUrl) && (
         <HostKey project={project} admin={manages} onChanged={found.reload} />
       )}
       {manages && signsIn(project.gitUrl) && (
-        <SourceSignIn project={project} workspace={workspace} onSaved={found.reload} />
+        <SourceSignIn
+          key={`s-${project.id}`}
+          project={project}
+          workspace={workspace}
+          onSaved={found.reload}
+        />
       )}
     </section>
   );
@@ -2049,6 +2071,7 @@ export function ProjectPage({
             <section className="panel" aria-labelledby="details">
               <h2 id="details">Name and branch</h2>
               <ProjectDetails
+                key={project.id}
                 project={project}
                 branches={(branchList.data?.details ?? []).map((b) => b.name)}
                 onSaved={() => {
@@ -2101,6 +2124,7 @@ export function ProjectPage({
 
           {manages && (
             <DeleteSection
+              key={`d-${project.id}`}
               what="project"
               name={project.name}
               keyword={project.key}

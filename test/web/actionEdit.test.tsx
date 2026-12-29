@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ActionEditPage, LaunchFormSection } from '../../src/web/actionEdit';
 import { linkWithValues } from '../../src/web/actions';
 import { App } from '../../src/web/app';
-import { Link } from '../../src/web/router';
+import { holdUnsaved, Link } from '../../src/web/router';
 
 const wanda = { id: 'u1', login: 'wanda', name: 'Wanda Rossi', admin: false, groups: [] };
 const action = {
@@ -122,6 +122,46 @@ const section = () => {
 };
 
 describe("an action's launch form", () => {
+  it("R5T8-9: a person's full name, as the list shows it, gives it to their login", async () => {
+    const given: unknown[] = [];
+    const users = [
+      { id: 'u7', login: 'omar', name: 'Omar Haddad' },
+      { id: 'u8', login: 'ana', name: 'Ana Lind' },
+      { id: 'u9', login: 'ana2', name: 'Ana Lind' },
+    ];
+    routes = {
+      ...pageRoutes(true),
+      'GET /operations/published/c1/link': () => ({ body: linkAnswer('') }),
+      'GET /operations/c1/publication': () => ({
+        body: {
+          publication: action,
+          place,
+          mayManage: true,
+          grants: [],
+          tokens: [],
+          people: { users, groups: [] },
+        },
+      }),
+      'POST /operations/c1/publication/grants': (body) => {
+        given.push(body);
+        return {
+          status: 201,
+          body: { id: 'g1', principal: { type: 'user', name: 'Omar Haddad' } },
+        };
+      },
+    };
+    section();
+    const press = async (who: string) => {
+      fireEvent.change(await screen.findByLabelText('Login'), { target: { value: who } });
+      fireEvent.click(screen.getByRole('button', { name: 'Let them run it' }));
+    };
+    await press('Omar Haddad');
+    expect(await screen.findByText(/Omar Haddad may run/)).toBeTruthy();
+    // Two people of one name: never a guess, the server says it knows no such login.
+    await press('Ana Lind');
+    await waitFor(() => expect(given).toEqual([{ user: 'omar' }, { user: 'Ana Lind' }]));
+  });
+
   it('shows its settings, the values it runs with, the links and who may run it', async () => {
     routes = {
       ...pageRoutes(true),
@@ -582,6 +622,40 @@ describe("an operation's Settings", () => {
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Publish it' })),
     );
+  });
+
+  it('R5T8-7: published, and the person stays for typing elsewhere: it is shown published', async () => {
+    let publication: object | null = null;
+    vi.stubGlobal('confirm', () => false);
+    routes = {
+      ...pageRoutes(true),
+      'GET /operations/c1/publication': () => ({
+        body: { publication, place, mayManage: true, grants: [], tokens: [] },
+      }),
+      'PUT /operations/c1/publication': () => {
+        publication = action;
+        return { body: action };
+      },
+    };
+    section();
+    const limit = {};
+    holdUnsaved(limit, true);
+    try {
+      fireEvent.click(await screen.findByRole('button', { name: 'Publish it' }));
+      fireEvent.change(screen.getByRole('textbox', { name: /^Title/ }), {
+        target: { value: action.title },
+      });
+      fireEvent.change(screen.getByRole('textbox', { name: /^What it does/ }), {
+        target: { value: action.summary },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Publish it' }));
+      expect(await screen.findByText('It is published now.')).toBeTruthy();
+      expect(await screen.findByRole('button', { name: 'Change the form' })).toBeTruthy();
+      expect(screen.queryByText(/^Not published/)).toBeNull();
+      expect(window.location.pathname).toBe(SETTINGS);
+    } finally {
+      holdUnsaved(limit, false);
+    }
   });
 
   it('say nothing of a launch form to who may not make one', async () => {

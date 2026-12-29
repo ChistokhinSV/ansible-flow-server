@@ -171,6 +171,10 @@ and hosts with their variables, and changes it as a change set saved as one comm
 The **History** tab (`ro` on the workspace) lists commits on the selected branch with filtering by
 message, author, hash or file path; click a commit to inspect changed files.
 
+To get a file back that was changed or deleted, find the commit that did it (filter by the file's
+path), open it and copy the old text from its difference. Then make the file again on **Files**
+(**New file**, or edit the one that is there) and **Save**.
+
 ### A flow at a commit
 
 Opening a flow from **History** (or **⋯ › History** on a flow page, `?commit=<hash>`) shows that

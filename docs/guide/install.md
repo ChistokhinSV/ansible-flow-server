@@ -90,11 +90,12 @@ sudo /usr/local/bin/ansible-flow-server user add dana --name "Dana Whitfield" --
    service).
 2. **Create a sample project**: the server starts with one workspace, **Default**. Open **Build ›
    Projects › Add project** (`firewalls`), set **Start with** to **Firewall firmware upgrade**, and
-   click **Start**. For a workspace per team, open **All workspaces › Add workspace**.
+   click **Add**. For a workspace per team, open **All workspaces › Add workspace**.
 3. **Run a check run**: open the sample operation **Firewalls on localhost**, keep mode
    **Check**, and press **Check … devices** to watch the flow execute on the canvas.
-4. **Try a real approval**: grant a colleague `approve` under **Govern › Access**, launch again in
-   **Real** mode, and approve or reject the waiting gate from **Inbox** or **Approvals**.
+4. **Try a real approval**: add a colleague under **Govern › People**, give them
+   **Approve** under **Govern › Access**, launch again in **Real** mode, and approve or reject the
+   waiting gate from **Inbox** or **Approvals**.
 
 Next: [Edit flows](edit-flows.md), [Import playbooks](import-playbooks.md), and
 [Run playbooks](runs.md).

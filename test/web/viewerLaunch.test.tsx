@@ -128,6 +128,37 @@ describe('Run on the canvas', () => {
     });
   });
 
+  it('R5T8-2: a launch with no answer says it is not known, and a run it made is not made again', async () => {
+    vi.useFakeTimers();
+    try {
+      const { l, sent, launched } = setUp([config('c1', 'Edge')]);
+      await l.run('real');
+      const plan = (
+        sent.find((m) => m.type === 'launch') as Extract<HostMessage, { type: 'launch' }>
+      ).plan;
+      const keys: unknown[] = [];
+      const answering = globalThis.fetch;
+      vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+        if (!url.endsWith('/launch')) return answering(url, init);
+        keys.push((init.headers as Record<string, string>)['idempotency-key']);
+        throw new TypeError('Failed to fetch');
+      });
+      const going = l.launch(plan?.token as string, { devices: ['fw-edge-01'] });
+      await vi.advanceTimersByTimeAsync(20_000);
+      await going;
+      expect(launched).toEqual([]);
+      expect(sent.at(-1)).toMatchObject({
+        notice: expect.stringMatching(/not known whether the run started/),
+      });
+      expect(keys.length).toBeGreaterThan(1);
+      expect(new Set(keys).size).toBe(1);
+      expect(keys[0]).toMatch(/^[0-9a-f]{32}$/);
+    } finally {
+      vi.useRealTimers();
+      window.sessionStorage.clear();
+    }
+  });
+
   // AFS-264: a debug run with pause points ignored "Pause before the first step": it paused only
   // at the first point. Ticked, it pauses before step 1 too; unticked, only at the points.
   it.each([
