@@ -95,6 +95,44 @@ describe('the first administrator', () => {
   });
 });
 
+describe('R6T6-5: a page of another person', () => {
+  it('is refused in plain words, and does nothing; one that names nobody works as before', async () => {
+    const dana = await signedIn('dana', true);
+    const olga = await signedIn('olga', true);
+    const make = (name: string, person?: string) =>
+      call('POST', '/api/v2/tokens', {
+        cookie: olga.cookie,
+        body: { name },
+        ...(person ? { headers: { 'x-afs-person': person } } : {}),
+      });
+    const refused = await make('north', dana.id);
+    expect(refused.statusCode).toBe(409);
+    expect(refused.headers['x-afs-person']).toBe('other');
+    expect(refused.json()).toMatchObject({
+      error: 'other_person',
+      message: expect.stringMatching(/^Nothing was done: olga is signed in/),
+    });
+    // Dana's page does not sign Olga out either, nor show what Olga reads.
+    const headers = { 'x-afs-person': dana.id };
+    for (const method of ['DELETE', 'GET'] as const)
+      expect(
+        (await call(method, '/api/v2/session', { cookie: olga.cookie, headers })).statusCode,
+      ).toBe(409);
+    expect((await make('south', olga.id)).statusCode).toBe(201);
+    expect((await make('west')).statusCode).toBe(201);
+    const found = await call('GET', '/api/v2/tokens', { cookie: olga.cookie });
+    expect(found.json().map((t: { name: string }) => t.name)).not.toContain('north');
+    // Signed out meanwhile: as ever, not signed in.
+    expect((await call('GET', '/api/v2/tokens', { headers })).statusCode).toBe(401);
+    // The audit log does not say that Olga tried it.
+    const tried = await database.db
+      .selectFrom('audit_entry' as never)
+      .selectAll()
+      .execute();
+    expect(JSON.stringify(tried)).toContain('of another person');
+  });
+});
+
 describe('signing in', () => {
   it('sets a cookie for this site only; with it the server knows who asks', async () => {
     await createUser(database.db, { login: 'dana', name: 'Dana', password: PASSWORD });

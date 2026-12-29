@@ -13,18 +13,23 @@ const EMPTY = { hosts: [], groups: [], sources: [], problems: [] };
 let version: number;
 let text: string;
 let failing: boolean;
-let sent: { base: number; text: string }[];
+let sent: { base: number; text: string; begun?: number }[];
+let checked: { base: number; begun?: number }[];
 let questions: string[];
 let answer: boolean;
 let duringSave: (() => void) | undefined;
+/** The text as it is kept, a secret in it not hidden. */
+let stored: string | undefined;
 beforeEach(() => {
   version = 3;
   text = FIRST;
   failing = false;
   sent = [];
+  checked = [];
   questions = [];
   answer = false;
   duringSave = undefined;
+  stored = undefined;
   vi.stubGlobal('confirm', (question: string) => {
     questions.push(question);
     return answer;
@@ -52,14 +57,26 @@ beforeEach(() => {
       return reply(200, { inventory: inventory(), text, model: EMPTY, mayChange: true });
     if (key === 'POST /inventories/i1/changes') {
       const body = JSON.parse(String(init.body));
+      if (body.preview && body.base < version && body.text === stored)
+        return reply(200, { base: version, lines: [], files: [], model: EMPTY });
       if (body.base !== version)
         return reply(409, { error: 'changed', message: 'Somebody else saved it' });
-      if (body.preview) return reply(200, { base: version, lines: [], files: [], model: EMPTY });
-      sent.push({ base: body.base, text: body.text });
+      const begun = body.begun === undefined ? {} : { begun: body.begun };
+      if (body.preview) {
+        checked.push({ base: body.base, ...begun });
+        const lines = [{ type: '-', text: '    fw-02:' }];
+        return reply(200, {
+          base: version,
+          lines: body.begun ? ['Remove host fw-02: this undoes what was saved.'] : [],
+          files: [{ path: 'inventory.yml', lines }],
+          model: EMPTY,
+        });
+      }
+      sent.push({ base: body.base, text: body.text, ...begun });
       duringSave?.();
       version++;
       text = body.text;
-      return reply(201, { inventory: inventory() });
+      return reply(201, { inventory: inventory(), lines: ['Remove host fw-02.'] });
     }
     return reply(404, { error: 'not_found', message: key });
   });
@@ -101,8 +118,20 @@ describe('the YAML of a workspace inventory', () => {
     expect(button('Save as a new version').disabled).toBe(true);
     fireEvent.click(button('Go on from version 4 with my text'));
     expect(area().value).toBe(MINE);
+    // R6T6-2: the server hears what the text was begun from, and its words are shown.
+    fireEvent.click(button('Check'));
+    expect(await screen.findByText(/Remove host fw-02: this undoes/)).toBeTruthy();
+    expect(checked).toEqual([{ base: 4, begun: 3 }]);
+    expect(document.querySelector('.inv-diff-lines')?.textContent).toContain('fw-02:');
     fireEvent.click(button('Save as a new version'));
-    await waitFor(() => expect(sent).toEqual([{ base: 4, text: MINE }]));
+    await waitFor(() => expect(sent).toEqual([{ base: 4, text: MINE, begun: 3 }]));
+    const done = await waitFor(() => {
+      const found = document.querySelector('[data-saved-lines]');
+      expect(found).toBeTruthy();
+      return found as HTMLElement;
+    });
+    expect(done.textContent).toContain('Saved as version 5:');
+    expect(done.textContent).toContain('Remove host fw-02.');
     await waitFor(() => expect(button('Save as a new version').disabled).toBe(true));
     expect(area().value).toBe(MINE);
   });
@@ -115,6 +144,26 @@ describe('the YAML of a workspace inventory', () => {
     await lookedAt();
     expect(area().value).toBe(MINE);
     expect(document.querySelector('[data-newer-version]')).toBeTruthy();
+  });
+
+  it.each([
+    ['as typed', MINE, MINE],
+    [
+      'with a secret in it',
+      `${MINE}      token: fictional-one\n`,
+      `${MINE}      token: (hidden)\n`,
+    ],
+  ])('R6T6-3: %s, saved with its answer lost: it says it is saved', async (_n, mine, shown) => {
+    await open();
+    fireEvent.change(area(), { target: { value: mine } });
+    version = 4;
+    text = shown;
+    stored = mine;
+    await lookedAt();
+    await waitFor(() => expect(area().value).toBe(shown));
+    expect(document.querySelector('[data-newer-version]')).toBeNull();
+    expect(button('Save as a new version').disabled).toBe(true);
+    expect(await mayLeave()).toBe(true);
   });
 
   it('take back shows the newest version', async () => {

@@ -12,6 +12,7 @@ import {
   WorkspaceAccess,
 } from './access';
 import {
+  answerLost,
   api,
   type Branch,
   type FlowChanges,
@@ -1338,6 +1339,7 @@ function BranchesPanel({
       done(`${b.name} is now the project's branch: runs that follow the project use its commits.`);
     } catch (e) {
       setError(messageOf(e));
+      if (answerLost(e)) onChanged();
     }
   };
   return (
@@ -1630,6 +1632,7 @@ export function ProjectPage({
   );
   // AFS-109: the New flow form, open or not.
   const [newFlow, setNewFlow] = useState(false);
+  const [libraryError, setLibraryError] = useState<string>();
   const project = found.data;
   // AFS-206: a workspace's tab typed without its `-` (/w/network/access) goes to the tab, when no
   // project has that key.
@@ -2115,10 +2118,21 @@ export function ProjectPage({
             {me.admin && (
               <button
                 type="button"
-                onClick={() => void api.setLibrary(project.id, !project.library).then(found.reload)}
+                onClick={() => {
+                  setLibraryError(undefined);
+                  api
+                    .setLibrary(project.id, !project.library)
+                    .catch((e) => setLibraryError(messageOf(e)))
+                    .finally(found.reload);
+                }}
               >
                 {project.library ? 'Stop offering' : 'Make it a library'}
               </button>
+            )}
+            {libraryError && (
+              <p className="notice error" role="alert">
+                {libraryError}
+              </p>
             )}
           </section>
 

@@ -107,6 +107,7 @@ import type { CertificateInfo, CertificateState } from '../server/tls/types';
 import { answerWords } from './answer';
 import { ask } from './confirm';
 import { BOM, utf8Text } from './fileText';
+import { personFetch, personShown } from './person';
 import { START_UNKNOWN, startOnce } from './startOnce';
 
 /** Where a list of runs goes on after a run: what `before` takes for the next page. */
@@ -230,6 +231,9 @@ export class ApiError extends Error {
 }
 
 /** Called when the server says the session is gone, so the app can show sign-in. */
+/** Nothing came back: what was asked may have been done. */
+export const NO_ANSWER = 'The server does not answer. Check your connection.';
+
 let onSignedOut: () => void = () => undefined;
 export const setSignedOutHandler = (handler: () => void) => {
   onSignedOut = handler;
@@ -248,7 +252,14 @@ export async function call<T>(
   try {
     reply = await request(method, path, body, extra);
   } catch {
-    throw new ApiError(0, 'unreachable', 'The server does not answer. Check your connection.');
+    throw new ApiError(
+      0,
+      'unreachable',
+      // R6T6-4: a change may have been made all the same. A POST may only ask: it says its own.
+      /^(PATCH|PUT|DELETE)$/.test(method)
+        ? 'The server did not answer: it is not known whether this was done. Check your connection, and look before you do it again.'
+        : NO_ANSWER,
+    );
   }
   if (reply.status === 204) return undefined as T;
   const data = await reply.json().catch(() => undefined);
@@ -265,7 +276,7 @@ const unansweredMakes = new Set<string>();
  */
 export async function create<T>(path: string, input: unknown): Promise<T> {
   const of = input as { name?: string; login?: string; key?: string };
-  const make = `${path} ${of.name ?? of.login ?? of.key ?? JSON.stringify(input)}`;
+  const make = `${personShown() ?? ''} ${path} ${of.name ?? of.login ?? of.key ?? JSON.stringify(input)}`;
   if (
     unansweredMakes.has(make) &&
     !(await ask(
@@ -297,12 +308,17 @@ export const answerLost = (e: unknown): boolean =>
  * R5T8-2: starts a run (a POST that takes an Idempotency-Key), once: see startOnce.ts. `again`: the
  * body of another run, when the person asks for one.
  */
-async function start<T>(path: string, body?: unknown, again?: unknown): Promise<T> {
+async function start<T>(
+  path: string,
+  signal: AbortSignal,
+  body?: unknown,
+  again?: unknown,
+): Promise<T> {
   const answer = await startOnce(
     path,
     body,
-    async (given, key) => {
-      const reply = await request('POST', path, given, { 'idempotency-key': key }).catch(
+    async (given, key, end) => {
+      const reply = await request('POST', path, given, { 'idempotency-key': key }, end).catch(
         () => undefined,
       );
       return (
@@ -314,7 +330,7 @@ async function start<T>(path: string, body?: unknown, again?: unknown): Promise<
         }
       );
     },
-    again === undefined ? {} : { again },
+    { signal, ...(again === undefined ? {} : { again }) },
   );
   if (!answer) throw new ApiError(0, 'start_unknown', START_UNKNOWN);
   if (answer.ok) return answer.data as T;
@@ -326,11 +342,13 @@ const request = (
   path: string,
   body?: unknown,
   extra?: Record<string, string>,
+  signal?: AbortSignal,
 ): Promise<Response> =>
   // AFS-454: an address of no API version (/api/meta) goes as it is.
-  fetch(path.startsWith('/api/') ? path : `/api/v2${path}`, {
+  personFetch(path.startsWith('/api/') ? path : `/api/v2${path}`, {
     method,
     credentials: 'same-origin',
+    ...(signal ? { signal } : {}),
     // AFS-58: a file (an archive) goes as it is, typed by its name.
     headers:
       body === undefined
@@ -712,7 +730,7 @@ export const api = {
   /** AFS-109: a file's text at a commit (a flow to copy). */
   /** The file's text, to make another of it: refused when it is not UTF-8 (AFS-503). */
   fileText: async (id: string, path: string, commit: string): Promise<string> => {
-    const reply = await fetch(
+    const reply = await personFetch(
       `/api/v2/projects/${encodeURIComponent(id)}/files/content?commit=${commit}&path=${encodeURIComponent(path)}`,
       { credentials: 'same-origin' },
     );
@@ -876,8 +894,8 @@ export const api = {
   run: (id: string) => call<Run>('GET', `/runs/${encodeURIComponent(id)}`),
   cancelRun: (id: string) => call<Run>('POST', `/runs/${encodeURIComponent(id)}/cancel`),
   /** AFS-240: the run again; no body is 1.1's Run again (all hosts, as it was). */
-  relaunchRun: (id: string, body?: RelaunchBody) =>
-    start<Run>(`/runs/${encodeURIComponent(id)}/relaunch`, body),
+  relaunchRun: (id: string, body: RelaunchBody | undefined, signal: AbortSignal) =>
+    start<Run>(`/runs/${encodeURIComponent(id)}/relaunch`, signal, body),
   /** AFS-332: Give up on a run out of contact: it is lost now, and may be run again elsewhere. */
   giveUpRun: (id: string) => call<Run>('POST', `/runs/${encodeURIComponent(id)}/give-up`),
   /** AFS-214: what Run again offers: the run's host sets, its outcome line, risks, approvals. */
@@ -1025,7 +1043,7 @@ export const api = {
     call<EnvironmentBuild>('POST', `/environments/${encodeURIComponent(id)}/builds`),
   /** A build's log, as text. */
   buildLog: async (id: string, build: string) => {
-    const reply = await fetch(
+    const reply = await personFetch(
       `/api/v2/environments/${encodeURIComponent(id)}/builds/${encodeURIComponent(build)}/log`,
       { credentials: 'same-origin' },
     );
@@ -1080,8 +1098,12 @@ export const api = {
       'GET',
       `/schedule-times?${queryOf({ cron, timezone, check: '1' })}`,
     ),
-  launch: (id: string, request: LaunchRequest & { step?: StepRequest; expect?: string }) =>
-    start<Run>(`/operations/${encodeURIComponent(id)}/launch`, request),
+  /** `signal`: of the page it is asked for on (useHere), which ends the sending when it is left. */
+  launch: (
+    id: string,
+    request: LaunchRequest & { step?: StepRequest; expect?: string },
+    signal: AbortSignal,
+  ) => start<Run>(`/operations/${encodeURIComponent(id)}/launch`, signal, request),
 
   // AFS-175: actions, for whoever may run them.
   actions: () => call<ActionCard[]>('GET', '/operations/published'),
@@ -1099,6 +1121,7 @@ export const api = {
     );
   },
   runAction: (
+    signal: AbortSignal,
     id: string,
     inputs: Record<string, string>,
     from?: { link: true; reply?: string | undefined },
@@ -1118,6 +1141,7 @@ export const api = {
     };
     return start<{ id: string; number: number; state: string; progress: string }>(
       `/operations/published/${encodeURIComponent(id)}/run`,
+      signal,
       body,
       // Asked already: the server need not ask about the run just before.
       { ...body, again: true },

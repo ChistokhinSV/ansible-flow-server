@@ -11,7 +11,7 @@ export const WAS = {
   maxProperties: 100,
   additionalProperties: true,
   description:
-    'The settings as you read them (null: not set); the whole object as it was answered will do: what cannot be changed here is not compared. When one is another by now, nothing is saved: 409 `changed_since`, with those settings as they are in `now`',
+    'The settings as you read them (null: not set); the whole object as it was answered will do: what cannot be changed here is not compared. When one is another by now, and what you send is not what is stored already, nothing is saved: 409 `changed_since`, with those settings as they are in `now`',
 } as const;
 
 export type Was = Record<string, unknown>;
@@ -46,6 +46,9 @@ const inOrder = (field: string, v: unknown) =>
  * secrets are kept (`has`) moves only when somebody saves one.
  * `bare`: a setting without what is only shown with it (a worker's name beside its id): that may
  * change with no save of these.
+ * `sent`: the change itself, in the same words. When all it sets is what is stored already, there
+ * is nothing to lose and nothing to refuse (R6T6-3): most often it is the same save once more,
+ * whose answer was lost.
  */
 export function refuseChanged(
   what: string,
@@ -53,6 +56,7 @@ export function refuseChanged(
   current: object | undefined,
   fields: readonly string[],
   bare: (field: string, value: unknown) => unknown = (_field, value) => value,
+  sent?: object,
 ) {
   if (!was) return;
   const is = (current ?? {}) as Record<string, unknown>;
@@ -62,7 +66,15 @@ export function refuseChanged(
   const moved = fields.filter(
     (k) => (whole || Object.hasOwn(was, k)) && !sameSetting(plain(k, was[k]), plain(k, is[k])),
   );
-  if (moved.length)
+  if (!moved.length) return;
+  const change = (sent ?? {}) as Record<string, unknown>;
+  const trimmed = (v: unknown) => (typeof v === 'string' ? v.trim() : v);
+  const stored =
+    moved.every((k) => change[k] !== undefined) &&
+    fields.every(
+      (k) => change[k] === undefined || sameSetting(plain(k, trimmed(change[k])), plain(k, is[k])),
+    );
+  if (!stored)
     throw new ChangedSince(what, Object.fromEntries(moved.map((k) => [k, is[k] ?? null])));
 }
 

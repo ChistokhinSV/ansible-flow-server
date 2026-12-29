@@ -2,6 +2,7 @@
 // card hears whether it was taken: it said "Sent: approved" after a refusal, and when the server did
 // not answer at all.
 import type { HostMessage, WebviewMessage } from '@ansible-flow/core/protocol';
+import { personFetch } from './person';
 
 /** `reqId` and `run` are of a designer after the pinned one: an older canvas sends neither. */
 export type Decision = Extract<WebviewMessage, { type: 'approve' }> & {
@@ -27,7 +28,7 @@ export async function decideShown(
   const { node, decision, comment, evidenceVersion } = asked;
   let reply: Response;
   try {
-    reply = await fetch(
+    reply = await personFetch(
       `/api/v2/runs/${encodeURIComponent(shown)}/approvals/${encodeURIComponent(node)}`,
       {
         method: 'POST',

@@ -159,6 +159,37 @@ describe('Run on the canvas', () => {
     }
   });
 
+  it('R6T6-1: Cancel while the launch waits for its answer ends the sending', async () => {
+    vi.useFakeTimers();
+    try {
+      const { l, sent, launched } = setUp([config('c1', 'Edge')]);
+      await l.run('real');
+      const token = (
+        sent.find((m) => m.type === 'launch') as Extract<HostMessage, { type: 'launch' }>
+      ).plan?.token as string;
+      const answering = globalThis.fetch;
+      let tries = 0;
+      vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+        if (!url.endsWith('/launch')) return answering(url, init);
+        tries += 1;
+        throw new TypeError('Failed to fetch');
+      });
+      const going = l.launch(token, { devices: ['fw-edge-01'] });
+      await vi.advanceTimersByTimeAsync(500);
+      l.cancel(token);
+      await vi.advanceTimersByTimeAsync(20_000);
+      await going;
+      expect([tries, launched]).toEqual([1, []]);
+      expect(sent.at(-1)).toMatchObject({
+        type: 'notify',
+        text: expect.stringMatching(/not known whether the run started/),
+      });
+    } finally {
+      vi.useRealTimers();
+      window.sessionStorage.clear();
+    }
+  });
+
   // AFS-264: a debug run with pause points ignored "Pause before the first step": it paused only
   // at the first point. Ticked, it pauses before step 1 too; unticked, only at the points.
   it.each([

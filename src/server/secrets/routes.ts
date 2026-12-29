@@ -217,6 +217,7 @@ export function registerCredentials(app: FastifyInstance, deps: SecretDeps): voi
                 ),
               )
             : value,
+        change,
       );
       const changed = (
         await shownRefs(db, [await updateCredential(db, key, request.params.id, change)], true)

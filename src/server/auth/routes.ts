@@ -46,6 +46,7 @@ import {
   getUser,
   listGroups,
   listUsers,
+  loginsOf,
   normalLogin,
   setMembers,
   setPassword,
@@ -157,6 +158,23 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
           .code(401)
           .send({ error: 'unauthorized', message: 'The token is not valid, or is past its end' });
       }
+    }
+    // R6T6-1, R6T6-5: a page says whose it is. When somebody else has signed in in this browser since
+    // (another tab), nothing is done in their name for the person the page still shows. Programs
+    // send no such header.
+    const shown = request.headers['x-afs-person'];
+    if (request.user && typeof shown === 'string' && shown !== request.user.id) {
+      const { name } = request.user;
+      // The audit log must not say that they tried it.
+      request.user = undefined;
+      request.auditDetail = { ...request.auditDetail, page: 'of another person' };
+      return reply
+        .code(409)
+        .header('x-afs-person', 'other')
+        .send({
+          error: 'other_person',
+          message: `Nothing was done: ${name} is signed in in this browser now, and this page is another person's. Load the page again`,
+        });
     }
     return undefined;
   });
@@ -597,13 +615,14 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
         tokenMayNot(request, reply, 'enable an administrator again')
       )
         return reply;
-      refuseChanged('The account', was, was && before, [
-        'name',
-        'email',
-        'webhookUrl',
-        'admin',
-        'disabled',
-      ]);
+      refuseChanged(
+        'The account',
+        was,
+        was && before,
+        ['name', 'email', 'webhookUrl', 'admin', 'disabled'],
+        undefined,
+        change,
+      );
       const user = await updateUser(db, request.params.id, change);
       // What changed, by name: a webhook's address can be its secret.
       request.log.info(
@@ -704,11 +723,14 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
       const me = administrator(request, reply);
       if (!me) return reply;
       const { was, ...change } = request.body;
-      refuseChanged('The group', was, was && (await getGroup(db, request.params.id)), [
-        'name',
-        'email',
-        'webhookUrl',
-      ]);
+      refuseChanged(
+        'The group',
+        was,
+        was && (await getGroup(db, request.params.id)),
+        ['name', 'email', 'webhookUrl'],
+        undefined,
+        change,
+      );
       const group = await updateGroup(db, request.params.id, change);
       request.log.info({ by: me.login, group: group.name }, 'Group changed');
       return group;
@@ -731,7 +753,11 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
       const me = administrator(request, reply);
       if (!me) return reply;
       const before = (await getGroup(db, request.params.id))?.members ?? [];
-      refuseChanged('The group', request.body.was, { members: before }, ['members']);
+      const { was, users } = request.body;
+      const asked = was && users.length ? await loginsOf(db, users) : [];
+      refuseChanged('The group', was, { members: before }, ['members'], undefined, {
+        members: asked,
+      });
       const group = await setMembers(db, request.params.id, request.body.users);
       // AFS-141: the audit entry says who joined and who left, by login.
       request.auditDetail = {

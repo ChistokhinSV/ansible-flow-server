@@ -12,6 +12,7 @@ import { changeWords } from './draftWords';
 import { guide } from './guide';
 import { LiveStream } from './liveStream';
 import { followPageColours, pageColours } from './palette';
+import { personFetch } from './person';
 import { isRefusal, refusalOf } from './refused';
 import { isSaveKey } from './saveKey';
 import { typingInField } from './typing';
@@ -171,7 +172,7 @@ const nextTask = () =>
   });
 
 const json = (method: string, url: string, body?: unknown) =>
-  fetch(url, {
+  personFetch(url, {
     method,
     credentials: 'same-origin',
     headers: body === undefined ? {} : { 'content-type': 'application/json' },

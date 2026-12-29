@@ -153,7 +153,8 @@ to its approvals' heading). On **Work › Approvals** each comment box and butto
 screen readers. Every decision is recorded on the run, in [notifications](notifications.md) (the
 email's subject starts with **Approved**, **Rejected** or **Not decided in time**) and in the
 [audit log](audit.md). Runs that fail because an approval was rejected or timed out read and
-filter as **rejected** (or **not decided in time**) rather than failed.
+filter as **rejected** (or **not decided in time**) rather than failed. When somebody else decides
+while you write, the page says that your comment was not sent and shows it.
 
 ## Limits
 

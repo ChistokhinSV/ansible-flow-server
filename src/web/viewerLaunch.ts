@@ -13,8 +13,9 @@ import { hostNames } from '../server/launch/hostNames';
 import { emptyValue, valueText } from '../server/launch/values';
 import type { LaunchCheck, LaunchForm } from './api';
 import { noHostWhy } from './noHost';
+import { personFetch } from './person';
 import { movedWords, planChangedWords, screenFacts } from './planWords';
-import { START_UNKNOWN, startOnce } from './startOnce';
+import { START_LEFT, START_UNKNOWN, startOnce } from './startOnce';
 
 export interface ConfigChoice {
   id: string;
@@ -63,9 +64,11 @@ const call = (
   url: string,
   body?: unknown,
   extra?: Record<string, string>,
+  signal?: AbortSignal,
 ): Promise<Reply & { replayed?: boolean }> =>
-  fetch(url, {
+  personFetch(url, {
     credentials: 'same-origin',
+    ...(signal ? { signal } : {}),
     ...(body === undefined
       ? {}
       : {
@@ -119,6 +122,8 @@ export function launcher(deps: LauncherDeps) {
       /** The host lists those facts are of (hostsAsked); of the newest question, once answered. */
       readFor?: string;
       question?: object;
+      /** R6T6-1: Cancel while a run asked for in it waits for its answer ends the sending. */
+      closed: AbortController;
     }
   >();
   /** AFS-177: launched step by step: every step, with the person's pause points. */
@@ -213,6 +218,7 @@ export function launcher(deps: LauncherDeps) {
       form: form.data as Form,
       facts: answer,
       readFor: hostsAsked(fields, start),
+      closed: new AbortController(),
     });
     deps.send({ type: 'launch', plan });
   }
@@ -326,9 +332,10 @@ export function launcher(deps: LauncherDeps) {
     const reply = await startOnce(
       `/operations/${encodeURIComponent(dialog.config)}/launch`,
       { ...body, expect, ...stepBody(step, debug) },
-      (given, key) =>
-        call(`${at}/launch`, given, { 'idempotency-key': key }).catch(() => undefined),
+      (given, key, end) =>
+        call(`${at}/launch`, given, { 'idempotency-key': key }, end).catch(() => undefined),
       {
+        signal: dialog.closed.signal,
         // The dialog's own no is Cancel: the question says what it does.
         ask: (question, { yes, no }) =>
           (deps.askYes ?? askYes)(
@@ -338,6 +345,10 @@ export function launcher(deps: LauncherDeps) {
       },
     );
     const refused = reply?.data as { error?: string; plan?: Record<string, unknown> } | undefined;
+    if (dialog.closed.signal.aborted) {
+      if (refused?.error === 'start_left') notify('error', START_LEFT);
+      return;
+    }
     if (refused?.error === 'plan_changed') return renew(planChangedWords(now, refused.plan));
     if (reply?.ok) {
       open.delete(token);
@@ -441,7 +452,10 @@ export function launcher(deps: LauncherDeps) {
     check,
     launch,
     save,
-    cancel: (token: string) => void open.delete(token),
+    cancel: (token: string) => {
+      open.get(token)?.closed.abort();
+      open.delete(token);
+    },
   };
 }
 

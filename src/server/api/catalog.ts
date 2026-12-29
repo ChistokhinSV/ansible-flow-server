@@ -1587,7 +1587,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     I,
   )(
-    "Change an inventory, as a new version made at `base` (the version it was read at): the `inventory` tool's ops (add_host, remove_host, rename_host, move_host, add_group, remove_group, rename_group, move_group, set_var, remove_var; variables are written in the inventory), all or none, or the whole `text` (a value still shown hidden is the one of the same host or group and name; 422 naming it where that is not certain). `note` says what it did, else the lines of the change. With `preview`: the diff (masked), the lines and the inventory as it would be; nothing is written. 409 when it was saved since `base`; 422 with the reason for a change that cannot be made",
+    "Change an inventory, as a new version made at `base` (the version it was read at): the `inventory` tool's ops (add_host, remove_host, rename_host, move_host, add_group, remove_group, rename_group, move_group, set_var, remove_var; variables are written in the inventory), all or none, or the whole `text` (a value still shown hidden is the one of the same host or group and name; 422 naming it where that is not certain). `begun`, the version the text was typed from when it goes over a newer one, puts what it undoes of others first in the lines. `note` says what it did, else the lines of the change. With `preview`: the diff (masked), the lines and the inventory as it would be; nothing is written. 409 when it was saved since `base`; 422 with the reason for a change that cannot be made",
     { ...json(ANSWERS.workspaceInventoryChanged, 201), also: 200 },
   ),
   'GET /api/v1/inventories/:id/versions': S(

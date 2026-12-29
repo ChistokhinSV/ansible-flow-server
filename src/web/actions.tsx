@@ -24,6 +24,7 @@ import {
   type ActionProgress,
   type ActionSettings,
   ApiError,
+  answerLost,
   api,
   type LaunchRequest,
 } from './api';
@@ -37,6 +38,7 @@ import { formChangedWords } from './planWords';
 import { holdUnsaved, Link, navigate, useSearch, useUnsaved } from './router';
 import { statusWords } from './runReport';
 import { StateBadge, useMarkFailedRead } from './runs';
+import { useHere } from './startHold';
 import {
   ago,
   Copyable,
@@ -348,8 +350,10 @@ export function ActionsPage({ home }: { home?: boolean }) {
     try {
       await api.star(card.id, on);
     } catch (e) {
-      setStars((s) => ({ ...s, [card.id]: !on }));
+      // R6T6-4: refused, or not known: the server's list says which it is.
+      setStars(({ [card.id]: _asked, ...others }) => others);
       setProblem(messageOf(e));
+      if (answerLost(e)) actions.reload();
     }
   };
   const list = (items: readonly ActionCard[]) => (
@@ -895,6 +899,8 @@ export function picksFor(
  * again or open that run. Resolves with the progress page to open; throws the other refusals.
  */
 export async function startAction(
+  /** Of the page it is asked for on (useHere). */
+  signal: AbortSignal,
   id: string,
   values: Record<string, string>,
   from?: { link: true; reply?: string | undefined },
@@ -907,7 +913,7 @@ export async function startAction(
   // AFS-422: a pick that only partly survives is confirmed first, then run with those devices.
   const run = (again?: boolean) =>
     launchHeld(id, {} as { devices?: string[] }, (_id, body) =>
-      api.runAction(id, values, from, again, body.devices, shown?.seen),
+      api.runAction(signal, id, values, from, again, body.devices, shown?.seen),
     );
   try {
     return progressAddress((await run()).id);
@@ -991,9 +997,11 @@ export function ActionFormView({
     setFresh(now);
   };
 
+  const here = useHere();
   const run = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
+    const on = here();
     setError(undefined);
     const empty = f.fields.filter((x) => x.required && !values[x.name]?.trim());
     if (empty.length) {
@@ -1053,7 +1061,7 @@ export function ActionFormView({
           return;
         }
       }
-      const progress = await startAction(id, givenTexts(values, f.fields), from, f);
+      const progress = await startAction(on, id, givenTexts(values, f.fields), from, f);
       release();
       navigate(progress);
     } catch (e) {

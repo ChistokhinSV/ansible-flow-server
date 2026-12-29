@@ -60,12 +60,14 @@ import { Link, navigate, useUnsaved } from './router';
 import { ModeBadge, OlderRuns, RunList, RunWords, useRunPages } from './runs';
 import {
   type CheckSaid,
+  checking,
   checkWords,
   LaunchScenarios,
   runCheck,
   scenariosAddress,
 } from './scenarios';
 import { SchedulesSection } from './schedules';
+import { useHere } from './startHold';
 import {
   draftsOf,
   inputsOf,
@@ -1038,6 +1040,23 @@ function approvalWords(approvals: NonNullable<LaunchForm['approvals']>, real: bo
     .join('; ');
 }
 
+/** R6T6-8: what a form read again after a refusal has that the one on the page had not. */
+function formMovedWords(was: LaunchForm, now: LaunchForm, own: ReadonlySet<string>): string {
+  const names = (of: LaunchForm) => of.fields.map((f) => f.name);
+  const gone = names(was).filter((n) => !names(now).includes(n));
+  const added = names(now).filter((n) => !names(was).includes(n));
+  const typed = gone.filter((n) => own.has(n));
+  return [
+    `Nothing ran. The project moved while this form was open: from commit ${was.commit.slice(0, 7)} to ${now.commit.slice(0, 7)}${now.ref ? `, the newest of ${now.ref}` : ''}. The form shows it as it is now, with what you typed.`,
+    gone.length
+      ? `The flow no longer has ${gone.length === 1 ? 'the input' : 'the inputs'} ${gone.join(', ')}${typed.length ? ': what you typed there is not used' : ''}.`
+      : '',
+    added.length ? `New in the flow: ${added.join(', ')}.` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
 /**
  * AFS-272 (ADR-0039 §8): what a launch will run, beside the form and kept current as it changes:
  * the flow at its commit, its steps, the hosts the targets match now, the image, the credentials,
@@ -1520,6 +1539,9 @@ export function LaunchConfigPage({
         : undefined,
     [id, mode, at.ref, at.commit, !!config.data],
   );
+  /** R6T6: the form last read: a mistyped branch or commit does not take the fields away. */
+  const lastForm = useRef<LaunchForm>(undefined);
+  if (form.data) lastForm.current = form.data;
   const [texts, setTexts] = useState<Record<string, string>>({});
   // AFS-401: every input shown beside the launch form's; host lists typed as a pattern.
   const [allInputs, setAllInputs] = useState(false);
@@ -1558,6 +1580,19 @@ export function LaunchConfigPage({
   }, [form.data]);
   const [problems, setProblems] = useState<Problem[]>([]);
   const [error, setError] = useState<string>();
+  /**
+   * R6T6-7, R6T6-8: the form as it was when the server refused, for its reading after that: the
+   * server judges the newest commit, and this form may be of the one before.
+   */
+  const refusedOn = useRef<LaunchForm>(undefined);
+  const [formMoved, setFormMoved] = useState<string>();
+  useEffect(() => {
+    const [was, now] = [refusedOn.current, form.data];
+    if (!was || !now || now === was) return;
+    refusedOn.current = undefined;
+    if (now.commit === was.commit) return;
+    setFormMoved(formMovedWords(was, now, own.current));
+  }, [form.data]);
   // AFS-45: a check of the flow's scenarios asked from the refusal: what came of it.
   const [scenariosAsked, setScenariosAsked] = useState(0);
   // AFS-358 R1E3-7: the scenarios refuse a real run now: Launch says so without asking first.
@@ -1576,6 +1611,7 @@ export function LaunchConfigPage({
   // A launch from its start to its end, questions included: `busy` is not set while a question is
   // open, and questions wait in a queue, so a second Ctrl+Enter would queue a second run.
   const launching = useRef(false);
+  const onPage = useHere();
   // AFS-312: What would run is disabled while it looks: the focus goes to its answer (or back to
   // the button when it was refused), not to the page's body.
   const land = useFocusLanding();
@@ -1869,7 +1905,9 @@ export function LaunchConfigPage({
       </>
     );
 
-  const fields = form.data?.fields ?? [];
+  /** What the fields are drawn from; nothing is launched while the form itself cannot be read. */
+  const drawn = form.data ?? (form.error ? lastForm.current : undefined);
+  const fields = drawn?.fields ?? [];
   const level = me.admin ? 'rw' : flowLevel(access, c.flowFile);
   const mayLaunch = atLeast(level, 'operator');
   const mayManage = atLeast(level, 'rw');
@@ -1877,7 +1915,7 @@ export function LaunchConfigPage({
   const mayDebug = mayManage || (atLeast(level, 'operator') && !!access?.operatorsDebug);
   // AFS-401 (ADR-0042 §5): the launch form's fields first; the rest behind "All inputs", for
   // who may change the flow. Who may not is held to the form (the server checks it too).
-  const launchForm = form.data?.launchForm;
+  const launchForm = drawn?.launchForm;
   const asked = launchForm?.fields ?? [];
   const rest = fields.filter((f) => !asked.some((a) => a.name === f.name));
   const request = () => ({
@@ -1917,8 +1955,14 @@ export function LaunchConfigPage({
     !!c.flowGone ||
     (form.failure instanceof ApiError &&
       !!form.failure.details.problems?.some((p) => p.field === 'flowFile'));
+  /** A refusal may be of a newer commit than the form's: it is read again, what is typed stays. */
+  const readAfterRefusal = () => {
+    refusedOn.current = form.data;
+    form.reload();
+  };
   const refused = (e: unknown) => {
     if (e instanceof ApiError && e.details.problems?.length) {
+      readAfterRefusal();
       setProblems(e.details.problems);
       const general = e.details.problems.filter((p) => !p.field || !isShown(p.field));
       setError(general.length ? general.map((p) => p.message).join(' ') : undefined);
@@ -1951,6 +1995,8 @@ export function LaunchConfigPage({
     setBusy(what);
     setProblems([]);
     setError(undefined);
+    setFormMoved(undefined);
+    refusedOn.current = undefined;
     setScenariosSaid(undefined);
     setSaved(undefined);
     if (what !== 'save') setResult(undefined);
@@ -2002,6 +2048,7 @@ export function LaunchConfigPage({
     }
   };
   const launchOnce = async (debug: boolean) => {
+    const on = onPage();
     // AFS-410: Enter in a field launches too: the button's reason stands, nothing starts.
     if (offWhy) {
       setError(offWhy);
@@ -2046,6 +2093,7 @@ export function LaunchConfigPage({
       setScenariosSaid(undefined);
       setProblems([{ field: 'scenarios', message: why }]);
       setError(why);
+      readAfterRefusal();
       return;
     }
     // AFS-436, AFS-482: what the server would run now is read once more, and held to what this
@@ -2118,8 +2166,14 @@ export function LaunchConfigPage({
             ? ' It pauses at your pause points until you say Step or Continue.'
             : ' It pauses before each step until you say Step or Continue.'
           : '';
+      // R6T6: a branch or commit typed here is not where this operation runs every day.
+      const typedCommit = commit.trim();
+      const typedRef = typedCommit ? '' : ref.trim();
+      const goesAt = shown?.plan.commit ?? typedCommit;
       const commitNow =
-        !readAt && shown?.plan.commit ? ` at commit ${String(shown.plan.commit).slice(0, 7)}` : '';
+        typedCommit || typedRef || !readAt
+          ? `${goesAt ? ` at commit ${String(goesAt).slice(0, 7)}` : ''}${typedRef ? ` of branch ${typedRef}` : ''}`
+          : '';
       // AFS-463: and the devices its steps reach besides those.
       const stepsToo = (shown?.plan?.stepDevices ?? [])
         .map((s) => ` Also: ${stepDevicesWords(s)}.`)
@@ -2161,7 +2215,7 @@ export function LaunchConfigPage({
           if (words) throw new PlanMoved(words);
           expect = shown.expect;
         }
-        return api.launch(id, { ...body, expect });
+        return api.launch(id, { ...body, expect }, on);
       };
       const run = await launchHeld(
         c.id,
@@ -2507,6 +2561,12 @@ export function LaunchConfigPage({
                   />
                 ) : c.flowGone ? null : (
                   <Loading state={form} />
+                )}
+                {!form.data && drawn && (
+                  <p className="muted small" role="note" data-form-kept>
+                    The fields below are of commit {drawn.commit.slice(0, 7)}, with what you typed.
+                    Correct the branch or commit to run.
+                  </p>
                 )}
                 {fields.length === 0 && form.data && (
                   <p className="muted">The flow takes no inputs.</p>
@@ -2885,7 +2945,20 @@ export function LaunchConfigPage({
                           data-refusal-run-scenarios
                           onClick={async () => {
                             setCheckingScenarios(true);
-                            const done = await runCheck(c.project, c.flowFile, form.data?.commit);
+                            // R6T6-7: the commit a run would take now, not the one this form
+                            // was read at.
+                            const now = await api
+                              .launchForm(c.id, {
+                                ...(mode ? { mode } : {}),
+                                ...placeOf(ref.trim(), commit.trim()),
+                              })
+                              .catch(() => undefined);
+                            if (now && now.commit !== form.data?.commit) readAfterRefusal();
+                            const done = await runCheck(
+                              c.project,
+                              c.flowFile,
+                              now?.commit ?? form.data?.commit,
+                            );
                             setCheckingScenarios(false);
                             setScenariosSaid(done);
                             setScenariosAsked((n) => n + 1);
@@ -2904,6 +2977,14 @@ export function LaunchConfigPage({
                     {scenariosSaid ? (
                       <p className="small" role="status" tabIndex={-1} ref={scenariosSaidRef}>
                         {checkWords(scenariosSaid, scenariosNow)}
+                      </p>
+                    ) : scenariosNow?.check &&
+                      scenariosNow.commit === form.data?.commit &&
+                      !form.loading &&
+                      !checking(scenariosNow.check.state) ? (
+                      // The refusal's words are of when it refused; the check may have ended since.
+                      <p className="small" role="status" data-scenarios-now>
+                        Now: scenarios at {scenariosNow.commit.slice(0, 7)}: {scenariosNow.words}.
                       </p>
                     ) : null}
                   </div>
@@ -2925,6 +3006,11 @@ export function LaunchConfigPage({
                 {problems.some((p) => p.field && isShown(p.field)) && !error && (
                   <p className="notice error" role="alert">
                     Some fields need a look: see the ones marked.
+                  </p>
+                )}
+                {formMoved && (
+                  <p className="notice warn" role="status" data-form-moved>
+                    {formMoved}
                   </p>
                 )}
                 {saved && (

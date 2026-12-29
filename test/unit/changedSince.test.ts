@@ -133,9 +133,8 @@ describe('a save made on settings changed since (R1T6-2)', () => {
     const first = await call('PUT', op('/publication'), { ...FORM, was: { title: null } });
     expect(first.status, JSON.stringify(first.body)).toBe(200);
     // Published by someone else meanwhile: a second "Publish it" does not go over it.
-    refusedWith(await call('PUT', op('/publication'), { ...FORM, was: { title: null } }), {
-      title: FORM.title,
-    });
+    const other = { ...FORM, summary: 'Another one.', was: { title: null } };
+    refusedWith(await call('PUT', op('/publication'), other), { title: FORM.title });
 
     const scope = { allow: ['edge'], max: 1 };
     await made(op('/publication'), { ...FORM, scope, enabled: false, was: FORM }, 'PUT');
@@ -170,6 +169,43 @@ describe('a save made on settings changed since (R1T6-2)', () => {
       description: 'At night',
       limit: 'fw-01',
     });
+  });
+
+  it('R6T6-3: what is stored already is not refused; less than all of it is', async () => {
+    const own = await made(`/projects/${project}/operations`, {
+      name: 'Lost answer',
+      flowFile: FILE,
+      mode: 'check',
+      inventory: 'scope.ini',
+      inputs: { devices: ['fw-01'] },
+    });
+    const at = `/operations/${own.id}`;
+    // As a form sends them: every setting, one of them changed.
+    const was = { name: 'Lost answer', limit: null, description: null };
+    const mine = { name: 'Lost answer', limit: ' fw-01 ', description: '' };
+    await made(at, { ...mine, was }, 'PATCH');
+    expect(await made(at, { ...mine, was }, 'PATCH')).toMatchObject({ limit: 'fw-01' });
+    refusedWith(await call('PATCH', at, { ...mine, description: 'By day', was }), {
+      limit: 'fw-01',
+    });
+    refusedWith(await call('PATCH', at, { name: 'Lost answer', was }), { limit: 'fw-01' });
+
+    const s = await made(`${at}/schedules`, { name: 'Once', kind: 'cron', cron: '0 3 * * *' });
+    const once = { name: 'Once', kind: 'once', onceAt: '2099-01-01T03:00:00Z', mode: null };
+    const read = { name: 'Once', kind: 'cron', cron: '0 3 * * *', onceAt: null, mode: null };
+    await made(`${at}/schedules/${s.id}`, { ...once, was: read }, 'PATCH');
+    await made(`${at}/schedules/${s.id}`, { ...once, was: read }, 'PATCH');
+
+    const form = { ...FORM, was: { title: null } };
+    await made(`${at}/publication`, form, 'PUT');
+    await made(`${at}/publication`, form, 'PUT');
+
+    const group = await made('/groups', { name: 'lost-answer' });
+    const rosa = await made('/users', { login: 'rosa', name: 'Rosa', password: PASSWORD });
+    const members = `/groups/${group.id}/members`;
+    const join = { users: [rosa.id], was: { members: [] } };
+    await made(members, join, 'PUT');
+    await made(members, join, 'PUT');
   });
 
   it('two partial changes at the same moment are both kept', async () => {
@@ -353,6 +389,9 @@ describe('an object sent back as it was read (R2T4-4)', () => {
       expect(was, at.url).toBeTruthy();
       const saved = await call(at.method ?? 'PATCH', at.url, { ...mine, was });
       expect(saved.status, `${at.url} ${JSON.stringify(saved.body)}`).toBeLessThan(300);
+      // R6T6-3: its answer was lost, and Save is pressed again: it is saved, not refused.
+      const again = await call(at.method ?? 'PATCH', at.url, { ...mine, was });
+      expect(again.status, `${at.url} ${JSON.stringify(again.body)}`).toBeLessThan(300);
       const seen = await reading();
       await made(at.url, { ...mine, ...theirs }, at.method ?? 'PATCH');
       const stale = await call(at.method ?? 'PATCH', at.url, { ...mine, was: seen });

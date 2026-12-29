@@ -742,6 +742,47 @@ describe('a run', () => {
     );
   });
 
+  it.each([
+    [true, /asked to stop/],
+    [false, /^The server has no word of your Stop: the run goes on/],
+  ])(
+    'R6T6: a Stop whose answer is lost reads the run again (heard: %s)',
+    async (heard, says) => {
+      let stopped = false;
+      vi.stubGlobal('confirm', () => true);
+      let down = false;
+      routes = {
+        'GET /session': () => ({ body: dana }),
+        'GET /runs/r1': () => {
+          if (down) throw new TypeError('Failed to fetch');
+          return {
+            body: {
+              ...run,
+              state: 'running',
+              ...(stopped ? { cancelRequested: true, cancelledBy: 'dana' } : {}),
+            },
+          };
+        },
+        'POST /runs/r1/cancel': () => {
+          stopped = heard;
+          down = true;
+          throw new TypeError('Failed to fetch');
+        },
+      };
+      window.history.replaceState(null, '', '/runs/r1');
+      render(<App />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Stop' }));
+      expect(
+        await screen.findByText(/it is not known whether the run is being stopped/),
+      ).toBeTruthy();
+      down = false;
+      expect(await screen.findByText(says, undefined, { timeout: 6_000 })).toBeTruthy();
+      expect(screen.queryByText(/it is not known whether the run/)).toBeNull();
+      expect(screen.queryByText(/The server does not answer/)).toBeNull();
+    },
+    12_000,
+  );
+
   it('an administrator stops a run, and runs an ended one again', async () => {
     let state = 'running';
     routes = {

@@ -37,6 +37,7 @@ import { FirstCheckButton, useFirstCheckOffer } from './firstCheck';
 import { MissingProject } from './help';
 import { MakeOperationButton } from './makeOperation';
 import { ProjectStatus } from './pages';
+import { personFetch } from './person';
 import { ROLE_FOLDER, roleEditAddress } from './roleEdit';
 import { Link, navigate, useSearch, useUnsaved } from './router';
 import { useSaveKey } from './saveKey';
@@ -80,7 +81,7 @@ interface ReadFile {
 }
 
 async function readFile(project: string, commit: string, path: string): Promise<ReadFile> {
-  const reply = await fetch(
+  const reply = await personFetch(
     `/api/v2/projects/${encodeURIComponent(project)}/files/content?commit=${commit}&path=${encodeURIComponent(path)}`,
     { credentials: 'same-origin' },
   );

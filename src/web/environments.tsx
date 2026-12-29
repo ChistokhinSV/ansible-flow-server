@@ -6,6 +6,7 @@ import { type InputHTMLAttributes, useCallback, useEffect, useId, useRef, useSta
 import { collectionProblem } from '../server/environments/collections';
 import {
   ApiError,
+  answerLost,
   api,
   type Environment,
   type EnvironmentBuild,
@@ -997,6 +998,7 @@ export function EnvironmentPage({
                             serverImage.reload();
                           } catch (e) {
                             setDefaultError(messageOf(e));
+                            if (answerLost(e)) serverImage.reload();
                           }
                         }}
                       >

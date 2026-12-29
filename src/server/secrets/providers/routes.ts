@@ -201,6 +201,8 @@ export function registerSecretProviders(
         was,
         before,
         Object.keys(PROVIDER).map((k) => (k === 'secret' ? 'has' : k)),
+        undefined,
+        change,
       );
       const changed = await updateSecretProvider(db, key, before.id, change);
       // What was changed, never to what: a new secret part is only said to be new. AFS-261: only

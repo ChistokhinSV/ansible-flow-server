@@ -752,10 +752,23 @@ export class LaunchConfigs {
   ): Promise<LaunchConfig> {
     const current = await this.get(id);
     if (!current) throw new LaunchError('not_found', 'No such operation');
-    refuseChanged('The operation', seen, current, SETTINGS, (field, value) =>
-      field === 'targets' && Array.isArray(value)
-        ? value.map((t) => ({ ...t, workerName: undefined }))
-        : value,
+    refuseChanged(
+      'The operation',
+      seen,
+      current,
+      SETTINGS,
+      (field, value) =>
+        field === 'targets' && Array.isArray(value)
+          ? value.map((t) => ({ ...t, workerName: undefined }))
+          : value,
+      // Naming one kind of inventory lets go of the other (below).
+      {
+        ...change,
+        ...(change.inventoryId && change.inventory === undefined ? { inventory: null } : {}),
+        ...(change.inventory?.trim() && change.inventoryId === undefined
+          ? { inventoryId: null }
+          : {}),
+      },
     );
     const project = await getProject(this.db, current.project);
     if (!project) throw new LaunchError('not_found', 'No such project');

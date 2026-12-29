@@ -11,10 +11,12 @@ import { atLeast, flowLevel, launchesAny, useMyAccess, useProjectAccess } from '
 import { AnsiText } from './ansi';
 import {
   ApiError,
+  answerLost,
   api,
   apiCall,
   type HostAt,
   type HostSets,
+  NO_ANSWER,
   type Project,
   type RelaunchBody,
   type Run,
@@ -30,6 +32,7 @@ import { DebugKept, useNarrow } from './debugger';
 import { environmentAddress } from './environments';
 import { Missing } from './help';
 import { AfterCheck, countsText, errorLineOf, HostOutcomes, useRunHosts } from './hostOutcomes';
+import { useReadAgain } from './lostAnswer';
 import { decidedOutcomes, hostOutputOnly, quietEndOrigins } from './outputText';
 import { usePageWorkspace } from './pageWorkspace';
 import { useRefused } from './refusedNotice';
@@ -37,6 +40,7 @@ import { Link, navigate, useQueryChoices, useSearch } from './router';
 import { RunAgainMenu, relaunchWords } from './runAgain';
 import { useFrameFeed, useRunFeed } from './runFeed';
 import { DeviceTable, EndBlocks, HostKeyHelp, StatusBlock } from './runReport';
+import { useHere } from './startHold';
 import { RunStepBar, waitedFor } from './stepBar';
 import { EndSummaries } from './summaryText';
 import { RunsTabs, RunWhereFacts } from './targets';
@@ -1698,7 +1702,11 @@ function keepRunView(view: RunViewChoice): void {
   }
 }
 
+const STOP_UNKNOWN =
+  'The server did not answer: it is not known whether the run is being stopped. It is asked again by itself.';
+
 export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeChoice }) {
+  const onPage = useHere();
   const fed = useRunFeed(id);
   const { output, missing, error, setError, setRun, setView } = fed;
   const run = fed.run?.id === id ? fed.run : undefined;
@@ -1732,6 +1740,13 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
   usePageWorkspace(where?.workspace);
   // AFS-214: once the run has ended, how its hosts went and what Run again offers.
   const over = !!run && !ACTIVE.includes(run.state);
+  // R6T6: a command whose answer was lost is no news once the run has ended: how it ended is.
+  const lostWords = useRef(false);
+  lostWords.current = error === NO_ANSWER || error === STOP_UNKNOWN;
+  useEffect(() => {
+    if (over && lostWords.current) setError(undefined);
+  }, [over, setError]);
+  const readAgain = useReadAgain();
   const offer = useLoad(
     async () => (over ? await api.relaunchOffer(id).catch(() => undefined) : undefined),
     [id, over, run?.state],
@@ -2002,7 +2017,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
   const relaunch = async (body?: RelaunchBody) => {
     setBusy(true);
     try {
-      navigate(`/runs/${(await api.relaunchRun(run.id, body)).id}`);
+      navigate(`/runs/${(await api.relaunchRun(run.id, body, onPage())).id}`);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -2023,8 +2038,21 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
     setBusy(true);
     try {
       setRun(await api.cancelRun(run.id));
+      setError(undefined);
     } catch (e) {
-      setError((e as Error).message);
+      if (!answerLost(e)) {
+        setError((e as Error).message);
+        return;
+      }
+      setError(STOP_UNKNOWN);
+      const now = await readAgain(() => api.run(run.id));
+      if (!now) return;
+      setRun(now);
+      setError(
+        now.cancelRequested || !ACTIVE.includes(now.state)
+          ? undefined
+          : 'The server has no word of your Stop: the run goes on. Press Stop again.',
+      );
     } finally {
       setBusy(false);
     }

@@ -17,9 +17,10 @@ import type {
   WorkerJobs,
   WorkerRegistration,
 } from '../server/workers/types';
-import { ApiError, api, apiCall, create, type OnWas } from './api';
+import { ApiError, answerLost, api, apiCall, create, type OnWas } from './api';
 import { useChangedSince } from './changedSince';
 import { ask } from './confirm';
+import { useReadAgain } from './lostAnswer';
 import { Link, navigate, noteHere } from './router';
 import { ModeBadge, RunWords } from './runs';
 import {
@@ -859,6 +860,7 @@ export function WorkerPage({ id }: { id: string }) {
   const w = worker;
   const serverVersion = meta.data?.version;
 
+  const readAgain = useReadAgain();
   /** One button's call: the page shows the worker it answers, and says what happened. */
   const act = async (
     doing: () => Promise<WorkerInfo | undefined>,
@@ -874,6 +876,12 @@ export function WorkerPage({ id }: { id: string }) {
       }
     } catch (e) {
       setSaid({ ok: false, text: messageOf(e) });
+      if (w && answerLost(e))
+        void readAgain(() => workersApi.get(w.id)).then((now) => {
+          if (!now) return;
+          setWorker(now);
+          setSaid({ ok: true, text: 'The server answers again: this is how the worker is now.' });
+        });
     } finally {
       setBusy(false);
       land(() => note.current);

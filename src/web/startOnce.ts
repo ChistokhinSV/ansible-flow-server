@@ -3,7 +3,12 @@
 // it is sent again with the same key, and the server answers with the run it made, never a second
 // one. With no answer at all the page says that it does not know, and the key is kept: the next
 // press asks with it first, so a run that did start is shown before another is.
+//
+// R6T6-1: only while the person who asked for the run is on the page they asked on. Leaving it,
+// signing out or a closed dialog ends the sending, and it is said that it is not known whether the
+// run started. The key kept is that person's.
 import { type AskOptions, ask } from './confirm';
+import { onPersonLeft, personShown } from './person';
 
 /** What a request came back with; undefined where a caller has none: the answer was lost. */
 export interface StartAnswer {
@@ -14,10 +19,51 @@ export interface StartAnswer {
   replayed?: boolean;
 }
 
-type Send = (body: unknown, key: string) => Promise<StartAnswer | undefined>;
+type Send = (body: unknown, key: string, signal: AbortSignal) => Promise<StartAnswer | undefined>;
 
 export const START_UNKNOWN =
   'The server did not answer: it is not known whether the run started. Look in Runs, or press again: a run that did start is shown, not started a second time.';
+
+export const START_LEFT =
+  'You left before the server answered: it is not known whether the run started. Look in Runs.';
+
+/** The starts with no answer yet, each with what ends it. */
+const going = new Set<AbortController>();
+const watching = new Set<(going: boolean) => void>();
+let leftOne = false;
+const leftSaid = new Set<() => void>();
+const say = () => {
+  for (const heard of [...watching]) heard(going.size > 0);
+};
+/** `heard` is told whether a start waits for its answer, each time that changes. */
+export function onStarting(heard: (going: boolean) => void): () => void {
+  watching.add(heard);
+  return () => {
+    watching.delete(heard);
+  };
+}
+/** Nothing more is sent for the starts under way. */
+export function endStarts(): void {
+  for (const start of [...going]) start.abort();
+}
+/** A start was left before its answer came: said until `sayStartLeft(false)`. */
+export const startLeft = (): boolean => leftOne;
+export function sayStartLeft(on: boolean): void {
+  if (leftOne === on) return;
+  leftOne = on;
+  for (const heard of [...leftSaid]) heard();
+}
+export function onStartLeft(heard: () => void): () => void {
+  leftSaid.add(heard);
+  return () => {
+    leftSaid.delete(heard);
+  };
+}
+// The next person is told nothing of this one's.
+onPersonLeft(() => {
+  endStarts();
+  sayStartLeft(false);
+});
 
 /** How long the page waits before each resend (ms). */
 export const RESEND_MS = [1000, 3000, 10_000];
@@ -69,15 +115,33 @@ async function sent(
   send: Send,
   body: unknown,
   key: string,
+  signal: AbortSignal,
 ): Promise<{ answer?: StartAnswer; resent: boolean }> {
+  // Also when what sends does not listen to the signal: the page moves on at once.
+  const left = new Promise<undefined>((go) => {
+    signal.addEventListener('abort', () => go(undefined), { once: true });
+  });
   for (let i = 0; ; i++) {
-    const answer = await send(body, key);
+    const answer = await Promise.race([send(body, key, signal), left]);
+    if (signal.aborted) return { resent: true };
     if (!lost(answer)) return { answer, resent: i > 0 };
     const wait = RESEND_MS[i];
     if (wait === undefined) return { resent: true };
-    await new Promise((go) => setTimeout(go, wait));
+    await Promise.race([new Promise((go) => setTimeout(go, wait)), left]);
+    if (signal.aborted) return { resent: true };
   }
 }
+
+const NOT_SENT: StartAnswer = {
+  ok: false,
+  status: 0,
+  data: { error: 'start_not_sent', message: 'You left before it was sent: nothing was started.' },
+};
+const LEFT: StartAnswer = {
+  ok: false,
+  status: 0,
+  data: { error: 'start_left', message: START_LEFT },
+};
 
 /**
  * Starts a run at `path`, once. undefined: no answer came, and whether it started is not known
@@ -89,15 +153,34 @@ export async function startOnce(
   body: unknown,
   send: Send,
   options: {
+    /** Ends with the page (or the dialog) the run was asked for on (useHere). */
+    signal: AbortSignal;
     ask?: (question: string, options: AskOptions) => Promise<boolean>;
     again?: unknown;
-  } = {},
+  },
 ): Promise<StartAnswer | undefined> {
-  const before = kept()[path]?.key;
+  // Left between the yes and here: nothing was sent, and nothing is.
+  if (options.signal.aborted) return NOT_SENT;
+  const person = personShown();
+  const mine = `${person ?? ''} ${path}`;
+  const before = kept()[mine]?.key;
   const key = before ?? newKey();
   // Kept from the start: a page closed while it waits has not heard the answer either.
-  keep(path, key);
-  const { answer, resent } = await sent(send, body, key);
+  keep(mine, key);
+  const end = new AbortController();
+  const ends = () => end.abort();
+  options.signal.addEventListener('abort', ends);
+  going.add(end);
+  say();
+  const { answer, resent } = await sent(send, body, key, end.signal).finally(() => {
+    options.signal.removeEventListener('abort', ends);
+    going.delete(end);
+    say();
+  });
+  if (end.signal.aborted) {
+    if (personShown() === person) sayStartLeft(true);
+    return LEFT;
+  }
   if (!answer) return undefined;
   const other = errorOf(answer) === 'idempotency_mismatch';
   if (before && (answer.replayed || other)) {
@@ -108,9 +191,10 @@ export async function startOnce(
         : `The start before this one got no answer here, but it did start a run${run?.number ? ` (run #${run.number})` : ''}. Start another run${run?.mode === 'real' ? ', for real' : ''}?`,
       { yes: 'Start another', no: other ? 'Cancel' : 'Open that run', cancelFirst: true },
     );
+    if (options.signal.aborted) return NOT_SENT;
     if (!yes) {
       if (!other) {
-        keep(path, undefined);
+        keep(mine, undefined);
         return answer;
       }
       return {
@@ -122,11 +206,11 @@ export async function startOnce(
         },
       };
     }
-    keep(path, undefined);
+    keep(mine, undefined);
     return startOnce(path, options.again ?? body, send, options);
   }
   // A refusal says nothing of an earlier try (a sign-in that ended is said before the key is looked
   // at), and a failure of the server may have come after the run was made: the key still knows.
-  if (answer.ok || (!before && !resent && answer.status < 500)) keep(path, undefined);
+  if (answer.ok || (!before && !resent && answer.status < 500)) keep(mine, undefined);
   return answer;
 }

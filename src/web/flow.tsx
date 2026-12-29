@@ -48,6 +48,7 @@ import {
   verdictMark,
 } from './scenarios';
 import { StartFrom, type StartWhat } from './startFrom';
+import { useHere } from './startHold';
 import { stopsIn } from './stepBar';
 import type { ThemeChoice } from './theme';
 import {
@@ -557,6 +558,7 @@ export function FlowPage({
   const viewerOf = editing && !at ? `${viewer}&tab=${encodeURIComponent(tab)}` : viewer || '';
   const canvas = useHeldCanvas({ key: frameKey, src: viewerOf }, !!editing && !at);
   // AFS-314: a slow server took seconds to open the draft with nothing said: Edit says it opens.
+  const onPage = useHere();
   const [opening, setOpening] = useState(false);
   const edit = async () => {
     if (!project || opening) return;
@@ -741,7 +743,7 @@ export function FlowPage({
   const restart =
     shownRun && !runGoing && mayStopShown
       ? () => {
-          void api.relaunchRun(shownRun.id).then(
+          void api.relaunchRun(shownRun.id, undefined, onPage()).then(
             (next) => {
               setStartedHere((had) => new Set([...had, next.id]));
               tellFrame(frame(), { type: 'afs-show-run', id: next.id });
@@ -979,6 +981,8 @@ export function FlowPage({
                     <Link to={`/runs/${r.id}`}>
                       #{r.number} <RunWords state={shownState(r)} against={r.decidedAgainst} />
                     </Link>
+                    {/* R6T6-6: a run of another branch ran another version of the flow, maybe. */}
+                    {r.ref && r.ref !== project?.gitRef ? ` on ${r.ref}` : ''}
                   </span>
                 ))}
               </span>
