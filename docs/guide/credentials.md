@@ -155,7 +155,8 @@ encrypted with a 32-byte **master key** kept outside the database:
 
 `secrets rotate` opens every stored certificate key before it changes anything, and says which one
 stops it. With `AFS_MASTER_KEY` it prints the new key before the secrets are sealed with it, and
-again at the end: keep both keys until it has ended.
+again at the end: keep both keys until it has ended. When it was cut off just before its last step,
+the server does not start and says which file (`master.key.new`) to put in place.
 
 The [API reference](/docs/api) lists every `/api/v2/workspaces/:id/credentials` and
 `/credentials/:id` call and who may make it.
