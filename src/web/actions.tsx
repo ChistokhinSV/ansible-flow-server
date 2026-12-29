@@ -1164,7 +1164,6 @@ export function ActionFormView({
                 Copy a link with these values
               </button>
             )}
-            <Link to="/operations">Back to operations</Link>
           </div>
           {copied && (
             <p className="muted small" role="status">
@@ -1174,20 +1173,13 @@ export function ActionFormView({
           {byHand && <Copyable text={byHand} label="the link" />}
         </form>
       )}
-      <p className="muted small">
-        {f.ask.length ? `Questions about it: ask ${f.ask.join(' or ')}.` : ''}
-        {f.operationPage && (
-          <>
-            {' '}
-            <Link to={f.operationPage}>Its operation</Link>
-          </>
-        )}
-        {f.editPage && (
-          <>
-            {' '}
-            <Link to={f.editPage}>Change this operation</Link>
-          </>
-        )}
+      {f.ask.length > 0 && (
+        <p className="muted small">Questions about it: ask {f.ask.join(' or ')}.</p>
+      )}
+      <p className="links">
+        {!f.blocked && <Link to="/operations">Back to operations</Link>}
+        {f.operationPage && <Link to={f.operationPage}>Its operation</Link>}
+        {f.editPage && <Link to={f.editPage}>Change this operation</Link>}
       </p>
     </section>
   );

@@ -1363,12 +1363,7 @@ function BranchesPanel({
       <div className="section-head">
         <h2 id="branches">Branches</h2>
         {mayChange && branches.length > 0 && !adding && (
-          <button
-            type="button"
-            className="primary"
-            ref={newBranch}
-            onClick={() => setAdding(true)}
-          >
+          <button type="button" className="primary" ref={newBranch} onClick={() => setAdding(true)}>
             New branch
           </button>
         )}

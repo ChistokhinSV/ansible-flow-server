@@ -553,13 +553,13 @@ function HandOver({
   const takers = schedule.owner.gone ? [...services, me] : services;
   if (!takers.length) return null;
   return (
-    <div className="field">
+    <div className="field hand-over">
       <label htmlFor={id}>
         {schedule.owner.gone
           ? 'Hand to a service account or yourself'
           : 'Hand to a service account'}
       </label>
-      <div className="row">
+      <div className="field-with">
         <select id={id} value={to} onChange={(e) => setTo(e.target.value)}>
           <option value="">(choose)</option>
           {takers.map((u) => (
@@ -672,6 +672,7 @@ export function SchedulesSection({
         {mayManage && open !== 'new' && (
           <button
             type="button"
+            className="primary"
             data-opens="new"
             onClick={() => closeForm(open, () => setOpen('new'))}
           >
@@ -706,9 +707,56 @@ export function SchedulesSection({
       )}
       {list.data?.map((s) => (
         <article key={s.id} className="schedule" aria-label={s.name}>
-          <h3>
-            {s.name} {!s.enabled && <span className="badge">{offWord(s)}</span>}
-          </h3>
+          <div className="section-head">
+            <h3>
+              {s.name} {!s.enabled && <span className="badge">{offWord(s)}</span>}
+            </h3>
+            {mayManage && open !== s.id && (
+              <div className="actions">
+                <button
+                  type="button"
+                  aria-label={`Change ${s.name}`}
+                  data-opens={s.id}
+                  onClick={() =>
+                    closeForm(open, () => {
+                      setError(undefined);
+                      setOpen(s.id);
+                    })
+                  }
+                >
+                  Change
+                </button>
+                {(s.enabled || !passed(s)) && (
+                  <button
+                    type="button"
+                    aria-label={`${s.enabled ? 'Pause' : 'Resume'} ${s.name}`}
+                    onClick={() =>
+                      act(() => api.changeSchedule(config, s.id, { enabled: !s.enabled }))
+                    }
+                  >
+                    {s.enabled ? 'Pause' : 'Resume'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="danger"
+                  aria-label={`Delete ${s.name}`}
+                  onClick={async () => {
+                    if (
+                      await ask(`Delete the schedule "${s.name}"?`, { yes: 'Delete', danger: true })
+                    )
+                      void act(async () => {
+                        await api.deleteSchedule(config, s.id);
+                        setSaid(`Deleted the schedule "${s.name}"`);
+                        head.current?.focus({ preventScroll: true });
+                      });
+                  }}
+                >
+                  Delete
+                </button>
+              </div>
+            )}
+          </div>
           {/* AFS-210: turned off by the server (its flow moved or deleted): why, and the way on. */}
           {!s.enabled && s.offWhy && (
             <p className="notice warn" data-off-why>
@@ -839,51 +887,6 @@ export function SchedulesSection({
               )}
             </dd>
           </dl>
-          {mayManage && open !== s.id && (
-            <div className="actions">
-              <button
-                type="button"
-                aria-label={`Change ${s.name}`}
-                data-opens={s.id}
-                onClick={() =>
-                  closeForm(open, () => {
-                    setError(undefined);
-                    setOpen(s.id);
-                  })
-                }
-              >
-                Change
-              </button>
-              {(s.enabled || !passed(s)) && (
-                <button
-                  type="button"
-                  aria-label={`${s.enabled ? 'Pause' : 'Resume'} ${s.name}`}
-                  onClick={() =>
-                    act(() => api.changeSchedule(config, s.id, { enabled: !s.enabled }))
-                  }
-                >
-                  {s.enabled ? 'Pause' : 'Resume'}
-                </button>
-              )}
-              <button
-                type="button"
-                className="danger"
-                aria-label={`Delete ${s.name}`}
-                onClick={async () => {
-                  if (
-                    await ask(`Delete the schedule "${s.name}"?`, { yes: 'Delete', danger: true })
-                  )
-                    void act(async () => {
-                      await api.deleteSchedule(config, s.id);
-                      setSaid(`Deleted the schedule "${s.name}"`);
-                      head.current?.focus({ preventScroll: true });
-                    });
-                }}
-              >
-                Delete
-              </button>
-            </div>
-          )}
           {mayManage && open === s.id && (
             <ScheduleForm
               config={config}

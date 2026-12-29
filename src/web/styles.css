@@ -625,6 +625,8 @@ select:focus-visible {
 input[type="radio"],
 input[type="checkbox"] {
   accent-color: var(--accent);
+  /* A box starts at the edge of the field labels above it. */
+  margin-left: 0;
 }
 fieldset {
   border: 0;
@@ -2629,8 +2631,14 @@ html:has(.env-spec .form > .actions) {
 
 /* AFS-94: many choices (a configuration's credentials) fill columns, not one long list. */
 .choices.grid {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr));
   column-gap: 1.5rem;
+}
+.choices.grid > .inline {
+  align-items: flex-start;
+}
+.choices.grid > .inline > input {
+  margin-top: 0.3rem;
 }
 .choices.grid > legend,
 .choices.grid > small,
@@ -3712,8 +3720,10 @@ td time {
 .scroll {
   --scroll-cue: color-mix(in srgb, var(--fg) 24%, transparent);
   background:
-    linear-gradient(to right, var(--scroll-bg, var(--bg)) 40%, transparent) left / 1.5rem 100% no-repeat local,
-    linear-gradient(to left, var(--scroll-bg, var(--bg)) 40%, transparent) right / 1.5rem 100% no-repeat local,
+    linear-gradient(to right, var(--scroll-bg, var(--bg)) 40%, transparent) left / 1.5rem 100%
+    no-repeat local,
+    linear-gradient(to left, var(--scroll-bg, var(--bg)) 40%, transparent) right / 1.5rem 100%
+    no-repeat local,
     radial-gradient(farthest-side at 0 50%, var(--scroll-cue), transparent) left / 0.6rem 100%
     no-repeat scroll,
     radial-gradient(farthest-side at 100% 50%, var(--scroll-cue), transparent) right / 0.6rem 100%
@@ -3753,7 +3763,6 @@ td time {
 /* A launch form's groups take their row's height from the start (see launch.tsx). */
 .group-slot {
   min-height: 2.25rem;
-  margin-top: 6px;
   display: flex;
   align-items: center;
 }
@@ -8219,7 +8228,7 @@ button.awx-step.done:hover {
 .wk-tag {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   padding: 0 7px;
   border-radius: 999px;
   background: var(--raised);
@@ -8492,6 +8501,10 @@ fieldset.tg-editor :is(input:not([type="radio"], [type="checkbox"]), select) {
   padding: 2px 6px;
   font-size: 13px;
 }
+fieldset.tg-editor > small,
+.tg-add small {
+  font-size: 13px;
+}
 fieldset.tg-editor.invalid > legend {
   color: var(--bad);
 }
@@ -8580,6 +8593,9 @@ fieldset.tg-when {
   gap: 3px;
   min-width: 0;
 }
+fieldset.tg-when > legend {
+  margin-bottom: 3px;
+}
 .tg-chips {
   display: flex;
   flex-wrap: wrap;
@@ -8644,7 +8660,7 @@ fieldset.tg-when {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 12px;
-  margin-top: 4px;
+  margin-top: var(--near);
 }
 .tg-add button {
   min-height: 26px;
@@ -8653,7 +8669,7 @@ fieldset.tg-when {
 }
 .tg-warning,
 .tg-summary {
-  margin: 4px 0 0;
+  margin: var(--near) 0 0;
   font-size: 13px;
   overflow-wrap: anywhere;
 }

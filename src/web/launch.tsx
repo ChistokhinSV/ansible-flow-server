@@ -1177,7 +1177,6 @@ function WillRun({
         <dd data-will-approvals>{approvalWords(approvals, real)}</dd>
       </dl>
       {real && nobody && <NobodyDecides of={nobody} launching />}
-      <OlderState lost={form.commitsLost} project={`/w/${workspace}/${project}`} />
       {form.inventoryProblem && (
         <p className="notice error" role="note" data-inventory-problem>
           A run will not start: {form.inventoryProblem}
@@ -3126,6 +3125,8 @@ export function LaunchConfigPage({
                     {saved}
                   </p>
                 )}
+                {/* Above the button at every width: "What will happen" is under the form on a phone. */}
+                <OlderState lost={form.data?.commitsLost} project={base(workspace, key)} />
                 {/* AFS-94: Launch is first and the only filled button. AFS-191: and the form's submit,
                   so Enter in a field launches (asking first as the button does); who may not launch
                   gets What would run. */}
@@ -3816,26 +3817,28 @@ function ConfigFields({
       </div>
       {/* AFS-424: the workspace's inventories, offered when it has some. */}
       {!!keptInventories.data?.length && (
-        <Labelled
-          label="Hosts from"
-          hint="A workspace inventory, kept by this server, or an inventory of the repository."
-          problem={at('inventoryId')}
-        >
-          {(props) => (
-            <select
-              {...props}
-              value={input.inventoryId ?? ''}
-              onChange={(e) => set('inventoryId', e.target.value)}
-            >
-              <option value="">the repository</option>
-              {keptInventories.data?.map((i) => (
-                <option key={i.id} value={i.id}>
-                  {i.name} (workspace inventory)
-                </option>
-              ))}
-            </select>
-          )}
-        </Labelled>
+        <div className="pair">
+          <Labelled
+            label="Hosts from"
+            hint="A workspace inventory, kept by this server, or an inventory of the repository."
+            problem={at('inventoryId')}
+          >
+            {(props) => (
+              <select
+                {...props}
+                value={input.inventoryId ?? ''}
+                onChange={(e) => set('inventoryId', e.target.value)}
+              >
+                <option value="">the repository</option>
+                {keptInventories.data?.map((i) => (
+                  <option key={i.id} value={i.id}>
+                    {i.name} (workspace inventory)
+                  </option>
+                ))}
+              </select>
+            )}
+          </Labelled>
+        </div>
       )}
       <div className="pair">
         <Labelled
