@@ -439,6 +439,52 @@ for (const [name, config] of databases) {
         await call('rita', 'DELETE', at(`/${id}`));
       });
 
+      it('made while the clock was a day ahead, it does not pass over the next day (R6T4)', async () => {
+        const id = (
+          await call('rita', 'POST', at(), {
+            name: 'Daily check',
+            kind: 'cron',
+            cron: '0 2 * * *',
+            timezone: 'UTC',
+            mode: 'check',
+          })
+        ).json().id as string;
+        const real = (await row(id)).next_at as string;
+        const next = new Date(Date.parse(real) + 86_400_000).toISOString();
+        const set = (values: object) =>
+          db().updateTable('schedule').set(values).where('id', '=', id).execute();
+        await set({ next_at: next });
+        await schedules.tick();
+        expect((await row(id)).next_at).toBe(real);
+        // One that fired at that very time, and whose clock was put right by a moment, waits.
+        for (const fired of [30_000, -30_000]) {
+          await set({
+            next_at: next,
+            last_at: new Date(Date.parse(real) + fired).toISOString(),
+          });
+          await schedules.tick(new Date(Date.parse(real) - 45_000));
+          expect((await row(id)).next_at).toBe(next);
+        }
+        await call('rita', 'DELETE', at(`/${id}`));
+      });
+
+      it('is made and turned on when the source is back, without waiting for the next look (R6T4)', async () => {
+        const body = { name: 'After the outage', kind: 'cron', cron: '0 2 * * *', timezone: 'UTC' };
+        const failed = () =>
+          db()
+            .updateTable('project')
+            .set({ sync_state: 'error', sync_error: 'Git did not finish in 120 seconds' })
+            .where('id', '=', project)
+            .execute();
+        await failed();
+        const made = await call('rita', 'POST', at(), { ...body, enabled: false });
+        expect(made.statusCode, made.body).toBe(201);
+        const { id } = made.json();
+        await failed();
+        expect((await call('rita', 'PATCH', at(`/${id}`), { enabled: true })).statusCode).toBe(200);
+        await call('rita', 'DELETE', at(`/${id}`));
+      });
+
       it('a skipped time says why it was missed (R2T3-10)', async () => {
         const skipped = async (tick: (server: Schedules, due: number) => Promise<unknown>) => {
           const id = await once('Passed over', { missed: 'skip' });

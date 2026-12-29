@@ -155,7 +155,7 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
               : 422;
       return reply.code(status).send({ error: e.code, message: e.message });
     }
-    if (e instanceof GitError)
+    if (e instanceof GitError && !e.code)
       return reply.code(422).send({ error: 'invalid', message: e.message });
     throw e;
   };

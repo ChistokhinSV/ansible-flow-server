@@ -194,6 +194,51 @@ describe('a project the server hosts', () => {
     expect(await must(other, 'rev-parse', 'HEAD')).toBe(second);
   });
 
+  it('on a full disk it is still cloned, and a push is refused in plain words (R6T4)', async () => {
+    const project = await hosted();
+    const dir = await clone(project, admin, 'before');
+    await must(dir, 'checkout', '--quiet', '-B', 'main');
+    await commit(dir, { a: '1\n' });
+    await must(dir, 'push', '--quiet', 'origin', 'main');
+    const full = vi.spyOn(git, 'isFull').mockReturnValue(true);
+    const run = vi.spyOn(git as unknown as { run(args: string[]): Promise<Buffer> }, 'run');
+    await clone(project, admin, 'meanwhile');
+    expect(run.mock.calls.map(([args]) => args[0])).not.toContain('symbolic-ref');
+    const more = await commit(dir, { a: '2\n' });
+    const refused = await client(dir, 'push', 'origin', 'main');
+    expect(refused.ok).toBe(false);
+    expect(refused.err).toMatch(/remote: The disk of the server, .* is full, so this was not done/);
+    // A save from the pages: 503 with the same words, not a refusal of the source.
+    run.mockRejectedValue((git as unknown as { full(): Error }).full());
+    const saved = await app.inject({
+      method: 'POST',
+      url: `/api/v2/projects/${project.id}/files`,
+      headers: { authorization: `Bearer ${admin}` },
+      payload: { changes: [{ op: 'write', path: 'b', text: '1' }] },
+    });
+    run.mockRestore();
+    expect([saved.statusCode, saved.json().message]).toEqual([
+      503,
+      expect.stringContaining('The disk of the server'),
+    ]);
+    full.mockRestore();
+    await must(dir, 'push', '--quiet', 'origin', 'main');
+    expect((await getProject(database.db, project.id))?.commit).toBe(more);
+  });
+
+  it('says that its own disk is full, and not that the Git host has none (R6T4)', async () => {
+    const said = git as unknown as { noSpace(said: string): boolean };
+    const no = 'No space left on device';
+    expect(said.noSpace(`fatal: unable to write loose object file: ${no}`)).toBe(true);
+    expect(said.noSpace(`remote: fatal: write error: ${no}\nfatal: early EOF`)).toBe(false);
+    // Git does not always give the reason: then the disk is asked.
+    const lock = "error: couldn't close 'HEAD.lock'";
+    expect(said.noSpace(lock)).toBe(false);
+    vi.spyOn(git, 'isFull').mockReturnValue(true);
+    expect(said.noSpace(lock)).toBe(true);
+    expect(said.noSpace('fatal: not a valid object name')).toBe(false);
+  });
+
   it('keeps the history of the branch that runs; other branches are free', async () => {
     const project = await hosted();
     const dir = await clone(project, admin, 'work');

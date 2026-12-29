@@ -155,7 +155,7 @@ export function registerFirstCheck(app: FastifyInstance, deps: FirstCheckDeps): 
         ...('files' in e && e.files ? { files: e.files } : {}),
       });
     }
-    if (e instanceof GitError)
+    if (e instanceof GitError && !e.code)
       return reply.code(422).send({ error: 'invalid', message: e.message });
     throw e;
   };

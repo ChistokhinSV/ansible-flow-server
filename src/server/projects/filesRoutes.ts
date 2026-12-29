@@ -242,7 +242,7 @@ export function registerFiles(app: FastifyInstance, deps: FilesRouteDeps): void 
             ...(e.head ? { head: e.head } : {}),
           });
         // A source that refused the push: its reason, without what git said around it.
-        if (e instanceof GitError)
+        if (e instanceof GitError && !e.code)
           return reply.code(400).send({ error: 'source_refused', message: e.message });
         throw e;
       }

@@ -457,6 +457,10 @@ type Clock = () => Date;
 /** How many projects start their schedules at once, and for how long one counts as starting. */
 const LANES = 8;
 const LANE_MS = 5_000;
+/** How long a schedule being saved waits for a source that could not be read the last time. */
+const SOURCE_MS = 15_000;
+/** A clock set back by less than this counts as put right by a moment: no time is fired again. */
+const MOMENT_MS = 60 * 60_000;
 /** A schedule changed again and again while it is started: given up after so many. */
 const CHANGES = 10;
 
@@ -557,10 +561,29 @@ export class Schedules {
   }
 
   /**
+   * A project whose source failed at the last look is looked at again: the source may be back, and
+   * the schedule is not refused for what was. One that stays silent is waited for only so long.
+   */
+  private async sourceBack(projectId: string): Promise<void> {
+    const project = await getProject(this.db, projectId);
+    if (!project?.gitUrl || project.sync.state !== 'error') return;
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<void>((done) => {
+      timer = setTimeout(done, SOURCE_MS);
+    });
+    try {
+      await Promise.race([this.deps.sync.sync(projectId), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
    * Checks that the launch the schedule asks for could run now (the inputs it lacks, a commit
    * that is not there) and names no secret input: a schedule runs with nobody to type one.
    */
   private async launchable(config: LaunchConfig, s: ReturnType<typeof settled>, strict = true) {
+    if (strict) await this.sourceBack(config.project);
     const prepared = await prepareLaunch(this.deps, config, requestOf(s), false);
     const fields = prepared.form?.fields ?? [];
     if (!prepared.ok) {
@@ -1046,7 +1069,8 @@ export class Schedules {
    * AFS-499: a schedule that fired while the server's clock was ahead was moved on to a next time
    * far away, and would say nothing until then once the clock is right. Its next time is by the
    * clock of now again. Only when at least one whole time would be passed over: a clock set back
-   * by a moment must not fire the time it just fired once more.
+   * by a moment must not fire the time it just fired once more. R6T4: so too with one time passed
+   * over that this schedule never fired at: it was made, or changed, while the clock was ahead.
    */
   private async clockSetBack(now: Date): Promise<void> {
     const rows = await this.db
@@ -1059,7 +1083,11 @@ export class Schedules {
     for (const row of rows) {
       const next = nextTime(row, now);
       const second = next ? nextTime(row, new Date(next)) : null;
-      if (!second || (row.next_at as string) <= second) continue;
+      if (!next || !second) continue;
+      const fired =
+        firingOf(row) !== undefined ||
+        (row.last_at !== null && Date.parse(row.last_at) >= Date.parse(next) - MOMENT_MS);
+      if ((row.next_at as string) <= (fired ? second : next)) continue;
       const moved = await this.db
         .updateTable('schedule')
         .set({ next_at: next })

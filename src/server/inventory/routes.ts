@@ -239,7 +239,7 @@ export function registerInventory(app: FastifyInstance, deps: InventoryRouteDeps
             ...(e.files ? { files: e.files } : {}),
             ...(e.head ? { head: e.head } : {}),
           });
-        if (e instanceof GitError)
+        if (e instanceof GitError && !e.code)
           return reply.code(400).send({ error: 'source_refused', message: e.message });
         throw e;
       }
