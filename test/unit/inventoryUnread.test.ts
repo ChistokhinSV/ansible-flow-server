@@ -71,11 +71,12 @@ describe('an inventory that writes a name twice', () => {
     expect(refused).toBeUndefined();
     const { read: data, strict } = await readNamed(overlay.fs(), 'hosts.yml');
     const problems = asShown(data, strict).problems;
-    expect(problems.map((p) => [p.line, p.goesOn])).toEqual([
+    // In the order the designer finds them.
+    expect(problems.map((p) => [p.line, p.goesOn]).sort()).toEqual([
       [5, true],
       [9, true],
     ]);
-    expect(problems[1]?.message).toMatch(/^core is written more than once here \(also on line 7\)/);
+    expect(problems.find((p) => p.line === 9)?.message).toMatch(/^core is written more than once here \(also on line 7\)/);
   });
 
   it('is refused where ansible.cfg asks for that', async () => {

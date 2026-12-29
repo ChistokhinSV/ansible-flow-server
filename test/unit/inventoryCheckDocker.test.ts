@@ -284,7 +284,8 @@ describe.skipIf(!image)('the inventory of a run in the engine (R2T6-1)', () => {
       const { run: r } = await run(inventory, 'all');
       expect(r.state).toBe('failed');
       expect(r.error).toContain(`Not started: Ansible could not read the inventory ${file}`);
-      expect(r.error).toContain('inventory_ignore_patterns');
+      // The way out, as the server's check or the designer's says it.
+      expect(r.error).toMatch(/inventory_ignore_patterns|an ending Ansible skips/);
     }
   }, 600_000);
 
