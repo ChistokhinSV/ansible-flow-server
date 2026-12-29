@@ -390,7 +390,12 @@ export function DirectoriesSection({ groups }: { groups: Group[] }) {
       <div className="section-head">
         <h2 id="directories">Directories (LDAP, Active Directory)</h2>
         {!editing && (
-          <button type="button" data-opens="new" onClick={() => setEditing({ ...EMPTY })}>
+          <button
+            type="button"
+            className="primary"
+            data-opens="new"
+            onClick={() => setEditing({ ...EMPTY })}
+          >
             Add a directory
           </button>
         )}

@@ -631,7 +631,7 @@ export function AwxImportPage({
         </div>
         {/* AFS-303: a Scroll, so on a phone each template is a block (no sideways box), and the
             pick box sits in the template's cell: a column of its own was an empty strip there. */}
-        <Scroll className="awx-table-box">
+        <Scroll className="awx-table-box plain">
           <table className="awx-table awx-templates">
             <thead>
               <tr>

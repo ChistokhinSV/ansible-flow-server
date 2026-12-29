@@ -150,6 +150,19 @@
   }
 }
 
+/* One set of distances. Between controls of one row, and between a control and the words about it:
+   8px. Between rows of a group: 12px. Between groups: 24px. A control never touches anything
+   (test/layout looks at every page for it).
+   Where things go: a page's actions at the right end of its title, a section's at the right end of
+   its heading; a form's main action first, the ones like it beside it, what only tidies at the
+   row's end, another way to do it on a line of its own; filters as one row of fields with the quick
+   choices under them. */
+:root {
+  --near: 8px;
+  --row: 12px;
+  --group: 24px;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -526,8 +539,20 @@ button.link:hover:not(:disabled) {
 }
 .actions {
   display: flex;
-  gap: 0.6rem;
+  gap: var(--near);
   flex-wrap: wrap;
+}
+/* Buttons under facts or fields, and words under buttons or a field, stand apart from them. */
+:is(.facts, .field, .pair, .output, .scroll) + .actions,
+.actions + :is(.field, .form, .actions, .notice, .facts) {
+  margin-top: var(--row);
+}
+.form > .actions + :is(.actions, .field, .notice, .facts),
+.form > :is(.field, .pair, .facts, .scroll) + .actions {
+  margin-top: 0;
+}
+:is(.actions, button, a.button) + :is(p, small) {
+  margin-top: var(--near);
 }
 /* AFS-254: an action's links and buttons in a row sit on one line, a link beside a button too. */
 .progress .actions,
@@ -558,6 +583,12 @@ button.link:hover:not(:disabled) {
 .input-origin {
   display: block;
   overflow-wrap: anywhere;
+}
+/* A heading of a group of fields starts and looks as a field's label does (a legend has a padding
+   of its own, and a grid's gap does not reach it). */
+legend {
+  padding: 0;
+  margin-bottom: 0.35rem;
 }
 .field label,
 legend {
@@ -671,6 +702,7 @@ section + .panel {
   padding: 1.5rem 0;
 }
 .notice {
+  margin: 0 0 var(--row);
   border-radius: 10px;
   padding: 0.7rem 0.9rem;
   background: var(--panel);
@@ -681,7 +713,17 @@ section + .panel {
 }
 .notice.ok {
   background: var(--ok-bg);
-  margin-bottom: 1rem;
+}
+.notice > :last-child {
+  margin-bottom: 0;
+}
+.notice:has(+ :is(.tabs, .columns, .panel, section)) {
+  margin-bottom: var(--group);
+}
+/* In a form and other grids the gap makes the room. */
+.form > .notice,
+.field > .notice {
+  margin: 0;
 }
 .notice.warn {
   background: var(--warn-bg);
@@ -737,6 +779,14 @@ section + .panel {
 .facts dd {
   margin: 0;
   overflow-wrap: anywhere;
+}
+/* Links that lead on from a form or a page: one line, one size, set apart from its buttons. */
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: var(--row);
+  font-size: 14px;
 }
 .copyable {
   display: flex;
@@ -953,16 +1003,22 @@ td.detail code {
   cursor: pointer;
 }
 
-/* --- launch configurations */
-.panel-head {
+/* A section's heading, and at its right end what can be done or opened there. */
+.panel-head,
+.section-head {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 0.5rem 1rem;
+  gap: var(--near) 1rem;
+  margin-bottom: var(--row);
 }
-.panel-head h2 {
+:is(.panel-head, .section-head) :is(h2, h3, .actions) {
   margin: 0;
+}
+:is(.panel-head, .section-head) a:not(.button) {
+  font-size: 13px;
+  text-decoration: none;
 }
 .pair {
   display: grid;
@@ -1109,11 +1165,27 @@ code.wrap {
 /* A launch configuration's schedules (AFS-34). */
 .schedule {
   border-top: 1px solid var(--line);
-  padding-top: 0.75rem;
-  margin-top: 0.75rem;
+  padding-top: var(--row);
+  margin-top: var(--group);
 }
-.schedule h3 {
-  margin: 0 0 0.5rem;
+/* A field and the button that sends it, in one row no wider than a form. */
+.field-with {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--near);
+  max-width: 480px;
+}
+.field-with > :is(input, select) {
+  flex: 1 1 14rem;
+  width: auto;
+  min-width: 0;
+}
+.schedule > .hand-over {
+  margin-top: var(--row);
+}
+/* A form opened under what it changes. */
+.schedule > .form {
+  margin-top: var(--group);
 }
 
 /* Execution environments (AFS-32): a build's log, and short lists. */
@@ -1801,20 +1873,6 @@ textarea.code {
 .home-split > :last-child {
   flex: 1 1 260px;
   min-width: 0;
-}
-.section-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 1rem;
-  margin-bottom: 0.6rem;
-}
-.section-head h2 {
-  margin: 0;
-}
-.section-head a {
-  font-size: 13px;
-  text-decoration: none;
 }
 .waiting {
   list-style: none;
@@ -3654,8 +3712,8 @@ td time {
 .scroll {
   --scroll-cue: color-mix(in srgb, var(--fg) 24%, transparent);
   background:
-    linear-gradient(to right, var(--bg) 40%, transparent) left / 1.5rem 100% no-repeat local,
-    linear-gradient(to left, var(--bg) 40%, transparent) right / 1.5rem 100% no-repeat local,
+    linear-gradient(to right, var(--scroll-bg, var(--bg)) 40%, transparent) left / 1.5rem 100% no-repeat local,
+    linear-gradient(to left, var(--scroll-bg, var(--bg)) 40%, transparent) right / 1.5rem 100% no-repeat local,
     radial-gradient(farthest-side at 0 50%, var(--scroll-cue), transparent) left / 0.6rem 100%
     no-repeat scroll,
     radial-gradient(farthest-side at 100% 50%, var(--scroll-cue), transparent) right / 0.6rem 100%
@@ -3668,7 +3726,7 @@ td time {
   .scroll th:last-child:has(.sr-only) {
     position: sticky;
     right: 0;
-    background: var(--bg);
+    background: var(--scroll-bg, var(--bg));
     padding-left: 0.5rem;
     box-shadow: -10px 0 8px -8px var(--scroll-cue);
   }
@@ -4121,10 +4179,6 @@ fieldset.field.pick {
   padding: 0;
   margin: 0;
   min-width: 0;
-}
-fieldset.field.pick legend {
-  padding: 0;
-  margin-bottom: 0.35rem;
 }
 .progress-headline {
   display: flex;
@@ -6220,16 +6274,43 @@ a.button.quiet:hover {
   font-size: 12px;
   font-weight: 500;
 }
-.ledger .scroll {
-  background: none;
+/* One look for tables: one on a page of its own has the box, text and rows of one with a title bar
+   (plain: the guide's tables, which are text, and the AWX import's list). */
+.scroll:not(.plain) {
+  --scroll-bg: var(--panel);
+  margin: 0 0 var(--row);
+  background-color: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
 }
-.ledger table th,
-.ledger table td {
-  padding: 6px 14px;
+.ledger .scroll {
+  margin: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+.scroll:not(.plain) > table {
   font-size: 13px;
 }
-.ledger tbody tr:nth-child(even) > td {
-  background: var(--table-zebra);
+.scroll:not(.plain) > table > tbody:last-child > tr:last-child > td {
+  border-bottom: 0;
+}
+@media (min-width: 641px) {
+  .scroll:not(.plain) > table > * > tr > :is(th, td) {
+    padding: 6px 14px;
+  }
+  .scroll:not(.plain) > table > tbody > tr:nth-child(even) > td {
+    background: var(--table-zebra);
+  }
+}
+/* The buttons of a row are as quiet as its text. */
+@media (min-width: 641px) {
+  .scroll td :is(button, a.button):not(.link, .icon-button) {
+    min-height: 1.875rem;
+    padding: 0.2rem 0.75rem;
+    font-size: 13px;
+    border-radius: 8px;
+  }
 }
 .ledger tr.row-in-place > td {
   background: var(--raised);
@@ -6400,13 +6481,10 @@ a.button.quiet:hover {
   opacity: 0.6;
 }
 @media (max-width: 640px) {
-  .ledger .scroll > table > tbody > tr {
+  .scroll:not(.plain) > table > tbody > tr {
     padding-inline: 14px;
   }
-  .ledger tbody tr:nth-child(even) > td {
-    background: none;
-  }
-  .ledger tbody tr:nth-child(even) {
+  .scroll:not(.plain) > table > tbody > tr:nth-child(even) {
     background: var(--table-zebra);
   }
   .ledger .scroll > table > tbody > tr.ledger-day,
@@ -8059,13 +8137,9 @@ button.awx-step.done:hover {
 }
 
 /* === AFS-329: Govern › Workers, Register a worker, a worker's page (.wk-) ===================== */
-/* VS Code's density: 13px text, rows about 22px. */
-.wk-list table {
-  font-size: 13px;
-}
+/* VS Code's density: 13px text, lines of 16px. */
 .wk-list th,
 .wk-list td {
-  padding: 3px 14px 3px 0;
   line-height: 16px;
   vertical-align: top;
 }
@@ -8694,11 +8768,7 @@ fieldset.tg-when {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.qu-list table {
-  font-size: 13px;
-}
 .qu-list :is(th, td) {
-  padding: 4px 14px 4px 0;
   line-height: 18px;
   vertical-align: top;
 }
@@ -8711,11 +8781,6 @@ fieldset.tg-when {
 .qu-why {
   min-width: 11rem;
   overflow-wrap: anywhere;
-}
-.qu-stop button {
-  min-height: 26px;
-  padding: 0 12px;
-  font-size: 13px;
 }
 .qu-foot {
   margin: 12px 0 0;
@@ -9173,18 +9238,6 @@ button[data-run-stop]:hover:not([aria-disabled="true"]),
   margin: 0 0 0.5rem;
 }
 
-/* ------------------------------------------------------------------------------------------------
-   One set of distances. Between controls of one row, and between a control and the words about it:
-   8px. Between rows of a group: 12px. Between groups: 24px. A control never touches anything.
-   Where things go: a page's actions at the right end of its title; a form's main action first,
-   the ones like it beside it, what only tidies at the row's end, another way to do it on a line of
-   its own; filters as one row of fields with the quick choices under them.
-   --------------------------------------------------------------------------------------------- */
-:root {
-  --near: 8px;
-  --row: 12px;
-  --group: 24px;
-}
 /* The launch form's buttons: launch and look first, keep at the end, debugging under a line. */
 .launch-actions {
   gap: var(--row) var(--near);

@@ -143,7 +143,7 @@ export function WorkspaceInventories({
       <div className="panel-head">
         <h2 id="inventories">Inventories</h2>
         {mayChange && !adding && (
-          <button type="button" onClick={() => setAdding(true)}>
+          <button type="button" className="primary" onClick={() => setAdding(true)}>
             Add inventory
           </button>
         )}

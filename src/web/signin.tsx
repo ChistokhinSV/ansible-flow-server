@@ -386,7 +386,12 @@ export function SignInPage() {
         <div className="section-head">
           <h2 id="providers">Providers</h2>
           {!editing && (
-            <button type="button" data-opens="new" onClick={() => setEditing({ ...EMPTY })}>
+            <button
+              type="button"
+              className="primary"
+              data-opens="new"
+              onClick={() => setEditing({ ...EMPTY })}
+            >
               Add a provider
             </button>
           )}

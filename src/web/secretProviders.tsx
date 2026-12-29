@@ -453,7 +453,12 @@ export function SecretProvidersPage() {
         lead="A value is read when a run starts, used for that run only and never kept."
       >
         {!editing && (
-          <button type="button" data-opens="new" onClick={() => setEditing({ ...EMPTY })}>
+          <button
+            type="button"
+            className="primary"
+            data-opens="new"
+            onClick={() => setEditing({ ...EMPTY })}
+          >
             Add a provider
           </button>
         )}

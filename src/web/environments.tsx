@@ -122,7 +122,7 @@ export function WorkspaceEnvironments({
               </Link>
             )}
             {mayManage && !adding && (
-              <button type="button" onClick={() => setAdding(true)}>
+              <button type="button" className="primary" onClick={() => setAdding(true)}>
                 Add environment
               </button>
             )}

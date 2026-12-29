@@ -284,7 +284,7 @@ export function LaunchConfigsSection({
         <h2 id="launch-configs">Operations</h2>
         {/* AFS-192: a project with no commit has no flow to launch yet. */}
         {mayAdd && project.commit && (
-          <Link to={`${base(workspace, project.key)}/launch/new`} className="button">
+          <Link to={`${base(workspace, project.key)}/launch/new`} className="button primary">
             Add an operation
           </Link>
         )}

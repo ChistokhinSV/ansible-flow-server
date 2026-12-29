@@ -848,7 +848,11 @@ export function WorkspaceCredentials({
       <div className="panel-head">
         <h2 id="credentials">Credentials</h2>
         {admin && open !== 'new' && (
-          <button type="button" onClick={() => closeForm(open, () => setOpen('new'))}>
+          <button
+            type="button"
+            className="primary"
+            onClick={() => closeForm(open, () => setOpen('new'))}
+          >
             Add credential
           </button>
         )}

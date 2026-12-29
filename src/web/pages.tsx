@@ -1363,7 +1363,12 @@ function BranchesPanel({
       <div className="section-head">
         <h2 id="branches">Branches</h2>
         {mayChange && branches.length > 0 && !adding && (
-          <button type="button" ref={newBranch} onClick={() => setAdding(true)}>
+          <button
+            type="button"
+            className="primary"
+            ref={newBranch}
+            onClick={() => setAdding(true)}
+          >
             New branch
           </button>
         )}
@@ -1937,17 +1942,22 @@ export function ProjectPage({
             {/* AFS-109: a flow made in the pages, one commit on the branch. */}
             <div className="section-head">
               <h2 id="flows">Flows</h2>
-              {/* AFS-113: also the first flow of an empty hosted project (its first commit). */}
-              {mayPush && (project.commit || project.hosted) && !newFlow && (
-                <button type="button" onClick={() => setNewFlow(true)}>
-                  New flow
-                </button>
-              )}
-              {/* AFS-46: AWX or AAP templates into flows on a new branch. */}
-              {mayPush && project.commit && (
-                <Link to={`${base}/awx-import`} className="button" data-awx-import-start>
-                  Import from AWX…
-                </Link>
+              {/* One group at the heading's end: apart, the first button stood in the row's middle. */}
+              {mayPush && (project.commit || (project.hosted && !newFlow)) && (
+                <div className="actions">
+                  {/* AFS-46: AWX or AAP templates into flows on a new branch. */}
+                  {project.commit && (
+                    <Link to={`${base}/awx-import`} className="button" data-awx-import-start>
+                      Import from AWX…
+                    </Link>
+                  )}
+                  {/* AFS-113: also the first flow of an empty hosted project (its first commit). */}
+                  {!newFlow && (
+                    <button type="button" className="primary" onClick={() => setNewFlow(true)}>
+                      New flow
+                    </button>
+                  )}
+                </div>
               )}
             </div>
             {newFlow && (

@@ -493,13 +493,24 @@ export function StreamsPage() {
   const landing = useOpenerLanding();
   return (
     <>
-      <PageHead help="event-streaming.md" title="Event streaming" />
+      <PageHead help="event-streaming.md" title="Event streaming">
+        {!editing && (
+          <button
+            type="button"
+            className="primary"
+            data-opens="new"
+            onClick={() => setEditing('new')}
+          >
+            Add a destination
+          </button>
+        )}
+      </PageHead>
       {error && (
         <p className="notice error" role="alert">
           {error}
         </p>
       )}
-      {editing ? (
+      {editing && (
         <section className="panel" aria-labelledby="sink-form">
           <h2 id="sink-form">
             {editing === 'new'
@@ -518,17 +529,6 @@ export function StreamsPage() {
             }}
           />
         </section>
-      ) : (
-        <p>
-          <button
-            type="button"
-            className="primary"
-            data-opens="new"
-            onClick={() => setEditing('new')}
-          >
-            Add a destination
-          </button>
-        </p>
       )}
       <Loading state={list} />
       {list.data?.length === 0 && !editing && (
