@@ -1,7 +1,7 @@
 // R3T3-1: the projects' repositories in a backup. A save writes its objects and then moves the
 // branch, so a repository copied file by file while somebody saves can hold a branch whose commit
 // was not there yet when the objects were read: it opens nowhere. Here the branches are read
-// first and the objects after them (nothing the server does takes objects away), and git goes
+// first and the objects after them (nothing the server does takes objects away; projects/pack.ts moves some into a pack), and git goes
 // through all that the branches need before the backup says that it went well. What belongs to a
 // moment stays out: the checkouts of runs, locks, half-written objects, git's own shortcuts.
 //
@@ -138,7 +138,7 @@ const SINGLE = 100;
 
 /**
  * Its objects: single ones, and packs that are complete. False: some went while it was read. Many
- * single ones (each save leaves some, and nothing packs them on the server) become one pack; when
+ * single ones (each save leaves some, and the server packs them only now and then) become one pack; when
  * git cannot read one of them they are taken as they are, and the check says what it means.
  */
 async function takeObjects(from: string, to: string): Promise<boolean> {

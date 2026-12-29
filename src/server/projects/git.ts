@@ -865,6 +865,25 @@ export class Git {
     });
   }
 
+  /** How many objects of a repository are files of their own; 0 for one that is not there. */
+  async looseObjects(projectId: string): Promise<number> {
+    const cwd = this.mirror(projectId);
+    if (!existsSync(cwd)) return 0;
+    const out = await this.run(['count-objects'], { cwd, timeoutMs: READ_TIMEOUT_MS });
+    return Number.parseInt(out.toString('utf8'), 10) || 0;
+  }
+
+  /**
+   * Puts what the refs need into a pack, and removes the single files that are in one (pack.ts).
+   * Never `gc` nor `repack -a`: those remove objects or packs somebody may be using.
+   */
+  async pack(projectId: string): Promise<void> {
+    await this.run(['repack', '-d', '-l', '-n', '--quiet'], {
+      cwd: this.mirror(projectId),
+      timeoutMs: FETCH_TIMEOUT_MS,
+    });
+  }
+
   /** Brings the mirror up to date with every branch of `url`, signed in with `auth` if given. */
   async fetch(projectId: string, url: string, auth?: GitAuth): Promise<void> {
     const problem = gitUrlProblem(url, this.options.allowLocal);
