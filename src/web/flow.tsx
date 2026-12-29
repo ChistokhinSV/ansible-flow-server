@@ -304,16 +304,6 @@ export function FlowPage({
   };
   const stop = useRef(stopEditing);
   stop.current = stopEditing;
-  // AFS-136: another flow of the page (a copy just made): its forms close and the project is
-  // read again, for the commit that has it.
-  const lastFile = useRef(file);
-  useEffect(() => {
-    if (lastFile.current === file) return;
-    lastFile.current = file;
-    setFileAction(undefined);
-    setSaid(undefined);
-    reloadAll.current();
-  }, [file]);
   // AFS-75: the designer's frame says which commit it shows after an Update.
   const [shown, setShown] = useState<string>();
   // AFS-149: a new commit of the project is a new frame, at that commit.

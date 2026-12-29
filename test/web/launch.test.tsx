@@ -1,7 +1,7 @@
 // The launch pages with the server played by the test: a project's configurations, the launch
 // form (secret inputs hidden, what would run, problems at their fields, Launch, start values),
 // and adding one. AFS-85: the configuration's page in tabs (Launch, Runs, Schedules, Settings).
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { givenTexts, runsWhenEmpty } from '../../src/server/launch/values';
 import { valueWords } from '../../src/web/actions';
@@ -15,6 +15,7 @@ import {
   listSuggestions,
   toggleName,
 } from '../../src/web/launch';
+import { navigate } from '../../src/web/router';
 
 /** AFS-272: Launch names the run it starts. */
 const LAUNCH = /^(Check|Run on) (the devices|\d+ devices?)$/;
@@ -2356,5 +2357,65 @@ describe('a launch runs the plan it was shown', () => {
       await screen.findByText(/Nothing ran: the devices changed since you confirmed/),
     ).toBeTruthy();
     expect(window.location.pathname).toBe('/w/net/core/launch/c1');
+  });
+});
+
+// Launch acts on what its form shows: the form is one operation's, at one branch or commit.
+describe('a launch form is of one operation at one branch', () => {
+  const second = {
+    ...config,
+    id: 'c2',
+    name: 'Core reboot',
+    inputs: { devices: ['core-sw-01'] },
+  };
+  const formOf = (devices: string, more: object = {}) => ({
+    ...form,
+    ...more,
+    fields: form.fields.map((f) => (f.name === 'devices' ? { ...f, text: devices } : f)),
+  });
+  const factsOf = (hosts: string[]) => ({
+    body: {
+      groups: [],
+      facts: {
+        sources: ['inventory/hosts.yaml'],
+        count: hosts.length,
+        hosts,
+        unknown: [],
+        uses: [],
+        prod: [],
+        vault: false,
+        environment: 'ee:1 (docker)',
+      },
+      environment: 'ee:1 (docker)',
+      commit: COMMIT,
+    },
+  });
+  const textIn = (label: RegExp) => (screen.getByLabelText(label) as HTMLInputElement).value;
+
+  it('another operation opened from one starts with its own values, and sends those', async () => {
+    routes = {
+      ...common(dana),
+      'GET /operations/c2': () => ({ body: second }),
+      'GET /operations/c2/form?': () => ({ body: formOf('core-sw-01') }),
+      'POST /operations/c2/check': () => checkOf(formOf('core-sw-01')),
+      'POST /operations/c2/launch': () => ({
+        status: 201,
+        body: { id: 'r9', number: 9, state: 'queued' },
+      }),
+    };
+    window.history.replaceState(null, '', '/w/net/core/launch/c1');
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText(/^devices/), { target: { value: 'fw-edge-02' } });
+    fireEvent.change(screen.getByLabelText(/^retries/), { target: { value: '5' } });
+    act(() => navigate('/w/net/core/launch/c2'));
+    await screen.findByRole('heading', { name: /Core reboot/ });
+    await waitFor(() => expect(textIn(/^devices/)).toBe('core-sw-01'));
+    expect(textIn(/^retries/)).toBe('3');
+    fireEvent.change(screen.getByLabelText(/api_password/), { target: { value: 's3cret-value' } });
+    fireEvent.click(screen.getByRole('button', { name: LAUNCH }));
+    await waitFor(() => expect(window.location.pathname).toBe('/runs/r9'));
+    expect(asked.find((a) => a.key === 'POST /operations/c2/launch')?.body).toMatchObject({
+      inputs: { devices: 'core-sw-01', retries: '3' },
+    });
   });
 });
