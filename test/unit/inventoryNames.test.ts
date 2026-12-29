@@ -258,6 +258,27 @@ describe('a change of an inventory with such names', () => {
     if ('error' in made) return { error: made.error, text: '', renames: [] };
     return { ...made, text: made.writes.find((w) => w.path === path)?.text ?? text };
   };
+  it('a removed group takes no group inside it along, a moved host keeps its address (CR-D9, CR-D10)', async () => {
+    // Refused with a designer that cannot do it, done right with one that can.
+    const nested =
+      'all:\n  children:\n    edge:\n      children:\n        lab:\n          hosts:\n            h01:\n';
+    const gone = await plan('h.yml', nested, { op: 'remove_group', group: 'edge' });
+    if ('error' in gone) expect(gone.error).toMatch(/also remove what is inside it: lab/);
+    else expect(gone.text).toMatch(/lab:\n\s+hosts:\n\s+h01:/);
+    const three =
+      '[a]\nfw-01 ansible_host=192.0.2.1\n\n[b]\nfw-01 ansible_host=192.0.2.2\n\n[c]\nx\n';
+    const moved = await plan('h.ini', three, {
+      op: 'move_host',
+      host: 'fw-01',
+      from: 'a',
+      to: 'c',
+    });
+    if ('error' in moved) expect(moved.error).toMatch(/ansible_host of fw-01 would change/);
+    else expect(moved.text).toContain('192.0.2.2');
+    const plain = await plan('h.ini', three, { op: 'move_host', host: 'x', from: 'c', to: 'a' });
+    expect(plain.text).toContain('[a]\nfw-01 ansible_host=192.0.2.1\nx\n');
+  });
+
   it.each([files[0], files[1]])('keeps each word as it is written (%s)', async (path, text) => {
     const renamed = await plan(path, text, { op: 'rename_host', host: 'bare', to: 'core-01' });
     expect(renamed.text).toBe(text.replace('bare:2222', 'core-01:2222'));

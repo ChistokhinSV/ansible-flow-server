@@ -29,6 +29,7 @@ import { buildVarIndex, type VarIndex } from '@ansible-flow/core/inventory/varIn
 import { ansibleScalar, nodeOf, pairsOf, parseAnsible } from '@ansible-flow/core/yaml/ansible';
 import { isMap, isScalar } from 'yaml';
 import { hostWord, iniHost, nameProblem, renamedWord } from './hostName';
+import { takesMore } from './leaving';
 import { isPaper, paperText, withoutPapers } from './papers';
 import { rangeProblems } from './ranges';
 import {
@@ -454,6 +455,15 @@ export function planNamed(
   return hit ? { error: `${hit}. Nothing was changed.` } : plan;
 }
 
+function planKept(
+  data: InventoryData,
+  ops: readonly InventoryChangeOp[],
+): InventoryPlan | InventoryPlanError {
+  const plan = planInventoryChanges(data, ops);
+  const more = 'error' in plan ? undefined : takesMore(data.texts, ops, plan);
+  return more ? { error: `${more}. Nothing was changed.` } : plan;
+}
+
 /**
  * A host that is written with a port or in quotes keeps them: `bare:2222` renamed to core-01 is
  * `core-01:2222`.
@@ -462,7 +472,7 @@ function planWords(
   data: InventoryData,
   given: readonly InventoryChangeOp[],
 ): InventoryPlan | InventoryPlanError {
-  if (READS_NAMES) return planInventoryChanges(data, given);
+  if (READS_NAMES) return planKept(data, given);
   type Word = Pick<Written, 'raw' | 'word' | 'glued'> & { renamed?: true };
   const words = new Map<string, Map<string, Word[]>>();
   for (const { path, kind, text } of data.texts) {
@@ -473,7 +483,7 @@ function planWords(
     for (const h of hosts) mine.set(h.name, [...(mine.get(h.name) ?? []), h]);
     words.set(path, mine);
   }
-  if (!words.size) return planInventoryChanges(data, given);
+  if (!words.size) return planKept(data, given);
   // A page opened before may still name a host by the word it is written with.
   const ops = given.map((op) => {
     const { host } = op as { host?: string };
@@ -481,7 +491,7 @@ function planWords(
       ? ({ ...op, host: hostWord(host).name } as InventoryChangeOp)
       : op;
   });
-  const plan = planInventoryChanges(asAnsible(data), ops);
+  const plan = planKept(asAnsible(data), ops);
   if ('error' in plan) return plan;
   for (const mine of words.values())
     for (const op of ops) {
