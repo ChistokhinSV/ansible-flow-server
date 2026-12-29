@@ -348,6 +348,8 @@ A run that ended counts every host it resolved once, by where it ended:
   hosts to an end labelled so.
 - **rolled back**: a rollback step ran for the host. It counts here once, also when it then reached
   a failed end; that end stays in its line.
+- **recovery failed**: its rollback failed, or it failed the check after the rollback. Look at these
+  hosts first: they may be neither as before nor as wanted.
 - **unreachable**, **stopped**, **not reached**: the host reached no end.
 - **unknown**: the run does not say where the host ended (a run recorded before a designer that
   records it).
