@@ -1422,3 +1422,68 @@ describe("a draft's wire changes", () => {
     ).toEqual([]);
   });
 });
+
+describe('who may read one flow only', () => {
+  it('gets the scripts and roles it names, and no other file through its catalog', async () => {
+    const one = 'flows/one.flow.yaml';
+    const id = (n: number) => `01K7XH2V3SAMPLEFLWSCRPT00${n}`;
+    const step = (n: number, impl: string) =>
+      `  - id: ${id(n)}\n    key: s${n}\n    type: task\n    title: Step ${n}\n    impl: ${impl}\n`;
+    const write = (path: string, text: string) => ({ op: 'write', path, text });
+    const saved = await call('mia', 'POST', `/projects/${project.id}/files`, {
+      changes: [
+        write(
+          one,
+          `schema_version: 2\nflow:\n  key: one\n  id: ${id(0)}\n  name: One\n  version: 1\nnodes:\n${step(1, '{ kind: script, ref: ./scripts/named.sh }')}${step(2, '{ kind: role, ref: base }')}wires: []\n`,
+        ),
+        write('scripts/named.sh', 'echo named\n'),
+        write('scripts/other.sh', 'echo other\n'),
+        write('group_vars/all.yml', 'community: made-up\n'),
+        write('roles/base/tasks/main.yml', '[]\n'),
+        write('roles/hidden/tasks/main.yml', '[]\n'),
+      ],
+    });
+    expect(saved.status, JSON.stringify(saved.json)).toBe(201);
+    for (const [login, level] of [
+      ['rosa', 'ro'],
+      ['ivan', 'rw'],
+    ] as const) {
+      const u = await createUser(database.db, { login, name: login });
+      await grant(database.db, 'net', login, level, { project: project.id, file: one });
+      tokens[login] = (await createToken(database.db, u.id, { name: 't' })).token;
+    }
+    const draft = (await call('ivan', 'POST', `/projects/${project.id}/drafts?path=${one}`)).json;
+    const ways = [
+      `/projects/${project.id}/flows/catalog?path=${one}`,
+      `/drafts/${draft.id}/catalog`,
+    ];
+    const script = async (who: string, way: string, path: string) =>
+      (await call(who, 'POST', way, { request: { op: 'script', path } })).json.result?.text ?? null;
+    const roles = async (who: string, way: string) =>
+      (await call(who, 'POST', way, { request: { op: 'roles' } })).json.result
+        .map((r: { name: string }) => r.name)
+        .filter((n: string) => ['base', 'hidden'].includes(n));
+
+    // A draft made to name another file does not open it.
+    const named = {
+      kind: 'setBinding',
+      id: id(1),
+      impl: { kind: 'script', ref: 'group_vars/all.yml' },
+    };
+    const changed = await call('ivan', 'POST', `/drafts/${draft.id}/commands`, { command: named });
+    expect(changed.status, JSON.stringify(changed.json)).toBe(200);
+    for (const way of ways) {
+      for (const who of ['rosa', 'ivan']) {
+        expect(await script(who, way, './scripts/named.sh'), way).toBe('echo named\n');
+        for (const path of ['group_vars/all.yml', 'scripts/other.sh', './group_vars/all.yml'])
+          expect(await script(who, way, path), `${who} ${path}`).toBeNull();
+      }
+      // Who edits the flow picks from the roles there are; who reads it sees those it uses.
+      expect(await roles('rosa', way)).toEqual(['base']);
+      expect(await roles('ivan', way)).toEqual(['base', 'hidden']);
+      // Who reads the workspace reads its files anyway.
+      expect(await script('lena', way, 'group_vars/all.yml')).toBe('community: made-up\n');
+      expect(await roles('lena', way)).toEqual(['base', 'hidden']);
+    }
+  });
+});
