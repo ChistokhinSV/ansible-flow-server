@@ -12,7 +12,7 @@ import type { Logger } from '../log';
 import { getWorkspace } from '../projects/store';
 import type { MasterKey } from '../secrets/masterKey';
 import { ExternalError } from './external';
-import { administrator, inSession, signedIn } from './guards';
+import { administrator, inSession, signedIn, tokenMayNot } from './guards';
 import { DirectoryRefused, DirectoryUnavailable, type LdapSignIn } from './ldap/ldap';
 import { registerLdap } from './ldap/routes';
 import { FailureLimiter } from './limiter';
@@ -530,6 +530,9 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
       const me = administrator(request, reply);
       if (!me) return reply;
       const input = request.body;
+      // An account a leaked token made, and could sign in with, would outlive the token.
+      if (input.password && tokenMayNot(request, reply, 'add a user with a password')) return reply;
+      if (input.admin && tokenMayNot(request, reply, 'add an administrator')) return reply;
       const problem = input.password ? passwordProblem(input.password, input.login) : undefined;
       if (problem) throw new UserError('invalid', problem);
       const user = await createUser(db, { ...input, name: input.name ?? '' });
@@ -577,7 +580,15 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
       const me = administrator(request, reply);
       if (!me) return reply;
       const { was, ...change } = request.body;
-      refuseChanged('The account', was, was && (await getUser(db, request.params.id)), [
+      const before = await getUser(db, request.params.id);
+      if (
+        change.admin &&
+        before &&
+        !before.admin &&
+        tokenMayNot(request, reply, 'make someone an administrator')
+      )
+        return reply;
+      refuseChanged('The account', was, was && before, [
         'name',
         'email',
         'webhookUrl',

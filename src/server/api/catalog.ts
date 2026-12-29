@@ -255,13 +255,19 @@ export const ROUTES: Record<string, RouteDoc> = {
     'People',
     'administrators',
     'server',
-  )('Add a user, or a service account (`service: true`, no password)', one('User', 201)),
+  )(
+    'Add a user, or a service account (`service: true`, no password). With a password or `admin: true` it takes a session, not a token',
+    one('User', 201),
+  ),
   'GET /api/v1/users/:id': S('People', 'administrators', 'server')('One user', one('User')),
   'PATCH /api/v1/users/:id': S(
     'People',
     'administrators',
     'server',
-  )('Change a user: name, contact, administrator, disabled', one('User')),
+  )(
+    'Change a user: name, contact, administrator, disabled. Making someone an administrator takes a session, not a token',
+    one('User'),
+  ),
   'PUT /api/v1/users/:id/password': S(
     'People',
     'administrators',

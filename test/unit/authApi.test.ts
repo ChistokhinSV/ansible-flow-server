@@ -281,6 +281,42 @@ describe('people and groups, for administrators', () => {
     }
   });
 
+  it("an administrator's token gives nobody a password or the administrator right", async () => {
+    const admin = await signedIn('dana', true);
+    const minted = await call('POST', '/api/v2/tokens', {
+      cookie: admin.cookie,
+      body: { name: 'pipeline' },
+    });
+    const headers = { authorization: `Bearer ${minted.json().token}` };
+    for (const more of [{ password: PASSWORD }, { admin: true }, { admin: true, service: true }]) {
+      const made = await call('POST', '/api/v2/users', {
+        headers,
+        body: { login: 'intruder', ...more },
+      });
+      expect(made.statusCode, JSON.stringify(more)).toBe(403);
+      expect(made.json()).toMatchObject({
+        error: 'session_needed',
+        message: expect.stringMatching(/a token may not/),
+      });
+    }
+    // People and service accounts are still added and changed by a pipeline.
+    const omar = await call('POST', '/api/v2/users', { headers, body: { login: 'omar' } });
+    expect(omar.statusCode).toBe(201);
+    const bot = await call('POST', '/api/v2/users', {
+      headers,
+      body: { login: 'bot', service: true, admin: false },
+    });
+    expect(bot.statusCode).toBe(201);
+    const change = (id: string, body: unknown, how: object = { headers }) =>
+      call('PATCH', `/api/v2/users/${id}`, { ...how, body });
+    expect((await change(omar.json().id, { admin: true })).statusCode).toBe(403);
+    expect((await change(omar.json().id, { name: 'Omar', admin: false })).statusCode).toBe(200);
+    // What is so already is no change; and on the pages it goes.
+    expect((await change(admin.id, { admin: true })).statusCode).toBe(200);
+    const up = await change(omar.json().id, { admin: true }, { cookie: admin.cookie });
+    expect(up.json()).toMatchObject({ admin: true });
+  });
+
   it('an administrator adds, changes, disables and deletes people', async () => {
     const admin = await signedIn('dana', true);
     const made = await call('POST', '/api/v2/users', {
