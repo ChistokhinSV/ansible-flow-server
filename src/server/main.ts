@@ -11,6 +11,7 @@ import { userCommand } from './auth/cli';
 import { type Config, ConfigError, loadConfig } from './config';
 import { openDatabase } from './db/database';
 import { migrate } from './db/migrations';
+import { isOutage } from './db/outage';
 import { summarizeFlow } from './flows';
 import { lastGuard } from './lastGuard';
 import { createLogger } from './log';
@@ -78,7 +79,14 @@ async function serve(config: Config): Promise<void> {
   try {
     server = await startServer(config, log, { env: process.env });
   } catch (e) {
-    log.fatal({ err: e }, 'The server could not start');
+    // R4T3-4: a driver's own words do not say what did not answer.
+    const away = config.database.kind === 'postgres' && isOutage(e);
+    log.fatal(
+      { err: e },
+      away
+        ? 'The server could not start: its PostgreSQL database (AFS_DATABASE_URL) does not answer'
+        : 'The server could not start',
+    );
     process.exitCode = 1;
     return;
   }

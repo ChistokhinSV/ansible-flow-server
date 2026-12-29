@@ -121,8 +121,13 @@ in the database and not in its repository is named too, by both. Both commands n
 A backup needs room for the database's rows in the data folder and for the archive itself (while it
 is written its name ends in `.part`), and for a copy of the files where the file system has no hard
 links; a restore needs room for the unpacked repositories. When the disk is full, the command says
-so and removes what it had written. What a killed backup left (`.afs-backup-…`) is removed by the
-next one.
+so and removes what it had written. What a killed backup left (`.afs-backup-…` in the data folder,
+and the unfinished `.part` file beside the archive it was making) is removed by the next one, also
+when that has another name.
+
+**A data folder copied by hand** must belong to the account the server runs as, with all that is in
+it (`chown -R`): git does not open repositories of another account. The pages then say so for each
+project; nothing is lost.
 
 A restore that was cut off (killed, or the disk was full) is not complete: the server refuses to
 start on it and says so. Run the restore again with `--force`.

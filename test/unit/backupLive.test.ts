@@ -305,6 +305,33 @@ describe('a backup beside people who save', () => {
     expect(most / 1024 / 1024).toBeLessThan(90);
   }, 120_000);
 
+  it('R4T3-4: a place it cannot write to is said in words, before the work', async () => {
+    const s = await server(join(root, 'where'), ['a']);
+    await s.database.close();
+    const none = join(root, 'no-such-folder', 'a.tar.gz');
+    await expect(backup(s.config, none)).rejects.toThrow(
+      `No backup was made: there is no folder ${join(root, 'no-such-folder')}.`,
+    );
+    // A file where the folder should be: nothing can be made in it, on any system.
+    writeFileSync(join(root, 'a-file'), '');
+    await expect(backup(s.config, join(root, 'a-file', 'a.tar.gz'))).rejects.toThrow(
+      /^No backup was made: .* cannot be written .*Name a file in another folder$/,
+    );
+    expect(readdirSync(join(root, 'where')).filter((n) => n.startsWith('.afs'))).toEqual([]);
+  });
+
+  it('R4T3-4: of two backups to one file one is made whole and the other says why not', async () => {
+    const s = await server(join(root, 'twice'), ['a']);
+    await s.database.close();
+    const file = join(root, 'twice.tar.gz');
+    const both = await Promise.allSettled([backup(s.config, file), backup(s.config, file)]);
+    expect(both.map((b) => b.status).sort()).toEqual(['fulfilled', 'rejected']);
+    const bad = both.find((b) => b.status === 'rejected') as PromiseRejectedResult;
+    expect(String(bad.reason)).toContain('is there already: name another file');
+    expect(readdirSync(root).filter((n) => n.startsWith('twice.tar.gz'))).toEqual(['twice.tar.gz']);
+    expect((await restore(configOf(join(root, 'twice-to')), file)).broken).toEqual([]);
+  });
+
   it('removes what a killed backup left, and not the folder of one that goes on', async () => {
     const dir = join(root, 'left');
     const s = await server(dir, ['a']);

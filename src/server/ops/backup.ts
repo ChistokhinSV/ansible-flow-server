@@ -22,7 +22,7 @@ import {
   readFileSync,
 } from 'node:fs';
 import { mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pipeline } from 'node:stream/promises';
 import { type Kysely, sql, type Transaction } from 'kysely';
@@ -47,7 +47,7 @@ import {
   tidyRepo,
 } from './repos';
 import { markRestored, restoring } from './restored';
-import { entries, move, openStaging, type Staging, takeTree } from './staging';
+import { entries, halfOf, move, openStaging, type Staging, takeTree } from './staging';
 
 /** Folders of the data folder a backup takes. */
 export const FOLDERS = ['repos', 'tls', 'output', 'runs', 'environments'] as const;
@@ -382,14 +382,29 @@ export async function backup(
   file: string,
   options: { withKey?: boolean; allowBroken?: boolean } = {},
 ): Promise<BackupResult> {
-  if (existsSync(file)) throw new BackupError(`${file} is there already: name another file`);
+  const taken = () => {
+    if (existsSync(file)) throw new BackupError(`${file} is there already: name another file`);
+  };
+  taken();
+  if (!existsSync(dirname(file)))
+    throw new BackupError(
+      `No backup was made: there is no folder ${dirname(file)}. Make it, or name a file in another one`,
+    );
   await mkdir(config.dataDir, { recursive: true });
-  const { dir, remove } = await openStaging(config.dataDir);
+  const staging = await openStaging(config.dataDir);
+  const { dir, remove } = staging;
   const meta = join(dir, META);
   // It has its name once it is whole: a backup that is killed leaves nothing that looks like one.
-  const part = `${file}.part`;
+  let part: string | undefined;
   const database = openDatabase(config.database);
   try {
+    part = await halfOf(staging, resolve(file)).catch((e) => {
+      const { code } = e as NodeJS.ErrnoException;
+      if (code === 'ENOSPC') throw e;
+      throw new BackupError(
+        `No backup was made: ${file} cannot be written${code === 'EROFS' ? ' (the disk there is read-only)' : code === 'EACCES' || code === 'EPERM' ? ' (this account may not write there)' : ` (${code ?? (e as Error).message})`}. Name a file in another folder`,
+      );
+    });
     await mkdir(join(meta, 'database'), { recursive: true, mode: 0o700 });
     let key: { id: string; text?: string } | undefined;
     try {
@@ -421,7 +436,6 @@ export async function backup(
     };
     if (key?.text) await writeFile(join(meta, KEY_FILE), key.text, { mode: 0o600 });
     await writeFile(join(meta, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
-    await rm(part, { force: true });
     await tar.create({ gzip: true, file: part, cwd: dir, portable: true, mode: 0o600 } as never, [
       META,
       ...folders,
@@ -429,11 +443,13 @@ export async function backup(
     // On the disk before it is called written.
     const written = await open(part, 'r+');
     await written.sync().finally(() => written.close());
+    // Another backup to the same file may have been quicker.
+    taken();
     await rename(part, file);
     return { file, manifest };
   } catch (e) {
     // AFS-499: what was written of it is no backup, and would be in the way of the next one.
-    await rm(part, { force: true }).catch(() => undefined);
+    if (part) await rm(part, { force: true }).catch(() => undefined);
     if ((e as NodeJS.ErrnoException).code === 'ENOSPC')
       throw new BackupError(
         `No backup was made: the disk is full. A backup needs room for the database's rows in ${config.dataDir} and for ${file}: free some, or name a file on another disk`,
