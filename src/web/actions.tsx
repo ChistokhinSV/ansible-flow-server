@@ -272,7 +272,7 @@ function OperationCard({
               You ran it {ago(a.lastRun.createdAt)}: {a.lastRun.words}
             </>
           ) : (
-            'Not run yet'
+            'You have not run it yet'
           )}
         </span>
         <span className="op-marks">

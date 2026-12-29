@@ -721,7 +721,16 @@ function Builds({
  * does not read as "nothing happened" (AFS-91): built and in use, failed (and what runs get
  * meanwhile), still going, or not built; and what building again would change.
  */
-function BuildStatus({ env, newest }: { env: Environment; newest?: EnvironmentBuild }) {
+function BuildStatus({
+  env,
+  newest,
+  had,
+}: {
+  env: Environment;
+  newest?: EnvironmentBuild;
+  /** One was done before: what runs get meanwhile. */
+  had: boolean;
+}) {
   if (!newest)
     return (
       <p className="notice" role="status">
@@ -751,7 +760,10 @@ function BuildStatus({ env, newest }: { env: Environment; newest?: EnvironmentBu
             (started <Time at={newest.startedAt} />)
           </>
         )}
-        . Runs get {env.current ? 'the previous image' : 'no image'} until it is done.
+        . {/* R4T6-7: an image named only is there without a pull: a run pulls it too. */}
+        {pull && !had
+          ? 'A run that starts before it is done pulls the image itself.'
+          : `Runs get ${env.current ? 'the previous image' : 'no image'} until it is done.`}
       </p>
     );
   if (newest.state === 'failed')
@@ -759,9 +771,11 @@ function BuildStatus({ env, newest }: { env: Environment; newest?: EnvironmentBu
       <p className="notice error" role="status">
         {Word} {newest.number} failed <Time at={newest.endedAt ?? newest.createdAt} />
         {newest.error ? `: ${newest.error}` : ''}.{' '}
-        {env.current
-          ? `Runs still get the image of an earlier ${pull ? 'pull' : 'build'}.`
-          : 'Runs get no image yet.'}
+        {pull && !had
+          ? 'A run pulls the image itself when it starts: it can fail the same way.'
+          : env.current
+            ? `Runs still get the image of an earlier ${pull ? 'pull' : 'build'}.`
+            : 'Runs get no image yet.'}
       </p>
     );
   return (
@@ -906,7 +920,9 @@ export function EnvironmentPage({
           file) saves them first.
         </p>
       )}
-      {builds.data && <BuildStatus env={env} newest={newest} />}
+      {builds.data && (
+        <BuildStatus env={env} newest={newest} had={builds.data.some((b) => b.state === 'done')} />
+      )}
       <div className={env.kind === 'spec' ? 'env' : 'env one'}>
         <section className="panel env-now" aria-labelledby="now">
           <h2 id="now">What runs get now</h2>
@@ -1079,7 +1095,10 @@ export function EnvironmentPage({
         <section className="panel danger-zone" aria-labelledby="delete">
           <h2 id="delete">Delete the environment</h2>
           <p className="muted">
-            Its builds and their images go with it.
+            {/* R4T6-7: an image somebody else made is only named here: it is not deleted. */}
+            {env.kind === 'image'
+              ? 'Its settings and its pulls go with it; the image stays where it is.'
+              : 'Its builds and their images go with it.'}
             {env.usedBy
               ? ` ${env.usedBy} operation${env.usedBy === 1 ? ' uses' : 's use'} it (named under Used by): give ${env.usedBy === 1 ? 'it' : 'them'} another environment on ${env.usedBy === 1 ? 'its' : 'their'} Settings first.`
               : ''}
@@ -1091,10 +1110,18 @@ export function EnvironmentPage({
             disabled={!!env.usedBy}
             onClick={async () => {
               if (
-                !(await ask(`Delete the environment ${env.name}, its builds and their images?`, {
-                  yes: 'Delete',
-                  danger: true,
-                }))
+                !(await ask(
+                  env.kind === 'image'
+                    ? `Delete the environment ${env.name}? The image ${env.image ?? ''} itself stays.`.replace(
+                        '  ',
+                        ' ',
+                      )
+                    : `Delete the environment ${env.name}, its builds and their images?`,
+                  {
+                    yes: 'Delete',
+                    danger: true,
+                  },
+                ))
               )
                 return;
               setDeleteError(undefined);

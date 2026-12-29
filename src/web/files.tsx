@@ -1347,7 +1347,10 @@ function BranchFiles({
           />
         </section>
 
-        <section className="panel files-view" aria-labelledby="file">
+        <section
+          className="panel files-view"
+          {...(selected ? { 'aria-labelledby': 'file' } : { 'aria-label': 'File' })}
+        >
           {!selected && (
             <p className="empty">
               Pick a file to read it{canEdit ? ' or change it' : ''}.

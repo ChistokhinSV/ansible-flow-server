@@ -201,9 +201,9 @@ describe('actions', () => {
     window.history.replaceState(null, '', '/operations');
     render(<App />);
     const restart = await screen.findByRole('link', { name: /Restart the edge switch/ });
-    expect(restart.textContent).toMatch(/Network · Not run yet/);
+    expect(restart.textContent).toMatch(/Network · You have not run it yet/);
     expect(screen.getByRole('link', { name: /Check the lab switch/ }).textContent).toMatch(
-      /Lab · Not run yet/,
+      /Lab · You have not run it yet/,
     );
     // AFS-439: a check never promises that nothing changes (check_mode: false steps still run).
     const check = screen.getByRole('link', { name: /Check the lab switch/ });

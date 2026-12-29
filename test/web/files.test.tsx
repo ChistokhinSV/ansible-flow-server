@@ -384,6 +384,14 @@ describe('the files page', () => {
     );
   });
 
+  it('the pane has a name before a file is picked (R4T6-20)', async () => {
+    window.history.replaceState(null, '', '/w/net/core/files');
+    render(<App />);
+    const pane = (await screen.findByText(/Pick a file to read it/)).closest('section');
+    expect(pane?.getAttribute('aria-label')).toBe('File');
+    expect(pane?.hasAttribute('aria-labelledby')).toBe(false);
+  });
+
   it('read-only people read, and get no buttons that change', async () => {
     routes['GET /projects/p1/access'] = () => ({
       body: { admin: false, workspace: 'ro', approve: false, flows: {} },
