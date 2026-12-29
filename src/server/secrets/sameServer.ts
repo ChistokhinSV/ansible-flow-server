@@ -27,3 +27,35 @@ export const AGAIN_HINT = 'The address is another server now: give it again.';
 /** What a change of the address without the secret is refused with, and what the forms say. */
 export const secretAgain = (what: string): string =>
   `The address is another server now, and the ${what} kept here was given for the one before: give the ${what} again`;
+
+/**
+ * The server of a repository's address as a git credential is bound to it (scheme, host and port);
+ * undefined for what is no such address. A bare host name is meant as https.
+ */
+export function gitServer(address: string): string | undefined {
+  const text = address.trim();
+  try {
+    const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`);
+    return /^https?:$/.test(url.protocol) && url.hostname && !url.password ? url.origin : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The servers typed or sent, each once; `wrong`: the first that is none. */
+export function gitServers(given: string[]): { servers: string[]; wrong?: string } {
+  const servers = new Set<string>();
+  for (const one of given.map((s) => s.trim()).filter(Boolean)) {
+    const server = gitServer(one);
+    if (!server) return { servers: [], wrong: one };
+    servers.add(server);
+  }
+  return { servers: [...servers].sort() };
+}
+
+export const notGitServer = (what: string): string =>
+  `"${what.slice(0, 60)}" is not the address of a Git server: write it like https://git.example.net`;
+
+/** What a change of the Git servers without the secret is refused with, and what the form says. */
+export const serverAgain = (what: string): string =>
+  `The ${what} kept here was given for the Git servers before: give the ${what} again to have it sent to another`;

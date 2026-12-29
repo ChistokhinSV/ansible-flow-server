@@ -15,9 +15,26 @@ export const DEFAULT_CORE = '2.19';
 
 const IMAGE = /^[A-Za-z0-9][\w.\-/:@]{0,299}$/;
 const CORE = /^2\.\d{1,2}(\.\d{1,3})?$/;
-/** A pip requirement as pip reads it: a name, extras, version specifiers; no options, no URLs. */
-const PIP =
-  /^[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9,._-]+\])?\s*([<>=!~]=?\s*[A-Za-z0-9.*+!-]+\s*,?\s*)*$/;
+/**
+ * A pip requirement as pip reads it: a name, extras, version specifiers; no options, no URLs. Read
+ * in parts: one pattern in which a specifier could end in several places took minutes for a line of
+ * forty characters, and the server with it.
+ */
+const PIP_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9,._-]+\])?/;
+const PIP_VERSION = /^[<>=!~]=?\s*[A-Za-z0-9.*+!-]+$/;
+function isRequirement(text: string): boolean {
+  const name = PIP_NAME.exec(text)?.[0];
+  if (!name) return false;
+  const versions = text.slice(name.length).trim();
+  // A comma at the end is pip's to allow.
+  return (
+    !versions ||
+    versions
+      .replace(/,$/, '')
+      .split(',')
+      .every((v) => PIP_VERSION.test(v.trim()))
+  );
+}
 /** A Debian package, optionally with `=version`. */
 const DEB = /^[a-z0-9][a-z0-9.+-]*(=[A-Za-z0-9.+:~-]+)?$/;
 const PEM = /^(-----BEGIN CERTIFICATE-----[\sA-Za-z0-9+/=]+-----END CERTIFICATE-----\s*)+$/;
@@ -38,7 +55,7 @@ export function specProblems(spec: EnvironmentSpec): { field: string; message: s
     seen.add(c.name);
   }
   for (const p of spec.python)
-    if (!PIP.test(p.trim()))
+    if (!isRequirement(p.trim()))
       out.push({
         field: 'python',
         message: `"${p.slice(0, 60)}" is not a pip requirement (name and version only)`,

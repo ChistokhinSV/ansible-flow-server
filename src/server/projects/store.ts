@@ -3,6 +3,7 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import type { Kysely } from 'kysely';
 import type { Schema, SyncState } from '../db/schema';
 import { open, seal } from '../secrets/crypto';
+import { elsewhereProblem } from '../secrets/gitBinding';
 import type { MasterKey } from '../secrets/masterKey';
 import { gitUrlProblem, refProblem } from './git';
 
@@ -385,7 +386,7 @@ export async function credentialProblem(
     return 'An ssh source is signed in to with an SSH key credential';
   if (!ssh && credential.kind !== 'git_token' && credential.kind !== 'login')
     return 'An https source is signed in to with a git token or a login, not another kind of credential';
-  return undefined;
+  return elsewhereProblem(db, credentialId, gitUrl);
 }
 
 export interface ProjectChange {
@@ -453,6 +454,12 @@ export async function updateProject(
     change.gitCredential === undefined &&
     change.gitUrl !== undefined &&
     https(change.gitUrl) !== https(current.gitUrl);
+  // The credential stays: it goes to the new address only where it was given for that server.
+  const stays = change.gitCredential === undefined && !dropped ? current.gitCredential : undefined;
+  if (stays && change.gitUrl !== undefined && change.gitUrl.trim() !== current.gitUrl) {
+    const why = await elsewhereProblem(db, stays, change.gitUrl.trim());
+    if (why) throw new ProjectError('invalid', why, 'gitUrl');
+  }
   if (change.gitRef !== undefined && branchProblem) {
     const { gitCredential: before, ...rest } = current;
     const gitCredential = dropped

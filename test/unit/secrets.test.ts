@@ -825,4 +825,71 @@ describe('the secrets commands', () => {
     expect(wrong.join('\n')).toMatch(/not the one the stored secrets need/);
     await database.close();
   });
+
+  for (const from of ['setting', 'file'] as const)
+    it(`a certificate key that does not open stops the rotation before it starts (key from the ${from})`, async () => {
+      const dataDir = mkdtempSync(join(root, 'cut-'));
+      const database = openDatabase({ kind: 'sqlite', file: ':memory:' });
+      await migrate(database.db as never);
+      const file = loadMasterKey({ dataDir });
+      const settings =
+        from === 'file' ? { dataDir } : { dataDir, masterKey: file.key.toString('base64') };
+      const key = loadMasterKey(settings);
+      await checkKey(database.db, key);
+      const workspace = await createWorkspace(database.db, { key: 'net', name: 'Network' });
+      const made = await createCredential(database.db, key, workspace.id, {
+        name: 'vault',
+        kind: 'vault',
+        secret: { password: 'still there' },
+      });
+      const tls = join(dataDir, 'tls');
+      const pair = await new CertificateStore(tls, key).selfSigned(['flows.example.net'], {
+        by: 'test',
+      });
+      // Left by a master key before this one.
+      const previous = join(tls, 'previous-key.sealed');
+      writeFileSync(previous, seal(keyOf(), 'an older key', 'tls:previous-key'));
+
+      const out: string[] = [];
+      const rotateNow = () => secretsCommand(database.db, settings, ['rotate'], (l) => out.push(l));
+      expect(await rotateNow()).toBe(1);
+      expect(out.join('\n')).toMatch(/Nothing was changed.*previous-key/);
+      expect((await reveal(database.db, key, made.id))?.secret.password).toBe('still there');
+      expect(new CertificateStore(tls, key).current()?.key).toBe(pair.key);
+      expect(loadMasterKey(settings).id).toBe(key.id);
+
+      // As it says: that file moved away, it goes through.
+      rmSync(previous);
+      out.length = 0;
+      const seen: string[][] = [];
+      const db = new Proxy(database.db, {
+        get(target, name) {
+          if (name === 'transaction') seen.push([...out]);
+          const value = Reflect.get(target, name);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+      expect(await secretsCommand(db, settings, ['rotate'], (l) => out.push(l))).toBe(0);
+      const next =
+        from === 'file'
+          ? loadMasterKey(settings)
+          : loadMasterKey({ dataDir, masterKey: out.at(-1) ?? '' });
+      // Given out before the database took it.
+      if (from === 'setting') expect(seen[0]).toContain(next.key.toString('base64'));
+      expect((await reveal(database.db, next, made.id))?.secret.password).toBe('still there');
+      expect(new CertificateStore(tls, next).current()?.key).toBe(pair.key);
+      await database.close();
+    });
+
+  it('a rotation cut off before the certificate files leaves the server a key that opens', async () => {
+    const tls = join(root, 'cut-tls');
+    const [key, next] = [keyOf(), keyOf()];
+    const pair = await new CertificateStore(tls, key).selfSigned(['flows.example.net'], {
+      by: 'test',
+    });
+    new CertificateStore(tls, key).reseal(next);
+    // Whichever key the database has by then.
+    expect(new CertificateStore(tls, key).current()?.key).toBe(pair.key);
+    expect(new CertificateStore(tls, next).current()?.key).toBe(pair.key);
+  });
 });

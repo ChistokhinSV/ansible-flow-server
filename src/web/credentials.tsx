@@ -20,6 +20,7 @@ import {
   privateKeyLocked,
   privateKeyProblem,
   SPEC,
+  sshUserProblem,
 } from '../server/secrets/kinds';
 import {
   PROVIDER_KIND_NAME,
@@ -29,7 +30,13 @@ import {
   refProblem,
   type SecretRef,
 } from '../server/secrets/providers/types';
-import { sameServer, secretAgain } from '../server/secrets/sameServer';
+import {
+  gitServers,
+  notGitServer,
+  sameServer,
+  secretAgain,
+  serverAgain,
+} from '../server/secrets/sameServer';
 import { api, type Credential } from './api';
 import { useChangedSince, wasOf } from './changedSince';
 import { ask } from './confirm';
@@ -100,7 +107,8 @@ export function holds(c: Credential): string {
   const read = Object.entries(refs).map(
     ([n, r]) => `${c.kind === 'env' ? n : inWords(n)} ${fromWords(r)}`,
   );
-  return [...fields, ...secret, ...read].join(' · ');
+  const servers = c.servers?.length ? [`for ${c.servers.join(', ')}`] : [];
+  return [...fields, ...secret, ...read, ...servers].join(' · ');
 }
 
 /** A reference as the form edits it, from one the server gave (with its path). */
@@ -424,6 +432,7 @@ function CredentialForm({
   const [description, setDescription] = useState(editing?.description ?? '');
   const [fields, setFields] = useState<Record<string, string>>(editing?.fields ?? {});
   const [secret, setSecret] = useState<Record<string, string>>({});
+  const [servers, setServers] = useState((editing?.servers ?? []).join(' '));
   const [variables, setVariables] = useState<VariableRow[]>(
     editing?.kind === 'env'
       ? editing.has.map((n) => {
@@ -456,7 +465,17 @@ function CredentialForm({
   // R2T4-7: a secret given for one server is asked again for another.
   const at = ADDRESS_FIELD[kind];
   const moved = !!editing && !!at && storedHere && !sameServer(editing.fields[at], fields[at]);
-  const replace = replaceAsked || moved;
+  // The same for the Git servers a token or a login is for: one more, or no longer any.
+  const forGit = GIT_KINDS.includes(kind);
+  const typed = gitServers(servers.split(/[\s,]+/));
+  const kept = editing?.servers ?? [];
+  const serversChanged = forGit && typed.servers.join() !== kept.join();
+  const wider =
+    serversChanged &&
+    storedHere &&
+    kept.length > 0 &&
+    (!typed.servers.length || typed.servers.some((s) => !kept.includes(s)));
+  const replace = replaceAsked || moved || wider;
   const secretPart = () =>
     kind === 'env'
       ? Object.fromEntries(
@@ -490,6 +509,10 @@ function CredentialForm({
       const problem = fieldProblem(f, fields[f] ?? '');
       if (problem) refuse(f, problem);
     }
+    const user = kind === 'ssh_key' ? (fields.username ?? '').trim() : '';
+    const userProblem = user !== editing?.fields.username ? sshUserProblem(user) : undefined;
+    if (userProblem) refuse('username', userProblem);
+    if (forGit && typed.wrong !== undefined) refuse('servers', notGitServer(typed.wrong));
     if (kind !== 'env') for (const [f, ref] of Object.entries(refs)) checkRef(f, ref);
     if (!replace) return;
     for (const f of spec.secret)
@@ -531,6 +554,7 @@ function CredentialForm({
       name: name.trim(),
       description: description.trim() || null,
       ...(kind === 'env' ? {} : { fields: visible() }),
+      ...(serversChanged ? { servers: typed.servers } : {}),
       ...(replace ? { secret: secretPart() } : {}),
       // AFS-241: the references go whole; an env credential's with its variables.
       ...(refsToo && (kind !== 'env' || replace) && (Object.keys(refsGiven).length || editing?.refs)
@@ -581,6 +605,7 @@ function CredentialForm({
           kind,
           ...(description.trim() ? { description: description.trim() } : {}),
           ...(kind === 'env' ? {} : { fields: visible() }),
+          ...(forGit && typed.servers.length ? { servers: typed.servers } : {}),
           secret: secretPart(),
           ...(refsToo && Object.keys(refsGiven).length ? { refs: refsGiven } : {}),
         });
@@ -597,6 +622,7 @@ function CredentialForm({
               setKind(e.target.value as CredentialKind);
               setFields({});
               setSecret({});
+              setServers('');
             }}
           >
             {KINDS.map((k) => (
@@ -635,6 +661,17 @@ function CredentialForm({
           autoComplete="off"
         />
       ))}
+      {forGit && (
+        <Field
+          label="Git servers"
+          name="servers"
+          value={servers}
+          onChange={(e) => setServers(e.target.value)}
+          spellCheck={false}
+          autoComplete="off"
+          hint="https://git.example.net. A project's repository is signed in to on these only. Left empty: on the first one it opens."
+        />
+      )}
       {/* AFS-252: the tick is about what is stored here; a provider's reference is changed
           without it, so it is not offered when every part comes from a provider. */}
       {editing && (kind === 'env' || storedHere) && (
@@ -642,7 +679,7 @@ function CredentialForm({
           <input
             type="checkbox"
             checked={replace}
-            disabled={moved}
+            disabled={moved || wider}
             onChange={(e) => setReplace(e.target.checked)}
           />
           {kind === 'env'
@@ -653,6 +690,11 @@ function CredentialForm({
       {moved && !replaceAsked && (
         <p className="notice warn" role="status">
           {secretAgain(spec.secret.map(inWords).join(' and '))}.
+        </p>
+      )}
+      {wider && !replaceAsked && (
+        <p className="notice warn" role="status">
+          {serverAgain(spec.secret.map(inWords).join(' and '))}.
         </p>
       )}
       {kind === 'env'

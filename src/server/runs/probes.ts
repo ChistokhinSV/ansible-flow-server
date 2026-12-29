@@ -19,6 +19,7 @@ import type { Logger } from '../log';
 import type { MasterKey } from '../secrets/masterKey';
 import { SecretResolver } from '../secrets/providers/resolver';
 import { hideSaid } from '../secrets/said';
+import { apartFromClient } from './clientEnv';
 import { inventoryEnv, registrySignIn } from './credentials';
 import type { Engine } from './executor';
 import { rewriteMounts, type ToHost } from './hostPaths';
@@ -39,6 +40,8 @@ interface Probe {
   usedAt: number;
   /** The secrets it reads with. */
   given: string[];
+  /** Removes the file of its variables. */
+  done(): Promise<void>;
 }
 
 /**
@@ -323,11 +326,25 @@ export class InventoryProbes {
       );
       spec.env = { ...spec.env, ...vars.processEnv };
       if (this.options.toHost) spec.args = rewriteMounts(spec.args, this.options.toHost());
-      const client = new ProbeClient(spec, workdir.dir, CONTAINER.root, (line) =>
-        this.options.log.debug({ probe: id }, line),
+      const apart = await apartFromClient(
+        spec.args,
+        spec.env,
+        vars.processEnv,
+        this.options.secretsDir,
       );
-      await client.start();
-      return { client, label: env.label, workdir, usedAt: Date.now(), given };
+      const client = new ProbeClient(
+        { ...spec, args: apart.args, env: apart.env },
+        workdir.dir,
+        CONTAINER.root,
+        (line) => this.options.log.debug({ probe: id }, line),
+      );
+      // Kept as long as the probe: its client starts it again when it ended by itself.
+      const done = apart.done;
+      await client.start().catch(async (e) => {
+        await done();
+        throw e;
+      });
+      return { client, label: env.label, workdir, usedAt: Date.now(), given, done };
     } catch (e) {
       await workdir.release();
       throw new Error(hideSaid((e as Error).message, given));
@@ -360,6 +377,7 @@ export class InventoryProbes {
     if (!probe) return;
     clearTimeout(probe.timer);
     probe.client.dispose();
+    await probe.done().catch(() => undefined);
     await probe.workdir.release();
   }
 }

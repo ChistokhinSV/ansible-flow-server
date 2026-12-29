@@ -89,7 +89,8 @@ Code extension, scripts and [MCP agents](api-and-mcp.md#agents-mcp) authenticate
   Revoking the token just made, before **I have copied it**, closes its box too.
   They expire in 90 days by default (up to 365 days), stop
   immediately when revoked or when their owner is disabled, and cannot create/revoke tokens or
-  change passwords (those require an interactive session).
+  change passwords. An administrator's token adds users and service accounts, but not with a password,
+  and makes nobody an administrator. Those require an interactive session.
 - **Scoping options**: restrict a token to **one workspace** (`403 out_of_scope` outside it; the lists of
   runs, approvals, the queue, the inbox and search give that workspace's only), mark it
   **read-only** (`403 read_only_token` on writes), or explicitly opt in to **MCP approvals**

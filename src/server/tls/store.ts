@@ -76,6 +76,14 @@ export class CertificateStore {
       try {
         return open(this.masterKey, sealed.trim(), `tls:${name}`);
       } catch (e) {
+        // A rotation cut off between the database and these files (`reseal`).
+        const rotated = this.read(`${name}.rotated`);
+        if (rotated !== undefined)
+          try {
+            return open(this.masterKey, rotated.trim(), `tls:${name}`);
+          } catch {
+            // Of a rotation that did not come about.
+          }
         throw new SealError(
           (e as SealError).code ?? 'damaged',
           `The certificate's private key (${name}) cannot be opened: ${(e as Error).message}`,
@@ -90,6 +98,7 @@ export class CertificateStore {
     if (key) {
       this.write(`${name}.sealed`, `${seal(key, pem, `tls:${name}`)}\n`, true);
       rmSync(this.path(`${name}.pem`), { force: true });
+      rmSync(this.path(`${name}.rotated`), { force: true });
     } else {
       this.write(`${name}.pem`, pem, true);
       rmSync(this.path(`${name}.sealed`), { force: true });
@@ -99,6 +108,7 @@ export class CertificateStore {
   private removeKey(name: KeyName): void {
     rmSync(this.path(`${name}.pem`), { force: true });
     rmSync(this.path(`${name}.sealed`), { force: true });
+    rmSync(this.path(`${name}.rotated`), { force: true });
   }
 
   /**
@@ -117,16 +127,45 @@ export class CertificateStore {
     return sealed;
   }
 
-  /** AFS-62: the private keys sealed again with another master key (`secrets rotate`). */
-  reseal(to: MasterKey): number {
-    let sealed = 0;
-    for (const name of KEYS) {
+  /**
+   * AFS-62: the private keys sealed again with another master key (`secrets rotate`), in files
+   * beside those in use: every key is opened, and every file written, before the database takes the
+   * new key. Throws when one cannot be. `finish` puts them in use, `drop` takes them away.
+   */
+  reseal(to: MasterKey): { count: number; finish(): void; drop(): void } {
+    const names: KeyName[] = [];
+    const drop = () => {
+      for (const name of KEYS) rmSync(this.path(`${name}.rotated`), { force: true });
+    };
+    const keys = KEYS.filter((name) => this.hasKey(name)).map((name) => {
       const pem = this.readKey(name);
-      if (pem === undefined) continue;
-      this.writeKey(name, pem, to);
-      sealed += 1;
+      if (pem === undefined)
+        throw new SealError(
+          'damaged',
+          `The certificate's private key (${name}) in ${this.dir} cannot be read`,
+        );
+      return [name, pem] as const;
+    });
+    drop();
+    try {
+      for (const [name, pem] of keys) {
+        this.write(`${name}.rotated`, `${seal(to, pem, `tls:${name}`)}\n`, true);
+        names.push(name);
+      }
+    } catch (e) {
+      drop();
+      throw e;
     }
-    return sealed;
+    return {
+      count: names.length,
+      finish: () => {
+        for (const name of names) {
+          renameSync(this.path(`${name}.rotated`), this.path(`${name}.sealed`));
+          rmSync(this.path(`${name}.pem`), { force: true });
+        }
+      },
+      drop,
+    };
   }
 
   private path(name: string): string {

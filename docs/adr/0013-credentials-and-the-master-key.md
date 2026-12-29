@@ -54,6 +54,10 @@ key it is started with.
   (`http.<origin>/.followRedirects=false`). The server looks where the source points: on the same
   origin (a renamed repository, an address without `.git`) it asks again there, anywhere else is
   refused with the address it was sent to. Without a credential git follows as it always does.
+- The credential is bound to its Git servers (`servers`, kept with the visible fields): named when it
+  is made, or learned from the first repository it opens. A project's address is changed by people
+  who were never told the secret, so another server needs the secret again. At each start,
+  credentials of earlier versions are bound to the servers of every project that uses them.
 - The same goes for a push passed on to the source (ADR-0010): the hook's push runs in that
   environment. The server looks where the source points before the hook runs.
 - A credential the source refuses is the project's state ("cannot be read"), like any source

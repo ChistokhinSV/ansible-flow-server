@@ -25,6 +25,7 @@ import {
   parseLog,
 } from '@ansible-flow/node/history/gitLog';
 import * as tar from 'tar';
+import { sshUserProblem } from '../secrets/kinds';
 import { hideSaid } from '../secrets/said';
 import { refProblem } from './refName';
 
@@ -308,6 +309,9 @@ function withoutAuth(e: unknown, auth: GitAuth | undefined): unknown {
   return new GitError(clean(e.message), clean(e.detail), e.hostKeyChanged);
 }
 
+/** A word of the shell line git runs ssh with, as it is. */
+const shellWord = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
+
 /** A path for the shell line git runs ssh with (forward slashes, quoted). */
 const shellPath = (path: string) => `"${path.replace(/\\/g, '/').replace(/"/g, '')}"`;
 
@@ -355,10 +359,14 @@ export function redirectedTo(url: string, location: string): string {
   const repository = INFO_REFS.test(to.pathname);
   to.pathname = to.pathname.replace(INFO_REFS, '') || '/';
   const said = to.href.length > 300 ? `${to.href.slice(0, 300)}…` : to.href;
+  if (to.origin !== from.origin && !repository)
+    throw new GitError(
+      `The source redirects git to another host or port, ${said}, which is not a repository (it may be a sign-in page). The project's credential is not sent there, so nothing was read or pushed. Check the project's repository address, and that its credential reaches the repository`,
+    );
   if (to.origin !== from.origin)
     throw new GitError(
       to.protocol === 'https:' || from.protocol === 'http:'
-        ? `The source redirects to another host or port, ${said}. The project's credential is not sent there, so nothing was read or pushed. If that is where the repository is now and you trust it, set the project's repository address to it`
+        ? `The source redirects to another host or port, ${said}. The project's credential is not sent there, so nothing was read or pushed. If that is where the repository is now and you trust it, set the project's repository address to it, with a credential made for that server`
         : `The source redirects to ${said}, which is not https. The project's credential is not sent there, so nothing was read or pushed. Set the project's repository address to the one the repository has over https`,
     );
   if (!repository)
@@ -419,7 +427,18 @@ if [ -n "$AFS_REFUSED" ]; then printf 'afs: %s\\n' "$AFS_REFUSED" >&2; exit 1; f
 if [ -n "$AFS_UPSTREAM" ] && [ -n "$specs" ]; then
   # The new commits are readable here (git keeps them apart until the push is accepted), but
   # the mark that says so must not travel to a source on this machine: it would refuse.
-  if ! (unset GIT_QUARANTINE_PATH; git push --quiet --atomic $leases -- "$AFS_UPSTREAM" $specs); then
+  said=$( (unset GIT_QUARANTINE_PATH; git push --quiet --atomic $leases -- "$AFS_UPSTREAM" $specs) 2>&1 )
+  code=$?
+  if [ $code -ne 0 ]; then
+    # Reading went well before (the server looks), so the source redirects only a push.
+    case "$said" in
+      *"returned error: 30"[12378]*|*"; HTTP 30"[12378]*)
+        echo "afs: the project's source answers a push with a redirect, which is not followed, so nothing was pushed: check the project's repository address, or push to the source itself" >&2
+        exit 1 ;;
+    esac
+  fi
+  if [ -n "$said" ]; then printf '%s\\n' "$said" >&2; fi
+  if [ $code -ne 0 ]; then
     echo "afs: the project's repository did not accept the push" >&2; exit 1
   fi
 fi
@@ -529,7 +548,7 @@ export class Git {
             'IdentitiesOnly=yes',
             '-o',
             'IdentityAgent=none',
-            ...(key.user ? ['-o', `User=${key.user}`] : []),
+            ...(key.user ? ['-o', shellWord(`User=${key.user}`)] : []),
           ]
         : []),
     ].join(' ');
@@ -545,6 +564,13 @@ export class Git {
     auth: GitAuth | undefined,
   ): { env: Record<string, string>; dispose(): void } {
     if (!isKey(auth) || !sshHost(url)) return { env: authEnv(url, auth), dispose: () => undefined };
+    // A user in the address wins; otherwise the credential's.
+    const inUrl = /^[\w.-]+@/.test(url) || /^ssh:\/\/[^/@]+@/i.test(url);
+    const user = inUrl ? undefined : auth.username;
+    // One saved by an earlier version was not checked.
+    const wrong = user ? sshUserProblem(user) : undefined;
+    if (wrong)
+      throw new GitError(`The project's credential cannot be used for its repository. ${wrong}`);
     const dir = mkdtempSync(join(tmpdir(), 'afs-ssh-'));
     try {
       chmodSync(dir, 0o700);
@@ -561,11 +587,9 @@ export class Git {
         env.SSH_ASKPASS_REQUIRE = 'force';
         env.DISPLAY = env.DISPLAY ?? 'none';
       }
-      // A user in the address wins; otherwise the credential's.
-      const inUrl = /^[\w.-]+@/.test(url) || /^ssh:\/\/[^/@]+@/i.test(url);
       env.GIT_SSH_COMMAND = this.sshCommand({
         file,
-        ...(auth.username && !inUrl ? { user: auth.username } : {}),
+        ...(user ? { user } : {}),
         askpass: !!auth.passphrase,
       });
       return { env, dispose: () => rmSync(dir, { recursive: true, force: true }) };
@@ -632,6 +656,13 @@ export class Git {
     url: string,
     auth?: GitAuth,
   ): Promise<Pick<ServeOptions, 'upstream' | 'refused'>> {
+    if (isKey(auth))
+      try {
+        this.signIn(url, auth).dispose();
+      } catch (e) {
+        if (e instanceof GitError) return { upstream: url, refused: e.message };
+        throw e;
+      }
     if (!authEnv(url, auth).GIT_CONFIG_COUNT) return { upstream: url };
     let at = url;
     let redirected = false;
@@ -1950,7 +1981,7 @@ export class Git {
     // The hook's own push to the source runs in this environment and so signs in too; an SSH
     // key's file stays until git ends.
     const sign =
-      push && options.upstream
+      push && options.upstream && !options.refused
         ? this.signIn(options.upstream, options.auth)
         : { env: {}, dispose: () => undefined };
     const child = spawn(

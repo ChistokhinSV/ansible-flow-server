@@ -25,6 +25,7 @@ import {
 import { ProjectSync } from '../../src/server/projects/sync';
 import {
   createCredential,
+  getCredential,
   gitAuthOf,
   reveal,
   updateCredential,
@@ -178,6 +179,8 @@ describe('a project with a private source', () => {
     expect((await git.read(mirror.id, mirror.commit as string, 'site.flow.yaml'))?.toString()).toBe(
       'flow: {}\n',
     );
+    // From here on the token is for this server only.
+    expect((await getCredential(database.db, credential))?.servers).toEqual([`http://${base}`]);
     const log = lines.join('\n');
     expect(log).not.toContain(adminToken);
     expect(log).not.toContain(Buffer.from(`git:${adminToken}`).toString('base64'));

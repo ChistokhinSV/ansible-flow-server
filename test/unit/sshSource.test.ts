@@ -29,7 +29,12 @@ import {
   updateProject,
 } from '../../src/server/projects/store';
 import { ProjectSync } from '../../src/server/projects/sync';
-import { createCredential, gitAuthOf, reveal } from '../../src/server/secrets/credentials';
+import {
+  createCredential,
+  gitAuthOf,
+  reveal,
+  updateCredential,
+} from '../../src/server/secrets/credentials';
 import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
 
 const run = promisify(execFile);
@@ -86,6 +91,52 @@ describe('why an ssh source cannot be read (AFS-510)', () => {
   });
 });
 
+describe("the user name of a credential's SSH key", () => {
+  const url = 'ssh://git.example.net/flows.git';
+  const read = (git: Git, username: string) =>
+    git.remoteBranches(url, { privateKey: FAKE_KEY, username }).then(
+      () => 'read',
+      (e: GitError) => e.message,
+    );
+
+  it('is no command: one that a shell would run is refused, and nothing runs', async () => {
+    const git = new Git({ reposDir: join(root, 'user'), allowLocal: false });
+    const made = join(root, 'made').replaceAll('\\', '/');
+    for (const username of [
+      `x;echo>${made};`,
+      `x$(echo>${made})`,
+      `x\`echo>${made}\``,
+      `x' ; echo>${made} ; '`,
+      `x\necho>${made}`,
+      '-oProxyCommand=x',
+    ]) {
+      expect(await read(git, username), username).toMatch(
+        /credential cannot be used for its repository\. The user name of an SSH key has no spaces/,
+      );
+      expect(existsSync(made), username).toBe(false);
+      // A push passed on signs in the same way.
+      expect(
+        (await git.pushTarget(url, { privateKey: FAKE_KEY, username })).refused,
+        username,
+      ).toMatch(/The user name of an SSH key/);
+    }
+  });
+
+  it('reaches ssh as it is written', async () => {
+    type SignIn = (url: string, auth: object) => { env: Record<string, string>; dispose(): void };
+    const git = new Git({ reposDir: join(root, 'user'), allowLocal: false });
+    for (const username of ['deploy', 'CORP\\svc-git', 'svc+net@example.com', 'gast$x', 'jörg']) {
+      const signIn = (git as unknown as { signIn: SignIn }).signIn.bind(git);
+      const sign = signIn(url, { privateKey: FAKE_KEY, username });
+      sign.dispose();
+      // Read by the shell git itself runs ssh with, which prints the words in place of running ssh.
+      const line = String(sign.env.GIT_SSH_COMMAND).replace(/^ssh /, "printf '%s\\n' ");
+      const { stdout } = await run('git', ['-c', `alias.words=!${line}`, 'words'], { cwd: root });
+      expect(stdout.split('\n')).toContain(`User=${username}`);
+    }
+  });
+});
+
 describe('which credential signs in to which source', () => {
   let database: Database;
   let workspace: string;
@@ -118,6 +169,40 @@ describe('which credential signs in to which source', () => {
       () => 'taken',
       (e) => (e instanceof ProjectError ? e.message : `other: ${(e as Error).message}`),
     );
+
+  it('one that a shell would run is refused when it is given, and kept where it was', async () => {
+    const db = database.db;
+    const input = {
+      name: 'Odd',
+      kind: 'ssh_key' as const,
+      fields: { username: 'x;id' },
+      secret: { privateKey: FAKE_KEY },
+    };
+    await expect(createCredential(db, key, workspace, input)).rejects.toMatchObject({
+      code: 'invalid',
+      field: 'username',
+    });
+    const odd = await createCredential(db, key, workspace, { ...input, fields: {} });
+    // As an earlier version could save it: a run signs in to machines with it.
+    await db
+      .updateTable('credential')
+      .set({ fields_json: JSON.stringify({ username: 'net ops' }) })
+      .where('id', '=', odd.id)
+      .execute();
+    const again = { fields: { username: 'net ops' }, secret: { privateKey: FAKE_KEY } };
+    expect((await updateCredential(db, key, odd.id, again)).fields.username).toBe('net ops');
+    await expect(
+      updateCredential(db, key, odd.id, { fields: { username: 'net;ops' } }),
+    ).rejects.toMatchObject({ field: 'username' });
+    // Another kind's user name goes into no command.
+    const login = { username: 'Dana Whitfield', password: 'fictional' };
+    await createCredential(db, key, workspace, {
+      name: 'Login',
+      kind: 'login',
+      fields: { username: login.username },
+      secret: { password: login.password },
+    });
+  });
 
   it('an ssh source takes an SSH key; an https source a token or a login', async () => {
     const db = database.db;

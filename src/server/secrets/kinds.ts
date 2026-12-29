@@ -147,6 +147,15 @@ export function fieldProblem(name: string, value: string): string | undefined {
   }
 }
 
+/**
+ * The user name of an SSH key: it becomes a part of the ssh command git runs through a shell, where
+ * these characters mean something. Other kinds' user names go into no command.
+ */
+export const sshUserProblem = (name: string): string | undefined =>
+  /^-|[\s\p{C}"'`;|&<>(){}[\]*?]/u.test(name)
+    ? 'The user name of an SSH key has no spaces, quotes or characters like ; & | < > ( ) * ?, and does not start with a dash. Give the plain name to sign in as, like git or deploy.'
+    : undefined;
+
 /** AFS-140: what is wrong with a private key's text, in words, or undefined. */
 export const privateKeyProblem = (key: string): string | undefined =>
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]+-----END [A-Z0-9 ]*PRIVATE KEY-----/.test(key)

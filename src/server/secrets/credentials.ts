@@ -14,17 +14,20 @@ import { resealHookSecrets } from '../projects/store';
 import { resealSettings } from '../settings/settings';
 import { resealSinks } from '../stream/store';
 import { open, seal } from './crypto';
+import { closeFields, openFields } from './gitBinding';
 import {
   ADDRESS_FIELD,
   type CredentialKind,
   envNameProblem,
   fieldProblem,
   fieldValue,
+  GIT_KINDS,
   KINDS,
   LOCKED_KEY,
   privateKeyLocked,
   privateKeyProblem,
   SPEC,
+  sshUserProblem,
 } from './kinds';
 import type { MasterKey } from './masterKey';
 import { SecretReadError } from './providers/http';
@@ -37,7 +40,7 @@ import {
   refProblem,
   type SecretRef,
 } from './providers/types';
-import { sameServer, secretAgain } from './sameServer';
+import { gitServers, notGitServer, sameServer, secretAgain, serverAgain } from './sameServer';
 
 export type { CredentialKind } from './kinds';
 export { GIT_KINDS, KINDS } from './kinds';
@@ -54,6 +57,11 @@ export interface Credential {
   description?: string;
   /** The part that is not secret (a user name, a registry's host). */
   fields: Record<string, string>;
+  /**
+   * The Git servers a git token or a login is sent to as a project's sign-in, each like
+   * https://git.example.net. Absent: none yet, the first repository it opens decides.
+   */
+  servers?: string[];
   /** The names of the secret parts it holds; for `env`, the names of its variables. */
   has: string[];
   /**
@@ -110,6 +118,8 @@ export interface CredentialInput {
   description?: string;
   fields?: Record<string, string>;
   secret: Record<string, string>;
+  /** The Git servers it is for (a git token or a login). */
+  servers?: string[];
   /** AFS-241: secret parts taken from a secret provider, by name (they are not in `secret`). */
   refs?: Record<string, SecretRef>;
 }
@@ -147,7 +157,7 @@ function checked(
    * AFS-498: what a saved credential has already: the names of its variables (kept, whatever they
    * are), and whether its secret stays as it is (a locked key saved before can still be renamed).
    */
-  saved: { names?: string[]; secretKept?: boolean } = {},
+  saved: { names?: string[]; secretKept?: boolean; username?: string } = {},
 ): { fields: Record<string, string>; secret: Record<string, string> } {
   const spec = SPEC[kind];
   if (!spec) throw invalid(`There is no kind ${kind}: use one of ${KINDS.join(', ')}`);
@@ -201,6 +211,10 @@ function checked(
       throw invalid(`This credential needs ${LABEL[name] ?? name}.`, name);
   const keyProblem = cleanSecret.privateKey ? privateKeyProblem(cleanSecret.privateKey) : undefined;
   if (keyProblem) throw invalid(keyProblem, 'privateKey');
+  // One saved before may stay: a run signs in with it as before, only git refuses it.
+  const user = kind === 'ssh_key' ? cleanFields.username : undefined;
+  const userProblem = user && user !== saved.username ? sshUserProblem(user) : undefined;
+  if (userProblem) throw invalid(userProblem, 'username');
   if (
     !saved.secretKept &&
     cleanSecret.privateKey &&
@@ -212,18 +226,29 @@ function checked(
   return { fields: cleanFields, secret: cleanSecret };
 }
 
+/** The Git servers a credential is given for, as kept. */
+function checkedServers(kind: CredentialKind, given: string[]): string[] {
+  const { servers, wrong } = gitServers(given);
+  if (wrong !== undefined) throw invalid(notGitServer(wrong), 'servers');
+  if (servers.length && !GIT_KINDS.includes(kind))
+    throw invalid('Only a git token or a login is given for Git servers', 'servers');
+  return servers;
+}
+
 const refsOf = (row: Pick<Row, 'refs_json'>): Record<string, SecretRef> =>
   row.refs_json ? (JSON.parse(row.refs_json) as Record<string, SecretRef>) : {};
 
 const credentialOf = (row: Row, usedBy = 0): Credential => {
   const refs = refsOf(row);
+  const { fields, servers } = openFields(row.fields_json);
   return {
     id: row.id,
     workspace: row.workspace_id,
     name: row.name,
     kind: row.kind as CredentialKind,
     ...(row.description ? { description: row.description } : {}),
-    fields: JSON.parse(row.fields_json) as Record<string, string>,
+    fields,
+    ...(servers.length ? { servers } : {}),
     has: JSON.parse(row.has_json) as string[],
     ...(Object.keys(refs).length
       ? {
@@ -401,6 +426,7 @@ export async function createCredential(
     withoutRefs(input.secret, refs),
     Object.keys(refs),
   );
+  const servers = checkedServers(input.kind, input.servers ?? []);
   if (
     !(await db
       .selectFrom('workspace')
@@ -417,7 +443,7 @@ export async function createCredential(
     name,
     kind: input.kind,
     description: input.description?.trim() || null,
-    fields_json: JSON.stringify(fields),
+    fields_json: closeFields(fields, servers),
     has_json: JSON.stringify([...new Set([...Object.keys(secret), ...Object.keys(refs)])].sort()),
     secret_enc: seal(key, JSON.stringify(secret), context(id)),
     refs_json: Object.keys(refs).length ? JSON.stringify(refs) : null,
@@ -441,6 +467,8 @@ export interface CredentialChange {
   fields?: Record<string, string>;
   /** Replaces the secret part, whole: what is there cannot be read to be kept. */
   secret?: Record<string, string>;
+  /** Replaces the Git servers it is for: one more needs the secret with it. */
+  servers?: string[];
   /** AFS-241: replaces the parts taken from a secret provider, whole; null: none. */
   refs?: Record<string, SecretRef> | null;
 }
@@ -467,7 +495,13 @@ export async function updateCredential(
       );
   }
   if (change.description !== undefined) set.description = change.description?.trim() || null;
-  if (change.fields !== undefined || change.secret !== undefined || change.refs !== undefined) {
+  const before = openFields(row.fields_json);
+  if (
+    change.fields !== undefined ||
+    change.servers !== undefined ||
+    change.secret !== undefined ||
+    change.refs !== undefined
+  ) {
     // The parts are checked together: what one needs may be in another.
     const refs =
       change.refs !== undefined
@@ -478,18 +512,22 @@ export async function updateCredential(
         (JSON.parse(open(key, row.secret_enc, context(id))) as Record<string, string>),
       refs,
     );
-    const fields = change.fields ?? (JSON.parse(row.fields_json) as Record<string, string>);
+    const fields = change.fields ?? before.fields;
     const good = checked(kind, fields, secret, Object.keys(refs), {
       names: JSON.parse(row.has_json) as string[],
       secretKept: change.secret === undefined && change.refs === undefined,
+      username: before.fields.username,
     });
     const at = ADDRESS_FIELD[kind];
     const kept = change.secret === undefined ? Object.keys(good.secret)[0] : undefined;
-    if (at && kept) {
-      const before = JSON.parse(row.fields_json) as Record<string, string>;
-      if (!sameServer(before[at], good.fields[at])) throw invalid(secretAgain(kept), kept);
-    }
-    set.fields_json = JSON.stringify(good.fields);
+    if (at && kept && !sameServer(before.fields[at], good.fields[at]))
+      throw invalid(secretAgain(kept), kept);
+    const servers =
+      change.servers === undefined ? before.servers : checkedServers(kind, change.servers);
+    // Bound to none it would go to the next server a project names.
+    const wider = !servers.length || servers.some((s) => !before.servers.includes(s));
+    if (kept && before.servers.length && wider) throw invalid(serverAgain(kept), kept);
+    set.fields_json = closeFields(good.fields, servers);
     if (change.secret !== undefined || change.refs !== undefined) {
       set.has_json = JSON.stringify(
         [...new Set([...Object.keys(good.secret), ...Object.keys(refs)])].sort(),
@@ -601,7 +639,7 @@ export async function reveal(
   return {
     kind: row.kind as CredentialKind,
     name: row.name,
-    fields: JSON.parse(row.fields_json) as Record<string, string>,
+    fields: openFields(row.fields_json).fields,
     secret,
     ...(Object.keys(from).length ? { from } : {}),
   };

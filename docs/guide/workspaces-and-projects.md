@@ -27,7 +27,8 @@ Projects › Add project**) are created, changed and deleted by administrators a
   - **A source that redirects**: a redirect on the same host (a renamed repository, an address typed
     without `.git`) is followed. The project's credential is never sent to another host or port, or
     over plain `http`: the project then shows where the source points and that nothing was read or
-    pushed. If you trust that address, set it as the project's repository address.
+    pushed. If you trust that address, set it as the project's repository address,
+    with a credential made for that server.
   - **Empty mirrors**: an external mirror with no commits yet (empty upstream or not yet fetched)
     has **no Files tab and no New flow button** — push the initial commit to the upstream repository
     with Git first, then let the server poll or click **Look at the source now**.

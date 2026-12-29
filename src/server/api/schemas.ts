@@ -512,6 +512,11 @@ export const SCHEMAS = {
     },
     {
       description: str,
+      servers: {
+        ...strings,
+        description:
+          "The Git servers a git token or a login is sent to as a project's sign-in, each like https://git.example.net. Left out: none yet; the first repository it opens decides. One more needs the secret again",
+      },
       uses: listOf(
         obj(
           {

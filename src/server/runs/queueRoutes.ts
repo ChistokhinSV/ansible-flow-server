@@ -17,15 +17,17 @@ export function registerQueue(
 
   /**
    * The queued runs the person may see, oldest first, with their targets and why each waits;
-   * administrators also get the workers with their free slots.
+   * administrators also get the workers with their free slots. A token made for one workspace
+   * gets that one's runs, and not the workers, which are the server's.
    */
   app.get('/api/v1/queue', async (request, reply) => {
     const me = signedIn(request, reply);
     if (!me) return reply;
     const access = await accessOf(db, request);
     const visible = access?.visible();
-    const runs = await queue.queueView(visible);
-    const more = Math.max(0, (await queue.queuedCount(visible)) - runs.length);
+    const scoped = me.token?.workspace;
+    const runs = await queue.queueView(visible, new Date(), undefined, scoped);
+    const more = Math.max(0, (await queue.queuedCount(visible, scoped)) - runs.length);
     // AFS-337: Stop is offered to who may stop the run: operator on its flow (or administrator).
     const projects = [...new Set(runs.map((r) => r.run.project))];
     const workspaceOf = new Map(
@@ -52,7 +54,7 @@ export function registerQueue(
       runs: runs.map((r) => ({ ...r, run: forReader(r.run, me), mayStop: mayStop(r.run) })),
       // R1T3-5: the oldest 500 are listed; the answer says when there are more.
       ...(more ? { more } : {}),
-      ...(me.admin ? { workers: await queue.workerSlots() } : {}),
+      ...(me.admin && !scoped ? { workers: await queue.workerSlots() } : {}),
     };
   });
 

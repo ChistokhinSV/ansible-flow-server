@@ -44,7 +44,7 @@ import {
   type Project,
 } from '../../src/server/projects/store';
 import { ProjectSync } from '../../src/server/projects/sync';
-import { followContainer } from '../../src/server/runs/container';
+import { type EngineCli, engineCli, followContainer } from '../../src/server/runs/container';
 import { registrySignIn, runCredentials } from '../../src/server/runs/credentials';
 import {
   Executor,
@@ -1733,6 +1733,87 @@ describe('a run', () => {
       processEnv: { NETBOX_TOKEN: 'env-S3CR3T-value' },
     });
     expect(env.secrets).toEqual(['env-S3CR3T-value']);
+  });
+
+  it("a credential's variables reach the run, and do not steer the server's own engine client (CR-S9)", async () => {
+    // The engine's client as the server starts it, saying what it was given.
+    const script = join(root, 'client.cjs');
+    writeFileSync(
+      script,
+      `const args = process.argv.slice(2);
+       const at = args.indexOf('--env-file');
+       const file = at < 0 ? '' : require('node:fs').readFileSync(args[at + 1], 'utf8');
+       console.log('CLIENT ' + JSON.stringify({ args, file, env: process.env }));`,
+    );
+    const said: { args: string[]; file: string; env: Record<string, string> }[] = [];
+    const client: EngineCli = {
+      start: (args, on, spec) => engineCli(process.execPath).start([script, ...args], on, spec),
+      ask: async () => '',
+    };
+    const values = {
+      DOCKER_HOST: 'tcp://192.0.2.66:2375',
+      DOCKER_CONTEXT: 'elsewhere',
+      CONTAINER_HOST: 'tcp://192.0.2.66:2376',
+      https_proxy: 'http://proxy.example.net:3128',
+      SITE_TOKEN: 'two\nlines',
+    };
+    const given = await createCredential(database.db, key, project.workspace, {
+      name: 'engine variables',
+      kind: 'env',
+      secret: values,
+    });
+    const { ex } = executor(
+      async (request, hooks) => {
+        const options = request.env.kind === 'container' ? request.env.options : [];
+        const args = ['run', '--rm', ...options, 'img', 'sh', '-c', 'ansible-playbook x'];
+        const going = await hooks.execute?.({ command: 'docker', args, env: {} }, {}, () => false);
+        return { rc: (await going?.exit) ?? 1, state: 'done' };
+      },
+      {
+        engine: {
+          follow: (spec, env, _log, o) =>
+            followContainer(
+              spec,
+              env,
+              (line) => {
+                if (line.startsWith('CLIENT ')) said.push(JSON.parse(line.slice(7)));
+              },
+              { ...o, cli: client },
+            ),
+        },
+      },
+    );
+    const configs = new LaunchConfigs(database.db, git);
+    const c = (await configs.get(config)) as NonNullable<Awaited<ReturnType<typeof configs.get>>>;
+    const prepared = await prepareLaunch(
+      { db: database.db, git, sync },
+      { ...c, credentials: [given.id] },
+      { inputs: { api_token: 'input-S3CR3T' } },
+    );
+    if (!prepared.ok) throw new Error(JSON.stringify(prepared.problems));
+    const run = await queue.enqueue(
+      prepared.launch,
+      withoutSecrets(prepared.launch, prepared.form.fields).inputs,
+      { id: 'u1', login: 'dana' },
+      'Hello',
+    );
+    await ex.start();
+    await ended(run.id);
+    await ex.stop();
+    const [got] = said;
+    // Each variable the container gets: by name from the client's environment, or from the file.
+    const reaches = Object.keys(values).filter(
+      (name) =>
+        got?.file.split('\n').includes(`${name}=${values[name as keyof typeof values]}`) ||
+        got?.args.some((a, i) => a === '-e' && got.args[i + 1] === name && got.env[name]),
+    );
+    expect(reaches).toEqual(Object.keys(values));
+    for (const [name, value] of Object.entries(values))
+      if (name !== 'SITE_TOKEN') expect(got?.env[name], name).not.toBe(value);
+    // In no argument, and the file is gone after.
+    expect(got?.args.join(' ')).not.toContain('192.0.2.66');
+    const file = got?.args[(got?.args.indexOf('--env-file') ?? 0) + 1] ?? '';
+    expect(existsSync(file)).toBe(false);
   });
 
   it("with rootless podman, the image's user is the server's (AFS-36)", () => {

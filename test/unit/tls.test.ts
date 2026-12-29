@@ -394,7 +394,9 @@ describe('the private keys at rest (AFS-62)', () => {
     expect(store.rollback(BY).key).toBe(first.key);
     // Sealed again with another key (`secrets rotate`): the new key opens them, the old does not.
     const next = masterKey();
-    expect(store.reseal(next)).toBe(3);
+    const again = store.reseal(next);
+    expect(again.count).toBe(3);
+    again.finish();
     expect(new CertificateStore(folder, next).current()?.key).toBe(first.key);
     expect(() => store.current()).toThrow(/another master key/);
   });
