@@ -13,7 +13,7 @@ import {
 } from '@ansible-flow/core/run/launch';
 import type { FailureFilters, PointSpec } from '@ansible-flow/core/run/step';
 import type { Kysely } from 'kysely';
-import { hostsOf, type InventoryNames } from '../actions/store';
+import { hostsOf, type InventoryNames, limitedHosts } from '../actions/store';
 import type { ActionField } from '../actions/types';
 import type { LaunchedThrough } from '../approvals/shapers';
 import type { NobodyDecides } from '../approvals/types';
@@ -39,7 +39,7 @@ import type { ScenarioChecks } from '../scenarios/checks';
 import { approvalProblem } from './approvalPlaces';
 import { type ConfigTarget, flowAt, fullCommit, type LaunchConfig, type RunMode } from './configs';
 import { type Happens, happensOf } from './happens';
-import { readHostList, wholeLimit } from './hostNames';
+import { patternWords, readHostList, wholeLimit } from './hostNames';
 import { insideSteps } from './insideSteps';
 import { askedDevices, narrowed, notAmong } from './narrowed';
 import { readExact, shownNumbers } from './numbers';
@@ -456,6 +456,12 @@ export async function prepareLaunch(
   let limit = request.limit !== undefined ? request.limit.trim() || undefined : config.limit;
   if (limit && (limit.length > 500 || /[\n\r\0]/.test(limit)))
     return fail('A limit is one line of at most 500 characters', 'limit');
+  // Ansible reads each line of the file as a pattern: nobody would know here what it runs on.
+  if (limit && patternWords(limit).some((w) => w.startsWith('@')))
+    return fail(
+      'A limit cannot take its hosts from a file (@): name the hosts or groups in the limit',
+      'limit',
+    );
 
   // AFS-32: the environment's image now; the configuration's own image when it names none.
   let eeImage = config.eeImage;
@@ -867,12 +873,9 @@ export async function prepareLaunch(
       isController,
     );
   const limitNames = stepDevices.length && limit ? await namesOf() : undefined;
-  const limited = limit && limitNames ? hostsOf(limit, limitNames) : undefined;
   const limitedTo =
     wrapped?.devices ??
-    (limited && !limited.patterns.length && !limitNames?.dynamic && !limitNames?.cut
-      ? [...limited.hosts, ...limited.unknown]
-      : undefined);
+    (limit && limitNames ? limitedHosts(limit, limitNames, typedHosts?.hosts) : undefined);
 
   const saved = await savedAt(deps.db, {
     operation: config.id,

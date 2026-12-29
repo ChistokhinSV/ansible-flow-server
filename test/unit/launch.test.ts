@@ -409,6 +409,12 @@ for (const [name, config] of databases) {
         targets: ['fw-edge-09'],
       });
 
+      // CR-C1: Ansible adds the hosts of the file, which nothing here reads.
+      for (const at of ['@hosts.ini', 'fw-edge-01,@hosts.ini', 'fw-edge-01:@hosts.ini'])
+        expect(await prepareLaunch(deps(), config as never, { limit: at }), at).toMatchObject({
+          ok: false,
+          problems: [{ field: 'limit', message: expect.stringMatching(/from a file/) }],
+        });
       // AFS-191: a limit emptied at launch runs without one, not with the configuration's.
       const unlimited = await prepareLaunch(deps(), config as never, { limit: '  ' });
       expect(unlimited.ok && unlimited.launch.limit).toBeUndefined();

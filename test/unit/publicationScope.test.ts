@@ -79,6 +79,25 @@ describe('a scope held against what a launch resolves to', () => {
     ).toBeUndefined();
   });
 
+  it('a limit with a part nobody can read here narrows nothing (CR-C1)', () => {
+    const more = (limit: string) => problem(launch(['all'], { limit }))?.hosts;
+    expect(more('fw-01')).toBeUndefined();
+    expect(problem(launch(['all'], { limit: 'fw-01,' }))).toBeUndefined();
+    expect(problem(launch(['fw-01'], { limit: 'all', typed: ['fw-02'] }))).toBeUndefined();
+    // Ansible adds what the file names, and who is ungrouped; the last text is a class of letters.
+    for (const limit of [
+      'fw-01,@hosts.ini',
+      'fw-01:@hosts.ini',
+      'fw-01 @hosts.ini',
+      '@hosts.ini',
+      'fw-01,ungrouped',
+      'fw-01,fw-*',
+      '["fw-01"]',
+    ])
+      expect(more(limit), limit).toEqual(['sw-core-01', 'sw-edge-01']);
+    expect(more('edge:fw-02')).toBeUndefined();
+  });
+
   it('holds names with blanks, slashes and any letters, and IPv6 hosts (R3T2-6)', () => {
     const groups = ['Zabbix servers', 'Lab/F5 BIG-IP', 'Köln (alt)'];
     const inventory: InventoryNames = {
