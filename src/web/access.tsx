@@ -287,8 +287,11 @@ export function WorkspaceAccess({
   selfApprove = false,
   operatorsDebug = false,
   requireScenarios = false,
+  onSwitched,
 }: {
   workspace: string;
+  /** A switch was saved: the page's workspace is read again, for when this opens anew. */
+  onSwitched?: () => void;
   selfApprove?: boolean;
   /** AFS-179: operators may start debug runs. */
   operatorsDebug?: boolean;
@@ -313,6 +316,7 @@ export function WorkspaceAccess({
     try {
       await save(on);
       setSwitched({ ok: true, text: `Saved: ${what} ${on ? 'on' : 'off'}.` });
+      onSwitched?.();
     } catch (err) {
       show(!on);
       setSwitched({ ok: false, text: `Not saved (${what}): ${messageOf(err)}` });

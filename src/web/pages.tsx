@@ -680,12 +680,15 @@ export function Workspace({
       {me.admin && space.data && tab === '-/access' && (
         <>
           <WorkspaceAccess
+            key={space.data.key}
             workspace={space.data.key}
+            onSwitched={space.reload}
             selfApprove={space.data.selfApprove}
             operatorsDebug={space.data.operatorsDebug}
             requireScenarios={space.data.requireScenarios}
           />
           <DeleteSection
+            key={`d-${space.data.key}`}
             what="workspace"
             name={space.data.name}
             keyword={space.data.key}

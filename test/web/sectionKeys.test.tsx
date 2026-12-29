@@ -1,8 +1,9 @@
-// R5T8-3: a section whose page goes on to another person starts anew: nothing
+// R5T8-1, -3, -4: a section whose page goes on to another person or workspace starts anew: nothing
 // typed, ticked or said for the first is shown, sent or saved for the second.
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { User } from '../../src/web/api';
+import { Workspace } from '../../src/web/pages';
 import { UserPage } from '../../src/web/people';
 
 const dana = { id: 'u1', login: 'dana', name: 'Dana Whitfield', admin: true, groups: [] };
@@ -52,4 +53,31 @@ it('R5T8-3: a password typed for one person is not there for the next', async ()
   rerender(<UserPage id="u3" me={me} />);
   await screen.findByRole('heading', { name: 'Nina Petrov' });
   expect((await box()).value).toBe('');
+});
+
+it('R5T8-1: the access switches are the workspace on show', async () => {
+  const { rerender } = render(<Workspace me={me} workspace="network" tab="-/access" />);
+  const box = () =>
+    screen.findByRole('checkbox', {
+      name: 'Who launched a run may decide its approvals',
+    }) as Promise<HTMLInputElement>;
+  expect((await box()).checked).toBe(true);
+  rerender(<Workspace me={me} workspace="datacentre" tab="-/access" />);
+  await screen.findByRole('heading', { name: 'Datacentre' });
+  expect((await box()).checked).toBe(false);
+});
+
+it('R5T8-1: a switch saved is still on after another tab', async () => {
+  const page = (tab: '' | '-/access') => <Workspace me={me} workspace="datacentre" tab={tab} />;
+  const { rerender } = render(page('-/access'));
+  const box = () =>
+    screen.findByRole('checkbox', {
+      name: 'Who launched a run may decide its approvals',
+    }) as Promise<HTMLInputElement>;
+  fireEvent.click(await box());
+  await screen.findByText(/^Saved: .* on\.$/);
+  rerender(page(''));
+  await waitFor(() => expect(screen.queryByRole('checkbox')).toBeNull());
+  rerender(page('-/access'));
+  expect((await box()).checked).toBe(true);
 });
