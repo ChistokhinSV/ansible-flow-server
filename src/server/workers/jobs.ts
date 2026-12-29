@@ -208,6 +208,13 @@ export class WorkerJobs {
   private readonly opened = new Set<string>();
   /** The output kept per run, to stop at the size the executor keeps. */
   private readonly written = new Map<string, number>();
+  /**
+   * R6T8: what of a run's reports the disk refuses (`<run> <kind>`): since when, and in which
+   * batch that was said.
+   */
+  private readonly refused = new Map<string, { since: number; said?: number }>();
+  /** How long a batch waits for a disk that refuses a part of it, before it goes on without. */
+  giveUpMs = 10 * 60_000;
   /** AFS-333: step, inspect and probe requests to workers, and their answers. */
   readonly remote: WorkerCommands;
 
@@ -604,7 +611,7 @@ export class WorkerJobs {
       async (out) => {
         let lastView: unknown;
         for (const item of items)
-          await this.eachItem(id, async () => {
+          await this.eachItem(id, seq, item.kind, out, async () => {
             if (item.kind === 'output') {
               await this.keepOutput(id, out, item.text);
             } else if (item.kind === 'view') {
@@ -676,14 +683,45 @@ export class WorkerJobs {
 
   /**
    * One item of a batch. What the disk or the database does not take ends the batch, which comes
-   * again; an item that can never be kept must not, or nothing after it would ever come.
+   * again; an item that can never be kept must not, or nothing after it would ever come, not even
+   * the run's end. R6T8: a disk that refuses it (no right to the folder) may do so for good, which
+   * a full one or a silent database does not: the batch waits `giveUpMs`, then goes on without it.
    */
-  private async eachItem(run: string, keep: () => Promise<void>): Promise<void> {
+  private async eachItem(
+    run: string,
+    seq: number,
+    kind: EventItem['kind'],
+    out: BatchOutput,
+    keep: () => Promise<void>,
+  ): Promise<void> {
+    const key = `${run} ${kind}`;
     try {
       await keep();
+      this.refused.delete(key);
     } catch (e) {
-      if (isOutage(e) || (e as NodeJS.ErrnoException).syscall) throw e;
+      if (isOutage(e)) throw e;
+      const { syscall, code } = e as NodeJS.ErrnoException;
+      const had = this.refused.get(key) ?? { since: Date.now() };
+      if (syscall) {
+        this.refused.set(key, had);
+        if (Date.now() - had.since < this.giveUpMs) throw e;
+      }
       this.deps.log.error({ err: e, run }, 'A part of what a worker reported could not be kept');
+      // Once per run; again only where the batch that says it comes again.
+      if (!syscall || (had.said !== undefined && had.said !== seq)) return;
+      had.said = seq;
+      const what =
+        kind === 'events'
+          ? 'the record of its steps'
+          : kind === 'output'
+            ? 'a part of its output'
+            : 'a part of what its worker reported';
+      const text = `\n[The server could not keep ${what} (${code ?? 'disk error'}): it is missing here. An administrator finds more in the server's log]\n`;
+      const written = await out.write(text).catch((failed) => {
+        if (isOutage(failed)) throw failed;
+        return false;
+      });
+      if (written) this.deps.hub?.publish(run, { kind: 'output', text });
     }
   }
 
@@ -794,7 +832,7 @@ export class WorkerJobs {
           if (await out.write(out.head)) hub?.publish(id, { kind: 'output', text: out.head });
         }
         for (const item of items)
-          await this.eachItem(id, async () => {
+          await this.eachItem(id, seq, item.kind, out, async () => {
             if (item.kind === 'output') await this.keepOutput(id, out, item.text);
             else if (item.kind === 'events') await this.keepEvents(late.projectId, id, item);
             // Views are kept with the end: until then the page shows how far it got when lost.
@@ -1145,6 +1183,7 @@ export class WorkerJobs {
   private forget(id: string): void {
     this.hidden.delete(id);
     this.written.delete(id);
+    for (const key of this.refused.keys()) if (key.startsWith(`${id} `)) this.refused.delete(key);
     for (const file of besideOutput(this.deps.outputFile(id)))
       void rm(file, { force: true }).catch(() => undefined);
     void this.remote.forget(id);

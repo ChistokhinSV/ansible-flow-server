@@ -2,7 +2,8 @@
 // of a project the server hosts and of one with an external source, who may do which, and what
 // the server keeps of it.
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import {
   existsSync,
@@ -13,9 +14,11 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { type AddressInfo, connect } from 'node:net';
+import { createServer, type IncomingMessage } from 'node:http';
+import { type AddressInfo, connect, createServer as createTcpServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createGunzip } from 'node:zlib';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../../src/server/app';
@@ -507,5 +510,128 @@ describe('a project with an external source', () => {
     const pushed = await client(dir, 'push', 'origin', 'main');
     expect(pushed.ok).toBe(false);
     expect(source.tip()).toBe(theirs);
+  });
+
+  /** The same source over http; while `silent` it takes a push and says nothing. */
+  async function silentSource(dir: string, at: 'GET' | 'POST' = 'GET') {
+    const held: { request: IncomingMessage; go: () => void }[] = [];
+    const state = { silent: false, held, url: '', close: () => {} };
+    const server = createServer((request, response) => {
+      const url = new URL(request.url ?? '/', 'http://x');
+      const get = request.method === 'GET';
+      const service = get ? url.searchParams.get('service') : url.pathname.split('/').at(-1);
+      const go = () => {
+        response.setHeader(
+          'content-type',
+          `application/x-${service}-${get ? 'advertisement' : 'result'}`,
+        );
+        const child = spawn(
+          'git',
+          [String(service).slice(4), '--stateless-rpc', ...(get ? ['--advertise-refs'] : []), dir],
+          { windowsHide: true },
+        );
+        child.stdin.on('error', () => undefined);
+        // A request that is cut off ends for the source as well.
+        request.once('close', () => child.stdin.end());
+        if (request.destroyed) child.stdin.end();
+        if (get) {
+          const line = `# service=${service}\n`;
+          response.write(`${(line.length + 4).toString(16).padStart(4, '0')}${line}0000`);
+          child.stdin.end();
+        } else if (request.headers['content-encoding'] === 'gzip')
+          request.pipe(createGunzip()).pipe(child.stdin);
+        else request.pipe(child.stdin);
+        child.stdout.pipe(response);
+      };
+      if (state.silent && service === 'git-receive-pack' && request.method === at)
+        held.push({ request, go });
+      else go();
+    });
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    state.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/edge.git`;
+    state.close = () => {
+      server.closeAllConnections();
+      server.close();
+    };
+    return state;
+  }
+  /** The source answers again: whoever still waits for it goes on, and has time to. */
+  const answersAgain = async (source: Awaited<ReturnType<typeof silentSource>>) => {
+    source.silent = false;
+    for (const { go } of source.held.splice(0)) go();
+    await new Promise((done) => setTimeout(done, 4_000));
+  };
+
+  it('R6T8-2: a push the client gave up is not passed on to the source later', async () => {
+    const bare = bareSource();
+    const source = await silentSource(bare.dir);
+    const project = await external(source.url);
+    const dir = await clone(project, admin, 'mine');
+    const before = bare.tip();
+    await commit(dir, { 'site.flow.yaml': 'flow: { version: 5 }\n' });
+    // The way to the server, which the client loses.
+    const [host, port] = base.split(':');
+    const sockets: Socket[] = [];
+    const way = createTcpServer((from) => {
+      const on = connect(Number(port), host as string);
+      sockets.push(from, on);
+      for (const s of [from, on]) s.on('error', () => undefined);
+      from.pipe(on).pipe(from);
+    });
+    await new Promise<void>((done) => way.listen(0, '127.0.0.1', done));
+    const through = address(project, admin).replace(
+      base,
+      `127.0.0.1:${(way.address() as AddressInfo).port}`,
+    );
+    try {
+      source.silent = true;
+      const pushing = client(dir, 'push', '--quiet', through, 'main');
+      await vi.waitFor(() => expect(source.held).toHaveLength(1), { timeout: 20_000 });
+      for (const s of sockets) s.destroy();
+      expect((await pushing).ok).toBe(false);
+      // The server lets go of the source, and the project is free again.
+      await vi.waitFor(() => expect(source.held[0]?.request.socket.destroyed).toBe(true), {
+        timeout: 10_000,
+      });
+      await sync.exclusive(project.id, async () => undefined);
+      await answersAgain(source);
+      expect(bare.tip()).toBe(before);
+      // Nothing is left behind that a push made again would stumble on.
+      await must(dir, 'push', '--quiet', 'origin', 'main');
+      expect(bare.tip()).not.toBe(before);
+    } finally {
+      way.close();
+      source.close();
+    }
+  });
+
+  it('R6T8-2: a save given up while it was being sent does not reach the source later', async () => {
+    const bare = bareSource();
+    const source = await silentSource(bare.dir, 'POST');
+    const project = await external(source.url);
+    const dir = await clone(project, admin, 'mine');
+    const before = bare.tip();
+    // More than the connection holds by itself: the source has a part of it only.
+    writeFileSync(join(dir, 'image.bin'), randomBytes(24 * 1024 * 1024));
+    const mine = await commit(dir, { 'site.flow.yaml': 'flow: { version: 6 }\n' });
+    execFileSync('git', ['fetch', '--quiet', dir, 'main'], { cwd: git.mirror(project.id) });
+    // The two minutes a push may take, made short.
+    type Run = (args: string[], options: { timeoutMs: number }) => Promise<Buffer>;
+    const inside = git as unknown as { run: Run };
+    const run = inside.run.bind(git);
+    vi.spyOn(inside, 'run').mockImplementation((args, options) =>
+      run(args, args[0] === 'push' ? { ...options, timeoutMs: 6_000 } : options),
+    );
+    try {
+      source.silent = true;
+      await expect(
+        git.publish(project.id, 'main', before, mine, { url: source.url }),
+      ).rejects.toThrow('did not finish in 6 seconds');
+      expect(source.held).toHaveLength(1);
+      await answersAgain(source);
+      expect(bare.tip()).toBe(before);
+    } finally {
+      source.close();
+    }
   });
 });

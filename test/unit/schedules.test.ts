@@ -22,7 +22,7 @@ import { createLogger, type Logger } from '../../src/server/log';
 import { Notifier } from '../../src/server/notify/notifier';
 import type { NotLaunched } from '../../src/server/notify/notLaunched';
 import { listDeliveries } from '../../src/server/notify/store';
-import { Git } from '../../src/server/projects/git';
+import { Git, NotKnown, NotOurs } from '../../src/server/projects/git';
 import { createProject, createWorkspace, getProject } from '../../src/server/projects/store';
 import { ProjectSync } from '../../src/server/projects/sync';
 import { RunQueue } from '../../src/server/runs/queue';
@@ -526,6 +526,27 @@ for (const [name, config] of databases) {
           queue.enqueue = enqueue;
           expect(await runsOf(id)).toHaveLength(made);
           expect((await last(id))?.result).not.toBe('failed');
+          await schedules.tick(later(60));
+          expect(await runsOf(id)).toHaveLength(1);
+          expect(await last(id)).toMatchObject({ result: 'ok' });
+        },
+      );
+
+      it.each([
+        ['does not say whose the work is', NotKnown],
+        ['gave the work to another server', NotOurs],
+      ])(
+        'R6T8: the database %s as it fires: not settled as failed, and it runs once',
+        async (what, Why) => {
+          const id = await once(`Not asked, ${what}`);
+          await due(id);
+          const level = vi
+            .spyOn(sync, 'level')
+            .mockRejectedValueOnce(new Why('Nothing was changed'));
+          await expect(schedules.tick()).rejects.toThrow('Nothing was changed');
+          level.mockRestore();
+          expect((await last(id))?.result).not.toBe('failed');
+          expect(await runsOf(id)).toHaveLength(0);
           await schedules.tick(later(60));
           expect(await runsOf(id)).toHaveLength(1);
           expect(await last(id)).toMatchObject({ result: 'ok' });

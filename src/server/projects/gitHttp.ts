@@ -14,7 +14,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { type Access, accessOf, atLeast } from '../access/grants';
 import { recordAudit } from '../audit/store';
 import type { SessionUser } from '../auth/sessions';
-import { type GitAuth, GitError, type GitService, MAX_PUSH_BYTES, scrub } from './git';
+import { endGit, type GitAuth, GitError, type GitService, MAX_PUSH_BYTES, scrub } from './git';
 import type { ProjectDeps } from './routes';
 import { getWorkspace, listProjects, type Project, type PushedRef } from './store';
 
@@ -187,9 +187,10 @@ export function registerGit(app: FastifyInstance, deps: ProjectDeps): void {
         // the project right after its push sees the pushed commit.
         const out = new PassThrough();
         child.stdout.pipe(out, { end: false });
+        let ending: Promise<void> | undefined;
         const stop = () => {
           guard?.refuse();
-          if (child.exitCode === null) child.kill();
+          ending ??= endGit(child, true);
         };
         const timer = setTimeout(stop, RPC_TIMEOUT_MS);
         onGone = stop;
@@ -223,6 +224,8 @@ export function registerGit(app: FastifyInstance, deps: ProjectDeps): void {
           child.on('error', () => resolve(null));
           child.on('close', resolve);
         });
+        // Before anybody hears that it failed, and before the next one has its turn.
+        await ending;
         clearTimeout(timer);
         guard?.end();
         try {
