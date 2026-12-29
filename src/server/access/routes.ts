@@ -21,6 +21,7 @@ import {
   reachOf,
   whoCan,
 } from './grants';
+import { leavingOf } from './leaving';
 
 const STATUS: Record<GrantError['code'], number> = { invalid: 400, not_found: 404, taken: 409 };
 const text = (max: number, min = 1) => ({ type: 'string', minLength: min, maxLength: max });
@@ -173,10 +174,10 @@ export function registerAccess(app: FastifyInstance, deps: { db: Kysely<Schema> 
   // answer in place of one per workspace. They span workspaces, so they are administrators'.
   app.get<WithId>('/api/v1/users/:id/access', { schema: ID }, async (request, reply) => {
     if (!administrator(request, reply)) return reply;
-    return (
-      (await reachOf(db, request.params.id)) ??
-      reply.code(404).send({ error: 'not_found', message: 'No such user' })
-    );
+    const reach = await reachOf(db, request.params.id);
+    if (!reach) return reply.code(404).send({ error: 'not_found', message: 'No such user' });
+    const leaving = await leavingOf(db, request.params.id);
+    return { ...reach, ...(Object.keys(leaving).length ? { leaving } : {}) };
   });
 
   // AFS-152: one's own row of each workspace, for My account and for what the pages offer; with

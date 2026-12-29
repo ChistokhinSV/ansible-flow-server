@@ -442,14 +442,31 @@ function ScheduleForm({
   );
 }
 
+/** R4T6-2: why one whose owner cannot sign in does not run, and what makes it run again. */
+function OwnerGone({ schedule: s, me }: { schedule: Schedule; me: User }) {
+  const who = s.owner.name || s.owner.login;
+  return (
+    <p className="notice warn" role="status" data-owner-gone>
+      It does not run: its owner {who}{' '}
+      {s.owner.gone === 'deleted' ? 'no longer exists' : 'is disabled'}.{' '}
+      {me.admin
+        ? 'Hand it to a service account or yourself below'
+        : 'An administrator can hand it to a service account'}
+      {s.owner.gone === 'deleted' ? '.' : ', or enable them again.'}
+    </p>
+  );
+}
+
 /** Hands a schedule to a service account (administrators). */
 function HandOver({
   config,
   schedule,
+  me,
   onDone,
 }: {
   config: string;
   schedule: Schedule;
+  me: User;
   onDone(): void;
 }) {
   const people = useLoad(api.users, []);
@@ -457,14 +474,20 @@ function HandOver({
   const [error, setError] = useState<string>();
   const id = useId();
   const services = (people.data ?? []).filter((u) => u.service && !u.disabled);
-  if (!services.length) return null;
+  // R4T6-2: one that has no owner is yours to take, so there is a way on without a service account.
+  const takers = schedule.owner.gone ? [...services, me] : services;
+  if (!takers.length) return null;
   return (
     <div className="field">
-      <label htmlFor={id}>Hand to a service account</label>
+      <label htmlFor={id}>
+        {schedule.owner.gone
+          ? 'Hand to a service account or yourself'
+          : 'Hand to a service account'}
+      </label>
       <div className="row">
         <select id={id} value={to} onChange={(e) => setTo(e.target.value)}>
           <option value="">(choose)</option>
-          {services.map((u) => (
+          {takers.map((u) => (
             <option key={u.id} value={u.id}>
               {u.name || u.login} ({u.login})
             </option>
@@ -607,6 +630,7 @@ export function SchedulesSection({
                 : 'Resume it once this operation runs a flow that is there (its Settings name the flow file).'}
             </p>
           )}
+          {s.enabled && s.owner.gone && <OwnerGone schedule={s} me={me} />}
           <dl className="facts">
             <dt>When</dt>
             <dd>
@@ -631,7 +655,9 @@ export function SchedulesSection({
             </dd>
             <dt>Next</dt>
             <dd>
-              {s.upcoming.length ? (
+              {s.owner.gone && s.enabled ? (
+                <span className="warn-text">does not run</span>
+              ) : s.upcoming.length ? (
                 s.upcoming.map((t, i) => (
                   <span key={t}>
                     {i > 0 && ', '}
@@ -770,7 +796,7 @@ export function SchedulesSection({
             />
           )}
           {me.admin && open !== s.id && (
-            <HandOver config={config} schedule={s} onDone={list.reload} />
+            <HandOver config={config} schedule={s} me={me} onDone={list.reload} />
           )}
         </article>
       ))}

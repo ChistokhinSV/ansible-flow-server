@@ -39,6 +39,7 @@ import {
 import { namesIndex } from '../inventory/ansibleNames';
 import { Overlay, refusedInventory } from '../inventory/inventory';
 import { rangeProblem } from '../inventory/ranges';
+import { untoldNames } from '../notify/recipients';
 import { smtpSettings } from '../notify/settings';
 import { GitError } from '../projects/git';
 import { getProject } from '../projects/store';
@@ -466,6 +467,14 @@ export function registerLaunch(
     const where = project
       ? await deps.queue?.whereNow(config.id, project.workspace).catch(() => undefined)
       : undefined;
+    const untold =
+      project && config.notify
+        ? await untoldNames(deps.db, config.notify.to, {
+            workspace: project.workspace,
+            project: project.id,
+            flowFile: config.flowFile,
+          })
+        : [];
     return {
       ...config,
       ...(lastRun ? { lastRun } : {}),
@@ -486,6 +495,7 @@ export function registerLaunch(
       ...(where ? { where } : {}),
       // R3T6-12: its runs may tell somebody, and the server cannot send mail.
       ...((await smtpSettings(deps.db)) ? {} : { noMail: true }),
+      ...(untold.length ? { untold } : {}),
     };
   });
 

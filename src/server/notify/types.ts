@@ -24,6 +24,12 @@ export const CHANNELS = ['email', 'webhook'] as const;
 export const REPLY_CHANNELS = ['netbox', 'zabbix'] as const;
 export type ChannelKind = (typeof CHANNELS)[number] | (typeof REPLY_CHANNELS)[number];
 
+/** R4T6-1: a login or a group nobody is told through now, and why: "ed2", "is disabled". */
+export interface Untold {
+  name: string;
+  why: string;
+}
+
 export type DeliveryStatus = 'pending' | 'sent' | 'failed';
 
 /** One message to one place, as the delivery log shows it. */
@@ -36,6 +42,8 @@ export interface Delivery {
   /** Where to: the email address, or the webhook's address without its path (it can hold a secret). */
   target: string;
   subject: string;
+  /** R4T6-1: why this one is told, when those it was for cannot be. */
+  why?: string;
   run?: string;
   status: DeliveryStatus;
   attempts: number;

@@ -252,6 +252,16 @@ describe('Run on the canvas', () => {
       level: 'info',
       text: expect.stringMatching(/Edge, core only/),
     });
+    // R4T6-1: one who is gone is left out of the copy, which the server would refuse, and named.
+    const got = (routes['GET /operations/c1'] as () => { body: object })();
+    routes['GET /operations/c1'] = () => ({
+      body: { ...got.body, untold: [{ name: 'network-oncall', why: 'no longer exists' }] },
+    });
+    await l.save(plan?.token as string, { devices: ['core'] });
+    expect(asked.at(-1)?.body).toMatchObject({ notify: null });
+    expect(sent.at(-1)).toMatchObject({
+      text: expect.stringContaining('It does not tell network-oncall (no longer exists).'),
+    });
     // Refused (a name taken): said, and the dialog stays as it is.
     routes['POST /projects/p1/operations'] = () => ({
       status: 409,

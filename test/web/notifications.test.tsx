@@ -180,6 +180,46 @@ describe('the Notifications page, round 1', () => {
     createdAt: new Date(Date.UTC(2026, 10, 1, 0, 0, 0) + n * 60_000).toISOString(),
     ...more,
   });
+  it('says why somebody else was told, and that a message reached nobody (R4T6-1)', async () => {
+    const line = (id: string, extra: object) => ({
+      id,
+      event: 'run.ended',
+      channel: 'email',
+      subject: 'Failed: Patch #7',
+      status: 'sent',
+      attempts: 1,
+      createdAt: '2026-11-13T02:00:00.000Z',
+      ...extra,
+    });
+    routes = {
+      'GET /session': () => ({ body: dana }),
+      'GET /notifications/settings': () => ({ body: { webhookKey: false } }),
+      'GET /notifications?': () => ({
+        body: [
+          line('d1', {
+            recipient: 'dana',
+            target: 'dana@example.net',
+            why: 'You get this because nobody it was for can be told (rita is disabled), and you administer this server.',
+          }),
+          line('d2', {
+            recipient: 'nobody',
+            target: '',
+            status: 'failed',
+            attempts: 0,
+            lastError: 'Told to nobody: rita is disabled',
+          }),
+        ],
+      }),
+    };
+    render(<NotificationsPage tab="log" />);
+    expect(
+      (await screen.findByText(/you administer this server/)).closest('tr')?.textContent,
+    ).toContain('dana@example.net');
+    expect((await screen.findByText('told to nobody')).className).toContain('badge');
+    // There is no address to try again.
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
   it('says the log is the newest 50, shows older ones, and an old given-up message marks nothing', async () => {
     const newest = Array.from({ length: 50 }, (_, i) => message(100 - i));
     // The oldest of the first page was given up on, weeks ago.

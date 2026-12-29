@@ -6,6 +6,7 @@ import type { Kysely } from 'kysely';
 import { Access } from '../access/grants';
 import type { Schema } from '../db/schema';
 import type { Outgoing } from './store';
+import type { Untold } from './types';
 
 type Db = Kysely<Schema>;
 
@@ -47,7 +48,7 @@ async function groupHasGrant(db: Db, groupId: string, place: FlowPlace): Promise
   return !!row;
 }
 
-interface Contact {
+export interface Contact {
   label: string;
   email: string | null;
   webhook_url: string | null;
@@ -69,7 +70,7 @@ export function placesOf(contacts: Contact[]): Outgoing[] {
   return [...out.values()];
 }
 
-async function usersById(db: Db, ids: string[], place?: FlowPlace): Promise<Contact[]> {
+export async function usersById(db: Db, ids: string[], place?: FlowPlace): Promise<Contact[]> {
   if (!ids.length) return [];
   const rows = await db
     .selectFrom('user_account')
@@ -188,6 +189,40 @@ export async function namesWithoutAccess(
     let all = members.length > 0;
     for (const m of members) if (all && !(await userSees(db, m, place))) all = false;
     if (!all) out.push(name);
+  }
+  return out;
+}
+
+/**
+ * R4T6-1: of these logins and group names, the ones nobody is told through now, and why: the same
+ * rules as `contactsOfNames`, for the pages and for the message to who is told instead.
+ */
+export async function untoldNames(db: Db, names: string[], place: FlowPlace): Promise<Untold[]> {
+  const out: Untold[] = [];
+  const groups = names.length
+    ? await db.selectFrom('user_group').select(['id', 'name', 'email', 'webhook_url']).execute()
+    : [];
+  for (const name of names) {
+    const lower = name.trim().toLowerCase();
+    if (!lower || placesOf(await contactsOfNames(db, [lower], place)).length) continue;
+    const user = await db
+      .selectFrom('user_account')
+      .select(['id', 'is_admin', 'disabled'])
+      .where('login', '=', lower)
+      .executeTakeFirst();
+    const group = groups.find((g) => g.name.toLowerCase() === lower);
+    const why = user
+      ? user.disabled === 1
+        ? 'is disabled'
+        : (await userSees(db, user, place))
+          ? 'has no email address or webhook'
+          : 'has no access to this flow'
+      : !group
+        ? 'no longer exists'
+        : group.email || group.webhook_url
+          ? 'has no access to this flow'
+          : 'has nobody in it who can be told';
+    out.push({ name, why });
   }
   return out;
 }

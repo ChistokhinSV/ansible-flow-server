@@ -433,6 +433,28 @@ describe("an operation's tabs (AFS-85)", () => {
     );
   });
 
+  it('Launch: says who of those it tells is gone, and who is told instead (R4T6-1)', async () => {
+    const untold = [{ name: 'ops', why: 'has nobody in it who can be told' }];
+    routes = {
+      ...common(dana),
+      'GET /operations/c1': () => ({ body: { ...config, untold } }),
+    };
+    page('launch');
+    const tells = (await screen.findAllByText(/ops has nobody in it who can be told/))[0];
+    expect(tells?.textContent).toContain(
+      "instead, whose the run is is told, else the flow's operators, else the administrators",
+    );
+    cleanup();
+    const to = [...config.notify.to, 'dana'];
+    routes['GET /operations/c1'] = () => ({
+      body: { ...config, notify: { when: 'failed', to }, untold },
+    });
+    page('launch');
+    expect(
+      (await screen.findAllByText(/ops has nobody in it who can be told: not told/))[0],
+    ).toBeTruthy();
+  });
+
   it('Launch: a configuration with a limit shows it, the fold open', async () => {
     routes = {
       ...common(dana),

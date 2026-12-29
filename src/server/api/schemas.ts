@@ -1119,6 +1119,11 @@ export const SCHEMAS = {
         const: true,
         description: 'This server has no mail server: nobody is told by mail',
       },
+      untold: {
+        ...listOf(obj({ name: str, why: str })),
+        description:
+          'Those of `notify` nobody is told through now, and why. When it is all of them, whose the run is, the operators of the flow or the administrators are told instead',
+      },
       where: {
         ...obj(
           {
@@ -1239,7 +1244,11 @@ export const SCHEMAS = {
       inputs: textMap,
       missed: of('once', 'skip'),
       overlap: of('skip', 'queue'),
-      owner: person,
+      owner: obj(
+        { id: str, login: str },
+        { name: str, gone: of('disabled', 'deleted') },
+        'Whose grants it runs with; `gone`: they cannot sign in, so every fire is refused',
+      ),
       upcoming: listOf(time),
       createdBy: str,
       createdAt: time,
@@ -1522,7 +1531,14 @@ export const SCHEMAS = {
   ),
   UserReach: obj(
     USER_REACH.always,
-    USER_REACH.maybe,
+    {
+      ...USER_REACH.maybe,
+      leaving: obj(
+        {},
+        { tells: strings, schedules: strings, links: strings, approvals: strings },
+        'What depends on them, by name: operations that tell them, their schedules and signed links, approvals waiting for them',
+      ),
+    },
     'What one person reaches, workspace by workspace; an administrator reaches all, without rows',
   ),
   Draft: obj(
@@ -1581,7 +1597,13 @@ export const SCHEMAS = {
       attempts: int,
       createdAt: time,
     },
-    { run: str, nextAt: time, lastError: str, sentAt: time },
+    {
+      why: { ...str, description: 'Why this one is told, when nobody it was for can be' },
+      run: str,
+      nextAt: time,
+      lastError: str,
+      sentAt: time,
+    },
     'One message to one place, as the delivery log shows it',
   ),
   NotifySettings: obj(

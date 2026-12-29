@@ -25,7 +25,8 @@ outcomes; editors (`rw` on the flow) add, edit, pause and delete schedules, and 
 - **Owner and permissions**: each fire runs as the schedule's owner (administrators can reassign
   ownership to a [service account](people-and-sign-in.md#service-accounts)). The owner's permissions
   are checked at every fire; if the owner is gone, disabled or lacks `operator` on the flow, the
-  fire is refused and recorded.
+  fire is refused and recorded. A schedule whose owner is deleted or disabled says that it does not
+  run; an administrator hands it to a service account or takes it over.
 - **Approvals**: whoever made the schedule, last changed what it runs, or changed its operation since
   does not decide the approvals of its runs, as if they had launched them (see
   [Who may decide](approvals.md#who-may-decide)).

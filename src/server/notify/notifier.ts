@@ -14,7 +14,7 @@
 
 import type { Kysely } from 'kysely';
 import type { ActionReply } from '../actions/types';
-import { waitingHosts, wouldDecide } from '../approvals/gates';
+import { grantedDecides, waitingHosts, wouldDecide } from '../approvals/gates';
 import type { LaunchedThrough } from '../approvals/shapers';
 import { type AbsentHost, absentWords, type Gate, throughWords } from '../approvals/types';
 import type { Schema } from '../db/schema';
@@ -25,6 +25,7 @@ import { summaryPlain } from '../runs/summaries';
 import { STATE_WORDS } from '../runs/words';
 import type { CertificateInfo } from '../tls/certificates';
 import type { Channel, Message } from './channels';
+import { saidWhy, tell, tellAdministrators, untoldWords } from './instead';
 import { type NotLaunched, tellNotLaunched } from './notLaunched';
 import {
   adminContacts,
@@ -33,8 +34,10 @@ import {
   launcherContacts,
   operatorContacts,
   placesOf,
+  untoldNames,
 } from './recipients';
 import { replyTarget } from './replies';
+import { smtpSettings } from './settings';
 import {
   dueTargets,
   enqueue,
@@ -448,7 +451,83 @@ export class Notifier {
         { workspace: run.workspace.id, project: run.project.id, flowFile: run.flowFile },
         run.requestedBy,
       ).catch(() => false));
-    return { approvers, told, selfApprove, launcherLeftOut };
+    const place = {
+      workspace: run.workspace.id,
+      project: run.project.id,
+      flowFile: run.flowFile,
+    };
+    const granted = await grantedDecides(
+      this.db,
+      approval.approvers ?? [],
+      place,
+      selfApprove ? [] : behind.map((b) => b.id),
+    );
+    // R4T6-3: when nobody but an administrator can decide it, or none of those who can is told, the
+    // administrators are asked. Who may decide is the same as before.
+    const admins =
+      granted && placesOf(approvers).length
+        ? []
+        : (await adminContacts(this.db)).filter(
+            (c) => selfApprove || !behind.some((b) => b.login === c.label),
+          );
+    return { approvers, told, admins, granted, launcherLeftOut };
+  }
+
+  /** Tells those `asked` found; an approval nobody hears of would wait until its time runs out. */
+  private async tellAsked(
+    run: RunFacts,
+    approval: { approvers?: string[]; notify?: string[] },
+    asked: Awaited<ReturnType<Notifier['asked']>>,
+    event: { kind: 'approval.waiting' | 'approval.decided'; message: Message },
+  ): Promise<void> {
+    const { approvers, told, granted } = asked;
+    const to = placesOf([...approvers, ...told]);
+    if (to.length) await enqueue(this.db, { ...event, run: run.id }, to);
+    if (granted && placesOf(approvers).length) return;
+    const place = {
+      workspace: run.workspace.id,
+      project: run.project.id,
+      flowFile: run.flowFile,
+    };
+    const names = approval.approvers ?? [];
+    const untold = await untoldNames(this.db, names, place);
+    const missing = names.length
+      ? untoldWords(
+          names.map(
+            (n) => untold.find((u) => u.name === n) ?? { name: n, why: 'may not decide it' },
+          ),
+        )
+      : granted
+        ? 'those with Approve on this flow have no address'
+        : 'nobody else has Approve on this flow';
+    const named = names.length > 0 || !!approval.notify?.length;
+    const mail = named || !!(await smtpSettings(this.db));
+    const admins = placesOf(asked.admins).filter((p) => mail || p.channel !== 'email');
+    if (admins.length)
+      await enqueue(
+        this.db,
+        {
+          ...event,
+          message: saidWhy(
+            event.message,
+            `You get this as an administrator: nobody else can both decide it and be told (${missing}).`,
+          ),
+          run: run.id,
+        },
+        admins.filter(
+          (a) =>
+            !to.some(
+              (p) => p.channel === a.channel && p.target.toLowerCase() === a.target.toLowerCase(),
+            ),
+        ),
+      );
+    else if (!to.length)
+      await tell(this.db, { ...event, run: run.id }, [], {
+        place,
+        owner: run.requestedBy,
+        missing,
+        named,
+      });
   }
 
   /**
@@ -468,7 +547,7 @@ export class Notifier {
         approvers?: string[];
         notify?: string[];
       };
-      const { approvers, told } = await this.asked(run, approval);
+      const asked = await this.asked(run, approval);
       const by = gate.decided_by
         ? ((
             await this.db
@@ -498,11 +577,7 @@ export class Notifier {
           ...(link ? { link } : {}),
         }),
       };
-      await enqueue(
-        this.db,
-        { kind: 'approval.decided', message, run: run.id },
-        placesOf([...approvers, ...told]),
-      );
+      await this.tellAsked(run, approval, asked, { kind: 'approval.decided', message });
     });
   }
 
@@ -523,7 +598,7 @@ export class Notifier {
         intent?: string;
         summary?: string;
       };
-      const { approvers, told, launcherLeftOut } = await this.asked(run, approval);
+      const asked = await this.asked(run, approval);
       // AFS-395: what the flow found for the approvers, as text (a mail shows no HTML of it).
       const found = approval.summary ? summaryPlain(approval.summary) : '';
       // AFS-193: what is decided: the approval's message (else its step's intent) and the hosts.
@@ -558,7 +633,7 @@ export class Notifier {
           : []),
         ...absentLines(absent),
         // AFS-193: a list or group address reaches who launched it too: they do not decide it.
-        `Launched by ${run.requestedName} (${run.mode === 'real' ? 'a real run' : 'a check run'})${launcherLeftOut ? ', who does not decide it' : ''}.`,
+        `Launched by ${run.requestedName} (${run.mode === 'real' ? 'a real run' : 'a check run'})${asked.launcherLeftOut ? ', who does not decide it' : ''}.`,
         // AFS-493: who chose what it does, when that was not its launcher alone.
         ...throughWords(run.through),
         ...(inputs.length ? ['Inputs:', ...inputs] : []),
@@ -584,11 +659,7 @@ export class Notifier {
           ...(link ? { link } : {}),
         }),
       };
-      await enqueue(
-        this.db,
-        { kind: 'approval.waiting', message, run: run.id },
-        placesOf([...approvers, ...told]),
-      );
+      await this.tellAsked(run, approval, asked, { kind: 'approval.waiting', message });
     });
   }
 
@@ -651,18 +722,23 @@ export class Notifier {
           ...(link ? { link } : {}),
         }),
       };
-      await enqueue(
-        this.db,
-        { kind: 'approval.decided', message, run: run.id },
-        placesOf([
-          ...(await launcherContacts(this.db, run.requestedBy)),
-          ...(await contactsOfNames(this.db, approval.notify ?? [], {
-            workspace: run.workspace.id,
-            project: run.project.id,
-            flowFile: run.flowFile,
-          })),
-        ]),
-      );
+      const place = {
+        workspace: run.workspace.id,
+        project: run.project.id,
+        flowFile: run.flowFile,
+      };
+      const names = approval.notify ?? [];
+      const to = placesOf([
+        ...(await launcherContacts(this.db, run.requestedBy)),
+        ...(await contactsOfNames(this.db, names, place)),
+      ]);
+      // An approved run of a program goes on as it should: nobody misses the news.
+      if (!to.length && !names.length && gate.status === 'approved') return;
+      await tell(this.db, { kind: 'approval.decided', message, run: run.id }, to, {
+        place,
+        missing: untoldWords(await untoldNames(this.db, [run.requestedLogin, ...names], place)),
+        named: names.length > 0,
+      });
     });
   }
 
@@ -706,17 +782,22 @@ export class Notifier {
           ...(link ? { link } : {}),
         }),
       };
-      await enqueue(
+      const place = {
+        workspace: run.workspace.id,
+        project: run.project.id,
+        flowFile: run.flowFile,
+      };
+      await tell(
         this.db,
         { kind: 'run.ended', message, run: run.id },
         // AFS-145: only who may see the flow's runs now, whatever the list said when saved.
-        placesOf(
-          await contactsOfNames(this.db, notify.to, {
-            workspace: run.workspace.id,
-            project: run.project.id,
-            flowFile: run.flowFile,
-          }),
-        ),
+        placesOf(await contactsOfNames(this.db, notify.to, place)),
+        {
+          place,
+          owner: run.requestedBy,
+          missing: untoldWords(await untoldNames(this.db, notify.to, place)),
+          named: true,
+        },
       );
     });
   }
@@ -814,15 +895,11 @@ export class Notifier {
           },
         }),
       };
-      await enqueue(
-        this.db,
-        {
-          kind: 'certificate.expiring',
-          message,
-          dedupe: `certificate:${info.fingerprint}:${step}`,
-        },
-        placesOf(await adminContacts(this.db)),
-      );
+      await tellAdministrators(this.db, {
+        kind: 'certificate.expiring',
+        message,
+        dedupe: `certificate:${info.fingerprint}:${step}`,
+      });
     });
   }
 
@@ -852,11 +929,11 @@ export class Notifier {
           },
         }),
       };
-      await enqueue(
-        this.db,
-        { kind: 'stream.failing', message, dedupe: `stream-failing:${sink.id}:${sink.since}` },
-        placesOf(await adminContacts(this.db)),
-      );
+      await tellAdministrators(this.db, {
+        kind: 'stream.failing',
+        message,
+        dedupe: `stream-failing:${sink.id}:${sink.since}`,
+      });
     });
   }
 
@@ -895,13 +972,18 @@ export class Notifier {
           ...(link ? { link } : {}),
         }),
       };
-      await enqueue(
+      await tell(
         this.db,
         { kind: 'run.out-of-contact', message, run: run.id, dedupe: `contact:${run.id}` },
         placesOf([
           ...(await launcherContacts(this.db, run.requestedBy)),
           ...(await operatorContacts(this.db, place)),
         ]),
+        {
+          place,
+          missing: 'neither who launched it nor an operator of the flow has an address',
+          named: false,
+        },
       );
     });
   }
@@ -941,15 +1023,11 @@ export class Notifier {
           },
         }),
       };
-      await enqueue(
-        this.db,
-        {
-          kind: 'worker.offline',
-          message,
-          dedupe: `worker-offline:${worker.id}:${worker.lastSeenAt ?? ''}`,
-        },
-        placesOf(await adminContacts(this.db)),
-      );
+      await tellAdministrators(this.db, {
+        kind: 'worker.offline',
+        message,
+        dedupe: `worker-offline:${worker.id}:${worker.lastSeenAt ?? ''}`,
+      });
     });
   }
 

@@ -911,6 +911,22 @@ export async function nobodyDecides(
       .execute()
   ).filter((p) => !except.includes(p.id));
   if (people.some((p) => p.is_admin === 1)) return false;
+  return !(await grantedDecides(db, approvers, place, except));
+}
+
+/**
+ * R4T6-3: whether anybody who can sign in may decide it by a grant, not only as an administrator:
+ * without one the administrators are asked, who are told of no other approval.
+ */
+export async function grantedDecides(
+  db: Db,
+  approvers: readonly string[],
+  place: { workspace: string; project: string; flowFile: string },
+  except: readonly string[],
+): Promise<boolean> {
+  const people = (
+    await db.selectFrom('user_account').select(['id', 'login']).where('disabled', '=', 0).execute()
+  ).filter((p) => !except.includes(p.id));
   const grants = await db
     .selectFrom('access_grant')
     .select('principal_id')
@@ -930,7 +946,7 @@ export async function nobodyDecides(
     .innerJoin('user_group', 'user_group.id', 'group_member.group_id')
     .select(['group_member.user_id as user', 'user_group.id', 'user_group.name'])
     .execute();
-  return !people.some((p) => {
+  return people.some((p) => {
     const groups = members.filter((m) => m.user === p.id);
     return (
       (holders.has(p.id) || groups.some((g) => holders.has(g.id))) &&

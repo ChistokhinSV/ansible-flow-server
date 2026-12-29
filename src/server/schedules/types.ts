@@ -29,7 +29,8 @@ export interface Schedule {
   missed: MissedPolicy;
   overlap: OverlapPolicy;
   /** AFS-153: `name` is the owner's name, for the pages to show (absent when they have none). */
-  owner: { id: string; login: string; name?: string };
+  /** R4T6-2: `gone`: the owner cannot sign in any more, so every fire is refused. */
+  owner: { id: string; login: string; name?: string; gone?: 'disabled' | 'deleted' };
   /** When it fires next; absent while disabled or after a one-time schedule fired. */
   next?: string;
   /** The next few times, for people to check the cron reads as they meant. */
