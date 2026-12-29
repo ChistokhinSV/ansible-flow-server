@@ -209,6 +209,30 @@ export function without(
   return out;
 }
 
+/**
+ * R4T1-1: a value the engine also carries as YAML (`afd_exact`), for its number keys and dates, goes
+ * whole when a part of it holds a secret: the YAML has the secret in it, and without the YAML the
+ * rest would be read with other keys.
+ */
+export function wholeExact(host: string, vars: Fields, was: Fields, held: string[][]): void {
+  const exact = isFields(vars.afd_exact) ? { ...vars.afd_exact } : {};
+  for (const name of Object.keys(isFields(was.afd_exact) ? was.afd_exact : {})) {
+    const of = (p: string[]) =>
+      p[0] === host &&
+      (p[1] === name || (p[1] === 'afd_exact' && (p[2] === undefined || p[2] === name)));
+    if (!held.some(of)) continue;
+    delete vars[name];
+    delete exact[name];
+    held.splice(
+      0,
+      held.length,
+      ...held.filter((p) => !of(p) || (p.length === 2 && p[1] === 'afd_exact')),
+      [host, name],
+    );
+  }
+  if ('afd_exact' in vars) vars.afd_exact = exact;
+}
+
 export interface Vetted {
   /** What the next part of the run starts with. */
   carried: Record<string, unknown>;
@@ -233,6 +257,7 @@ export function vetCarried(
   const out: Fields = { afd_held: { carried: [], stats: [], hosts: [] } };
   const held: string[][] = [];
   const stats: string[] = [];
+  const changed = list(told?.changed).map(String);
   const hosts = new Set(list(told?.hosts).map(String));
   if (told) {
     held.push(...list(told.carried).map((p) => list(p).map(String)));
@@ -273,7 +298,10 @@ export function vetCarried(
       carried: out,
       stop: `The run stops before the approval: the name of a host it works on (${[...hosts].slice(0, 3).join(', ')}) holds the text of a secret and is not one of the inventory's as the run started, so the run cannot keep it while it waits. Give a host that is added during a run a name without the secret`,
     };
-  if (empty || (held.length === 0 && stats.length === 0)) return { carried: out };
+  if (empty || (held.length === 0 && stats.length === 0 && changed.length === 0))
+    return { carried: out };
+  if (!doc && held.length === 0 && stats.length === 0)
+    return { carried: out, stop: otherKeys('a step', changed.join(', ')) };
   if (!doc)
     return {
       carried: out,
@@ -281,7 +309,7 @@ export function vetCarried(
     };
   const model = modelOf(withoutDisabled(doc));
   const reads = carriedReads(model, segment, [
-    ...new Set([...held.flatMap((h) => h[1] ?? []), ...stats]),
+    ...new Set([...held.flatMap((h) => h[1] ?? []), ...stats, ...changed]),
   ]);
   for (const [host = '', name, ...path] of held) {
     const by = reads.find((r) => (name === undefined || r.name === name) && overlaps(r.path, path));
@@ -297,6 +325,10 @@ export function vetCarried(
   for (const name of stats) {
     const by = reads.find((r) => r.name === name);
     if (by) return { carried: out, stop: refusal(named(by.node), `the value ${name}`) };
+  }
+  for (const name of changed) {
+    const by = reads.find((r) => r.name === name);
+    if (by) return { carried: out, stop: otherKeys(named(by.node), name) };
   }
   return { carried: out };
 }
@@ -340,6 +372,13 @@ export function withSecretsNamed(
     ? `${error}. The secrets this run was given: ${had}. A vaulted file or the inventory can hold others`
     : `${error}. This run was given no secret input and no credential: look for the secret in vaulted files and in the inventory`;
 }
+
+/**
+ * R4T1-1: data of a set_stats step is kept as JSON, whose keys are all text. An output is carried as
+ * it is; a value only set_stats has is not, so a step that reads it would find other keys.
+ */
+const otherKeys = (reader: string, name: string) =>
+  `The run stops before the approval: ${reader} comes after it and reads ${name}, which a set_stats step gives with keys that are numbers, or with a date. Kept while a run waits, they would be texts, and the step would not find them. Keep the value with set_fact and declare it as an output of that step, or make it after the approval`;
 
 const refusal = (reader: string, what: string, host?: string) =>
   `The run stops before the approval: ${reader} comes after it and reads ${what}, which holds the text of a secret${host ? ` on ${host}` : ''}. A secret is not kept while a run waits, and its masked text must not reach a device. Give the secret to ${reader} as an input of its own, or make the value after the approval. If the text is no secret and only the same as one by chance, read a part of the value without it`;
