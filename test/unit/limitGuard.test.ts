@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseFlow } from '@ansible-flow/core/flow/document';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
+import { runProcess } from '@ansible-flow/core/run/command';
 import { afterAll, describe, expect, it } from 'vitest';
 import { addsController, withLimit } from '../../src/server/runs/limit';
 import {
@@ -212,6 +213,39 @@ describe('the check in the run command (AFS-466)', () => {
     expect(vaulted).toContain('limit_guard.py "$vp" && ansible-playbook --vault');
     expect(vaulted).toMatch(/^trap 'x' EXIT; vp=\$\(mktemp\) && \$\(command/);
     expect(() => withGuard(run('ls'))).toThrow();
+  });
+
+  // R7T-1: the words are the designer's, and changed: its own builder, of the version installed.
+  it.each([
+    [false, false],
+    [true, false],
+    [true, true],
+  ])("finds its place in the designer's own command (vault %s, secrets %s)", (vault, secrets) => {
+    const env = {
+      kind: 'container',
+      engine: 'docker',
+      image: 'afd-ee:2.19',
+      mounts: [],
+      options: [],
+      source: 'default',
+      label: 'c',
+    } as unknown as Parameters<typeof runProcess>[0];
+    const request = {
+      playbook: 'site.yml',
+      check: true,
+      runDir: '/data/run',
+      hasConfig: false,
+      vault,
+      secrets,
+    };
+    const spec = runProcess(env, { root: '/repo', probe: '/probe' }, request, 'afd-run-1');
+    const own = spec.args.at(-1) as string;
+    const line = own.slice(own.lastIndexOf('ansible-playbook '));
+    const guarded = withGuard(spec.args).at(-1) as string;
+    expect(guarded.endsWith(` && ${line}`)).toBe(true);
+    expect(guarded.split('limit_guard.py')).toHaveLength(2);
+    expect(guarded.startsWith(own.slice(0, -line.length))).toBe(true);
+    expect(guarded.includes('limit_guard.py "$vp" &&')).toBe(vault);
   });
 
   it('is asked for only where the server added localhost', () => {
