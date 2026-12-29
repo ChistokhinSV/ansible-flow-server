@@ -35,6 +35,9 @@ secret provider, an OpenID Connect provider, a directory, a stream's headers and
 - **One vault password per run.** An operation takes one `vault` credential. The run tries it on every
   vaulted value, whatever its vault id: `vaultId` is a label for people. Values locked with different
   passwords cannot be used in one run; re-key them to one password.
+- **Names the container engine reads too** (`DOCKER_HOST`, `CONTAINER_HOST`, `HTTPS_PROXY` and the
+  like) reach the run only: they do not change which engine the server uses, or how. Such a value
+  must be on one line.
 - **Names an `env` credential cannot have.** Variables that change how Ansible or the server runs are
   refused: `PATH`, `HOME`, `LD_…`, `AFS_…`, `AFD_…`, `PYTHONPATH`, `ANSIBLE_CONFIG`,
   `ANSIBLE_INVENTORY`, `ANSIBLE_ROLES_PATH`, the `ANSIBLE_…_PLUGINS` folders and a few more. Set

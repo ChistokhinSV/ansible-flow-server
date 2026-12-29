@@ -79,6 +79,7 @@ import type { Caller } from '../secrets/providers/clients';
 import { cameToTheEnd, neverAnswered, uncheckedDevices } from './ansibleFacts';
 import { resumedCarry, vetCarried } from './carry';
 import { type CatalogState, ModuleCatalogs } from './catalogs';
+import { type ApartFromClient, apartFromClient } from './clientEnv';
 import { containerOutput, type Following, followContainer } from './container';
 import { CONTROLLER_NAMES } from './controller';
 import { AGENT_FAILURES } from './credentials';
@@ -658,6 +659,7 @@ export class Executor implements Stepper {
     const id = randomUUID();
     const dir = join(this.options.dataDir, 'secrets-tmp', `inventory-${id}`);
     const name = `afs-inventory-${id}`;
+    let apart: ApartFromClient | undefined;
     await mkdir(dir, { recursive: true, mode: 0o755 });
     try {
       // The image's own user reads it, whoever the server runs as.
@@ -684,15 +686,22 @@ export class Executor implements Stepper {
         ],
         this.toHost,
       );
-      return await containerOutput(engine, args, {
-        env: read.env,
+      apart = await apartFromClient(args, read.env, read.env, this.secretsTmp);
+      return await containerOutput(engine, apart.args, {
+        env: apart.env,
         timeoutMs: INVENTORY_READ_MS,
         maxBytes: ANSWER_MAX_BYTES,
         remove: () => run(engine, ['rm', '-f', '-v', name], 60_000),
       });
     } finally {
+      await apart?.done();
       await rm(dir, { recursive: true, force: true });
     }
+  }
+
+  /** The folder of what holds secrets for a moment; emptied as the server starts. */
+  private get secretsTmp(): string {
+    return join(this.options.dataDir, 'secrets-tmp');
   }
 
   /** Where a run's output is kept. */
@@ -1917,16 +1926,19 @@ export class Executor implements Stepper {
                 await writeFile(typedFile, typedHostsText(typedHosts), { mode: 0o600 });
                 if (owner) await chown(typedFile, owner.uid, owner.gid);
               }
+              const apart = await apartFromClient(
+                withLimit(
+                  rewriteMounts(guarded ? withGuard(spec.args) : spec.args, this.toHost),
+                  limit,
+                ),
+                { ...processEnv, ...creds.processEnv, ...serverEnv },
+                creds.processEnv,
+                this.secretsTmp,
+              );
               // AFS-464: the end of the `docker run` client is not the end of the container.
               const started = (this.options.follow ?? followContainer)(
-                {
-                  ...spec,
-                  args: withLimit(
-                    rewriteMounts(guarded ? withGuard(spec.args) : spec.args, this.toHost),
-                    limit,
-                  ),
-                },
-                { ...processEnv, ...creds.processEnv, ...serverEnv },
+                { ...spec, args: apart.args },
+                apart.env,
                 said,
                 {
                   label: `afs.job=${runId}`,
@@ -1943,6 +1955,7 @@ export class Executor implements Stepper {
               );
               this.followed.add(started);
               const exit = started.exit.finally(() => {
+                void apart.done().catch(() => undefined);
                 this.followed.delete(started);
                 left ||= started.left;
                 notStarted ||= started.notStarted;
