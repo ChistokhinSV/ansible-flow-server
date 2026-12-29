@@ -64,6 +64,11 @@ function sqliteFor(file: string): SqliteDatabase {
   database.exec('PRAGMA journal_mode = WAL');
   database.exec('PRAGMA busy_timeout = 5000');
   database.exec('PRAGMA foreign_keys = ON');
+  // SQLite's own knows only A to Z: a name with an Ø was found by no search, as the text looked for
+  // is lowered here.
+  database.function('lower', { deterministic: true }, (text) =>
+    text === null ? null : String(text).toLowerCase(),
+  );
   return {
     close: () => database.close(),
     prepare(text) {

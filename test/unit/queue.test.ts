@@ -611,6 +611,11 @@ for (const [name, config] of databases) {
       expect(await idsOf({ q: 'oma' })).toEqual([two.id]);
       expect(await idsOf({ q: `#${three.number}`, project: b })).toEqual([three.id]);
       expect(await idsOf({ q: '%' })).toEqual([]);
+      // R4T2-5: letters outside ASCII, in any case.
+      const north = await q.enqueue(launchOf(a), {}, DANA, 'VLAN Østfold', at(3));
+      for (const words of ['Østfold', 'østfold', 'VLAN ØST'])
+        expect(await idsOf({ q: words })).toEqual([north.id]);
+      expect(await idsOf({ q: 'ostfold' })).toEqual([]);
       // AFS-170: a path is matched as typed: "../" names no run here.
       expect(await idsOf({ q: '../' })).toEqual([]);
       expect(await idsOf({ q: '..' })).toEqual([]);
