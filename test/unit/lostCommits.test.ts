@@ -12,7 +12,7 @@ import { createGrant } from '../../src/server/access/grants';
 import { buildApp } from '../../src/server/app';
 import { listAudit } from '../../src/server/audit/store';
 import { createToken } from '../../src/server/auth/tokens';
-import { createUser } from '../../src/server/auth/users';
+import { createGroup, createUser, setMembers } from '../../src/server/auth/users';
 import type { Config } from '../../src/server/config';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
@@ -62,7 +62,7 @@ for (const [name, config] of databases) {
     const db = () => database.db;
     const call = (
       who: string,
-      method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+      method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
       url: string,
       body?: object,
     ) =>
@@ -175,7 +175,7 @@ for (const [name, config] of databases) {
         password: 'x'.repeat(12),
         admin: true,
       });
-      for (const login of ['mia', 'rita', 'omar'])
+      for (const login of ['mia', 'rita', 'omar', 'sam', 'fay'])
         await createUser(db(), {
           login,
           name: login,
@@ -191,6 +191,10 @@ for (const [name, config] of databases) {
         ids[u.login] = u.id;
         tokens[u.login] = (await createToken(db(), u.id, { name: 't' })).token;
       }
+      // Mia twice: her own grant and the group's.
+      const netops = await createGroup(db(), { name: 'netops' });
+      await setMembers(db(), netops.id, [ids.sam as string, ids.mia as string]);
+      await createGrant(db(), ws.id, { group: 'netops', level: 'rw' }, 'test');
       const queue = new RunQueue(db(), database.kind, key, { maxRuns: 4, perProject: 4 });
       notifier = new Notifier(db(), [], log, {
         publicUrl: 'https://flows.example.com',
@@ -250,6 +254,20 @@ for (const [name, config] of databases) {
 
     it('is told where people look, kept, and brought back by a branch', async () => {
       await saved(fix);
+      await db()
+        .insertInto('access_grant')
+        .values({
+          id: `g-fay-${count}`,
+          workspace_id: workspace,
+          principal_type: 'user',
+          principal_id: ids.fay as string,
+          level: 'rw',
+          project_id: project,
+          flow_file: 'flows/hello.flow.yaml',
+          created_at: new Date().toISOString(),
+          created_by: 'test',
+        })
+        .execute();
       inSource('reset', '--hard', '--quiet', first);
       expect((await call('rita', 'POST', `/projects/${project}/sync`)).json()).toMatchObject({
         commit: first,
@@ -265,14 +283,14 @@ for (const [name, config] of databases) {
         commits: [{ commit: fix, subject: 'Night fix', author: 'Dana Whitfield', savedBy: 'rita' }],
         runs: { project: true },
       });
-      // The managers and who saved it; an operator is not asked to mend a repository.
+      // R7T-2: who may release it (sam by a group), once each; not an operator, nor who edits one flow.
       expect((await inbox('rita'))[0]).toMatchObject({
         title: 'Edge: 1 commit that main had is gone from the source',
         commitsLost: { id: one?.id },
       });
       expect(await inbox('omar')).toEqual([]);
       const told = await mails();
-      expect(told.map((m) => m.to)).toEqual(['mia', 'rita']);
+      expect(told.map((m) => m.to)).toEqual(['mia', 'rita', 'sam']);
       expect(told[0]?.subject).toBe('Edge: 1 commit that main had is gone from the source');
       expect(told[0]?.text).toContain(
         `${fix.slice(0, 8)} Night fix, by Dana Whitfield (saved here by rita)`,
@@ -280,7 +298,7 @@ for (const [name, config] of databases) {
       const [entry] = (await listAudit(db(), { action: 'project.commits-lost' })).entries;
       expect(entry).toMatchObject({
         source: 'server',
-        object: { id: project },
+        object: { id: project, name: `net/edge${count}` },
         detail: { branch: 'main', was: fix, now: first, commits: 1 },
       });
 
@@ -292,7 +310,7 @@ for (const [name, config] of databases) {
       // Looked at again, it is not told again.
       await sync.sync(project);
       expect(await lost()).toHaveLength(1);
-      expect(await mails()).toHaveLength(2);
+      expect(await mails()).toHaveLength(3);
 
       const made = await call('rita', 'POST', `/projects/${project}/branches`, {
         name: 'recovered',
@@ -330,6 +348,22 @@ for (const [name, config] of databases) {
       expect((await launch('omar', { mode: 'real', expect: checked.expect })).statusCode).toBe(201);
       await db().deleteFrom('run').execute();
 
+      // R7T-3: its published form says so too when it follows the branch, not at a commit of its own.
+      const publish = (body: object) =>
+        call('rita', 'PUT', `/operations/${operation}/publication`, {
+          title: 'Time servers',
+          summary: 'Sets the time servers.',
+          asked: [],
+          mode: 'real',
+          ...body,
+        });
+      const published = async () =>
+        (await call('omar', 'GET', `/operations/published/${operation}`)).json();
+      expect((await publish({ follow: true })).statusCode).toBe(200);
+      expect((await published()).commitsLost).toEqual({ branch: 'main', count: 1 });
+      expect((await publish({ follow: false })).statusCode).toBe(200);
+      expect(await published()).toMatchObject({ title: 'Time servers' });
+      expect(await published()).not.toHaveProperty('commitsLost');
       const [one] = await lost();
       const seen = (who: string) =>
         call(who, 'POST', `/projects/${project}/lost-commits/${one?.id}/seen`);

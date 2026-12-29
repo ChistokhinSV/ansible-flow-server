@@ -13,8 +13,12 @@ outcomes; editors (`rw` on the flow) add, edit, pause and delete schedules, and 
   (following daylight saving transitions), while the page displays next and past fire times in your
   local browser time zone too.
 - **Pausing**: **Pause** stops a schedule until **Resume**, a one-time one too while its time is ahead.
+  Pausing always works, also when the flow is broken or gone.
   A one-time schedule whose time went by while it was paused reads **off** and did not run. **Change**
   with a new time turns on one that is **done** or **off**; one that is **paused** stays paused.
+- **A value for an input the flow lost**: a schedule that gives one launches nothing. The Schedules
+  and Launch tabs say so before its next time; **Change** removes the value or moves it to another
+  input.
 - **Its time has come, but its run is not made yet** (the server is still reading the project's
   repository): until then the schedule can be paused, deleted or given another time, and nothing
   runs; the schedule and the audit log then say who did it. Any other change is used by that very run.

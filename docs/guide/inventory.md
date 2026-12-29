@@ -130,7 +130,9 @@ With `rw` on the workspace:
   `group_vars/` file renames that file too.
 - **What still uses a name**: before you save a change that renames or removes a group or host, and
   after it, the tab lists the operations (limit, start values, allowed devices), forms and schedules
-  that still use the old name, each a link to where you change it. Playbooks and flow steps that
+  that still use the old name, each a link to where you change it. A
+  published operation that runs an older commit is marked: change its limit, start values and allowed
+  devices with its next **Update to latest**, not before. Playbooks and flow steps that
   write the name are not looked through.
 - Change a value in place: type in its box and press Enter. Values are typed as in YAML: `120` is a
   number, `true` a yes or no, `[a, b]` a list, `{k: v}` a map, anything else text. A value that is

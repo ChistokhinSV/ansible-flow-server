@@ -229,7 +229,7 @@ for (const [name, dbConfig] of databases) {
         expect((await call('mia', 'POST', `/runs/${first}/relaunch`, more)).status).toBe(403);
     });
 
-    it('a commit it was published at before stays runnable again, one it never was does not (R6T7-1)', async () => {
+    it('a commit it was published at before: its failed hosts run again, one it never was does not (R6T7-1, R7S-3)', async () => {
       const id = await operation({ name: 'Older pin' });
       await publish(id);
       const pin = (await call('dana', 'GET', `/operations/${id}/publication`)).body.publication
@@ -257,18 +257,27 @@ for (const [name, dbConfig] of databases) {
         expect(again.status, JSON.stringify(again.body)).toBe(201);
         expect(await commitOf(again.body.id)).toBe(pin);
         await end(again.body.id);
-        const third = await call('olga', 'POST', `/runs/${again.body.id}/relaunch`, {});
+        const third = await call('olga', 'POST', `/runs/${again.body.id}/relaunch`, {
+          hosts: ['fw-02'],
+        });
         expect(third.status, JSON.stringify(third.body)).toBe(201);
         await end(third.body.id);
+        // R7S-3: no more than that: not all of it, not a host that went well, no other mode.
+        expect((await call('olga', 'GET', `/runs/${run}/relaunch`)).body.may).toMatchObject({
+          again: false,
+          failed: true,
+          debug: false,
+          why: expect.stringContaining('only the hosts that did not go well'),
+        });
+        for (const more of [{}, { hosts: ['fw-01'] }, { hosts: 'not-ok', mode: 'check' }])
+          expect((await call('olga', 'POST', `/runs/${run}/relaunch`, more)).status).toBe(403);
       }
-      // Change and run…: the run's commit, with its hosts to pick.
-      const kept = await call('olga', 'POST', `/operations/${id}/launch`, {
-        commit: pin,
-        inputs: { devices: 'fw-02' },
-      });
-      expect(kept.status, JSON.stringify(kept.body)).toBe(201);
-      expect(await commitOf(kept.body.id)).toBe(pin);
-      expect((await call('olga', 'GET', `/operations/${id}/hosts?commit=${pin}`)).status).toBe(200);
+      // Nor launched with other values or devices, by the API either.
+      for (const commit of [pin, pin.slice(0, 9)])
+        expect(
+          (await call('olga', 'POST', `/operations/${id}/launch`, { commit, inputs: ONE })).status,
+        ).toBe(403);
+      expect((await call('olga', 'GET', `/operations/${id}/hosts?commit=${pin}`)).status).toBe(403);
       const wipNow = (await save([{ op: 'write', path: 'NOTES.md', text: 'wip\n' }])).commit;
       const never = await call('olga', 'POST', `/operations/${id}/launch`, { commit: wipNow });
       expect(never.status).toBe(403);
@@ -299,6 +308,167 @@ for (const [name, dbConfig] of databases) {
       expect(await commitOf(danas.body.id)).toBe(head.commit);
       const pinned = await call('dana', 'POST', `/operations/${op}/launch`, { commit: reviewed });
       expect(await commitOf(pinned.body.id)).toBe(reviewed);
+    });
+
+    it("a schedule's run beside a pin: its failed hosts, in its own mode (R7S-2)", async () => {
+      const id = await operation({ name: 'Nightly look' });
+      await publish(id);
+      const next = (await save([{ op: 'write', path: 'NOTES.md', text: 'not reviewed\n' }])).commit;
+      const made = await call('dana', 'POST', `/operations/${id}/schedules`, {
+        name: 'Look',
+        kind: 'once',
+        onceAt: new Date(Date.now() + 3_600_000).toISOString(),
+        mode: 'check',
+        inputs: { devices: ['fw-01', 'fw-02'] },
+      });
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      await schedules.tick(new Date(Date.now() + 3_700_000));
+      const [fired] = (await call('dana', 'GET', `/operations/${id}/schedules`)).body;
+      const night = await end(fired.last.run);
+      expect(await commitOf(night)).toBe(next);
+      const again = (who: string, run: string, body: object) =>
+        call(who, 'POST', `/runs/${run}/relaunch`, body);
+      const FAILED = { hosts: 'not-ok' };
+      for (const body of [{ mode: 'real' }, { ...FAILED, mode: 'real' }, {}, { hosts: ['fw-01'] }])
+        expect((await again('olga', night, body)).status, JSON.stringify(body)).toBe(403);
+      const failed = await again('olga', night, FAILED);
+      expect(failed.status, JSON.stringify(failed.body)).toBe(201);
+      expect(await queue.get(failed.body.id)).toMatchObject({ commit: next, mode: 'check' });
+      await end(failed.body.id);
+      const more = await again('olga', failed.body.id, FAILED);
+      expect(more.status, JSON.stringify(more.body)).toBe(201);
+      await end(more.body.id);
+      // For real is dana's: no schedule made that run, so it is not for olga to repeat.
+      const danas = await again('dana', night, { mode: 'real' });
+      expect(danas.status, JSON.stringify(danas.body)).toBe(201);
+      await end(danas.body.id);
+      expect((await again('olga', danas.body.id, FAILED)).status).toBe(403);
+      // The newest, to her, is the published commit, and that one she may start for real.
+      const newest = await again('olga', night, { commit: 'newest', mode: 'real' });
+      expect(newest.status, JSON.stringify(newest.body)).toBe(201);
+      expect(await commitOf(newest.body.id)).not.toBe(next);
+      await end(newest.body.id);
+    });
+
+    describe('a run again is held to the form as it is now (R7S-3)', () => {
+      let id: string;
+      let run: string;
+      const devices = { name: 'devices', label: 'Firewalls' };
+      const site = { name: 'site', label: 'Site', choices: ['lab', 'high'] };
+      const wide = { asked: [devices, site] };
+      const form = async (inputs: object) => {
+        const seen = (await call('mia', 'GET', `/operations/published/${id}`)).body.seen;
+        const r = await call('mia', 'POST', `/operations/published/${id}/run`, {
+          inputs,
+          seen,
+          again: true,
+        });
+        expect(r.status, JSON.stringify(r.body)).toBe(201);
+        return end(r.body.run?.id ?? r.body.id);
+      };
+      const again = async (who: string, of: string, body: object = {}) => {
+        const r = await call(who, 'POST', `/runs/${of}/relaunch`, body);
+        if (r.status === 201) await end(r.body.id);
+        return r;
+      };
+      const FAILED = { hosts: 'not-ok' };
+      beforeAll(async () => {
+        if (!dbConfig) return;
+        const file = 'flows/levels/levels.flow.yaml';
+        await save([
+          { op: 'write', path: file, text: FLOW.replace('  key: rules', '  key: levels') },
+          {
+            op: 'write',
+            path: 'inventory/groups.ini',
+            text: '[edge]\nfw-01\n[core]\nfw-02\n',
+          },
+        ]);
+        id = await operation({
+          name: 'Levels',
+          flowFile: file,
+          inventory: 'inventory/groups.ini',
+          inputs: { devices: ['fw-01'], site: 'lab' },
+        });
+        await publish(id, wide);
+        await call('dana', 'POST', `/operations/${id}/publication/grants`, { user: 'mia' });
+        run = await form({ devices: 'fw-01, fw-02', site: 'high' });
+      });
+
+      it('its choices, groups, number of devices and what it asks', async () => {
+        for (const who of ['mia', 'olga'])
+          for (const body of [{}, FAILED]) {
+            const r = await again(who, run, body);
+            expect(r.status, `${who} ${JSON.stringify(r.body)}`).toBe(201);
+          }
+
+        const changes: [string, object, string][] = [
+          ['choice', { asked: [devices, { ...site, choices: ['lab'] }] }, 'not one of the choices'],
+          ['group', { asked: [{ ...devices, group: 'edge' }, site] }, 'not in edge'],
+          ['count', { asked: [{ ...devices, max: 1 }, site] }, 'one host'],
+          ['not asked', { asked: [devices] }, 'site'],
+        ];
+        for (const [what, form, words] of changes) {
+          await publish(id, form);
+          for (const [who, body, status] of [
+            ['mia', {}, 403],
+            ['mia', FAILED, 403],
+            ['olga', {}, 403],
+            ['olga', { commit: 'newest' }, 403],
+            // Its own failed hosts, as they ran.
+            ['olga', FAILED, 201],
+            ['dana', {}, 201],
+          ] as const) {
+            const r = await again(who, run, body);
+            expect(r.status, `${what} ${who} ${JSON.stringify([body, r.body])}`).toBe(status);
+            if (status === 403) expect(r.body.message).toContain(words);
+          }
+          expect((await call('mia', 'GET', `/runs/${run}/relaunch`)).body.may).toMatchObject({
+            again: false,
+            why: expect.stringContaining(words),
+          });
+        }
+      });
+
+      it('its scope and its mode', async () => {
+        // The scope holds everyone who may not change the flow, on their failed hosts too.
+        await publish(id, { ...wide, scope: { allow: ['edge'], max: 2 } });
+        for (const who of ['mia', 'olga'])
+          expect((await again(who, run, FAILED)).body.error).toBe('outside_scope');
+
+        // Check only now: nothing of it runs for real by the form.
+        await publish(id, { ...wide, scope: null, mode: 'check' });
+        for (const body of [{}, FAILED, { mode: 'check' }])
+          expect((await again('mia', run, body)).status).toBe(403);
+        const look = await form({ devices: 'fw-01, fw-02', site: 'lab' });
+        expect((await again('mia', look)).status).toBe(201);
+        const may = async (who: string) =>
+          (await call(who, 'GET', `/runs/${look}/relaunch`)).body.may;
+        expect(await may('mia')).toMatchObject({ again: true, real: false });
+        expect(await may('dana')).not.toHaveProperty('real');
+        const danas = await call('dana', 'POST', `/runs/${look}/relaunch`, { mode: 'real' });
+        expect(danas.status, JSON.stringify(danas.body)).toBe(201);
+        await end(danas.body.id);
+        for (const body of [{}, FAILED])
+          expect((await again('mia', danas.body.id, body)).status).toBe(403);
+      });
+
+      it('the inventory and the start values of its operation', async () => {
+        // Another inventory, and another start value for what the form does not ask.
+        await publish(id, { asked: [devices], scope: null });
+        const plain = await form({ devices: 'fw-01, fw-02' });
+        expect((await again('olga', plain)).status).toBe(201);
+        await call('dana', 'PATCH', `/operations/${id}`, { inventory: 'inventory/hosts.ini' });
+        const other = await again('olga', plain);
+        expect(other.status).toBe(403);
+        expect(other.body.message).toContain('inventory/hosts.ini now');
+        expect((await again('olga', plain, FAILED)).status).toBe(201);
+        expect((await again('mia', plain, FAILED)).status).toBe(403);
+        await call('dana', 'PATCH', `/operations/${id}`, {
+          inventory: 'inventory/groups.ini',
+          inputs: { devices: ['fw-01'], site: 'dc' },
+        });
+        expect((await again('mia', plain)).body.message).toContain('site is not asked');
+      });
     });
 
     it('one not published, or that follows its branch, runs the newest for everyone (R6T7-2)', async () => {

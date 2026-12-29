@@ -1,11 +1,11 @@
-// R6T7-3: a project's source no longer has commits it had: told to who manages the workspace and
-// to who saved or pushed one of them here; when none of them can be told, to the administrators.
+// R6T7-3: a project's source no longer has commits it had: told to who may change the
+// workspace (they release what is held), and to an administrator who saved one of them; when none of them can be told, to the administrators.
 import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
 import { type CommitsLost, KEPT_DAYS, type LostWaits, lostWords } from '../projects/lostTypes';
 import type { Message } from './channels';
 import { tellAdministrators } from './instead';
-import { managerContacts, placesOf, readerContacts } from './recipients';
+import { editorContacts, editorsOf, placesOf } from './recipients';
 import { enqueue } from './store';
 import type { EventKind } from './types';
 
@@ -90,8 +90,8 @@ export async function tellCommitsLost(
   };
   const savers = [...new Set(lost.commits.flatMap((c) => (c.savedBy ? [c.savedBy] : [])))];
   const to = placesOf([
-    ...(await managerContacts(db, place.workspace)),
-    ...(await readerContacts(db, savers, place.workspace)),
+    ...(await editorContacts(db, place.workspace)),
+    ...(await editorsOf(db, savers, place.workspace)),
   ]);
   if (to.length) await enqueue(db, event, to);
   else await tellAdministrators(db, event);

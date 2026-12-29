@@ -2106,7 +2106,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
       {run.mode === 'check' && run.state === 'succeeded' && (
         <AfterCheck
           notChecked={outcomes?.counts?.find((c) => c.key === 'not checked')?.count ?? 0}
-          {...(offer?.may?.again
+          {...(offer?.may?.again && offer.may.real !== false
             ? {
                 onReal: async () => {
                   if (

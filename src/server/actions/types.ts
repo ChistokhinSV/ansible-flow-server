@@ -293,6 +293,8 @@ export interface ActionForm {
   /** AFS-481: for who may read the flow: the commit it runs, and its inventory. */
   commit?: string;
   inventory?: string;
+  /** R7T-3: it follows a branch that lost commits nobody has read of yet: it runs the older state. */
+  commitsLost?: { branch: string; count: number };
   /**
    * AFS-481: the fingerprint of what this form shows and would run (mode, commit, inventory,
    * fields, fixed values): a page sends it back with the run, which is refused when it moved.

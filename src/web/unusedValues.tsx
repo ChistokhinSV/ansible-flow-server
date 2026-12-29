@@ -10,6 +10,52 @@ import { messageOf } from './ui';
 /** More inputs than this are chosen from a list. */
 const BUTTONS = 3;
 
+/** Takes a leftover value away, or gives it to an input that has none. */
+export function SettleValue({
+  name,
+  to,
+  busy,
+  settle,
+}: {
+  name: string;
+  to: readonly string[];
+  busy?: boolean;
+  /** Without an input: removed. */
+  settle(to?: string): void;
+}) {
+  const [picked, setPicked] = useState<string>();
+  const chosen = picked && to.includes(picked) ? picked : (to[0] ?? '');
+  return (
+    <div className="actions">
+      <button type="button" disabled={busy} onClick={() => settle()}>
+        Remove {name}
+      </button>
+      {to.length <= BUTTONS ? (
+        to.map((t) => (
+          <button key={t} type="button" disabled={busy} onClick={() => settle(t)}>
+            Move it to {t}
+          </button>
+        ))
+      ) : (
+        <>
+          <select
+            aria-label={`The input that takes the value of ${name}`}
+            value={chosen}
+            onChange={(e) => setPicked(e.target.value)}
+          >
+            {to.map((t) => (
+              <option key={t}>{t}</option>
+            ))}
+          </select>
+          <button type="button" disabled={busy} onClick={() => settle(chosen)}>
+            Move it there
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function UnusedValues({
   config,
   name,
@@ -43,7 +89,6 @@ export function UnusedValues({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const [picked, setPicked] = useState<Record<string, string>>({});
   if (!unused?.length) return null;
   const free = fields.filter((f) => !f.secret && !(f.name in inputs)).map((f) => f.name);
   const change = async (value: UnusedValue, to?: string) => {
@@ -72,8 +117,6 @@ export function UnusedValues({
     <div className="notice warn" role="status" data-unused-values>
       {unused.map((u) => {
         const text = u.stored ? undefined : valueText(inputs[u.name]);
-        const to = u.why === 'gone' && !u.stored ? free : [];
-        const chosen = picked[u.name] ?? to[0] ?? '';
         return (
           <div key={`${u.stored ? 'stored' : 'start'} ${u.name}`} data-unused={u.name}>
             <p>
@@ -93,33 +136,12 @@ export function UnusedValues({
               settled, so the flow's own default is not used in its place.
             </p>
             {mayChange && !waiting && (
-              <div className="actions">
-                <button type="button" disabled={busy} onClick={() => void change(u)}>
-                  Remove {u.name}
-                </button>
-                {to.length <= BUTTONS ? (
-                  to.map((t) => (
-                    <button key={t} type="button" disabled={busy} onClick={() => void change(u, t)}>
-                      Move it to {t}
-                    </button>
-                  ))
-                ) : (
-                  <>
-                    <select
-                      aria-label={`The input that takes the value of ${u.name}`}
-                      value={chosen}
-                      onChange={(e) => setPicked({ ...picked, [u.name]: e.target.value })}
-                    >
-                      {to.map((t) => (
-                        <option key={t}>{t}</option>
-                      ))}
-                    </select>
-                    <button type="button" disabled={busy} onClick={() => void change(u, chosen)}>
-                      Move it there
-                    </button>
-                  </>
-                )}
-              </div>
+              <SettleValue
+                name={u.name}
+                to={u.why === 'gone' && !u.stored ? free : []}
+                busy={busy}
+                settle={(to) => void change(u, to)}
+              />
             )}
           </div>
         );

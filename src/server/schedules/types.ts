@@ -2,6 +2,7 @@
 // application uses them without the server's code.
 
 import type { FlowError } from '../flowErrors';
+import type { UnusedValue } from '../launch/unused';
 
 export type ScheduleKind = 'cron' | 'once';
 export type MissedPolicy = 'once' | 'skip';
@@ -24,6 +25,8 @@ export interface Schedule {
   mode?: 'check' | 'real';
   /** Input values, as typed, over the configuration's start values. Never a secret. */
   inputs: Record<string, string>;
+  /** R7W-1: those of them its flow no longer takes: it launches nothing until they are settled. */
+  unused?: UnusedValue[];
   /** A pinned commit; absent: the newest on the configuration's branch when it fires. */
   commit?: string;
   missed: MissedPolicy;

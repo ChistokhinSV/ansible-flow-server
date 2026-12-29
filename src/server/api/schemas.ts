@@ -1336,6 +1336,11 @@ export const SCHEMAS = {
         description:
           'Values the operation keeps that the flow has no input for: a launch is refused',
       },
+      schedulesUnused: {
+        ...listOf(obj({ id: str, name: str, inputs: strings })),
+        description:
+          'Its schedules that are on and keep a value for an input their flow no longer takes: they launch nothing',
+      },
     },
     'What a launch would run, as a form: the inputs with the values they start with',
   ),
@@ -1366,6 +1371,11 @@ export const SCHEMAS = {
       offWhy: str,
       mode,
       commit: str,
+      unused: {
+        ...listOf(obj({ name: str, why: UNUSED_WHY }, { stored: { const: true } })),
+        description:
+          'Values it keeps that its flow has no input for (in the list of schedules): it launches nothing until each is removed or moved',
+      },
       next: time,
       last: obj(
         { at: time, result: of('ok', 'skipped', 'refused', 'failed') },
@@ -1458,6 +1468,7 @@ export const SCHEMAS = {
       replies: of('netbox', 'zabbix'),
       commit: str,
       inventory: str,
+      commitsLost: obj({ branch: str, count: int }),
       seen: str,
     },
     "A published operation's form: the inputs it asks, and what will happen; `commit` and `inventory`: what it runs with; `seen`: the fingerprint of all of it, to send back with a run",
@@ -2615,9 +2626,12 @@ export const ANSWERS = {
       ),
       line: str,
       reasons: listOf(obj({ code: str, hosts: listOf(HOST_AT), preselected: bool })),
-      may: obj({ again: bool, change: bool, debug: bool }, { commit: bool, why: str }),
+      may: obj(
+        { again: bool, change: bool, debug: bool },
+        { commit: bool, failed: bool, real: bool, why: str },
+      ),
     },
-    'What Run again offers for a run: how its hosts went, what a host limit changes, its approvals; `reasons`: its hosts by why they are offered (one reason a host), `preselected` ones ticked to start with; `sets.notOk` (1.x) also holds rollbacks, missing approvals, stops and hosts not reached',
+    'What Run again offers for a run: how its hosts went, what a host limit changes, its approvals; `reasons`: its hosts by why they are offered (one reason a host), `preselected` ones ticked to start with; `sets.notOk` (1.x) also holds rollbacks, missing approvals, stops and hosts not reached; `may.failed`: not the whole run, but its hosts that did not go well, in the mode it had; `may.real` false: a check run they may not run for real',
   ),
   repositoryCheck: obj(
     { ok: bool },

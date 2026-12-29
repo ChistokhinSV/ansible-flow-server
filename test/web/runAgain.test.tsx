@@ -259,6 +259,31 @@ describe('Run again ▾', () => {
     expect(screen.queryByRole('button', { name: /^Run again/ })).toBeNull();
   });
 
+  it('who may run only the failed hosts again is offered those, also when all failed (R7S-2)', async () => {
+    const at = (host: string) => ({ host, node: APPLY, title: 'Apply config' });
+    routes['GET /runs/r1/relaunch'] = () => ({
+      body: {
+        ...offer,
+        sets: { ...sets, total: 2, notOk: ['sw-01', 'sw-02'] },
+        reasons: [
+          { code: 'failed', hosts: [at('sw-01'), at('sw-02')], preselected: true },
+          { code: 'handled', hosts: [at('sw-03')], preselected: false },
+        ],
+        may: { again: false, failed: true, change: false, debug: false, why: 'x' },
+      },
+    });
+    window.history.replaceState(null, '', '/runs/r1');
+    render(<App />);
+    const menu = await openMenu();
+    const refused = await within(menu).findByRole('menuitem', { name: 'Run again' });
+    expect(refused.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(within(menu).getByRole('menuitem', { name: /by reason/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Run again by reason' });
+    expect(within(dialog).queryAllByRole('checkbox')).toHaveLength(1);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Run for real' }));
+    await waitFor(() => expect(posted).toEqual([{ reasons: ['failed'] }]));
+  });
+
   it('words: the debug body, the question, what a run is again of', () => {
     expect(
       debugBody({ ...sets, failed: [], unreachable: [], stopped: [{ host: 'a' }] }, true),

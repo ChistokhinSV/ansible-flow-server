@@ -275,6 +275,8 @@ export interface LaunchForm {
   published?: { title: string; commit: string };
   /** R6T7-4: values the operation keeps that this flow has no input for: a launch is refused. */
   unused?: UnusedValue[];
+  /** R7W-1: its schedules that are on and keep a value for an input the flow lost. */
+  schedulesUnused?: { id: string; name: string; inputs: string[] }[];
   commit: string;
   ref?: string;
   flow: PreparedLaunch['flow'];
@@ -690,6 +692,9 @@ export async function prepareLaunch(
       const empty = emptyValue(field.type);
       if (empty !== undefined && (given || (start !== undefined && !request.exact)))
         read.inputs[field.name] = empty;
+      // What nobody gave is no input of the run, whatever the designer's reading makes of it: as an
+      // empty one it would stand over the inventory's value.
+      else if (!given && !field.stored) delete read.inputs[field.name];
     }
   if ('error' in read && !problems.some((p) => p.field === read.field))
     problems.push({ field: read.field, message: read.error });
@@ -853,10 +858,16 @@ export async function prepareLaunch(
     const readAll = (listed?: typeof files, more: Partial<Fixed> = {}) =>
       Promise.all(
         refs.map((ref) =>
-          readPlaybook(readText, ref, listed, async () => {
-            const got = await fixed();
-            return got && { ...got, ...more, moves: got.moves || !!more.moves };
-          }),
+          readPlaybook(
+            readText,
+            ref,
+            listed,
+            async () => {
+              const got = await fixed();
+              return got && { ...got, ...more, moves: got.moves || !!more.moves };
+            },
+            files,
+          ),
         ),
       );
     const byName = (all: readonly PlaybookReading[]) =>
