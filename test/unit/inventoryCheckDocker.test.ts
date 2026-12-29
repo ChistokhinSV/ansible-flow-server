@@ -194,7 +194,7 @@ describe.skipIf(!image)('the inventory of a run in the engine (R2T6-1)', () => {
       const { run: r, summary } = await run('half.ini', devices);
       expect(r.state).toBe('failed');
       expect(r.error).toMatch(
-        /^Not started: Ansible could not read the inventory half\.ini to its end.*got: ;/,
+        /^Not started: Ansible could not read the inventory half\.ini to its end.*after a host only # starts a comment, not ;/,
       );
       expect(summary?.hosts ?? []).toEqual([]);
     }
