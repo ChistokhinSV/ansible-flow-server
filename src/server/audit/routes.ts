@@ -17,6 +17,7 @@ import {
   type AuditResult,
   type AuditSource,
   auditCsv,
+  auditCursor,
   countAudit,
   listAudit,
   MOST_ENTRIES,
@@ -1004,6 +1005,12 @@ export function registerAudit(app: FastifyInstance, deps: AuditDeps): void {
         return undefined;
       }
       filter[key] = new Date(time).toISOString();
+    }
+    if (query.before && !auditCursor(query.before)) {
+      reply
+        .code(400)
+        .send({ error: 'invalid', message: 'before is the next of a page before, or a time' });
+      return undefined;
     }
     return filter;
   };
