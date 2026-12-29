@@ -44,6 +44,7 @@ import type { Logger } from '../log';
 import type { NotLaunched } from '../notify/notLaunched';
 import { whereAfter } from '../projects/changeWords';
 import type { FileChange } from '../projects/files';
+import { NotKnown, NotOurs } from '../projects/git';
 import { getProject } from '../projects/store';
 import { ACTIVE, type RunQueue } from '../runs/queue';
 import { JumpWatch } from '../runs/silence';
@@ -1126,7 +1127,8 @@ export class Schedules {
       if (e instanceof GivenBack) throw e;
       // The run may be queued although the database gave no answer: a later look finds out
       // (`findCutOff`), and only then is it fired again or said how it went.
-      if (isOutage(e)) throw e;
+      // R6T8: so it does when the server could not ask it whose the work is, or it is another's.
+      if (isOutage(e) || e instanceof NotKnown || e instanceof NotOurs) throw e;
       return this.settle(going.row, clock(), 'failed', (e as Error).message || 'The launch failed');
     });
   }
