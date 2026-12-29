@@ -33,7 +33,9 @@ import { answerWords } from './answer';
 import type { FlowScenarios } from './api';
 import { LiveStream } from './liveStream';
 import { followPageColours, pageColours } from './palette';
+import { personFetch, personOfFrame } from './person';
 import { isSaveKey, SAVE_KEY } from './saveKey';
+import { onStarting } from './startOnce';
 import { typingInField } from './typing';
 import { decideShown } from './viewerApprove';
 import { answerCatalog } from './viewerCatalog';
@@ -59,6 +61,8 @@ import { scenarioMessages, showScenarioMessage, simulationShown } from './viewer
 import { canvasStopper } from './viewerStop';
 import { filesAddress, flowInventory, openCodeIn, projectKeys, repoVars } from './viewerVars';
 
+personOfFrame();
+
 const params = new URLSearchParams(window.location.search);
 const project = params.get('project') ?? '';
 const path = params.get('path') ?? '';
@@ -71,6 +75,10 @@ const fed = params.get('feed') === '1' && window.parent !== window;
 const tellPage = (message: { type: string } & Record<string, unknown>) => {
   if (window.parent !== window) window.parent.postMessage(message, window.location.origin);
 };
+// R6T6-1: a run asked for here waits for its answer: the page asks before it is left.
+const starting = (going: boolean) => tellPage({ type: 'afs-starting', going });
+onStarting(starting);
+window.addEventListener('pagehide', () => starting(false));
 /**
  * AFS-286: the page hears when the canvas shows a dialog (Edit Pause Point…, Add Node) and when it
  * closes, so the debug toolbar floating over the frame does not lie over the dialog.
@@ -168,7 +176,7 @@ function say(text: string): void {
 }
 
 const get = (url: string) =>
-  fetch(url, { credentials: 'same-origin' }).then(async (reply) => ({
+  personFetch(url, { credentials: 'same-origin' }).then(async (reply) => ({
     ok: reply.ok,
     status: reply.status,
     data: await reply.json().catch(() => undefined),
@@ -762,12 +770,15 @@ async function start(): Promise<void> {
       tellPage({ type: 'afs-run-scenarios', ...(names?.length ? { names } : {}) });
       return;
     }
-    const reply = await fetch(`/api/v2/projects/${encodeURIComponent(project)}/scenarios/checks`, {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ path, commit: flow.data.commit }),
-    }).catch(() => undefined);
+    const reply = await personFetch(
+      `/api/v2/projects/${encodeURIComponent(project)}/scenarios/checks`,
+      {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ path, commit: flow.data.commit }),
+      },
+    ).catch(() => undefined);
     if (!reply?.ok) {
       const why = reply ? (await reply.json().catch(() => undefined))?.message : undefined;
       send({
@@ -950,7 +961,7 @@ async function start(): Promise<void> {
       send({ type: 'notify', level: 'error', text });
     };
     const toRun = (id: string) =>
-      fetch(`/api/v2/runs/${encodeURIComponent(id)}/step`, {
+      personFetch(`/api/v2/runs/${encodeURIComponent(id)}/step`, {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'content-type': 'application/json' },
@@ -969,7 +980,7 @@ async function start(): Promise<void> {
       );
       return;
     }
-    void fetch(
+    void personFetch(
       `/api/v2/projects/${encodeURIComponent(project)}/pause-points?path=${encodeURIComponent(path)}`,
       {
         method: 'PUT',
@@ -1013,7 +1024,7 @@ async function start(): Promise<void> {
     focusAsked: () =>
       document.querySelector<HTMLButtonElement>('.afs-ask .afd-modal-actions button')?.focus(),
     cancel: async (id) => {
-      const reply = await fetch(`/api/v2/runs/${encodeURIComponent(id)}/cancel`, {
+      const reply = await personFetch(`/api/v2/runs/${encodeURIComponent(id)}/cancel`, {
         method: 'POST',
         credentials: 'same-origin',
       });
@@ -1088,7 +1099,7 @@ async function start(): Promise<void> {
               send({ type: 'notify', level: 'error', text: asked.error });
               return;
             }
-            void fetch(`/api/v2/runs/${encodeURIComponent(id)}/step`, {
+            void personFetch(`/api/v2/runs/${encodeURIComponent(id)}/step`, {
               method: 'POST',
               credentials: 'same-origin',
               headers: { 'content-type': 'application/json' },

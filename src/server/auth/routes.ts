@@ -158,6 +158,23 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
           .send({ error: 'unauthorized', message: 'The token is not valid, or is past its end' });
       }
     }
+    // R6T6-1, R6T6-5: a page says whose it is. When somebody else has signed in in this browser since
+    // (another tab), nothing is done in their name for the person the page still shows. Programs
+    // send no such header.
+    const shown = request.headers['x-afs-person'];
+    if (request.user && typeof shown === 'string' && shown !== request.user.id) {
+      const { name } = request.user;
+      // The audit log must not say that they tried it.
+      request.user = undefined;
+      request.auditDetail = { ...request.auditDetail, page: 'of another person' };
+      return reply
+        .code(409)
+        .header('x-afs-person', 'other')
+        .send({
+          error: 'other_person',
+          message: `Nothing was done: ${name} is signed in in this browser now, and this page is another person's. Load the page again`,
+        });
+    }
     return undefined;
   });
 

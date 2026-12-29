@@ -11,6 +11,7 @@ import { atLeast, useProjectAccess } from './access';
 import { api, call, create, type User } from './api';
 import { firstCheckOffer } from './firstCheck';
 import { Link, navigate } from './router';
+import { useHere } from './startHold';
 import {
   Breadcrumb,
   Loading,
@@ -345,6 +346,7 @@ export function AwxImportPage({
   const credentialId = credential || creds.data?.[0]?.id || '';
   const base = `/w/${encodeURIComponent(workspace)}/${encodeURIComponent(key)}`;
 
+  const here = useHere();
   const act = async (what: () => Promise<void>) => {
     setBusy(true);
     setProblem(undefined);
@@ -436,7 +438,7 @@ export function AwxImportPage({
     });
   const checkRun = (config: string) =>
     act(async () => {
-      const run = await api.launch(config, { mode: 'check' });
+      const run = await api.launch(config, { mode: 'check' }, here());
       navigate(`/runs/${encodeURIComponent(run.id)}`);
     });
 

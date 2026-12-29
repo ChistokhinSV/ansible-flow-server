@@ -8,6 +8,7 @@ import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import type { CompareFacts, CompareRef } from '@ansible-flow/core/lens/types';
 import type { HostMessage, Snapshot } from '@ansible-flow/core/protocol';
 import { LiveStream } from './liveStream';
+import { personFetch } from './person';
 
 interface Changed {
   file: string;
@@ -24,7 +25,7 @@ interface HistoryEntry {
 }
 
 const get = async <T>(url: string): Promise<T | undefined> => {
-  const reply = await fetch(url, { credentials: 'same-origin' }).catch(() => undefined);
+  const reply = await personFetch(url, { credentials: 'same-origin' }).catch(() => undefined);
   return reply?.ok ? ((await reply.json()) as T) : undefined;
 };
 

@@ -30,6 +30,10 @@ const subscribe = (listener: () => void) => {
 interface Unsaved {
   within?: string;
   settle?(): Promise<unknown>;
+  /** What is asked instead, when it is not typing that is lost. */
+  words?: string;
+  /** The person left all the same. */
+  left?(): void;
 }
 const unsaved = new Map<object, Unsaved>();
 const LEAVE = 'Leave this page? What you typed is not saved.';
@@ -54,8 +58,12 @@ export async function mayLeave(to?: string): Promise<boolean> {
   if (going.length) await Promise.all(going);
   const lost = inTheWay(to);
   if (lost.length === 0) return true;
-  if (!(await ask(LEAVE, { yes: 'Leave', no: 'Stay', danger: true }))) return false;
-  for (const [form] of lost) unsaved.delete(form);
+  const words = lost.find(([, { words }]) => words)?.[1].words;
+  if (!(await ask(words ?? LEAVE, { yes: 'Leave', no: 'Stay', danger: true }))) return false;
+  for (const [form, { left }] of lost) {
+    unsaved.delete(form);
+    left?.();
+  }
   return true;
 }
 
@@ -90,6 +98,12 @@ export function holdUnsaved(
 ): void {
   if (holding) unsaved.set(form, { ...(within ? { within } : {}), ...(settle ? { settle } : {}) });
   else unsaved.delete(form);
+}
+
+/** R6T6-1: something under way that leaving ends: `words` asks, `left` is called on a yes. */
+export function holdLeaving(of: object, hold: { words: string; left(): void } | undefined): void {
+  if (hold) unsaved.set(of, hold);
+  else unsaved.delete(of);
 }
 
 /**

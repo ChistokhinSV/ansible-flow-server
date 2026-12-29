@@ -19,6 +19,7 @@ import { type Action, type ActionLink, type ActionToken, ApiError, api } from '.
 import { ask } from './confirm';
 import { formChangedWords } from './planWords';
 import { Link, navigate } from './router';
+import { useHere } from './startHold';
 import { Fold, Labelled, Loading, messageOf, PageHead, Time, useLoad } from './ui';
 
 /** Where a link to an action opens. */
@@ -44,13 +45,14 @@ export function ActionLinkPage({ id }: { id: string }) {
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [change, setChange] = useState(false);
+  const here = useHere();
   const run = async () => {
     if (!l || busy) return;
     setBusy(true);
     setError(undefined);
     const from = { link: true as const, reply: l.reply };
     try {
-      navigate(await startAction(id, l.values, from, l.form));
+      navigate(await startAction(here(), id, l.values, from, l.form));
     } catch (e) {
       // AFS-481: the operation is another than this page showed: it is read again and shown.
       const now = movedForm(e);

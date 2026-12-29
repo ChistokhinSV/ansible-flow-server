@@ -66,6 +66,7 @@ import {
   scenariosAddress,
 } from './scenarios';
 import { SchedulesSection } from './schedules';
+import { useHere } from './startHold';
 import {
   draftsOf,
   inputsOf,
@@ -1576,6 +1577,7 @@ export function LaunchConfigPage({
   // A launch from its start to its end, questions included: `busy` is not set while a question is
   // open, and questions wait in a queue, so a second Ctrl+Enter would queue a second run.
   const launching = useRef(false);
+  const onPage = useHere();
   // AFS-312: What would run is disabled while it looks: the focus goes to its answer (or back to
   // the button when it was refused), not to the page's body.
   const land = useFocusLanding();
@@ -2002,6 +2004,7 @@ export function LaunchConfigPage({
     }
   };
   const launchOnce = async (debug: boolean) => {
+    const on = onPage();
     // AFS-410: Enter in a field launches too: the button's reason stands, nothing starts.
     if (offWhy) {
       setError(offWhy);
@@ -2161,7 +2164,7 @@ export function LaunchConfigPage({
           if (words) throw new PlanMoved(words);
           expect = shown.expect;
         }
-        return api.launch(id, { ...body, expect });
+        return api.launch(id, { ...body, expect }, on);
       };
       const run = await launchHeld(
         c.id,

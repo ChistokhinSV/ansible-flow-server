@@ -18,6 +18,7 @@
 // that is held and hears nothing for longer is opened again, and the page says that it is not up to
 // date (behind.ts) until it is.
 import { sayBehind, sayUpToDate } from './behind';
+import { personFetch } from './person';
 import { isRefusal, type Refusal, refusalOf, sayRefused } from './refused';
 
 /** Streams held open by all tabs together: with one opened for a moment, two connections are free. */
@@ -163,7 +164,7 @@ async function stillSignedIn(): Promise<void> {
   if (asking || !open.size) return;
   asking = true;
   try {
-    const { status } = await fetch('/api/v2/session', {
+    const { status } = await personFetch('/api/v2/session', {
       credentials: 'same-origin',
       headers: { 'x-afs-session': 'optional' },
     });
@@ -489,7 +490,10 @@ export class LiveStream {
   private async whyRefused(url: string): Promise<void> {
     const asked = new AbortController();
     try {
-      const { status } = await fetch(url, { credentials: 'same-origin', signal: asked.signal });
+      const { status } = await personFetch(url, {
+        credentials: 'same-origin',
+        signal: asked.signal,
+      });
       if (this.over || !isRefusal(status)) return;
       if (this.o.gone && (status === 404 || status === 410)) {
         this.close();

@@ -37,6 +37,7 @@ import { Link, navigate, useQueryChoices, useSearch } from './router';
 import { RunAgainMenu, relaunchWords } from './runAgain';
 import { useFrameFeed, useRunFeed } from './runFeed';
 import { DeviceTable, EndBlocks, HostKeyHelp, StatusBlock } from './runReport';
+import { useHere } from './startHold';
 import { RunStepBar, waitedFor } from './stepBar';
 import { EndSummaries } from './summaryText';
 import { RunsTabs, RunWhereFacts } from './targets';
@@ -1699,6 +1700,7 @@ function keepRunView(view: RunViewChoice): void {
 }
 
 export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeChoice }) {
+  const onPage = useHere();
   const fed = useRunFeed(id);
   const { output, missing, error, setError, setRun, setView } = fed;
   const run = fed.run?.id === id ? fed.run : undefined;
@@ -2002,7 +2004,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
   const relaunch = async (body?: RelaunchBody) => {
     setBusy(true);
     try {
-      navigate(`/runs/${(await api.relaunchRun(run.id, body)).id}`);
+      navigate(`/runs/${(await api.relaunchRun(run.id, body, onPage())).id}`);
     } catch (e) {
       setError((e as Error).message);
     } finally {

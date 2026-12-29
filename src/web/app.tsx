@@ -48,16 +48,18 @@ import { NotificationsPage } from './notifications';
 import { AdminOnly, NotFound, ProjectPage, Workspace, Workspaces } from './pages';
 import { useSaidWorkspace } from './pageWorkspace';
 import { GroupPage, PeoplePage, UserPage } from './people';
+import { personShown, showPerson, watchPerson } from './person';
 import { type Reach, reachOf } from './reach';
 import { RefusedNotice } from './refusedNotice';
 import { ROLE_FOLDER, RoleEditPage } from './roleEdit';
-import { Link, match, navigate, usePath } from './router';
+import { Link, match, mayLeave, navigate, usePath } from './router';
 import { RunPage, RunsPage } from './runs';
 import { listenForSaveKey } from './saveKey';
 import { SearchBox } from './search';
 import { SecretProvidersPage } from './secretProviders';
 import { SettingsPage } from './settingsPage';
 import { SignInPage } from './signin';
+import { StartHold } from './startHold';
 import { StreamsPage } from './streams';
 import { QueuePage } from './targets';
 import { applyTheme, nextTheme, storedTheme, type ThemeChoice } from './theme';
@@ -71,7 +73,9 @@ type Session =
   | { state: 'unreachable'; message: string }
   | { state: 'setup' }
   | { state: 'signed-out' }
-  | { state: 'signed-in'; user: User };
+  | { state: 'signed-in'; user: User }
+  /** R6T6-5: somebody else signed in in this browser: the page was this person's. */
+  | { state: 'other-person'; was: string };
 
 const THEME_LABEL: Record<ThemeChoice, string> = {
   dark: 'Theme: dark',
@@ -1323,8 +1327,13 @@ export function App() {
 
   const load = useCallback(async () => {
     try {
+      // Asked anew who it is: not whether it is still the person before.
+      showPerson(undefined);
       const user = await api.me();
-      if (user) return setSession({ state: 'signed-in', user });
+      if (user) {
+        showPerson(user.id);
+        return setSession({ state: 'signed-in', user });
+      }
     } catch (e) {
       if (!(e instanceof ApiError) || e.status !== 401)
         return setSession({
@@ -1349,9 +1358,23 @@ export function App() {
   // AFS-166: Ctrl+S saves on every page, and never opens the browser's Save page dialog.
   useEffect(() => listenForSaveKey(), []);
   useEffect(() => {
-    setSignedOutHandler(() => setSession({ state: 'signed-out' }));
+    setSignedOutHandler(() => {
+      showPerson(undefined);
+      setSession({ state: 'signed-out' });
+    });
     void load();
   }, [load]);
+  useEffect(
+    () =>
+      watchPerson(() => {
+        if (!personShown()) return;
+        showPerson(undefined);
+        setSession((now) =>
+          now.state === 'signed-in' ? { state: 'other-person', was: now.user.name } : now,
+        );
+      }),
+    [],
+  );
   useEffect(() => {
     applyTheme(theme);
   }, [theme]);
@@ -1393,6 +1416,7 @@ export function App() {
     // /signin is only the page a refused provider sign-in comes back to: nothing is there once in.
     // The same for /setup, the address the setup code is written with (AFS-158).
     if (/^\/(signin|setup)$/.test(window.location.pathname)) navigate('/', { replace: true });
+    showPerson(user.id);
     setSession({ state: 'signed-in', user });
   };
   const me = session.state === 'signed-in' ? session.user : undefined;
@@ -1420,6 +1444,25 @@ export function App() {
             </p>
             <button type="button" className="primary" onClick={() => void load()}>
               Try again
+            </button>
+          </Entry>
+        )}
+        {session.state === 'other-person' && (
+          <Entry title="Somebody else is signed in now">
+            <p role="alert">
+              This page was {session.was}’s. Somebody else signed in in another tab of this browser,
+              so nothing more is done from this page.
+            </p>
+            <button
+              type="button"
+              className="primary"
+              onClick={() => {
+                // As after Sign out: not the page of the person before.
+                window.history.replaceState(null, '', '/');
+                void load();
+              }}
+            >
+              Go on as who is signed in now
             </button>
           </Entry>
         )}
@@ -1455,12 +1498,15 @@ export function App() {
           onTheme={() => setTheme(nextTheme(theme))}
           onHome={chooseHome}
           onSignOut={async () => {
+            // A run still being asked for, or typing, is not left without a word.
+            if (!(await mayLeave())) return;
             await api.signOut().catch(() => undefined);
             // AFS-302: change sets kept in this browser are not left for the next person.
             forgetKeptChanges();
             forgetFileChanges();
             // AFS-134: the next person starts at the start page, not this one's last page.
             window.history.replaceState(null, '', '/');
+            showPerson(undefined);
             setSession({ state: 'signed-out' });
           }}
         />
@@ -1474,6 +1520,7 @@ export function App() {
           <main id="main" className={kind}>
             <RefusedNotice path={path} />
             <BehindNotice />
+            <StartHold path={path} />
             {me.admin && <CertificateBanner path={path} />}
             <BarSlot.Provider value={barSlot}>
               {/* AFS-175: Home waits to know whether actions are all this person has. */}
