@@ -25,6 +25,7 @@ import {
   privateKeyLocked,
   privateKeyProblem,
   SPEC,
+  sshUserProblem,
 } from './kinds';
 import type { MasterKey } from './masterKey';
 import { SecretReadError } from './providers/http';
@@ -147,7 +148,7 @@ function checked(
    * AFS-498: what a saved credential has already: the names of its variables (kept, whatever they
    * are), and whether its secret stays as it is (a locked key saved before can still be renamed).
    */
-  saved: { names?: string[]; secretKept?: boolean } = {},
+  saved: { names?: string[]; secretKept?: boolean; username?: string } = {},
 ): { fields: Record<string, string>; secret: Record<string, string> } {
   const spec = SPEC[kind];
   if (!spec) throw invalid(`There is no kind ${kind}: use one of ${KINDS.join(', ')}`);
@@ -201,6 +202,10 @@ function checked(
       throw invalid(`This credential needs ${LABEL[name] ?? name}.`, name);
   const keyProblem = cleanSecret.privateKey ? privateKeyProblem(cleanSecret.privateKey) : undefined;
   if (keyProblem) throw invalid(keyProblem, 'privateKey');
+  // One saved before may stay: a run signs in with it as before, only git refuses it.
+  const user = kind === 'ssh_key' ? cleanFields.username : undefined;
+  const userProblem = user && user !== saved.username ? sshUserProblem(user) : undefined;
+  if (userProblem) throw invalid(userProblem, 'username');
   if (
     !saved.secretKept &&
     cleanSecret.privateKey &&
@@ -482,6 +487,7 @@ export async function updateCredential(
     const good = checked(kind, fields, secret, Object.keys(refs), {
       names: JSON.parse(row.has_json) as string[],
       secretKept: change.secret === undefined && change.refs === undefined,
+      username: (JSON.parse(row.fields_json) as Record<string, string>).username,
     });
     const at = ADDRESS_FIELD[kind];
     const kept = change.secret === undefined ? Object.keys(good.secret)[0] : undefined;

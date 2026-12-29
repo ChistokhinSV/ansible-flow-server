@@ -20,6 +20,7 @@ import {
   privateKeyLocked,
   privateKeyProblem,
   SPEC,
+  sshUserProblem,
 } from '../server/secrets/kinds';
 import {
   PROVIDER_KIND_NAME,
@@ -490,6 +491,9 @@ function CredentialForm({
       const problem = fieldProblem(f, fields[f] ?? '');
       if (problem) refuse(f, problem);
     }
+    const user = kind === 'ssh_key' ? (fields.username ?? '').trim() : '';
+    const userProblem = user !== editing?.fields.username ? sshUserProblem(user) : undefined;
+    if (userProblem) refuse('username', userProblem);
     if (kind !== 'env') for (const [f, ref] of Object.entries(refs)) checkRef(f, ref);
     if (!replace) return;
     for (const f of spec.secret)

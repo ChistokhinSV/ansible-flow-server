@@ -64,6 +64,9 @@ the label written into what it encrypts. A run takes one vault password.
   use** (stored in `<data>/repos/known_hosts`, fingerprint shown on **Settings** and audited as
   `git.host-key-trusted`). If the remote host later presents a different key, syncing stops with an
   error until an administrator verifies why it changed and clicks **Accept the new host key**.
+- **The user name of an SSH key** is a plain name: no spaces, quotes or characters like `;` or `$(`.
+  A key saved with such a name by an earlier version still signs a run in to its hosts, but Git
+  refuses it until the name is corrected.
 - Credentials in active use by a project, an operation or an environment that pushes its
   images with them cannot be deleted until detached. **Used by** names each of them for
   administrators (in the API, `uses` with `kind` `project`, `launch` or `environment`).
