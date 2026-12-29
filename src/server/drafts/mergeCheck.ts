@@ -1,26 +1,81 @@
 // What a merge of a draft with its branch may not do unsaid: break the flow, lose a wire or cut the
 // main line, or drop a comment. Read from the texts, so it holds whatever the pinned designer's merge does.
+import { implementedAgain } from '@ansible-flow/core/flow/commands';
 import { parseFlow } from '@ansible-flow/core/flow/document';
 import type { MergeConflict } from '@ansible-flow/core/flow/merge';
 import { isFailPort } from '@ansible-flow/core/flow/ports';
+import { nodeDesigns } from '@ansible-flow/core/flow/semantic';
 import type { FlowNode } from '@ansible-flow/core/flow/types';
-import { validateFlow } from '@ansible-flow/core/flow/validate';
+import { type Finding, validateFlow } from '@ansible-flow/core/flow/validate';
+import { walkNodes } from '@ansible-flow/core/flow/walk';
 import { parseYaml } from '@ansible-flow/core/yaml/parse';
+import { YamlTransaction } from '@ansible-flow/core/yaml/transaction';
 
+/**
+ * CR-D8: a name read that is gone is a warning while a flow is drawn. New in a merge, it is a
+ * rename on one side and a reader on the other: hosts would fail there.
+ */
+const LOST_NAMES = new Set(['from-unresolved', 'binding-unknown-var']);
 const errorsOf = (text: string) => {
   const { doc } = parseFlow(text);
-  return doc ? validateFlow(doc).findings.filter((f) => f.severity === 'error') : [];
+  return doc
+    ? validateFlow(doc).findings.filter(
+        (f) => f.severity === 'error' || (f.severity === 'warning' && LOST_NAMES.has(f.code)),
+      )
+    : [];
 };
+const placeOf = (f: Finding) =>
+  `${f.code}|${f.node}${LOST_NAMES.has(f.code) ? `|${f.subject}` : ''}`;
 
-/** Errors of the merged flow neither side has. One worded with a title the other side changed is not new. */
-export function newErrors(draft: string, branch: string, merged: string): string[] {
+/** Findings of the merged flow neither side has. One worded with a title the other side changed is not new. */
+function fresh(draft: string, branch: string, merged: string): Finding[] {
   const had = [...errorsOf(draft), ...errorsOf(branch)];
   const words = new Set(had.map((f) => f.message));
-  const places = new Set(had.flatMap((f) => (f.node ? [`${f.code}|${f.node}`] : [])));
-  const fresh = errorsOf(merged).filter(
-    (f) => !words.has(f.message) && !places.has(`${f.code}|${f.node}`),
-  );
-  return [...new Set(fresh.map((f) => f.message))];
+  const places = new Set(had.flatMap((f) => (f.node ? [placeOf(f)] : [])));
+  return errorsOf(merged).filter((f) => !words.has(f.message) && !places.has(placeOf(f)));
+}
+
+/** What breaks the merged flow and neither side, in words. */
+export function newErrors(draft: string, branch: string, merged: string): string[] {
+  return [...new Set(fresh(draft, branch, merged).map((f) => f.message))];
+}
+
+/** Only the names a step of it reads and nobody gives any more. */
+export function newLostNames(draft: string, branch: string, merged: string): string[] {
+  const lost = fresh(draft, branch, merged).filter((f) => LOST_NAMES.has(f.code));
+  return [...new Set(lost.map((f) => f.message))];
+}
+
+/**
+ * CR-D7: tested says that this very step ran. A step tested on one side and changed on the other is
+ * a third one, which nobody ran: implemented again, with the subflows around it.
+ */
+export function testedAsMerged(sides: readonly string[], merged: string): string {
+  if (sides.includes(merged)) return merged;
+  const { doc } = parseFlow(merged);
+  if (!doc) return merged;
+  const ran = new Set<string>();
+  for (const side of sides) {
+    const flow = parseFlow(side).doc;
+    if (!flow) continue;
+    const designs = nodeDesigns(flow);
+    for (const n of walkNodes(flow.nodes))
+      if (n.status === 'tested') ran.add(`${n.id}|${designs[n.id]}`);
+  }
+  const designs = nodeDesigns(doc);
+  const again: string[] = [];
+  const isTested = (n: FlowNode): boolean => {
+    const inner = (n.subflow?.nodes ?? []).filter((x) => x.type !== 'start' && x.type !== 'end');
+    const steps = inner.map(isTested);
+    const own = ran.has(`${n.id}|${designs[n.id]}`) || (inner.length > 0 && steps.every(Boolean));
+    if (n.status === 'tested' && !own) again.push(n.id);
+    return n.status === 'tested' && own;
+  };
+  for (const n of doc.nodes) isTested(n);
+  if (!again.length) return merged;
+  const tx = new YamlTransaction(merged);
+  implementedAgain(tx, again);
+  return tx.text;
 }
 
 /** The wires of a flow through all its levels: where hosts that take a step's port go. */

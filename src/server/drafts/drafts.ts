@@ -32,7 +32,13 @@ import type { Git } from '../projects/git';
 import { getProject, type Project, recordPushes } from '../projects/store';
 import type { ProjectSync } from '../projects/sync';
 import { notUtf8 } from '../projects/utf8';
-import { commentsLeftOut, newErrors, wiresLeftOut } from './mergeCheck';
+import {
+  commentsLeftOut,
+  newErrors,
+  newLostNames,
+  testedAsMerged,
+  wiresLeftOut,
+} from './mergeCheck';
 import { type OldValues, putBackOldValues, stillThere } from './oldValues';
 import {
   openRoleDraft,
@@ -110,13 +116,19 @@ const breaks = (errors: string[]) =>
     `Nothing is saved: together with what changed on the branch since the draft began, the flow would break: ${errors.slice(0, 5).join('; ')}${errors.length > 5 ? ` and ${errors.length - 5} more` : ''}. Your draft is kept. If you were asked whose changes to keep, choose the other side; if not, or if that breaks it too, undo your change to these steps in the draft (an Update of a shared subflow the branch has updated too, for example) and save again`,
   );
 
-/** An undo or redo that would lose a wire someone made or moved since: refused, not done in part. */
-const refuseLostWires = (after: string, current: string, before: string, text: string) => {
+/** An undo or redo that would lose a wire someone made or moved since, or a name read since: refused, not done in part. */
+const refuseLost = (after: string, current: string, before: string, text: string) => {
   const lost = wiresLeftOut(after, current, before, text);
   if (lost.length)
     throw new DraftError(
       'refused',
       `The steps it is about are wired or grouped in another way since: ${lost.slice(0, 5).join('; ')}`,
+    );
+  const names = newLostNames(current, before, text);
+  if (names.length)
+    throw new DraftError(
+      'refused',
+      `A step reads since then what this would take away: ${names.slice(0, 5).join('; ')}`,
     );
 };
 
@@ -909,8 +921,11 @@ export class Drafts {
           `Someone changed the same place since: ${merged.conflicts.map((c) => fieldWords(c.label)).join('; ')}`,
         );
       // AFD-508: nothing else changed since: the text goes back as it was written.
-      const text = writeMergedFlow(current.text, merged.doc, [last.before_text]);
-      refuseLostWires(last.after_text, current.text, last.before_text, text);
+      const text = testedAsMerged(
+        [current.text, last.before_text],
+        writeMergedFlow(current.text, merged.doc, [last.before_text]),
+      );
+      refuseLost(last.after_text, current.text, last.before_text, text);
       // AFS-172: an undo of a start says so, for its redo.
       const kind = last.kind === 'start' ? 'undo-start' : 'undo';
       const revision = await this.write(id, by, kind, current, text);
@@ -975,8 +990,11 @@ export class Drafts {
           `Someone changed the same place since: ${merged.conflicts.map((c) => fieldWords(c.label)).join('; ')}`,
         );
       // AFD-508: nothing else changed since: the text goes back as it was written.
-      const text = writeMergedFlow(current.text, merged.doc, [last.before_text]);
-      refuseLostWires(last.after_text, current.text, last.before_text, text);
+      const text = testedAsMerged(
+        [current.text, last.before_text],
+        writeMergedFlow(current.text, merged.doc, [last.before_text]),
+      );
+      refuseLost(last.after_text, current.text, last.before_text, text);
       const started = last.kind === 'undo-start';
       // AFS-173: a start brought back brings back the sample's files of the start its undo took.
       const files = started ? await this.startFiles(id, by, last.revision) : undefined;
@@ -1246,6 +1264,7 @@ export class Drafts {
             } catch {
               // An anchor in the way: as merged, and what is missing is said.
             }
+          text = testedAsMerged([draft.text, headText], text);
           const broken = breaksIt(text);
           if (broken.length) throw breaks(broken);
         }
@@ -1560,7 +1579,10 @@ export class Drafts {
         throw new DraftError('refused', 'The discarded draft cannot be merged into the new one');
       // The new draft's side at each clash: what people did since is not written over.
       const merged = mergeFlows(b, ours, theirs);
-      const text = writeMergedFlow(current.text, merged.doc);
+      const text = testedAsMerged(
+        [current.text, kept.text],
+        writeMergedFlow(current.text, merged.doc),
+      );
       const broken = [
         ...newErrors(current.text, kept.text, text),
         ...wiresLeftOut(base, current.text, kept.text, text, merged.conflicts),

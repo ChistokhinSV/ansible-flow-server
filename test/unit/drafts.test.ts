@@ -392,6 +392,43 @@ describe('editing a flow together', () => {
     expect((await call('mia', 'POST', `/drafts/${id}/save`, {})).status).toBe(200);
   });
 
+  it('a step someone tested on the branch and the draft changed is not tested after Save (CR-D7)', async () => {
+    const id = await open();
+    await call('mia', 'POST', `/drafts/${id}/commands`, {
+      command: { kind: 'updateNode', id: HELLO, patch: { settings: { retries: 2 } } },
+    });
+    colleague(
+      (t) =>
+        planCommand(
+          t,
+          { kind: 'markTested', id: HELLO, reason: 'Ran in the lab' },
+          { newId: createIdFactory() },
+        ).text,
+    );
+    const saved = await call('mia', 'POST', `/drafts/${id}/save`, {});
+    expect(saved.status).toBe(200);
+    const text = execFileSync('git', ['show', `main:${FILE}`], { cwd: bare, encoding: 'utf8' });
+    const step = parse(text).nodes.find((n: { id: string }) => n.id === HELLO);
+    expect(step).toMatchObject({ status: 'implemented', settings: { retries: 2 } });
+    expect(step.tested).toBeUndefined();
+  });
+
+  it('an undo that takes away a value someone reads since is refused, with the name (CR-D8)', async () => {
+    const id = await open();
+    const FACTS = '01M6GPM99KC9TX091MCH61REQV';
+    const set = (target: string, side: string, name: string, field: object) => ({
+      command: { kind: 'setContractField', target, side, name, field },
+    });
+    const given = set(FACTS, 'outputs', 'answer', { type: 'string' });
+    expect((await call('mia', 'POST', `/drafts/${id}/commands`, given)).status).toBe(200);
+    const read = set(HELLO, 'inputs', 'word', { type: 'string', from: 'facts.answer' });
+    expect((await call('omar', 'POST', `/drafts/${id}/commands`, read)).status).toBe(200);
+    const mine = await textOf(id);
+    const undone = await call('mia', 'POST', `/drafts/${id}/undo`, {});
+    expect(undone.json.message).toMatch(/reads since then.*facts\.answer/);
+    expect(await textOf(id)).toBe(mine);
+  });
+
   it('steps grouped by one and wired by the other: every wire is in the result, or nothing is saved (R4T5-1)', async () => {
     const FACTS = '01M6GPM99KC9TX091MCH61REQV';
     const made = createIdFactory();
