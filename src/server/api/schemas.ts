@@ -92,6 +92,10 @@ const comparison = obj(
   'How one thing compares: same, differs (and how; a secret input only that it differs) or not verified',
 );
 /** AFS-493: someone besides the launcher who decided what a run does. */
+const SCHEDULE_NAME = {
+  ...str,
+  description: 'The schedule that started its run, by name; empty when it is deleted since',
+};
 const RUN_CHANGER = obj({ id: str, login: str, what: of('schedule', 'operation') }, { name: str });
 /** AFS-407: how many of a run's hosts ended in one place. */
 const OUTCOME_COUNT = obj(
@@ -859,6 +863,7 @@ export const SCHEMAS = {
     {
       changedBy: listOf(RUN_CHANGER),
       signedLink: str,
+      schedule: SCHEDULE_NAME,
       deadline: time,
       message: str,
       intent: str,
@@ -870,6 +875,10 @@ export const SCHEMAS = {
       notHere: listOf(obj({ name: str, words: str }, { reason: str })),
       decidedByName: str,
       deciders: strings,
+      administrators: {
+        const: true,
+        description: 'An administrator who is none of `deciders` can decide it too',
+      },
       nobodyDecides: obj({}, { accessPage: str }),
       next: obj({}, { approved: str, rejected: str, timeout: str }),
       after: strings,
@@ -1067,7 +1076,13 @@ export const SCHEMAS = {
       gate: ref('Gate'),
       mayDecide: bool,
     },
-    { requestedByName: str, why: str, changedBy: listOf(RUN_CHANGER), signedLink: str },
+    {
+      requestedByName: str,
+      why: str,
+      changedBy: listOf(RUN_CHANGER),
+      signedLink: str,
+      schedule: SCHEDULE_NAME,
+    },
     'An approval as the inbox lists it',
   ),
   FlowSummary: obj(

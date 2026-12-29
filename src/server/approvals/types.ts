@@ -62,6 +62,8 @@ export interface Gate {
    * holding approve on the flow or its workspace (administrators may always).
    */
   deciders?: string[];
+  /** R4T6-13: while it waits: an administrator who is none of `deciders` can decide it too. */
+  administrators?: true;
   /** R3T6-5: while it waits: nobody on the server may decide it, as things are now. */
   nobodyDecides?: NobodyDecides;
   /** AFS-146: the step each decision sends the waiting hosts to, by its title. */
@@ -177,7 +179,11 @@ export function decidersWords(names: readonly string[]): string {
  * AFS-493: what an approver should know of a run nobody pressed Run for: who changed what it does
  * since its launcher set it, and that a signed link's holder chose the values. Sentences.
  */
-export function throughWords(run: { changedBy?: RunChanger[]; signedLink?: string }): string[] {
+export function throughWords(run: {
+  changedBy?: RunChanger[];
+  signedLink?: string;
+  schedule?: string;
+}): string[] {
   const by = (what: RunChanger['what']) =>
     (run.changedBy ?? []).filter((c) => c.what === what).map((c) => c.name || c.login);
   const list = (names: string[]) =>
@@ -186,6 +192,11 @@ export function throughWords(run: { changedBy?: RunChanger[]; signedLink?: strin
   const operation = by('operation');
   const since = run.signedLink === undefined ? 'its schedule' : 'the signed link';
   return [
+    // R4T6-5: "launched by Mia" alone reads as if Mia had pressed it. A schedule deleted since has
+    // no name left.
+    ...(run.schedule !== undefined
+      ? [`${run.schedule ? `The schedule "${run.schedule}"` : 'A schedule'} started it.`]
+      : []),
     ...(schedule.length ? [`The schedule it comes from was set by ${list(schedule)}.`] : []),
     ...(operation.length
       ? [`Its operation was changed by ${list(operation)} after ${since} was made.`]
@@ -221,6 +232,8 @@ export interface WaitingApproval {
   changedBy?: RunChanger[];
   /** AFS-493: the signed link it was started through, by name. */
   signedLink?: string;
+  /** R4T6-5: the schedule that started it, by name; empty when it is deleted since. */
+  schedule?: string;
   gate: Gate;
   mayDecide: boolean;
   /** Why not, when not. */

@@ -14,6 +14,7 @@ import type { ApprovalFields } from '@ansible-flow/core/flow/types';
 import type { RunApproval } from '@ansible-flow/core/protocol';
 import type { Kysely } from 'kysely';
 import type { Access } from '../access/grants';
+import { recordAudit } from '../audit/store';
 import { isOutage } from '../db/outage';
 import type { Schema } from '../db/schema';
 import { hostsChanged } from '../inventories/store';
@@ -754,8 +755,26 @@ export async function decidersOf(
   const ids = except.map((e) => e.id);
   if (gate.approvers.length) {
     const names = await namesOf(db, gate.approvers);
+    // R4T6-13: one who is deleted or disabled since does not decide it.
+    const wanted = gate.approvers.map((a) => a.toLowerCase());
+    const [people, groups] = await Promise.all([
+      db
+        .selectFrom('user_account')
+        .select('login')
+        .where('login', 'in', wanted)
+        .where('disabled', '=', 0)
+        .execute(),
+      db.selectFrom('user_group').select('name').execute(),
+    ]);
+    const there = new Set([
+      ...people.map((p) => p.login),
+      ...groups.map((g) => g.name.toLowerCase()),
+    ]);
     for (const a of gate.approvers)
-      if (!except.some((e) => e.login.toLowerCase() === a.toLowerCase()))
+      if (
+        there.has(a.toLowerCase()) &&
+        !except.some((e) => e.login.toLowerCase() === a.toLowerCase())
+      )
         out.push(names.get(a.toLowerCase()) ?? a);
     return apartFrom(db, out, ids);
   }
@@ -1074,6 +1093,25 @@ export const timeOutGate = (queue: GateQueue, gate: Gate, now = new Date()): Pro
     now,
   );
 
+/** R4T6-16: the audit log has who decided every other approval: that nobody did is there too. */
+export async function timeOutSaid(db: Db, gate: Gate, now = new Date()): Promise<void> {
+  const run = await db
+    .selectFrom('run')
+    .select(['number', 'flow_name'])
+    .where('id', '=', gate.run)
+    .executeTakeFirst();
+  if (!run) return;
+  await recordAudit(db, {
+    at: now.toISOString(),
+    actor: null,
+    source: 'server',
+    action: 'approval.time-out',
+    object: { type: 'run', id: gate.run, name: `${run.flow_name} #${run.number}` },
+    result: 'ok',
+    detail: { approval: gate.node.title, decision: 'timed out' },
+  }).catch(() => undefined);
+}
+
 /**
  * Gates whose time ran out time out: the server decides them so, and their runs go on, the
  * waiting hosts through the approval's timeout port. Resolves with the runs that went on.
@@ -1088,6 +1126,7 @@ export async function timeOutDue(
   const went: string[] = [];
   for (const gate of await dueGates(db, now)) {
     if (!(await timeOutGate(queue, gate, now))) continue;
+    await timeOutSaid(db, gate, now);
     went.push(gate.run);
     timedOut?.(gate.run, gate.id);
   }

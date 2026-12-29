@@ -84,7 +84,7 @@ interface RunFacts {
   requestedBy: string;
   requestedLogin: string;
   /** AFS-493: who else decided what it does, and the signed link it came by. */
-  through: LaunchedThrough;
+  through: LaunchedThrough & { schedule?: string };
   /** AFS-146: who launched it, by display name (the login when they have none). */
   requestedName: string;
   /** The inputs, secret-looking values as ***. */
@@ -301,8 +301,11 @@ export class Notifier {
       .selectFrom('run')
       .innerJoin('project', 'project.id', 'run.project_id')
       .innerJoin('workspace', 'workspace.id', 'project.workspace_id')
+      .leftJoin('schedule', 'schedule.id', 'run.schedule_id')
       .select([
         'run.id',
+        'run.schedule_id',
+        'schedule.name as schedule_name',
         'run.number',
         'run.state',
         'run.mode',
@@ -361,7 +364,10 @@ export class Notifier {
       configName: row.config_name,
       requestedBy: row.requested_by,
       requestedLogin: row.requested_login,
-      through: row.shaped_by_json ? (JSON.parse(row.shaped_by_json) as LaunchedThrough) : {},
+      through: {
+        ...(row.shaped_by_json ? (JSON.parse(row.shaped_by_json) as LaunchedThrough) : {}),
+        ...(row.schedule_id ? { schedule: row.schedule_name ?? '' } : {}),
+      },
       requestedName: person?.name || row.requested_login,
       inputs,
       error: row.error,
@@ -597,7 +603,10 @@ export class Notifier {
         message?: string;
         intent?: string;
         summary?: string;
+        next?: Gate['next'];
       };
+      // R4T6-12: without a timeout path of its own the run takes the rejected one.
+      const after = approval.next?.timeout ?? approval.next?.rejected;
       const asked = await this.asked(run, approval);
       // AFS-395: what the flow found for the approvers, as text (a mail shows no HTML of it).
       const found = approval.summary ? summaryPlain(approval.summary) : '';
@@ -637,7 +646,11 @@ export class Notifier {
         // AFS-493: who chose what it does, when that was not its launcher alone.
         ...throughWords(run.through),
         ...(inputs.length ? ['Inputs:', ...inputs] : []),
-        ...(gate.deadline ? [`Nobody deciding by ${readable(gate.deadline)}: it times out.`] : []),
+        ...(gate.deadline
+          ? [
+              `Nobody deciding by ${readable(gate.deadline)}: it times out${after ? ` and the hosts go to "${after}"` : ''}.`,
+            ]
+          : []),
         link ? `Decide: ${link}` : 'Decide on the Approvals page of the server.',
       ];
       const message: Message = {

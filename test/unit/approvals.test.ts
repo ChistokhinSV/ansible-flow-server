@@ -688,6 +688,14 @@ describe('a run of a flow with an approval', () => {
       status: 'timed out',
       by: 'the server',
     });
+    // R4T6-16: as every other decision, in the audit log.
+    expect(
+      (await listAudit(database.db, { action: 'approval.time-out' })).entries.map((e) => [
+        e.object.id,
+        e.source,
+        e.detail,
+      ]),
+    ).toEqual([[run.id, 'server', { approval: 'Approve the change', decision: 'timed out' }]]);
   });
 
   it('AFS-470: a decision after the deadline is not taken: the gate times out', async () => {

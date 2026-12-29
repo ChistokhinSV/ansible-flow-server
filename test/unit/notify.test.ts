@@ -483,6 +483,8 @@ for (const [name, config] of databases) {
         approval: { message: '<p>Check the window for <b>2</b> hosts</p>' },
         // AFS-395: what the flow found, as the run rendered it.
         summary: '<p><b>2 hosts</b> go from 17.6 to 17.9</p>',
+        next: { approved: 'Upgrade', rejected: 'Not approved' },
+        deadline: new Date('2099-11-13T14:00:00.000Z'),
       });
       notifier.approvalWaiting(run.id, g.id);
       await notifier.idle();
@@ -494,6 +496,10 @@ for (const [name, config] of databases) {
       expect(mail).toContain('2 hosts go from 17.6 to 17.9');
       expect(mail).not.toContain('<b>');
       expect(mail).toContain('Hosts (2) waiting: fw-edge-01, fw-edge-02');
+      // R4T6-12: what happens when nobody decides.
+      expect(mail).toMatch(
+        /Nobody deciding by .+: it times out and the hosts go to "Not approved"\./,
+      );
       // AFS-211: dana would not be asked anyway: nothing is said of her deciding.
       expect(mail).toMatch(/Launched by .+ \(a .+ run\)\.$/m);
       expect(mail).not.toContain('who does not decide it');

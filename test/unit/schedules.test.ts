@@ -314,6 +314,10 @@ for (const [name, config] of databases) {
       );
       const handed = await call('dana', 'PATCH', at(`/${s.id}`), { owner: ids.ci });
       expect(handed.json().owner).toEqual({ id: ids.ci, login: 'ci', name: 'CI' });
+      // R4T6-16: the audit log says from whom to whom.
+      expect(
+        (await listAudit(db(), { action: 'schedule.change', result: 'ok' })).entries[0]?.detail,
+      ).toMatchObject({ changed: ['owner'], from: 'rita', to: 'ci' });
       await createGrant(db(), workspace, { user: 'rita', level: 'rw' }, 'test');
       // rita may change the schedule, not hand it on.
       expect((await call('rita', 'PATCH', at(`/${s.id}`), { owner: ids.rita })).statusCode).toBe(

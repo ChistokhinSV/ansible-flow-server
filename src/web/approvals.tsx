@@ -237,7 +237,11 @@ function EarlierCheck({ evidence }: { evidence: NonNullable<Gate['evidence']> })
 
 /** AFS-146: who may decide a gate, by name, as a phrase. */
 export function decidersText(gate: Gate): string {
-  return decidersWords(gate.deciders ?? gate.approvers);
+  const names = gate.deciders ?? gate.approvers;
+  // R4T6-13: administrators may always, and were not in the line.
+  return decidersWords(
+    gate.administrators && names.length ? [...names, 'an administrator'] : names,
+  );
 }
 
 /** AFS-146: a run's inputs as the approver reads them, secrets already shown as ***. */
@@ -309,14 +313,14 @@ export function NobodyDecides({
 }
 
 /** R3T6-4: the devices that fell out before the approval: a yes is not for them. */
-function NotHere({ hosts }: { hosts: NonNullable<Gate['notHere']> }) {
+function NotHere({ hosts, yours }: { hosts: NonNullable<Gate['notHere']>; yours: boolean }) {
   const [all, setAll] = useState(false);
   const shown = all ? hosts : hosts.slice(0, 5);
   return (
     <div data-gate-not-here>
       <p>
-        <strong>{hosts.length === 1 ? '1 host' : `${hosts.length} hosts`} did not get here</strong>:
-        your decision is not about {hosts.length === 1 ? 'it' : 'them'}.
+        <strong>{hosts.length === 1 ? '1 host' : `${hosts.length} hosts`} did not get here</strong>:{' '}
+        {yours ? 'your' : 'the'} decision is not about {hosts.length === 1 ? 'it' : 'them'}.
       </p>
       <ul>
         {shown.map((h) => (
@@ -380,7 +384,9 @@ function GateCard({
               {gate.hosts.length > 12 ? ', …' : ''}
             </p>
           )}
-          {gate.notHere && gate.notHere.length > 0 && <NotHere hosts={gate.notHere} />}
+          {gate.notHere && gate.notHere.length > 0 && (
+            <NotHere hosts={gate.notHere} yours={mayDecide} />
+          )}
         </div>
       )}
       {/* AFS-143: "waiting since" only while it waits; a decided one says when it was asked. */}

@@ -52,6 +52,8 @@ export const AUDIT_ACTION_WORDS: Record<string, string> = {
   'published-operation.set': 'set up a published operation',
   'published-operation.update': "updated a published operation to its branch's newest commit",
   'approval.decide': 'decided an approval',
+  // R4T6-16: the server is the actor.
+  'approval.time-out': 'nobody decided an approval in time',
   'audit.export': 'exported the audit log',
   'certificate.install': 'installed a certificate',
   'certificate.request': 'asked for a certificate',

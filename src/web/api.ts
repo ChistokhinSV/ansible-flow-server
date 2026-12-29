@@ -1165,6 +1165,7 @@ export const api = {
         why?: string;
         changedBy?: RunChanger[];
         signedLink?: string;
+        schedule?: string;
       })[]
     >('GET', `/runs/${encodeURIComponent(run)}/approvals`),
   /** AFS-431: `evidenceVersion`, the evidence shown: refused (409) when it is not the gate's. */
