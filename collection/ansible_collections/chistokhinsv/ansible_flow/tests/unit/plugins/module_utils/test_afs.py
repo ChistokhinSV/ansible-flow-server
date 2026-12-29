@@ -214,6 +214,41 @@ def test_problems_of_a_refused_launch_are_listed(calls):
     assert "devices is required" in str(e.value) and "No inventory" in str(e.value)
 
 
+def redirect(url, to, status=302):
+    return HTTPError(url, status, "Found", {"location": to}, io.BytesIO(b""))
+
+
+@pytest.mark.parametrize("to", [
+    "https://elsewhere.example.org/api/v2/runs/r1",
+    "https://afs.example.net:8443/api/v2/runs/r1",
+    "http://afs.example.net/api/v2/runs/r1",
+    "//elsewhere.example.org/api/v2/runs/r1",
+])
+def test_the_token_does_not_follow_a_redirect_elsewhere(calls, to):
+    calls["answers"].append(redirect(URL, to))
+    with pytest.raises(AFSError, match="the token is not sent there.*set url to it"):
+        client().get("/runs/r1")
+    assert [c["url"] for c in calls["seen"]] == [URL + "/api/v2/runs/r1"]
+    # open_url itself would send every header along.
+    assert calls["seen"][0]["kwargs"]["follow_redirects"] == "none"
+
+
+def test_a_redirect_of_the_same_server_is_followed_for_reads_only(calls):
+    calls["answers"] += [redirect(URL, "/afs/api/v2/runs/r1", 308), (200, {"id": "r1"})]
+    assert client().get("/runs/r1") == {"id": "r1"}
+    assert calls["seen"][1]["url"] == URL + "/afs/api/v2/runs/r1"
+    calls["answers"].append(redirect(URL, "/afs/api/v2/projects/p1", 308))
+    with pytest.raises(AFSError, match="redirects to"):
+        client().post("/projects/p1", {"name": "x"})
+    assert len(calls["seen"]) == 3
+
+
+def test_plain_http_that_redirects_to_https_is_followed(calls):
+    calls["answers"] += [redirect(URL, URL + "/api/v2/runs/r1", 308), (200, {"id": "r1"})]
+    plain = AFSClient("http://afs.example.net:8080", TOKEN, sleep=lambda s: None)
+    assert plain.get("/runs/r1") == {"id": "r1"}
+
+
 def test_a_wrong_ca_path_is_named(tmp_path):
     missing = tmp_path / "no-such-ca.pem"
     with pytest.raises(AFSError) as e:

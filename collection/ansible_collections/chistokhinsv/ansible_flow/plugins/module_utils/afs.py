@@ -19,7 +19,7 @@ import uuid
 
 from http.client import HTTPException
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urljoin, urlsplit
 
 from ansible.module_utils.common.text.converters import to_native, to_text
 from ansible.module_utils.basic import env_fallback
@@ -37,6 +37,9 @@ FAILED_STATES = ("failed", "cancelled", "lost")
 
 # Answers worth asking again for a read (or a write with an idempotency key): the server or a proxy in front of it was busy.
 _RETRY_STATUS = (502, 503, 504)
+
+# How many redirects of one read are followed (never to another server: see _next).
+_MAX_REDIRECTS = 5
 
 # A run start sent again with its key gets the same run for a day: asked again for less than that.
 _START_SECONDS = 6 * 60 * 60
@@ -179,17 +182,7 @@ class AFSClient(object):
         for attempt in range(attempts):
             last = attempt == attempts - 1
             try:
-                resp = open_url(
-                    url,
-                    data=data,
-                    headers=headers,
-                    method=method,
-                    validate_certs=self.validate_certs,
-                    ca_path=self.ca_path,
-                    timeout=self.timeout,
-                    follow_redirects="safe",
-                    use_proxy=True,
-                )
+                resp = self._open(url, data, headers, method)
                 status = resp.getcode()
                 content = resp.read()
                 return self._answer(status, content, raw)
@@ -215,6 +208,45 @@ class AFSClient(object):
                 raise AFSError("%s: cannot reach %s: %s" % (where, self.base, self._scrub(to_text(e))),
                                no_answer=True)
         raise AFSError("%s: no answer" % where)  # not reached
+
+    def _open(self, url, data, headers, method):
+        for hop in range(_MAX_REDIRECTS + 1):
+            try:
+                return open_url(
+                    url,
+                    data=data,
+                    headers=headers,
+                    method=method,
+                    validate_certs=self.validate_certs,
+                    ca_path=self.ca_path,
+                    timeout=self.timeout,
+                    follow_redirects="none",
+                    use_proxy=True,
+                )
+            except HTTPError as e:
+                if e.code not in (301, 302, 303, 307, 308) or hop == _MAX_REDIRECTS:
+                    raise
+                url = self._next(url, e, method)
+
+    def _next(self, url, e, method):
+        """Where a redirect goes, when it may be followed.
+
+        open_url follows a redirect with every header, the token too, to whatever host it names. So
+        it follows none, and only this server is asked again: its own address, or the same host over
+        https in place of http. A write is not sent twice.
+        """
+        location = e.headers.get("location") if e.headers else None
+        if not location:
+            raise e
+        to = urljoin(url, location)
+        was, now = urlsplit(url), urlsplit(to)
+        same = (was.scheme, was.netloc) == (now.scheme, now.netloc)
+        upgraded = was.scheme == "http" and now.scheme == "https" and was.hostname == now.hostname
+        if method == "GET" and (same or upgraded):
+            return to
+        raise AFSError(
+            "%s redirects to %s://%s: the token is not sent there. If that is the server's address, set url to it" % (
+                self.base, now.scheme, now.netloc.rsplit("@", 1)[-1]), status=e.code)
 
     @staticmethod
     def _answer(status, content, raw):

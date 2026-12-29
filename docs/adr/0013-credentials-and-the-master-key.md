@@ -47,9 +47,15 @@ key it is started with.
 
 - The sign-in is handed to git for one call as a setting in that call's environment
   (`http.<source's origin>/.extraheader`), so it is in no address, no argument list, no file and
-  no mirror's settings, and git does not send it to another host the source redirects to.
+  no mirror's settings.
+- It goes to the origin of the source's address only (scheme, host and port). Git by itself does not
+  keep to that: it follows a redirect of its first request and sends the header with all that come
+  after it, to whatever host it was sent to. So a call that signs in follows no redirect
+  (`http.<origin>/.followRedirects=false`). The server looks where the source points: on the same
+  origin (a renamed repository, an address without `.git`) it asks again there, anywhere else is
+  refused with the address it was sent to. Without a credential git follows as it always does.
 - The same goes for a push passed on to the source (ADR-0010): the hook's push runs in that
-  environment.
+  environment. The server looks where the source points before the hook runs.
 - A credential the source refuses is the project's state ("cannot be read"), like any source
   that does not answer.
 

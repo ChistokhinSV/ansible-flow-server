@@ -37,6 +37,9 @@ While they wait (`wait: true`), a server that is away for a moment is asked agai
 Without an answer by then the task fails with `state: unknown` and names the run: it may have gone
 well, so look at it before you roll anything back.
 
+`url` is the server's own address. The token is not sent to another host or port the address redirects
+to: the task fails and names it. From `http` to `https` on the same host, only reads go on.
+
 ## Built into every run
 
 Every container run automatically mounts the server's bundled `chistokhinsv.ansible_flow` collection

@@ -131,9 +131,11 @@ describe('how a sign-in reaches git', () => {
       password: 'p@ss:word',
     });
     expect(env).toEqual({
-      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_COUNT: '2',
       GIT_CONFIG_KEY_0: 'http.https://git.example.net/.extraheader',
       GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from('deploy:p@ss:word').toString('base64')}`,
+      GIT_CONFIG_KEY_1: 'http.https://git.example.net/.followRedirects',
+      GIT_CONFIG_VALUE_1: 'false',
     });
     expect(authEnv('https://git.example.net/x.git', undefined)).toEqual({});
     // Over ssh a password means nothing: it is not sent anywhere.

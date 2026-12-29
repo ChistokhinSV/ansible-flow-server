@@ -281,11 +281,27 @@ export function awxReader(url: string, token: string, timeoutMs = 20_000) {
       throw new StartFromError('refused', 'AWX pointed outside its own address');
     let reply: Response;
     try {
-      reply = await fetch(target, {
-        headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+      const signal = AbortSignal.timeout(timeoutMs);
+      let at = target;
+      for (let hops = 0; ; hops++) {
+        reply = await fetch(at, {
+          headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
+          redirect: 'manual',
+          signal,
+        });
+        const location = reply.headers.get('location');
+        if (reply.status < 300 || reply.status > 399 || !location || hops >= 5) break;
+        // R4T4-1: the token, and the trust in what is read, are for this address only.
+        const next = new URL(location, at);
+        if (next.origin !== new URL(base).origin)
+          throw new StartFromError(
+            'refused',
+            `AWX at ${base} redirects to ${next.origin}: the token is not sent there. If that is AWX's address, set it in the credential`,
+          );
+        at = next.href;
+      }
     } catch (e) {
+      if (e instanceof StartFromError) throw e;
       throw new StartFromError(
         'unreachable',
         `Cannot reach AWX at ${base}: ${(e as Error).message}`,

@@ -3,13 +3,16 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { SessionUser } from './sessions';
 
+/** What who is not signed in is told. */
+export const SIGN_IN = { error: 'unauthorized', message: 'Sign in first' };
+
 const READS = ['GET', 'HEAD', 'OPTIONS'];
 
 /** The person signed in; else answers 401 (or 403 for a read-only token) and gives undefined. */
 export function signedIn(request: FastifyRequest, reply: FastifyReply): SessionUser | undefined {
   const user = request.user;
   if (!user) {
-    reply.code(401).send({ error: 'unauthorized', message: 'Sign in first' });
+    reply.code(401).send(SIGN_IN);
     return undefined;
   }
   if (user.token?.readOnly && !READS.includes(request.method)) {

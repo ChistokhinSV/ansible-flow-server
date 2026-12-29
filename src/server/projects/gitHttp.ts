@@ -137,10 +137,14 @@ export function registerGit(app: FastifyInstance, deps: ProjectDeps): void {
         const before = push ? await git.refs(project.id) : undefined;
         const auth =
           push && project.gitUrl ? await sync.auth(project).catch(() => undefined) : undefined;
+        const target =
+          push && project.gitUrl
+            ? await git.pushTarget(project.gitUrl, auth)
+            : { upstream: project.gitUrl };
         const child = git.serve(project.id, toGit(service), {
           protocol: push ? undefined : protocolOf(request),
           protectedRef: project.gitRef,
-          upstream: project.gitUrl,
+          ...target,
           auth,
         });
         // The answer ends only when the server's own bookkeeping is done: a client that reads

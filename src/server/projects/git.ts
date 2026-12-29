@@ -116,6 +116,13 @@ const SIGN_IN_REFUSED =
 const SIGN_IN_NEEDED =
   'The source asks for a sign-in and the project has no credential (some hosts say so of a repository that does not exist too). Choose a git token or a login for the project';
 
+/** Git's words for an answer that is a redirect it was told not to follow (`authEnv`). */
+const REDIRECTED = /(returned error:|RPC failed; HTTP) 30\d\b/;
+/** How many redirects in a row are followed on the source's own host. */
+const MAX_REDIRECTS = 5;
+/** What a git client asks a repository first: the end of every address a host redirects. */
+const INFO_REFS = /\/info\/refs$/;
+
 /** The most of a Git host's own words that is shown. */
 const HOST_WORDS = 500;
 
@@ -275,17 +282,60 @@ const shellPath = (path: string) => `"${path.replace(/\\/g, '/').replace(/"/g, '
 
 /**
  * How a sign-in reaches git for one call: as a setting in the call's own environment, for the
- * source's own address only. It is in no file, no argument list and no address, and git does
- * not send it to another host the source may point to.
+ * source's own address only. It is in no file, no argument list and no address.
+ *
+ * R4T4-1: git keeps such a header for the whole call. By itself it follows a redirect of its first
+ * request, takes the new address for all others and sends them the header too, whatever host that
+ * is (seen with 2.47 and 2.49). So a call that signs in follows none: `follow` looks where the
+ * source points, and goes there only on the same origin. Both settings are named for the source's
+ * origin: where one does not apply, neither does the other.
  */
 export function authEnv(url: string, auth: GitAuth | undefined): Record<string, string> {
   if (!auth || isKey(auth) || !/^https?:\/\//i.test(url)) return {};
   const basic = Buffer.from(`${auth.username}:${auth.password}`, 'utf8').toString('base64');
+  const { origin } = new URL(url);
   return {
-    GIT_CONFIG_COUNT: '1',
-    GIT_CONFIG_KEY_0: `http.${new URL(url).origin}/.extraheader`,
+    GIT_CONFIG_COUNT: '2',
+    GIT_CONFIG_KEY_0: `http.${origin}/.extraheader`,
     GIT_CONFIG_VALUE_0: `Authorization: Basic ${basic}`,
+    GIT_CONFIG_KEY_1: `http.${origin}/.followRedirects`,
+    GIT_CONFIG_VALUE_1: 'false',
   };
+}
+
+/**
+ * R4T4-1: the repository a source's redirect names, when it is on the source's own origin (a
+ * renamed repository, an address typed without `.git`). Anything else is refused with where it
+ * goes: the project's credential was given for the origin of the project's address only.
+ */
+export function redirectedTo(url: string, location: string): string {
+  const from = new URL(url);
+  let to: URL;
+  try {
+    to = new URL(location, from);
+  } catch {
+    throw new GitError('The source answers with a redirect to what is no address');
+  }
+  // The source's own words: nothing of a sign-in or a query is shown or kept.
+  to.username = '';
+  to.password = '';
+  to.search = '';
+  to.hash = '';
+  const repository = INFO_REFS.test(to.pathname);
+  to.pathname = to.pathname.replace(INFO_REFS, '') || '/';
+  const said = to.href.length > 300 ? `${to.href.slice(0, 300)}…` : to.href;
+  if (to.origin !== from.origin)
+    throw new GitError(
+      to.protocol === 'https:' || from.protocol === 'http:'
+        ? `The source redirects to another host or port, ${said}. The project's credential is not sent there, so nothing was read or pushed. If that is where the repository is now and you trust it, set the project's repository address to it`
+        : `The source redirects to ${said}, which is not https. The project's credential is not sent there, so nothing was read or pushed. Set the project's repository address to the one the repository has over https`,
+    );
+  if (!repository)
+    throw new GitError(
+      `The source redirects git to ${said}, which is not a repository: check the project's repository address, and that its credential reaches the repository`,
+    );
+  to.username = from.username;
+  return to.href;
 }
 
 /** What a git client asks the server to run. */
@@ -300,6 +350,8 @@ export interface ServeOptions {
   upstream?: string;
   /** The sign-in for that source. */
   auth?: GitAuth;
+  /** R4T4-1: why the push cannot be passed on (`pushTarget`): it is refused with these words. */
+  refused?: string;
 }
 
 /**
@@ -332,6 +384,7 @@ while read old new ref; do
   if [ "$old" = "$zero" ]; then leases="$leases --force-with-lease=$ref:"
   else leases="$leases --force-with-lease=$ref:$old"; fi
 done
+if [ -n "$AFS_REFUSED" ]; then printf 'afs: %s\\n' "$AFS_REFUSED" >&2; exit 1; fi
 if [ -n "$AFS_UPSTREAM" ] && [ -n "$specs" ]; then
   # The new commits are readable here (git keeps them apart until the push is accepted), but
   # the mark that says so must not travel to a source on this machine: it would refuse.
@@ -473,17 +526,95 @@ export class Git {
     }
   }
 
+  /**
+   * R4T4-1: `call` at the source's address, and at the one it redirects to on the same origin. Git
+   * itself follows no redirect of a call that signs in; one without a sign-in has nothing to give
+   * away and goes as git does it.
+   */
+  private async follow<T>(
+    url: string,
+    env: Record<string, string>,
+    call: (env: Record<string, string>, url: string) => Promise<T>,
+  ): Promise<T> {
+    let at = url;
+    for (let hops = 0; ; hops++)
+      try {
+        return await call(env, at);
+      } catch (e) {
+        if (!env.GIT_CONFIG_COUNT || !(e instanceof GitError) || !REDIRECTED.test(e.detail))
+          throw e;
+        if (hops >= MAX_REDIRECTS)
+          throw new GitError(
+            "The source redirects again and again: check the project's repository address",
+            e.detail,
+          );
+        const location = await this.locationOf(at, env);
+        if (!location)
+          throw new GitError(
+            "The source answers git with a redirect that is not followed with a credential: check the project's repository address",
+            e.detail,
+          );
+        at = redirectedTo(at, location);
+      }
+  }
+
+  /**
+   * Where a source redirects a git client to. Git says only that it was redirected, so it is asked
+   * once more to write down the answer's headers: by git, so with the same proxy, certificates and
+   * sign-in. What it writes is read here and goes nowhere else.
+   */
+  private async locationOf(url: string, env: Record<string, string>): Promise<string | undefined> {
+    const said = await this.run(['ls-remote', '--heads', '--', url], {
+      timeoutMs: READ_TIMEOUT_MS,
+      env: { ...env, GIT_TRACE_CURL: '1', GIT_TRACE_CURL_NO_DATA: '1' },
+    }).then(
+      () => '',
+      (e: unknown) => (e instanceof GitError ? e.detail : ''),
+    );
+    return [...said.matchAll(/<= Recv header: location:[ \t]*(\S[^\r\n]*)/gi)].at(-1)?.[1]?.trim();
+  }
+
+  /**
+   * R4T4-1: where a push to a project is passed on to. The hook runs git once and cannot look where
+   * a source points, so that is done before. A source that cannot be read now is the hook's to
+   * tell.
+   */
+  async pushTarget(
+    url: string,
+    auth?: GitAuth,
+  ): Promise<Pick<ServeOptions, 'upstream' | 'refused'>> {
+    if (!authEnv(url, auth).GIT_CONFIG_COUNT) return { upstream: url };
+    let at = url;
+    let redirected = false;
+    try {
+      await this.withSource(url, auth, async (env, to) => {
+        redirected ||= to !== url;
+        at = to;
+        await this.run(['ls-remote', '--heads', '--', to], {
+          timeoutMs: READ_TIMEOUT_MS,
+          env,
+        }).catch((e: unknown) => {
+          if (e instanceof GitError && REDIRECTED.test(e.detail)) redirected = true;
+          throw e;
+        });
+      });
+    } catch (e) {
+      if (redirected && e instanceof GitError) return { upstream: url, refused: e.message };
+    }
+    return { upstream: at };
+  }
+
   /** A call to a source with its sign-in, and a note when a host is trusted for the first time. */
   private async withSource<T>(
     url: string,
     auth: GitAuth | undefined,
-    call: (env: Record<string, string>) => Promise<T>,
+    call: (env: Record<string, string>, url: string) => Promise<T>,
   ): Promise<T> {
     const host = sshHost(url);
     const before = host ? this.knownHostsSize() : 0;
     const sign = this.signIn(url, auth);
     try {
-      return await call(sign.env);
+      return await this.follow(url, sign.env, call);
     } catch (cause) {
       const e = withoutAuth(cause, auth);
       // ssh on Linux says a wrong passphrase as a refused key.
@@ -686,7 +817,7 @@ export class Git {
     const problem = gitUrlProblem(url, this.options.allowLocal);
     if (problem) throw new GitError(problem);
     // Branches only, exactly as the source has them: one deleted there is deleted here.
-    await this.withSource(url, auth, (env) =>
+    await this.withSource(url, auth, (env, at) =>
       this.run(
         [
           'fetch',
@@ -695,7 +826,7 @@ export class Git {
           '--force',
           '--quiet',
           '--',
-          url,
+          at,
           '+refs/heads/*:refs/heads/*',
         ],
         { cwd: this.mirror(projectId), timeoutMs: FETCH_TIMEOUT_MS, env },
@@ -743,8 +874,8 @@ export class Git {
   async remoteBranches(url: string, auth?: GitAuth): Promise<string[]> {
     const problem = gitUrlProblem(url, this.options.allowLocal);
     if (problem) throw new GitError(problem);
-    const out = await this.withSource(url, auth, (env) =>
-      this.run(['ls-remote', '--heads', '--', url], { timeoutMs: READ_TIMEOUT_MS, env }),
+    const out = await this.withSource(url, auth, (env, at) =>
+      this.run(['ls-remote', '--heads', '--', at], { timeoutMs: READ_TIMEOUT_MS, env }),
     );
     return out
       .toString('utf8')
@@ -848,7 +979,7 @@ export class Git {
     if (upstream) {
       const urlProblem = gitUrlProblem(upstream.url, this.options.allowLocal);
       if (urlProblem) throw new GitError(urlProblem);
-      await this.withSource(upstream.url, upstream.auth, (env) =>
+      await this.withSource(upstream.url, upstream.auth, (env, at) =>
         this.run(
           [
             'push',
@@ -856,7 +987,7 @@ export class Git {
             '--atomic',
             `--force-with-lease=${ref}:${old ?? ''}`,
             '--',
-            upstream.url,
+            at,
             commit ? `${commit}:${ref}` : `:${ref}`,
           ],
           { cwd, timeoutMs: FETCH_TIMEOUT_MS, env },
@@ -1615,7 +1746,7 @@ export class Git {
     if (upstream) {
       const urlProblem = gitUrlProblem(upstream.url, this.options.allowLocal);
       if (urlProblem) throw new GitError(urlProblem);
-      await this.withSource(upstream.url, upstream.auth, (env) =>
+      await this.withSource(upstream.url, upstream.auth, (env, at) =>
         this.run(
           [
             'push',
@@ -1623,7 +1754,7 @@ export class Git {
             '--atomic',
             `--force-with-lease=${ref}:${old}`,
             '--',
-            upstream.url,
+            at,
             `${commit}:${ref}`,
           ],
           { cwd, timeoutMs: FETCH_TIMEOUT_MS, env },
@@ -1774,7 +1905,11 @@ export class Git {
         env: this.env({
           ...(options.protocol ? { GIT_PROTOCOL: options.protocol } : {}),
           ...(push
-            ? { AFS_PROTECTED: options.protectedRef ?? '', AFS_UPSTREAM: options.upstream ?? '' }
+            ? {
+                AFS_PROTECTED: options.protectedRef ?? '',
+                AFS_UPSTREAM: options.upstream ?? '',
+                AFS_REFUSED: options.refused ?? '',
+              }
             : {}),
           ...sign.env,
         }),
