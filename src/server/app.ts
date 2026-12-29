@@ -531,10 +531,12 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     address: () => ({ publicUrl: deps.publicUrl, runUrl: deps.runUrl }),
   });
 
-  app.get('/healthz', async () => ({ status: 'ok' }));
+  app.get('/healthz', { config: { open: 'anyone: it says only that it is up' } }, async () => ({
+    status: 'ok',
+  }));
 
   // AFS-37: check by check; why goes to the log, not to whoever asks (it can name hosts, files).
-  app.get('/readyz', async (_request, reply) => {
+  app.get('/readyz', { config: { open: 'anyone: it says no reason' } }, async (_request, reply) => {
     const ready = await readiness({
       database: deps.database,
       ...(deps.readiness ?? {}),

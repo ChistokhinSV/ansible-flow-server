@@ -1264,9 +1264,10 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
     }
   };
 
-  app.post('/mcp', handle);
+  const open = 'who has an access token: the handler asks, each tool goes through /api/v2';
+  app.post('/mcp', { config: { open } }, handle);
   // Stateless: there is no stream to open (GET) or session to end (DELETE).
-  app.get('/mcp', async (_request, reply) =>
+  app.get('/mcp', { config: { open: 'anyone: it is refused' } }, async (_request, reply) =>
     reply
       .code(405)
       .header('allow', 'POST')

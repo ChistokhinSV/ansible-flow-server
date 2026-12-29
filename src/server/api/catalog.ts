@@ -1,11 +1,13 @@
 // Every address of the server's API, described once: what it does, who may call it, and which
 // workspace it reaches. From this list come the OpenAPI document (/api/v1/openapi.json) and the
 // check that keeps a token made for one workspace inside it. A route under /api/ or /git/ that
-// is not in the list stops the server from being built, so none goes undescribed or unchecked.
+// is not in the list stops the server from being built, so none goes undescribed or unchecked. So
+// does one elsewhere (/mcp, /healthz) that does not say itself who may call it (`config.open`).
 import type { FastifyInstance, FastifyRequest, RouteOptions } from 'fastify';
 import type { Kysely } from 'kysely';
 import { accessOf, atLeast, type Level } from '../access/grants';
 import { READS } from '../audit/routes';
+import { SIGN_IN } from '../auth/guards';
 import type { Schema } from '../db/schema';
 import { type McpToolDoc, mcpTools } from '../mcp/routes';
 import { serverMeta } from '../meta';
@@ -2906,6 +2908,30 @@ export function openApi(routes: Seen[], version: ApiVersion = 'v1'): Record<stri
   };
 }
 
+declare module 'fastify' {
+  interface FastifyContextConfig {
+    /** For a route outside /api/ and /git/, which the catalog does not check: who may call it. */
+    open?: string;
+  }
+}
+
+/**
+ * R4T4-2: what a request is in the catalog. Fastify answers HEAD with the GET route by itself: it is
+ * the same question, so the same rules are asked. Looked up by its own name it had none, and told
+ * who may not see a project that it is there, and how long its answer is.
+ */
+const keyOf = (method: string, route: string | undefined) =>
+  `${method === 'HEAD' ? 'GET' : method} ${route}`;
+
+/** Who calls without an account here: a route for them asks for what they have itself. */
+const WITHOUT_ACCOUNT: ReadonlySet<Who> = new Set([
+  'anyone',
+  'push hook token',
+  'may run the published operation',
+  'worker',
+  'worker registration token',
+]);
+
 interface Refusal {
   status: 403 | 404;
   error: string;
@@ -2916,14 +2942,44 @@ export function registerCatalog(app: FastifyInstance, deps: { db: Kysely<Schema>
   const seen: Seen[] = [];
   app.addHook('onRoute', (route) => {
     for (const method of [route.method].flat()) {
-      if (method === 'HEAD') continue;
       const own = route.url.startsWith('/api/') || route.url.startsWith('/git/');
-      if (!own) continue;
-      const key = `${method} ${route.url}`;
+      const key = keyOf(method, route.url);
+      if (!own) {
+        if (route.config?.open) continue;
+        throw new Error(`${key} does not say who may call it: give it \`config.open\``);
+      }
       if (!ROUTES[key])
         throw new Error(`${key} is not described in api/catalog.ts: say what it does and reaches`);
+      if (method === 'HEAD') continue;
       seen.push({ method, url: route.url, ...(route.schema ? { schema: route.schema } : {}) });
     }
+  });
+
+  // R4T4-2: who is not signed in is told so here, for every route that is not for them, before
+  // anything of the request is looked at. Left to each handler, one that forgot to ask gave a
+  // workspace's people to whoever knew its key. Git clients are asked by their own routes, in
+  // their own way (gitHttp.ts).
+  app.addHook('preValidation', async (request, reply) => {
+    const route = request.routeOptions.url;
+    if (request.user || !route?.startsWith('/api/')) return;
+    const key = keyOf(request.method, route);
+    // AFS-144: the pages ask this one whether anyone is signed in, and it answers nobody itself.
+    if (key === 'GET /api/v1/session') return;
+    const who = ROUTES[key]?.who;
+    if (who && WITHOUT_ACCOUNT.has(who)) return;
+    return reply.code(401).send(SIGN_IN);
+  });
+
+  // R4T4-2: a stream has no head to give without being opened: asked for one, it would stay open
+  // and go on listening for nobody. Said before anything is looked up, so it tells of no run.
+  app.addHook('preValidation', async (request, reply) => {
+    if (request.method !== 'HEAD') return;
+    const doc = ROUTES[keyOf(request.method, request.routeOptions.url)];
+    if (!doc?.returns || !('events' in doc.returns)) return;
+    return reply
+      .code(405)
+      .header('allow', 'GET')
+      .send({ error: 'method_not_allowed', message: 'A stream of events answers GET only' });
   });
 
   // AFS-145: a read-only token is refused before its body is checked: it must not learn what a
@@ -2949,7 +3005,7 @@ export function registerCatalog(app: FastifyInstance, deps: { db: Kysely<Schema>
     const scope = request.user?.token?.workspace;
     const route = request.routeOptions.url;
     if (!scope || !route) return undefined;
-    const doc = ROUTES[`${request.method} ${route}`];
+    const doc = ROUTES[keyOf(request.method, route)];
     if (!doc || doc.reach === 'self' || doc.reach === 'anyone') return undefined;
     if (typeof doc.reach === 'object' && 'projectQuery' in doc.reach && doc.reach.narrows) {
       const { projectQuery, operationQuery, workspaceQuery } = doc.reach;
@@ -2971,7 +3027,7 @@ export function registerCatalog(app: FastifyInstance, deps: { db: Kysely<Schema>
   const levelRefusal = async (request: FastifyRequest): Promise<Refusal | undefined> => {
     const route = request.routeOptions.url;
     if (!route || !request.user) return undefined;
-    const key = `${request.method} ${route}`;
+    const key = keyOf(request.method, route);
     const doc = ROUTES[key];
     if (!doc) return undefined;
     if (doc.who === 'manage on the workspace') {
@@ -3028,7 +3084,7 @@ export function registerCatalog(app: FastifyInstance, deps: { db: Kysely<Schema>
   // AFS-461: a stream is one request that goes on for hours: what was right when it opened is asked
   // again while it goes, for every route that answers with events, so a new one is covered too.
   app.addHook('preHandler', async (request, reply) => {
-    const doc = ROUTES[`${request.method} ${request.routeOptions.url}`];
+    const doc = ROUTES[keyOf(request.method, request.routeOptions.url)];
     if (!doc?.returns || !('events' in doc.returns)) return;
     watchStream(deps.db, request, reply.raw, async (now) => {
       const refused = (await scopeRefusal(now)) ?? (await levelRefusal(now));

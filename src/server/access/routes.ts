@@ -129,6 +129,7 @@ export function registerAccess(app: FastifyInstance, deps: { db: Kysely<Schema> 
   // display names of people (not disabled, not service accounts) and group names. No addresses.
   // rw on the workspace (the catalog), as for changing a configuration.
   app.get<WithId>('/api/v1/workspaces/:id/recipients', { schema: ID }, async (request, reply) => {
+    if (!signedIn(request, reply)) return reply;
     const workspace = await getWorkspace(db, request.params.id);
     if (!workspace) return reply.code(404).send(NO_WORKSPACE);
     // AFS-135: an administrator may tell anyone; others only whom the workspace already has (a

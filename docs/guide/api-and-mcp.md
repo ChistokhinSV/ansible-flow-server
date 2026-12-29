@@ -26,6 +26,8 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
   "https://flows.example.com:8443/api/v2/runs?workspace=network&state=failed&limit=20"
 ```
 
+- **HEAD** is answered as `GET` is, with the same rights and without the body; a stream of events
+  answers `GET` only (405).
 - **Names**: fields are named as the pages name things. An operation is `operation` everywhere: a
   run's `operation` (`{"id", "name"}`), a schedule's `operation` (its id) and the run filter
   `GET /api/v2/runs?operation=<id>`. A run started through a published operation has its title in
