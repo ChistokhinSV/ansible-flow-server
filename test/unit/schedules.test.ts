@@ -384,6 +384,7 @@ for (const [name, config] of databases) {
               await wait;
               return sync.sync(id);
             },
+            level: (id: string) => sync.level(id),
           } as never,
         });
         return { server, reached, answer };
@@ -634,6 +635,7 @@ for (const [name, config] of databases) {
               }
               return sync.sync(id);
             },
+            level: (id: string) => sync.level(id),
           } as never,
         });
         return { server, reached, answer };

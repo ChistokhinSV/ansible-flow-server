@@ -358,6 +358,37 @@ describe('bringing a project up to date', () => {
     expect((await getProject(database.db, due.id))?.commit).toBe(commit);
   });
 
+  // R5T7: one git host that did not answer held the regular look of all projects for two minutes.
+  it('a source that does not answer holds back neither the others nor their next look', async () => {
+    const silent = await project({ pollSeconds: 60 });
+    const well = await createProject(
+      database.db,
+      silent.workspace,
+      { key: 'well', name: 'Well', gitUrl: repo.dir, pollSeconds: 60 },
+      true,
+    );
+    const fetch = git.fetch.bind(git);
+    let go = () => {};
+    const held = new Promise<void>((r) => {
+      go = r;
+    });
+    git.fetch = async (id, ...rest) => {
+      if (id === silent.id) await held;
+      await fetch(id, ...rest);
+    };
+    const first = sync.tick();
+    const at = async () => (await getProject(database.db, well.id))?.commit;
+    await expect.poll(at, { timeout: 10_000 }).toBeTruthy();
+    const commit = repo.commit({ 'README.md': 'new\n' });
+    // Its first look may still be ending.
+    await expect.poll(() => sync.tick(new Date(Date.now() + 61_000))).toBe(1);
+    expect(await at()).toBe(commit);
+    expect((await getProject(database.db, silent.id))?.sync.state).toBe('never');
+    go();
+    expect(await first).toBe(2);
+    expect((await getProject(database.db, silent.id))?.commit).toBe(commit);
+  });
+
   it("a deleted project's mirror is removed", async () => {
     const made = await project();
     await sync.sync(made.id);

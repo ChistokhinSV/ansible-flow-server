@@ -21,6 +21,8 @@ import {
 
 /** How often the timer looks for projects that are due. */
 const TICK_MS = 15_000;
+/** How many sources the timer asks at once. */
+const LOOKS = 8;
 /** R5T4-1: how often every project's commit is held against its branch. */
 const MEND_MS = 5 * 60_000;
 
@@ -44,7 +46,9 @@ export class ProjectSync {
   /** What is done to a project's repository is done one thing after another. */
   private readonly queue = new Map<string, Promise<unknown>>();
   private timer: NodeJS.Timeout | undefined;
-  private ticking = false;
+  /** The projects the timer looks at now: a source that does not answer holds back no other. */
+  private readonly looking = new Set<string>();
+  private mending = false;
   /** R5T4-1: projects whose commit may not be the one their branch is at. */
   private readonly doubted = new Set<string>();
   /** When every project was last held against its branch; none yet: at the first look. */
@@ -390,19 +394,38 @@ export class ProjectSync {
 
   /** Looks at every project that is due, one after another. */
   async tick(at = new Date()): Promise<number> {
-    if (this.ticking) return 0;
-    this.ticking = true;
     try {
-      const due = await dueProjects(this.db, at);
-      // The timer asks for nothing new: a look that goes on is its look.
-      for (const { id } of due) await (this.going.get(id) ?? this.sync(id));
-      await this.mend(at);
+      // The one looked at longest ago first: with many silent sources each still gets its turn.
+      const due = (await dueProjects(this.db, at))
+        .filter(({ id }) => !this.looking.has(id))
+        .sort((x, y) => Date.parse(x.sync.at ?? '0') - Date.parse(y.sync.at ?? '0'))
+        .slice(0, Math.max(0, LOOKS - this.looking.size));
+      const looks = due.map(async ({ id }) => {
+        this.looking.add(id);
+        try {
+          // The timer asks for nothing new: a look that goes on is its look.
+          await (this.going.get(id) ?? this.sync(id));
+        } finally {
+          this.looking.delete(id);
+        }
+      });
+      const done = await Promise.allSettled([...looks, this.mendOnce(at)]);
+      const failed = done.find((one) => one.status === 'rejected');
+      if (failed) throw failed.reason;
       return due.length;
     } catch (e) {
       this.log.error({ err: e }, 'Looking for projects to bring up to date failed');
       return 0;
+    }
+  }
+
+  private async mendOnce(at: Date): Promise<void> {
+    if (this.mending) return;
+    this.mending = true;
+    try {
+      await this.mend(at);
     } finally {
-      this.ticking = false;
+      this.mending = false;
     }
   }
 
