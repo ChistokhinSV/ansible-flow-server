@@ -228,26 +228,6 @@ export function DeviceTable({
       <div className="section-head">
         <h2 id="device-table">Devices</h2>
         <span className="muted small">{total}</span>
-      </div>
-      {said && (
-        <p className="oc-counts small" data-run-counts>
-          {said}
-        </p>
-      )}
-      <div className="device-tools">
-        {counts && counts.length > 1 && (
-          <label className="device-filter">
-            Show{' '}
-            <select value={only} onChange={(e) => setOnly(e.target.value)} data-device-filter>
-              <option value="">all {total}</option>
-              {counts.map((c) => (
-                <option key={c.key} value={c.key}>
-                  {c.label} ({c.count})
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
         {exportable && (
           <a
             className="button"
@@ -259,6 +239,26 @@ export function DeviceTable({
           </a>
         )}
       </div>
+      {said && (
+        <p className="oc-counts small" data-run-counts>
+          {said}
+        </p>
+      )}
+      {counts && counts.length > 1 && (
+        <div className="device-tools">
+          <label className="device-filter">
+            Show{' '}
+            <select value={only} onChange={(e) => setOnly(e.target.value)} data-device-filter>
+              <option value="">all {total}</option>
+              {counts.map((c) => (
+                <option key={c.key} value={c.key}>
+                  {c.label} ({c.count})
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
       <div className="table-scroll">
         <table className="list device-rows">
           <thead>
