@@ -179,8 +179,11 @@ four steps:
    - **Start values** from the extra variables; secret-looking names are left out and listed.
    - **Image**: the workspace's environment with AWX's execution environment image, else that image
      by name.
-   - **Schedules**: "every Saturday at 02:00, Europe/Berlin", made **turned off**. A rule the
-     server's schedules cannot say ("every second Tuesday") is not imported, and is listed.
+   - **Schedules**: "every Saturday at 02:00, Europe/Berlin", made **turned off**, with the
+     variables AWX gives them that are inputs of the flow. A schedule with a limit of its own gets
+     an operation of its own with that limit. Secret-looking variables, those the flow has no input
+     for, and a rule the server's schedules cannot say ("every second Tuesday") are left out and
+     listed.
    - **Into a new branch**: `awx-import-<date>` (`awx-import-<date>-2` and on when that branch
      exists), made from the project's branch. You can change its name; it is never the project's
      branch, and a name that is a branch already, one git does not allow (`bad name..`), or none,

@@ -29,6 +29,7 @@ import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
 import { flowOfSource, refuseDamaged, repositoryIO } from '../drafts/startFrom';
 import { freeFlow, repoInventories } from '../firstCheck/repo';
+import { valueText } from '../launch/values';
 import type { Git } from '../projects/git';
 
 /** At most this many templates in one import. */
@@ -58,7 +59,12 @@ export interface ScheduleItem {
   timezone?: string;
   /** Why the server's schedules cannot say it: not imported. */
   unsupported?: string;
+  /** The schedule's own limit: it is made on an operation of its own, which has it. */
   limit?: string;
+  /** Its own variables by name: those it keeps, those that look secret, those the flow lacks. */
+  vars?: string[];
+  secretVars?: string[];
+  notInputs?: string[];
 }
 
 /** One template of an import, from its preview to what it made. */
@@ -107,6 +113,8 @@ export interface AwxImportItem {
 export interface KeptItem extends AwxImportItem {
   text?: string;
   values?: Record<string, unknown>;
+  /** Per schedule: the variables it keeps, as the texts of the flow's inputs. */
+  scheduleValues?: Record<string, string>[];
 }
 
 export interface AwxImport {
@@ -129,7 +137,7 @@ type Db = Kysely<Schema>;
 type Row = Schema['awx_import'];
 
 const withoutText = (items: KeptItem[]): AwxImportItem[] =>
-  items.map(({ text: _t, values: _v, ...rest }) => rest);
+  items.map(({ text: _t, values: _v, scheduleValues: _s, ...rest }) => rest);
 
 /**
  * AFS-408: what a row keeps. A row written before 1.4 names an item's operation `config` and
@@ -382,12 +390,28 @@ export function credentialFor(
   };
 }
 
+type Inputs = Record<string, { type?: string }>;
+
+/** The variables of a schedule that are inputs of the flow, as a schedule keeps them. */
+export const scheduleValues = (s: ScheduleSource, inputs: Inputs): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(s.extraVars ?? {})
+      .filter(([k]) => Object.hasOwn(inputs, k))
+      .map(([k, v]) => [k, valueText(v, inputs[k]?.type)]),
+  );
+
 /** A schedule as the server's schedules can say it, or why not. */
-export function scheduleItem(s: ScheduleSource): ScheduleItem {
+export function scheduleItem(s: ScheduleSource, inputs: Inputs = {}): ScheduleItem {
+  const names = Object.keys(s.extraVars ?? {});
+  const vars = names.filter((k) => Object.hasOwn(inputs, k));
+  const notInputs = names.filter((k) => !Object.hasOwn(inputs, k));
   const base = {
     name: s.name,
     enabledInAwx: s.enabled,
     ...(s.limit ? { limit: s.limit } : {}),
+    ...(vars.length ? { vars } : {}),
+    ...(notInputs.length ? { notInputs } : {}),
+    ...(s.secretVars?.length ? { secretVars: s.secretVars } : {}),
   };
   if ('unsupported' in s.when) return { ...base, unsupported: s.when.unsupported };
   if ('once' in s.when) return { ...base, onceAt: s.when.at, timezone: s.when.timezone };
@@ -505,6 +529,7 @@ export async function previewItems(
       if (!files.has(path)) missing.push(path);
     }
     const counts = countsOf(made.text);
+    const inputs = (parseFlow(made.text).doc?.flow.inputs ?? {}) as Inputs;
     const env = settings.image ? p.environments.find((e) => e.image === settings.image) : undefined;
     const item: KeptItem = {
       kind: t.kind,
@@ -537,7 +562,8 @@ export async function previewItems(
             },
           }
         : {}),
-      schedules: schedules.map(scheduleItem),
+      schedules: schedules.map((s) => scheduleItem(s, inputs)),
+      scheduleValues: schedules.map((s) => scheduleValues(s, inputs)),
       text: made.text,
       values: settings.extraVars,
     };

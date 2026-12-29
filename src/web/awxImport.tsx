@@ -75,6 +75,10 @@ export interface PreviewItem {
     onceAt?: string;
     timezone?: string;
     unsupported?: string;
+    limit?: string;
+    vars?: string[];
+    secretVars?: string[];
+    notInputs?: string[];
   }[];
   before?: string;
 }
@@ -136,6 +140,24 @@ export function notesOnce(notes: readonly string[]): string[] {
     return q.length > 1 ? `${q.slice(0, -1).join(', ')} and ${q.at(-1)}` : (q[0] ?? '');
   };
   return [...own, ...[...shared].map(([rest, steps]) => `${quoted(steps)}: ${rest}`)];
+}
+
+/** CR-S6: what a schedule has of its own in AWX, and what becomes of it. */
+export function scheduleOwnWords(s: PreviewItem['schedules'][number], limit?: string): string {
+  const own = s.limit && s.limit !== limit;
+  const said = s.unsupported
+    ? [
+        ...(s.limit ? [`its limit is ${s.limit}`] : []),
+        ...(s.vars?.length ? [`it sets ${s.vars.join(', ')}`] : []),
+      ]
+    : [
+        ...(own ? [`on an operation of its own, limited to ${s.limit}`] : []),
+        ...(s.vars?.length ? [`with ${s.vars.join(', ')}`] : []),
+      ];
+  if (s.secretVars?.length) said.push(`${s.secretVars.join(', ')} left out (looks like a secret)`);
+  if (s.notInputs?.length)
+    said.push(`${s.notInputs.join(', ')} left out (not an input of the flow)`);
+  return said.join('; ');
 }
 
 export function scheduleWords(s: PreviewItem['schedules'][number]): string {
@@ -925,7 +947,10 @@ export function AwxImportPage({
                       .filter((s) => !s.unsupported)
                       .map((s) => (
                         <span key={s.name}>
-                          “{s.name}”: {scheduleWords(s)} <span className="badge">made off</span>
+                          “{s.name}”: {scheduleWords(s)}
+                          {scheduleOwnWords(s, item.limit) &&
+                            `; ${scheduleOwnWords(s, item.limit)}`}{' '}
+                          <span className="badge">made off</span>
                         </span>
                       ))}
                   </dd>
@@ -946,7 +971,8 @@ export function AwxImportPage({
               .filter((s) => s.unsupported)
               .map((s) => (
                 <p key={s.name} className="notice error awx-unsupported">
-                  Schedule “{s.name}” is not imported: {s.unsupported}. Add it by hand.
+                  Schedule “{s.name}” is not imported: {s.unsupported}. Add it by hand
+                  {scheduleOwnWords(s) && ` (${scheduleOwnWords(s)})`}.
                 </p>
               ))}
           </article>
