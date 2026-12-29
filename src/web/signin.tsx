@@ -335,7 +335,7 @@ function ProviderForm({
           required
           hint="A new person's login comes from it (else the email, else the subject)"
         />
-        <label className="check">
+        <label className="choice">
           <input
             type="checkbox"
             checked={!!d.enabled}
@@ -418,9 +418,66 @@ export function SignInPage() {
         )}
         {providers.data?.map((p) => (
           <article key={p.id} className="provider" aria-label={p.name}>
-            <h3>
-              {p.name} {!p.enabled && <span className="tag">off</span>}
-            </h3>
+            <div className="section-head">
+              <h3>
+                {p.name} {!p.enabled && <span className="tag">off</span>}
+              </h3>
+              <div className="actions">
+                <button
+                  type="button"
+                  data-opens={p.id}
+                  aria-label={`Change ${p.name}`}
+                  onClick={() => {
+                    if (editing?.id !== p.id) closeForm(editing, () => setEditing(draftOf(p)));
+                  }}
+                >
+                  Change
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Test ${p.name}`}
+                  onClick={async () => {
+                    setNote((n) => ({ ...n, [p.id]: 'Asking the provider…' }));
+                    const t = await api
+                      .testOidcProvider(p.id)
+                      .catch((e) => ({ ok: false, message: messageOf(e) }));
+                    setNote((n) => ({
+                      ...n,
+                      // AFS-307: Test reads the issuer's discovery only: it says so, and does not
+                      // pass a wrong client id or secret as working.
+                      [p.id]: t.ok
+                        ? `The issuer answers: ${'issuer' in t ? t.issuer : ''}${'pkce' in t && !t.pkce ? ' (it does not say it supports PKCE)' : ''}. Only its discovery was read: the client ID and secret are first checked when someone signs in.`
+                        : (t.message ?? 'It does not answer'),
+                    }));
+                  }}
+                >
+                  Test
+                </button>
+                <button
+                  type="button"
+                  className="danger"
+                  onClick={async () => {
+                    if (
+                      !(await ask(
+                        `Remove ${p.name}? Its people stay; the groups and administrator rights it gave go.`,
+                        { yes: 'Remove', danger: true },
+                      ))
+                    )
+                      return;
+                    try {
+                      await api.deleteOidcProvider(p.id);
+                      providers.reload();
+                      landing.back();
+                    } catch (e) {
+                      setError(messageOf(e));
+                    }
+                  }}
+                  aria-label={`Remove ${p.name}`}
+                >
+                  Remove
+                </button>
+              </div>
+            </div>
             <dl className="facts">
               <dt>Issuer</dt>
               <dd>
@@ -449,61 +506,6 @@ export function SignInPage() {
               </dd>
             </dl>
             {note[p.id] && <p aria-live="polite">{note[p.id]}</p>}
-            <div className="actions">
-              <button
-                type="button"
-                data-opens={p.id}
-                aria-label={`Change ${p.name}`}
-                onClick={() => {
-                  if (editing?.id !== p.id) closeForm(editing, () => setEditing(draftOf(p)));
-                }}
-              >
-                Change
-              </button>
-              <button
-                type="button"
-                aria-label={`Test ${p.name}`}
-                onClick={async () => {
-                  setNote((n) => ({ ...n, [p.id]: 'Asking the provider…' }));
-                  const t = await api
-                    .testOidcProvider(p.id)
-                    .catch((e) => ({ ok: false, message: messageOf(e) }));
-                  setNote((n) => ({
-                    ...n,
-                    // AFS-307: Test reads the issuer's discovery only: it says so, and does not
-                    // pass a wrong client id or secret as working.
-                    [p.id]: t.ok
-                      ? `The issuer answers: ${'issuer' in t ? t.issuer : ''}${'pkce' in t && !t.pkce ? ' (it does not say it supports PKCE)' : ''}. Only its discovery was read: the client ID and secret are first checked when someone signs in.`
-                      : (t.message ?? 'It does not answer'),
-                  }));
-                }}
-              >
-                Test
-              </button>
-              <button
-                type="button"
-                className="danger"
-                onClick={async () => {
-                  if (
-                    !(await ask(
-                      `Remove ${p.name}? Its people stay; the groups and administrator rights it gave go.`,
-                      { yes: 'Remove', danger: true },
-                    ))
-                  )
-                    return;
-                  try {
-                    await api.deleteOidcProvider(p.id);
-                    providers.reload();
-                    landing.back();
-                  } catch (e) {
-                    setError(messageOf(e));
-                  }
-                }}
-                aria-label={`Remove ${p.name}`}
-              >
-                Remove
-              </button>
-            </div>
           </article>
         ))}
       </section>
@@ -515,7 +517,7 @@ export function SignInPage() {
           <fieldset>
             <legend>Who may sign in with a password</legend>
             {(['all', 'admins'] as const).map((v) => (
-              <label key={v} className="check">
+              <label key={v} className="choice">
                 <input
                   type="radio"
                   name="local"
