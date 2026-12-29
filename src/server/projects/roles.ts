@@ -7,6 +7,7 @@ import type { CatalogOption } from '@ansible-flow/core/catalog/types';
 import type { RoleInfo } from '@ansible-flow/core/protocol';
 import { parse } from 'yaml';
 import type { Git, TreeEntry } from './git';
+import { treeReader } from './treeReader';
 import { VARS_MAX_FILE_BYTES } from './vars';
 
 /** Answers kept, the least recently asked for going first. */
@@ -194,13 +195,15 @@ export class RepoRoles {
       this.kept.set(key, had);
       return had;
     }
-    const built = (async () =>
-      rolesOf(
-        await this.git.tree(project, commit),
-        async (p) =>
-          (await this.git.read(project, commit, p).catch(() => undefined))?.toString('utf8'),
+    const built = (async () => {
+      const tree = await this.git.tree(project, commit);
+      const read = treeReader(this.git, project, commit, tree);
+      return rolesOf(
+        tree,
+        async (p) => (await read(p).catch(() => undefined))?.toString('utf8'),
         flowDir,
-      ))();
+      );
+    })();
     this.kept.set(key, built);
     // A failure is not kept: the next ask tries again.
     built.catch(() => this.kept.delete(key));

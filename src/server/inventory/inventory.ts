@@ -23,6 +23,7 @@ import {
 } from '@ansible-flow/core/inventory/plan';
 import { inventoryCandidates } from '@ansible-flow/core/view/inventorySources';
 import type { Git, TreeEntry } from '../projects/git';
+import { treeReader } from '../projects/treeReader';
 import { asShown, readNamed, stopsAt } from './ansibleNames';
 import { rootInventories } from './found';
 import { brokenLine, type HiddenAt, hasSecretWord, hiddenByAnchor, maskText } from './mask';
@@ -77,15 +78,14 @@ interface Held {
 export class Overlay {
   private readonly files: Map<string, Held>;
   private reads = 0;
+  /** A file of the commit could not be read just now: what is said of it may be another next time. */
+  failed = false;
   /** The files read whose bytes are not UTF-8. */
   private readonly lossy = new Set<Held>();
+  private readonly read: (path: string) => Promise<Buffer | undefined>;
 
-  constructor(
-    private readonly git: Git,
-    private readonly project: string,
-    private readonly commit: string,
-    tree: TreeEntry[],
-  ) {
+  constructor(git: Git, project: string, commit: string, tree: TreeEntry[]) {
+    this.read = treeReader(git, project, commit, tree);
     this.files = new Map(tree.map((e) => [e.path, { mode: e.mode, size: e.size }]));
   }
 
@@ -123,7 +123,8 @@ export class Overlay {
   }
 
   private async target(link: string): Promise<string | undefined> {
-    const bytes = await this.git.read(this.project, this.commit, link).catch(() => undefined);
+    const bytes = await this.read(link).catch(() => undefined);
+    if (!bytes) this.failed = true;
     return bytes?.toString('utf8');
   }
 
@@ -133,7 +134,8 @@ export class Overlay {
     if (!held || held.mode === LINK || held.size > INVENTORY_MAX_FILE_BYTES) return undefined;
     if (held.text !== undefined) return held.text;
     if (++this.reads > INVENTORY_MAX_FILES) return undefined;
-    const bytes = await this.git.read(this.project, this.commit, path).catch(() => undefined);
+    const bytes = await this.read(path).catch(() => undefined);
+    if (!bytes) this.failed = true;
     held.text = bytes?.toString('utf8');
     if (bytes && !isUtf8(bytes)) this.lossy.add(held);
     return held.text;

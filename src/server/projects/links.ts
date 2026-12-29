@@ -3,6 +3,7 @@
 // that list saw no `group_vars` where the run has them. A link is followed only inside the commit,
 // so what was read is what runs; one that leaves it, leads nowhere or in a circle stays a link.
 import type { Git, TreeEntry } from './git';
+import { treeReader } from './treeReader';
 
 export const LINK = '120000';
 /** Links followed one behind another, as Linux does. */
@@ -25,7 +26,14 @@ export async function followLinks(
   tree: TreeEntry[],
 ): Promise<Followed> {
   const links = tree.filter((e) => e.mode === LINK);
-  if (!links.length) return { tree, git, why: new Map() };
+  const readers = new Map<string, ReturnType<typeof treeReader>>();
+  /** By the path in the commit, many files in one git process. */
+  const read = (p: string, c: string, path: string) => {
+    const reader = readers.get(c) ?? treeReader(git, p, c, tree);
+    readers.set(c, reader);
+    return reader(path);
+  };
+  if (!links.length) return { tree, git: { read }, why: new Map() };
   const blobs = await git
     .blobs(project, [...new Set(links.map((e) => e.object))])
     .catch(() => new Map<string, Buffer>());
@@ -98,7 +106,7 @@ export async function followLinks(
   for (const e of tree) put(e, e.path, []);
   return {
     tree: out,
-    git: { read: (p, c, path) => git.read(p, c, from.get(path) ?? path) },
+    git: { read: (p, c, path) => read(p, c, from.get(path) ?? path) },
     why,
   };
 }
