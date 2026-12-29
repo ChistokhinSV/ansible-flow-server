@@ -225,6 +225,7 @@ describe('the check in the run command (AFS-466)', () => {
       kind: 'container',
       engine: 'docker',
       image: 'afd-ee:2.19',
+      mounts: [],
       options: [],
       source: 'default',
       label: 'c',
