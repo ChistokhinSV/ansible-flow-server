@@ -1034,7 +1034,13 @@ export const SCHEMAS = {
         description: 'AFS-226: when the newest unread item of each kind began to wait',
       },
     },
-    {},
+    {
+      unlisted: {
+        ...obj({}, Object.fromEntries(INBOX_KINDS.map((k) => [k, int]))),
+        description:
+          'How many unread items of a kind are not in `items` (absent: all are there). At most 100 of approval, request, paused and contact are listed, those that wait longest; of every other kind the newest 20',
+      },
+    },
     "What needs you now, across the workspaces you may see, and the day's numbers",
   ),
   // AFS-299: what POST /inbox/read did.

@@ -329,6 +329,62 @@ const VERB_WORDS: Record<InboxVerb, string> = {
   replace: 'Replace',
 };
 
+/** R5T5-3: what the inbox does not list, by kind, and the page that has them (drafts have none). */
+const UNLISTED: Record<InboxItem['kind'], { one: string; many: string; to?: string }> = {
+  approval: { one: 'newer approval', many: 'newer approvals', to: '/approvals' },
+  request: { one: 'newer run', many: 'newer runs', to: '/runs?state=waiting' },
+  paused: { one: 'newer paused run', many: 'newer paused runs', to: '/runs?state=paused' },
+  contact: {
+    one: 'newer run out of contact',
+    many: 'newer runs out of contact',
+    to: '/runs?state=out-of-contact',
+  },
+  failed: {
+    one: 'older failed or lost run',
+    many: 'older failed or lost runs',
+    to: '/runs?state=failed',
+  },
+  twice: { one: 'older note of hosts changed twice', many: 'older notes of hosts changed twice' },
+  'not-launched': {
+    one: 'older schedule or link that did not run',
+    many: 'older schedules and links that did not run',
+  },
+  inventory: { one: 'older inventory not read', many: 'older inventories not read' },
+  draft: { one: 'older draft', many: 'older drafts' },
+  certificate: { one: 'certificate notice', many: 'certificate notices' },
+  setting: { one: 'refused setting', many: 'refused settings' },
+};
+const UNLISTED_NEEDS = (Object.keys(UNLISTED) as InboxItem['kind'][]).filter(
+  (k) => k !== 'request',
+);
+
+function NotListed({
+  unlisted,
+  kinds,
+}: {
+  unlisted: Partial<Record<InboxItem['kind'], number>> | undefined;
+  kinds: InboxItem['kind'][];
+}) {
+  const left = kinds.filter((k) => unlisted?.[k]);
+  if (!left.length) return null;
+  return (
+    <p className="muted" role="note">
+      Not listed here:{' '}
+      {left.map((k, i) => {
+        const { one, many, to } = UNLISTED[k];
+        const words = `${unlisted?.[k]} ${unlisted?.[k] === 1 ? one : many}`;
+        return (
+          <Fragment key={k}>
+            {i ? ', ' : ''}
+            {to ? <Link to={to}>{words}</Link> : words}
+          </Fragment>
+        );
+      })}
+      . They come up as those above are done.
+    </p>
+  );
+}
+
 /** AFS-299: items that wait for no one: they may be marked read. */
 export const readable = (item: InboxItem) =>
   item.kind === 'failed' ||
@@ -866,6 +922,7 @@ export function Home({ me }: { me: User }) {
                 />
               ))}
             </ul>
+            <NotListed unlisted={box.unlisted} kinds={UNLISTED_NEEDS} />
           </>
         )}
         {/* AFS-144: your own runs held at a gate for someone else are said too. */}
@@ -877,6 +934,7 @@ export function Home({ me }: { me: User }) {
                 <InboxRow key={`request:${item.run?.id}`} item={item} onDone={inbox.reload} />
               ))}
             </ul>
+            <NotListed unlisted={box?.unlisted} kinds={['request']} />
           </>
         )}
       </section>

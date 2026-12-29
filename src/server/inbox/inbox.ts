@@ -36,8 +36,11 @@ const FAILED_DAYS = 7;
 /** A certificate this close to its end is said, as its page's banner does. */
 const CERTIFICATE_DAYS = 30;
 const DAY_MS = 86_400_000;
-/** Each kind lists at most this many, newest first. */
+/** Each kind lists at most this many, the newest. */
 const MOST = 20;
+/** Those that wait for somebody, at most this many, the ones that wait longest. */
+const MOST_WAITING = 100;
+const WAITING: ReadonlySet<InboxKind> = new Set(['approval', 'request', 'paused', 'contact']);
 
 export interface InboxDeps {
   db: Db;
@@ -246,7 +249,7 @@ export async function inboxFor(
             .where(
               'id',
               'in',
-              shownPaused.slice(0, MOST).map((r) => r.id),
+              shownPaused.slice(0, MOST_WAITING).map((r) => r.id),
             )
             .execute()
         ).map((v) => [v.id, v] as const)
@@ -407,11 +410,19 @@ export async function inboxFor(
     const latest = drafts.items.find((i) => !i.read)?.since;
     if (latest) newest.draft = latest;
   }
+  const listed = trimmed(items);
+  // R5T5-3: what the list leaves out is said, by kind.
+  const unlisted = Object.fromEntries(
+    Object.entries(counts)
+      .map(([kind, n]) => [kind, n - listed.filter((i) => i.kind === kind && !i.read).length])
+      .filter(([, n]) => n as number),
+  ) as Inbox['unlisted'];
   return {
     count: unread.filter((i) => i.kind !== 'request').length + drafts.unread,
     counts,
     newest,
-    items: trimmed(items),
+    items: listed,
+    ...(unlisted && Object.keys(unlisted).length ? { unlisted } : {}),
     today: await dayOf(db, who, places, who.since),
     week: await weekOf(db, who, places, now),
     runners: await runnersOf(deps),
@@ -572,14 +583,22 @@ function lostFacts(r: {
   };
 }
 
-/** At most `MOST` of each kind. */
+/**
+ * At most `MOST` of each kind, the newest (what was read goes first), in the order they had; of
+ * those that wait for somebody the oldest: they run out of time first.
+ */
 function trimmed(items: InboxItem[]): InboxItem[] {
-  const seen = new Map<InboxKind, number>();
-  return items.filter((i) => {
-    const n = (seen.get(i.kind) ?? 0) + 1;
-    seen.set(i.kind, n);
-    return n <= MOST;
-  });
+  const kept = new Set<InboxItem>();
+  for (const kind of new Set(items.map((i) => i.kind))) {
+    const of = items.filter((i) => i.kind === kind);
+    const list = WAITING.has(kind)
+      ? of.slice(0, MOST_WAITING)
+      : of
+          .sort((a, b) => Number(!!a.read) - Number(!!b.read) || b.since.localeCompare(a.since))
+          .slice(0, MOST);
+    for (const i of list) kept.add(i);
+  }
+  return items.filter((i) => kept.has(i));
 }
 
 /** When a paused run paused, and when it stops by itself: from its view (seconds). */
@@ -680,7 +699,7 @@ async function draftsOf(
     return read && !who.withRead ? [] : [{ ...d, place, read }];
   });
   const unread = theirs.filter((d) => !d.read).length;
-  const shown = theirs.slice(0, MOST);
+  const shown = theirs.sort((a, b) => Number(a.read) - Number(b.read)).slice(0, MOST);
   if (!shown.length) return { items: [], unread };
   const ids = shown.map((d) => d.id);
   const [others, texts, behind] = await Promise.all([

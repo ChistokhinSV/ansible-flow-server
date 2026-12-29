@@ -1,9 +1,12 @@
 // R2T6-1: what Ansible 2.19 to 2.21 does with these host names, recorded from it: the hosts, or null
 // where it refuses the file.
+import { memoryFs } from '@ansible-flow/core/inventory/memoryFs';
 import { describe, expect, it } from 'vitest';
 import { modelOfText } from '../../src/server/inventories/store';
+import { modelOf, type Overlay } from '../../src/server/inventory/inventory';
 import { lineFinder } from '../../src/server/inventory/lines';
 import { rangeProblem, rangeProblems } from '../../src/server/inventory/ranges';
+import { unusedCredentials } from '../../src/server/inventory/unusedCredential';
 
 const ANSIBLE: Record<string, string[] | null> = {
   'sw-[01-04]': null,
@@ -110,6 +113,31 @@ describe('host ranges', () => {
     const large = Math.min(time(12_000), time(12_000));
     expect(large / small).toBeLessThan(28);
   });
+});
+
+it('R5T5-6: afs_credential in a file of the repository is said once per file, and stops nothing', async () => {
+  const text =
+    'all:\n  vars: {afs_credential: lab-ssh}\n  hosts:\n    fw-01:\n      # afs_credential: x\n      afs_credential: [a, b]\n      note: a # afs_credential: x\n';
+  expect(
+    unusedCredentials([
+      { path: 'a.yml', text },
+      { path: 'b.yml', text: 'a: 1\n' },
+    ]),
+  ).toEqual([
+    {
+      file: 'a.yml',
+      line: 1,
+      message: expect.stringContaining('(2 lines here have it)'),
+      goesOn: true,
+    },
+  ]);
+  // As the project's Inventory page has it.
+  const overlay = { fs: () => memoryFs({ 'a.yml': text }) } as unknown as Overlay;
+  expect((await modelOf(overlay, 'a.yml')).model.problems).toMatchObject([
+    { file: 'a.yml', line: 1, goesOn: true },
+  ]);
+  // A workspace inventory is where it works.
+  expect((await modelOfText(text)).model.problems).toEqual([]);
 });
 
 it('CR-S10: finds the line of an offset', () => {

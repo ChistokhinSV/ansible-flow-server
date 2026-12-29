@@ -435,6 +435,27 @@ describe("the repository's Ansible config (AFS-80)", () => {
   });
 });
 
+it('R5T5-6: afs_credential in a file of the repository is said in the output', async () => {
+  const { ex } = executor(async () => ({ rc: 0 }), {
+    repoConfig: async (o) => {
+      writeFileSync(
+        join(o.root, 'hosts.ini'),
+        '[edge]\nfw-01 afs_credential=lab-ssh\n# afs_credential=x\n',
+      );
+      writeFileSync(join(o.root, 'ansible.cfg'), '[defaults]\ninventory = hosts.ini\n');
+      return { callbacks: undefined } as never;
+    },
+  });
+  const run = await launch();
+  await database.db.updateTable('run').set({ inventory: null }).where('id', '=', run.id).execute();
+  await ex.start();
+  await ended(run.id);
+  await ex.stop();
+  expect(readFileSync(ex.outputFile(run.id), 'utf8')).toContain(
+    'Note: hosts.ini, line 2: afs_credential is read in workspace inventories only',
+  );
+});
+
 describe('input values (AFS-182)', () => {
   it('a run records them unless AFS_RUN_RECORD_INPUTS turns them off', async () => {
     for (const recordInputs of [undefined, true, false]) {

@@ -83,6 +83,9 @@ top right to narrow to one workspace via `?workspace=<key>`):
     run and the flow's operators, until read.
   - **Unsaved drafts** you edited (**Open draft**, noting co-editors and whether the branch moved).
   - **Expiring server certificate** within 30 days, for administrators (**Replace**).
+  - At most 100 approvals, paused runs, runs out of contact and runs that wait for others are
+    listed, those that wait longest, and the newest 20 of every other kind. A line under the list
+    says how many of what are not in it, with a link to where they are. All of them count.
 - **Waiting for others**, **Running now** (**Queued now** when the runs only wait, **Running and
   queued** for both), **Launch again** shortcuts (each with its workspace and project), and
   **Latest runs**. The runners tile counts the whole server's runners, said so when the page shows

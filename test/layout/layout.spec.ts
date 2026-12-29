@@ -743,6 +743,7 @@ async function seededInbox(page: Page, fresh = false) {
         count: 4,
         counts: { approval: 1, paused: 1, failed: 1, draft: 1 },
         newest: { approval: fresh ? new Date().toISOString() : at, paused: at },
+        unlisted: { approval: 5, 'not-launched': 12, failed: 45, draft: 3 },
         items: [
           {
             kind: 'approval',
@@ -835,6 +836,7 @@ for (const [width, height] of SIZES)
       if (!r || r.width < 10 || r.x < 0 || r.x + r.width > width)
         found.push(`a checkbox is squeezed or off the window: ${JSON.stringify(r)}`);
     }
+    await expect(page.getByText('Not listed here:')).toBeVisible();
     await page.getByRole('checkbox', { name: 'Select all' }).check();
     await expect(mark).toHaveText(/^Mark \d+ read$/);
     expect(found, `the inbox at ${width}px`).toEqual([]);

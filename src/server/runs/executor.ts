@@ -60,6 +60,7 @@ import { schemaIssues } from '../flows';
 import { ANSWER_MAX_BYTES, type SourceRead } from '../inventories/reader';
 import { readSettings } from '../inventories/source';
 import { INVENTORY_FILE, inventoryGone, PROBE_INVENTORY } from '../inventories/store';
+import { unusedIn } from '../inventory/unusedCredential';
 import { cannotWait, hasApproval } from '../launch/approvalPlaces';
 import { forEngine, keepNumbers, shownNumbers } from '../launch/numbers';
 import { typedHostsText } from '../launch/typedHosts';
@@ -1793,6 +1794,9 @@ export class Executor implements Stepper {
           `Note: ${said}. The repository has nothing that needs it; callbacks the image itself enables do not run`,
         );
       }
+      if (job.inventoryText === undefined)
+        for (const note of await unusedIn(workdir.dir, r.inventory ?? '').catch(() => []))
+          line(note);
       const runner = this.options.runner ?? runFlow;
       const storage = join(this.options.dataDir, 'runs', r.project);
       const folder = (runId: string) => join(runsDir(storage, doc.flow.id), runId);
