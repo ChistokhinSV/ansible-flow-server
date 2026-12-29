@@ -12,6 +12,7 @@ import { brokenLine, type HiddenAt, hiddenByAnchor } from '../inventory/mask';
 import { repoFs } from '../inventory/repoFs';
 import { secretInText, secretLooking } from '../inventory/secretNames';
 import type { Git, TreeEntry } from './git';
+import { treeReader } from './treeReader';
 
 /** A file larger than this is not read: variables files are small, and a big one is not one. */
 export const VARS_MAX_FILE_BYTES = 256 * 1024;
@@ -133,10 +134,10 @@ export class VarIndexes {
     }
     const built = (async () => {
       const tree = await this.git.tree(project, commit);
+      const read = treeReader(this.git, project, commit, tree);
       const fs = repoFs(
         tree.map((e) => [e.path, e] as const),
-        async (path) =>
-          (await this.git.read(project, commit, path).catch(() => undefined))?.toString('utf8'),
+        async (path) => (await read(path).catch(() => undefined))?.toString('utf8'),
         INDEX_MAX_FILE_BYTES,
       );
       const texts = new Map<string, string>();

@@ -709,7 +709,7 @@ export function registerDrafts(
       try {
         return reply.code(201).send(await drafts.asCommit(request.params.id, editorOf(me)));
       } catch (e) {
-        if (e instanceof GitError)
+        if (e instanceof GitError && !e.code)
           return reply.code(422).send({ error: 'refused', message: e.message });
         return failed(reply, e);
       }

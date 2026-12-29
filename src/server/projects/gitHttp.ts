@@ -10,11 +10,21 @@
 // page in a browser cannot push with someone's cookie, and never the person's password.
 import { PassThrough, type Readable } from 'node:stream';
 import { createGunzip } from 'node:zlib';
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { sql } from 'kysely';
 import { type Access, accessOf, atLeast } from '../access/grants';
 import { recordAudit } from '../audit/store';
 import type { SessionUser } from '../auth/sessions';
-import { endGit, type GitAuth, GitError, type GitService, MAX_PUSH_BYTES, scrub } from './git';
+import { outageWords } from '../db/outage';
+import {
+  endGit,
+  type GitAuth,
+  GitError,
+  type GitService,
+  MAX_PUSH_BYTES,
+  RepoClosed,
+  scrub,
+} from './git';
 import type { ProjectDeps } from './routes';
 import { getWorkspace, listProjects, type Project, type PushedRef } from './store';
 
@@ -50,6 +60,15 @@ export function registerGit(app: FastifyInstance, deps: ProjectDeps): void {
 
   const refuse = (reply: FastifyReply, code: number, message: string) =>
     reply.code(code).type('text/plain; charset=utf-8').send(`${message}\n`);
+
+  /** Git shows its person the words of a refusal only as plain text. */
+  const errorHandler = async (e: FastifyError, request: FastifyRequest, reply: FastifyReply) => {
+    const ping = async () => void (await sql`select 1`.execute(db));
+    const why = e instanceof RepoClosed ? e.message : await outageWords(e, ping);
+    if (!why) throw e;
+    request.log.error({ err: e }, 'A git request failed');
+    return refuse(reply, 503, why);
+  };
 
   /** The person a token signs in, allowed to do this; else answers and gives undefined. */
   const who = (request: FastifyRequest, reply: FastifyReply): SessionUser | undefined => {
@@ -109,6 +128,7 @@ export function registerGit(app: FastifyInstance, deps: ProjectDeps): void {
 
   app.get<{ Params: Params; Querystring: { service?: string } }>(
     '/git/:workspace/:repo/info/refs',
+    { errorHandler },
     async (request, reply) => {
       const service = request.query.service;
       if (service !== 'git-upload-pack' && service !== 'git-receive-pack')
@@ -119,6 +139,7 @@ export function registerGit(app: FastifyInstance, deps: ProjectDeps): void {
       const { project } = found;
       // A clone or a fetch of a project with a source gets what the source has now. A source
       // that does not answer is the project's state; the mirror still answers the client.
+      if (push) git.needRoom();
       const stale = !project.sync.at || Date.now() - Date.parse(project.sync.at) >= freshMs;
       if (project.gitUrl && !push && stale) await sync.sync(project.id);
       else await git.ensure(project.id, project.gitRef);
@@ -293,6 +314,14 @@ export function registerGit(app: FastifyInstance, deps: ProjectDeps): void {
       return reply;
     };
 
-  app.post<{ Params: Params }>('/git/:workspace/:repo/git-upload-pack', rpc('git-upload-pack'));
-  app.post<{ Params: Params }>('/git/:workspace/:repo/git-receive-pack', rpc('git-receive-pack'));
+  app.post<{ Params: Params }>(
+    '/git/:workspace/:repo/git-upload-pack',
+    { errorHandler },
+    rpc('git-upload-pack'),
+  );
+  app.post<{ Params: Params }>(
+    '/git/:workspace/:repo/git-receive-pack',
+    { errorHandler },
+    rpc('git-receive-pack'),
+  );
 }

@@ -280,6 +280,10 @@ export function mayBeRead(text: string, nodes: readonly FlowNode[]): string {
   return text.replace(unread, `No step names it, but ${who} may read it`);
 }
 
+/** R6T4-2: what `repoRefusal` found, by commit and inventory: a commit never changes. */
+const refusals = new WeakMap<object, Map<string, string | undefined>>();
+const REFUSALS_KEPT = 64;
+
 /** Why Ansible would not read the repository's inventory of this launch to its end. */
 async function repoRefusal(
   deps: Pick<PrepareDeps, 'git'>,
@@ -287,9 +291,16 @@ async function repoRefusal(
   form: Pick<LaunchForm, 'commit' | 'inventory'>,
 ): Promise<string | undefined> {
   try {
+    const kept = refusals.get(deps.git) ?? new Map<string, string | undefined>();
+    refusals.set(deps.git, kept);
+    const key = JSON.stringify([project, form.commit, form.inventory ?? '']);
+    if (kept.has(key)) return kept.get(key);
     const tree = await deps.git.tree(project, form.commit);
     const overlay = new Overlay(deps.git, project, form.commit, tree);
-    return await refusedInventory(overlay.fs(), form.inventory ?? '');
+    const why = await refusedInventory(overlay.fs(), form.inventory ?? '');
+    if (!overlay.failed) kept.set(key, why);
+    if (kept.size > REFUSALS_KEPT) kept.delete(kept.keys().next().value as string);
+    return why;
   } catch {
     // The run's own check says it.
     return undefined;
@@ -750,7 +761,7 @@ export function registerLaunch(
         );
         return reply.code(201).send(bundle);
       } catch (e) {
-        if (e instanceof GitError)
+        if (e instanceof GitError && !e.code)
           return reply.code(400).send({ error: 'invalid', message: e.message });
         throw e;
       }

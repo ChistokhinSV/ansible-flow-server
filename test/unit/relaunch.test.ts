@@ -274,12 +274,8 @@ describe('run again', () => {
         begin select raise(abort, 'the server died'); end`.execute(db());
       const cut = await call(path, name, body);
       await sql`drop trigger dies`.execute(db());
-      expect([name, cut.status, await count()]).toEqual([name, 500, before + 1]);
-      // Longer ago than an unanswered key is held.
-      await db()
-        .updateTable('idempotency_key')
-        .set({ created_at: new Date(Date.now() - 16 * 60_000).toISOString() })
-        .execute();
+      // R6T4-1: the run is made, and its answer says so though it could not be kept.
+      expect([name, cut.status, await count()]).toEqual([name, 201, before + 1]);
       const again = await call(path, name, body);
       const made = (await again.json()) as { id: string; number: number };
       expect([name, again.status, again.headers.get('idempotent-replayed')]).toEqual([

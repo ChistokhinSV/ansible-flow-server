@@ -15,8 +15,10 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   renameSync,
   rmSync,
+  statfsSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
@@ -85,6 +87,12 @@ const POINTER =
 const NOT_HELD_KEPT = 500;
 
 export class GitError extends Error {
+  /**
+   * As a file's error says it: the disk of the server is full. A route does not answer it as a
+   * refusal of the source: app.ts says it, with 503 (db/outage.ts knows it by this).
+   */
+  code?: 'ENOSPC';
+
   constructor(
     message: string,
     /** What git said, for the log; may name paths of this machine. */
@@ -96,6 +104,15 @@ export class GitError extends Error {
     this.name = 'GitError';
   }
 }
+
+/** What git could not do on a disk without room, in the server's words. */
+export const DISK_FULL =
+  "The disk of the server is full, so this was not done. An administrator has to make room; the server's log says more.";
+/** Less than this is no room: a commit of a small file takes about as much. */
+const NO_ROOM_BYTES = 64 * 1024;
+/** What git says of a file it could not write: with the reason, and without. */
+const NO_SPACE = /No space left on device|Disk quota exceeded/i;
+const NOT_WRITTEN = /couldn't (close|write)|unable to (write|create|append)|write error|\.lock'/i;
 
 /** AFS-60: what an SSH error from git means, in the server's words. */
 function sshReason(said: string): { message: string; hostKeyChanged?: boolean } | undefined {
@@ -923,6 +940,34 @@ export class Git {
     }
   }
 
+  /** Whether the folder of the repositories has no room for another commit. */
+  isFull(): boolean {
+    try {
+      const { bavail, bsize } = statfsSync(this.options.reposDir);
+      return bavail * bsize < NO_ROOM_BYTES;
+    } catch {
+      // Not every file system says it.
+      return false;
+    }
+  }
+
+  private noSpace(said: string): boolean {
+    // `remote:` is the Git host, and its disk.
+    const own = said.replace(/^remote:.*$/gm, '');
+    return NO_SPACE.test(own) || (NOT_WRITTEN.test(own) && this.isFull());
+  }
+
+  private full(said = ''): GitError {
+    const e = new GitError(DISK_FULL, said);
+    e.code = 'ENOSPC';
+    return e;
+  }
+
+  /** Refuses what is going to write when there is no room for it. */
+  needRoom(): void {
+    if (this.isFull()) throw this.full();
+  }
+
   private run(
     args: string[],
     options: {
@@ -956,6 +1001,7 @@ export class Git {
             return reject(new GitError('Git gave more than was asked for', 'maxBuffer'));
           const said = scrub(stderr.toString('utf8'));
           if (this.othersRepo(said)) return reject(new NotOwner());
+          if (this.noSpace(said)) return reject(this.full(said));
           const timedOut = ending !== undefined;
           const ssh = timedOut ? undefined : sshReason(said);
           reject(
@@ -987,6 +1033,8 @@ export class Git {
     const dir = this.mirror(projectId);
     if (!existsSync(join(dir, 'HEAD')))
       await this.run(['init', '--bare', '--quiet', dir], { timeoutMs: READ_TIMEOUT_MS });
+    // Written only when it changes: a clone of a repository on a full disk writes nothing.
+    if (readFileSync(join(dir, 'HEAD'), 'utf8').trim() === `ref: refs/heads/${ref}`) return;
     await this.run(['symbolic-ref', 'HEAD', `refs/heads/${ref}`], {
       cwd: dir,
       timeoutMs: READ_TIMEOUT_MS,

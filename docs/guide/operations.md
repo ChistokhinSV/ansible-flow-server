@@ -36,7 +36,8 @@ for a restart under `restartNeeded`.
   include user-typed flow or host names.
 
 **While the database is away or a disk is full**, pages and the API answer `503` and say which; a
-page opened meanwhile comes back by itself. A change that was being made may or may not have been
+page opened meanwhile comes back by itself. With a full disk projects can still be cloned, and a
+`git push` is refused with the reason. A change that was being made may or may not have been
 done: look before you make it again. The server stays up, runs that are going go on on their
 devices, and their ends are recorded once the database takes them again
 ([Runs](runs.md) says more). No new run starts meanwhile; one that was just being prepared, also one

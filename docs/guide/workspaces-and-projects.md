@@ -79,7 +79,8 @@ empty):
 
 External projects sync when added, on demand (**Look at the source now**, `rw`), every
 `pollSeconds` (`300` s by default; `0` disables polling), and via **push webhooks** (**Settings ›
-Push hook**, administrators):
+Push hook**, administrators). At most eight sources are asked at a time, four of them ones that
+failed the last time, so a source that does not answer holds up no other:
 
 - **GitHub**: add a webhook with **Payload URL**, content type `application/json`, **Secret** set to
   the hook token (`X-Hub-Signature-256` verified), and **Just the push event**.

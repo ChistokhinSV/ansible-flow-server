@@ -23,6 +23,8 @@ import {
 const TICK_MS = 15_000;
 /** How many sources the timer asks at once. */
 const LOOKS = 8;
+/** Of those, how many may go to sources that failed the last time: each may be silent for minutes. */
+const FAILED_LOOKS = LOOKS / 2;
 /** R5T4-1: how often every project's commit is held against its branch. */
 const MEND_MS = 5 * 60_000;
 
@@ -47,7 +49,9 @@ export class ProjectSync {
   private readonly queue = new Map<string, Promise<unknown>>();
   private timer: NodeJS.Timeout | undefined;
   /** The projects the timer looks at now: a source that does not answer holds back no other. */
-  private readonly looking = new Set<string>();
+  private readonly looking = new Map<string, { failed: boolean }>();
+  /** R6T4-3: those it has to look at yet, the one looked at longest ago first. */
+  private due: Project[] = [];
   private mending = false;
   /** R5T4-1: projects whose commit may not be the one their branch is at. */
   private readonly doubted = new Set<string>();
@@ -346,8 +350,11 @@ export class ProjectSync {
     );
   }
 
-  /** R5T4-1: levels the projects in doubt, and now and then all of them. */
-  private async mend(at: Date): Promise<void> {
+  /**
+   * R5T4-1: levels the projects in doubt, and now and then all of them. `looks` gets the ones that
+   * ask a source: a silent one must not hold up the rest.
+   */
+  private async mend(at: Date, looks: Promise<unknown>[]): Promise<void> {
     const all = this.mended === undefined || at.getTime() - this.mended >= MEND_MS;
     const some = all
       ? await listProjects(this.db)
@@ -361,9 +368,13 @@ export class ProjectSync {
       this.doubted.delete(project.id);
       try {
         // A source or branch just changed whose first look was cut off.
-        if (project.gitUrl && project.sync.state === 'never')
-          await (this.going.get(project.id) ?? this.sync(project.id));
-        else await this.level(project.id);
+        if (project.gitUrl && project.sync.state === 'never') {
+          if (this.looking.has(project.id)) continue;
+          // In doubt until its look begins: the places may all be taken now.
+          this.doubted.add(project.id);
+          if (!this.due.some((p) => p.id === project.id)) this.due.push(project);
+          looks.push(this.lookOn());
+        } else await this.level(project.id);
       } catch (e) {
         this.doubted.add(project.id);
         // The database is silent: the rest later, all of them again.
@@ -392,38 +403,63 @@ export class ProjectSync {
     });
   }
 
-  /** Looks at every project that is due, one after another. */
+  /**
+   * Looks at every project that is due, as many at once as there are places. R6T4-3: a look that
+   * ends takes the next one, so that many projects do not wait for the timer; a source that does
+   * not answer keeps one place.
+   */
   async tick(at = new Date()): Promise<number> {
     try {
-      // The one looked at longest ago first: with many silent sources each still gets its turn.
-      const due = (await dueProjects(this.db, at))
+      this.due = (await dueProjects(this.db, at))
         .filter(({ id }) => !this.looking.has(id))
-        .sort((x, y) => Date.parse(x.sync.at ?? '0') - Date.parse(y.sync.at ?? '0'))
-        .slice(0, Math.max(0, LOOKS - this.looking.size));
-      const looks = due.map(async ({ id }) => {
-        this.looking.add(id);
-        try {
-          // The timer asks for nothing new: a look that goes on is its look.
-          await (this.going.get(id) ?? this.sync(id));
-        } finally {
-          this.looking.delete(id);
-        }
-      });
-      const done = await Promise.allSettled([...looks, this.mendOnce(at)]);
+        .sort((x, y) => Date.parse(x.sync.at ?? '0') - Date.parse(y.sync.at ?? '0'));
+      const { length } = this.due;
+      const places = Array.from({ length: Math.min(length, LOOKS) }, () => this.lookOn());
+      const mending: Promise<unknown>[] = [];
+      const done = [
+        ...(await Promise.allSettled([this.mendOnce(at, mending), ...places])),
+        ...(await Promise.allSettled(mending)),
+      ];
       const failed = done.find((one) => one.status === 'rejected');
       if (failed) throw failed.reason;
-      return due.length;
+      return length;
     } catch (e) {
       this.log.error({ err: e }, 'Looking for projects to bring up to date failed');
       return 0;
     }
   }
 
-  private async mendOnce(at: Date): Promise<void> {
+  /** One place of the timer's: looks at the projects that are due until none is left for it. */
+  private async lookOn(): Promise<void> {
+    let failure: { why: unknown } | undefined;
+    while (this.looking.size < LOOKS) {
+      const failing = [...this.looking.values()].filter((l) => l.failed).length;
+      const next = this.due.findIndex(
+        (p) => !this.looking.has(p.id) && (p.sync.state !== 'error' || failing < FAILED_LOOKS),
+      );
+      const [project] = next < 0 ? [] : this.due.splice(next, 1);
+      if (!project) break;
+      const { id } = project;
+      this.doubted.delete(id);
+      this.looking.set(id, { failed: project.sync.state === 'error' });
+      try {
+        // The timer asks for nothing new: a look that goes on is its look.
+        await (this.going.get(id) ?? this.sync(id));
+      } catch (why) {
+        // The others still get their look.
+        failure ??= { why };
+      } finally {
+        this.looking.delete(id);
+      }
+    }
+    if (failure) throw failure.why;
+  }
+
+  private async mendOnce(at: Date, looks: Promise<unknown>[]): Promise<void> {
     if (this.mending) return;
     this.mending = true;
     try {
-      await this.mend(at);
+      await this.mend(at, looks);
     } finally {
       this.mending = false;
     }
@@ -439,6 +475,7 @@ export class ProjectSync {
   async stop(): Promise<void> {
     clearInterval(this.timer);
     this.timer = undefined;
+    this.due = [];
     await Promise.allSettled([...this.going.values(), ...this.queue.values()]);
   }
 }

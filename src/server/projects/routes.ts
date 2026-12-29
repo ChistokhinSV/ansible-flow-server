@@ -127,7 +127,7 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
             .code(e.code === 'not_found' ? 404 : 409)
             .send({ error: e.code, message: e.message, ...e.details });
         // A source that refused a branch change: its reason, without what git said around it.
-        if (e instanceof GitError)
+        if (e instanceof GitError && !e.code)
           return reply.code(400).send({ error: 'source_refused', message: e.message });
         throw e;
       }

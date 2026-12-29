@@ -15,6 +15,7 @@ import type { Schema } from '../db/schema';
 import { type FlowSummary, summarizeFlow } from '../flows';
 import { autoPositions, shownLayout } from '../layout/autoLayout';
 import type { Git } from './git';
+import { treeReader } from './treeReader';
 import type { VarIndexes } from './vars';
 
 export type { FlowSummary };
@@ -76,12 +77,15 @@ export class ProjectFlows {
   list(projectId: string, commit: string | undefined): Promise<FlowList> {
     if (!commit) return Promise.resolve({ flows: [] });
     return this.lists.get(`${projectId}:${commit}`, async () => {
-      const files = (await this.git.files(projectId, commit))
+      const tree = await this.git.tree(projectId, commit);
+      const read = treeReader(this.git, projectId, commit, tree);
+      const files = tree
+        .map((e) => e.path)
         .filter((file) => FLOW_FILE.test(file))
         .sort();
       const flows: FlowSummary[] = [];
       for (const file of files.slice(0, MAX_FLOWS)) {
-        const bytes = await this.git.read(projectId, commit, file).catch(() => undefined);
+        const bytes = await read(file).catch(() => undefined);
         flows.push(
           bytes
             ? summarizeFlow(file, bytes.toString('utf8'))
