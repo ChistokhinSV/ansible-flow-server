@@ -523,7 +523,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
     const launchForm = prepared.form;
     const fields = launchForm ? actionFields(action, launchForm.fields) : [];
     const flow = launchForm
-      ? await flowAt(deps.git, config.project, launchForm.commit, config.flowFile)
+      ? await flowAt(deps.git, config.project, launchForm.commit, launchForm.flow.file)
       : undefined;
     const doc = flow && 'doc' in flow ? flow.doc : undefined;
     // AFS-439: what it may change in the designer's words, the same as the launch form and the

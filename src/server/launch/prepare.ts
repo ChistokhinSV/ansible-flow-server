@@ -43,6 +43,7 @@ import { type Fixed, fixedFor, type NamedFile } from './fixedNames';
 import { type Happens, happensOf } from './happens';
 import { limitProblem, readHostList, wholeLimit } from './hostNames';
 import { insideSteps } from './insideSteps';
+import { flowPathAt, inventoryPathAt } from './moved';
 import { askedDevices, narrowed, notAmong } from './narrowed';
 import { readExact, shownNumbers } from './numbers';
 import { movesDevices, NAMED_FILE, stepDevicesOf } from './reach';
@@ -409,6 +410,22 @@ const flowOf = (doc: FlowDocument, file: string): PreparedLaunch['flow'] => ({
   version: doc.flow.version,
 });
 
+/** The newest commit of the operation's branch, as this server knows it. */
+export async function branchTip(
+  deps: Pick<PrepareDeps, 'db' | 'git'>,
+  project: { id: string; commit?: string },
+  operation: string,
+): Promise<string | undefined> {
+  const own = await deps.db
+    .selectFrom('launch_config')
+    .select('git_ref')
+    .where('id', '=', operation)
+    .executeTakeFirst();
+  return own?.git_ref
+    ? deps.git.resolve(project.id, own.git_ref).catch(() => undefined)
+    : project.commit;
+}
+
 /**
  * Settles a launch. With `look`, a project that has a source is brought up to date first, so
  * "the newest commit" is the newest there is, not the newest the server happened to know.
@@ -420,7 +437,7 @@ export async function prepareLaunch(
   look = true,
 ): Promise<Prepared> {
   // AFS-404: a role draft's check runs its own one-step flow with the operation's settings.
-  const config = request.flowFile ? { ...given, flowFile: request.flowFile } : given;
+  let config = request.flowFile ? { ...given, flowFile: request.flowFile } : given;
   const fail = (message: string, field?: string, errors?: FlowError[]): Prepared => ({
     ok: false,
     problems: [{ message, ...(field ? { field } : {}), ...(errors?.length ? { errors } : {}) }],
@@ -465,7 +482,16 @@ export async function prepareLaunch(
     commit = project.commit;
   }
 
-  const flow = await flowAt(deps.git, project.id, commit, config.flowFile);
+  let flow = await flowAt(deps.git, project.id, commit, config.flowFile);
+  // R6T7-5: a commit of its own has the flow and the inventory where they were then.
+  const head = pinned ? () => branchTip(deps, project, config.id) : undefined;
+  if (head && 'problem' in flow && !flow.doc && !request.flowFile) {
+    const was = await flowPathAt(deps.git, project.id, config.flowFile, commit, await head());
+    if (was) {
+      config = { ...config, flowFile: was };
+      flow = await flowAt(deps.git, project.id, commit, was);
+    }
+  }
   if ('problem' in flow) return fail(flow.problem, 'flowFile', flow.errors);
   const mode = request.mode ?? config.mode;
   if (mode !== 'check' && mode !== 'real') return fail('A run is check or real', 'mode');
@@ -504,7 +530,7 @@ export async function prepareLaunch(
         ...(kept.read !== undefined ? { read: kept.read } : {}),
       }
     : undefined;
-  const inventory = kept ? undefined : ownFile || config.inventory;
+  let inventory = kept ? undefined : ownFile || config.inventory;
   if (
     inventory &&
     (inventory.length > 500 ||
@@ -513,6 +539,9 @@ export async function prepareLaunch(
       inventory.startsWith('/'))
   )
     return fail('An inventory is a path inside the repository', 'inventory');
+  if (inventory && head && !ownFile)
+    inventory =
+      (await inventoryPathAt(deps.git, project.id, inventory, commit, await head())) ?? inventory;
   let inventoryNames: Promise<InventoryNames | undefined> | undefined;
   const namesOf = () => {
     inventoryNames ??= (

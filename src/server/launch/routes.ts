@@ -215,7 +215,7 @@ export async function inputOrigins(
 ): Promise<
   { origins: Record<string, string>; dynamic?: boolean; inventoryProblem?: string } | undefined
 > {
-  const flow = await flowAt(deps.git, config.project, form.commit, config.flowFile).catch(
+  const flow = await flowAt(deps.git, config.project, form.commit, form.flow.file).catch(
     () => undefined,
   );
   if (!flow || 'problem' in flow) return undefined;
@@ -972,9 +972,7 @@ export function registerLaunch(
         // Not a look at the source: the dialog asks often, and the run looks before it starts.
         const prepared = await prepareLaunch(deps, config, asked, false);
         const form = prepared.form;
-        const flow =
-          form &&
-          (await flowAt(deps.git, config.project, form.commit, asked.flowFile ?? config.flowFile));
+        const flow = form && (await flowAt(deps.git, config.project, form.commit, form.flow.file));
         if (!form || !flow || 'problem' in flow) {
           const problems = prepared.ok ? [] : prepared.problems;
           return reply.code(422).send({

@@ -128,6 +128,8 @@ export interface LaunchConfig {
   environmentInfo?: { name: string; image?: string; why?: string };
   /** AFS-147: in the list and read by id: the flow is not in the repository any more. */
   flowGone?: string;
+  /** R6T7-5: with `flowGone`: the commit its pinned form goes on with, which has the flow. */
+  formGoesOn?: string;
   /** AFS-338: read by id only: where its runs go now, with its targets' workers as they stand. */
   where?: WhereNow;
 }
