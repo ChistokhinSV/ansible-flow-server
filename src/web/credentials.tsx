@@ -471,10 +471,12 @@ function CredentialForm({
   const typed = gitServers(servers.split(/[\s,]+/));
   const kept = editing?.servers ?? [];
   const serversChanged = forGit && typed.servers.join() !== kept.join();
+  // A login that names none is sent to none: its first one needs the password too.
+  const none = kind === 'login' && !!editing && kept.length === 0;
   const wider =
     serversChanged &&
     storedHere &&
-    kept.length > 0 &&
+    (kept.length > 0 || none) &&
     (!typed.servers.length || typed.servers.some((s) => !kept.includes(s)));
   const replace = replaceAsked || moved || wider;
   const secretPart = () =>
@@ -672,7 +674,11 @@ function CredentialForm({
           onChange={(e) => setServers(e.target.value)}
           spellCheck={false}
           autoComplete="off"
-          hint="https://git.example.net. A project's repository is signed in to on these only. Left empty: on the first one it opens."
+          hint={`https://git.example.net. A project's repository is signed in to on these only. ${
+            kind === 'login'
+              ? 'Left empty: on none, the login is for devices.'
+              : 'Left empty: on the first one it opens.'
+          }`}
         />
       )}
       {/* AFS-252: the tick is about what is stored here; a provider's reference is changed
@@ -697,7 +703,7 @@ function CredentialForm({
       )}
       {wider && !replaceAsked && (
         <p className="notice warn" role="status">
-          {serverAgain(spec.secret.map(inWords).join(' and '))}.
+          {serverAgain(spec.secret.map(inWords).join(' and '), none)}.
         </p>
       )}
       {kind === 'env'
@@ -1015,7 +1021,8 @@ export function GitCredentialChoice({
         </option>
         {usable.map((c) => (
           <option key={c.id} value={c.id}>
-            {c.name} ({KIND_LABEL[c.kind]})
+            {c.name} ({KIND_LABEL[c.kind]}
+            {c.kind === 'login' && !c.servers?.length ? ', names no Git server' : ''})
           </option>
         ))}
       </select>

@@ -474,6 +474,7 @@ for (const [name, config] of databases) {
       const login = await createCredential(db(), key, workspace, {
         name: 'login',
         kind: 'login',
+        servers: ['https://git.example.net'],
         fields: { username: 'deploy' },
         secret: { password: 'p' },
       });

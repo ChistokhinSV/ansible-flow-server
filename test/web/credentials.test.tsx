@@ -262,6 +262,32 @@ describe('the Git servers of a token', () => {
     });
   });
 
+  it('a login that names none says so, and its first one asks for the password (R6T2-4)', async () => {
+    const devices = {
+      ...gitToken,
+      name: 'switches',
+      kind: 'login',
+      fields: { username: 'netops' },
+      has: ['password'],
+    };
+    routes = {
+      'GET /session': () => ({ body: dana }),
+      'GET /workspaces/network': () => ({ body: network }),
+      'GET /workspaces/network/projects': () => ({ body: [] }),
+      'GET /workspaces/network/credentials': () => ({ body: [devices] }),
+    };
+    open('/w/network/-/credentials');
+    const section = await panel();
+    fireEvent.click(await within(section).findByRole('button', { name: 'Change switches' }));
+    const change = within(section).getByRole('region', { name: 'Change switches' });
+    expect(within(change).getByText(/on none, the login is for devices/)).toBeTruthy();
+    fireEvent.change(within(change).getByLabelText('Git servers'), {
+      target: { value: 'https://git.example.net' },
+    });
+    expect(within(change).getByText(/was given for no Git server yet/)).toBeTruthy();
+    expect(within(change).getByLabelText('Password')).toBeTruthy();
+  });
+
   it("a project's address on another server takes its credential in the same change", async () => {
     const edge = {
       id: 'p1',

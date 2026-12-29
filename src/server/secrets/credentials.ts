@@ -531,7 +531,10 @@ export async function updateCredential(
       change.servers === undefined ? before.servers : checkedServers(kind, change.servers);
     // Bound to none it would go to the next server a project names.
     const wider = !servers.length || servers.some((s) => !before.servers.includes(s));
-    if (kept && before.servers.length && wider) throw invalid(serverAgain(kept), kept);
+    // A login without one is for devices, and goes to no Git server.
+    const none = kind === 'login' && !before.servers.length && servers.length > 0;
+    if (kept && (none || (before.servers.length && wider)))
+      throw invalid(serverAgain(kept, none), kept);
     set.fields_json = closeFields(good.fields, servers);
     if (change.secret !== undefined || change.refs !== undefined) {
       set.has_json = JSON.stringify(

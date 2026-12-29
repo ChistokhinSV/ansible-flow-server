@@ -53,7 +53,9 @@ secret provider, an OpenID Connect provider, a directory, a stream's headers and
   sent only to its **Git servers** (`servers` in the API: the scheme, host and port, like
   `https://git.example.net`), also when a server
   [redirects](workspaces-and-projects.md#hosted-vs-mirrored-projects). Name them when you add the
-  credential: left empty, the first repository it opens decides. A project on another server is
+  credential. A `git_token` left without them is bound by the first repository it opens, also by the
+  check of a new project's address. A `login` without them is for devices and is sent to no Git
+  server: to use it for a project, add the server to it and give the password again. A project on another server is
   refused with it. Choose another credential there, or add the server and give the secret again.
   Credentials saved by an earlier version go on with every server their projects read from.
 - **Passwords are data.** A password or a user name with `{{` in it is given to Ansible as it is and is
