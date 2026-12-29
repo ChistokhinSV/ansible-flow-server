@@ -34,6 +34,7 @@ import { launchHeld } from './heldDevices';
 import { midnight, runAddress } from './home';
 import { type HostOutcomeLine, HostOutcomes } from './hostOutcomes';
 import { LiveStream } from './liveStream';
+import { OlderState } from './lostCommits';
 import { formChangedWords } from './planWords';
 import { holdUnsaved, Link, navigate, useSearch, useUnsaved } from './router';
 import { statusWords } from './runReport';
@@ -1120,6 +1121,7 @@ export function ActionFormView({
               {...(x.hosts ? { hosts: picksFor(x, hosts) } : {})}
             />
           ))}
+          <OlderState lost={f.commitsLost} project={f.operationPage?.split('/launch/')[0]} />
           <div className="happens">
             <h2>What will happen</h2>
             <ul>

@@ -15,6 +15,26 @@ import { Field, Fold, Form, messageOf, refuse, Time } from './ui';
 
 export type LostHere = CommitsLost & { waits?: LostWaits };
 
+/** Before a run: it takes the older state of a branch. `project`: its page, for who may open it. */
+export const OlderState = ({
+  lost,
+  project,
+}: {
+  lost?: Pick<CommitsLost, 'branch' | 'count'> | undefined;
+  project?: string | undefined;
+}) =>
+  lost ? (
+    <p className="notice warn" role="note" data-commits-lost>
+      {lostWords(lost)}: this runs the older state of {lost.branch}.
+      {project && (
+        <>
+          {' '}
+          The <Link to={project}>project's page</Link> has what is gone.
+        </>
+      )}
+    </p>
+  ) : null;
+
 /** The question before an address is taken that has not all the commits. */
 export const loseQuestion = (lost: Pick<CommitsLost, 'branch' | 'count' | 'commits'>[]): string =>
   `The repository at this address does not have all the commits of this project: ${lost

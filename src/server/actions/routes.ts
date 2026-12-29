@@ -642,6 +642,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         ? { editPage: actionEditAddress(place.config) }
         : {}),
       ...(action.reply ? { replies: action.reply.system } : {}),
+      ...(launchForm?.commitsLost ? { commitsLost: launchForm.commitsLost } : {}),
       ...(launchForm ? { seen: seenOf(action, config, launchForm) } : {}),
     };
     return { form, fields, launchForm };

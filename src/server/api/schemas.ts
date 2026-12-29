@@ -1458,6 +1458,7 @@ export const SCHEMAS = {
       replies: of('netbox', 'zabbix'),
       commit: str,
       inventory: str,
+      commitsLost: obj({ branch: str, count: int }),
       seen: str,
     },
     "A published operation's form: the inputs it asks, and what will happen; `commit` and `inventory`: what it runs with; `seen`: the fingerprint of all of it, to send back with a run",
