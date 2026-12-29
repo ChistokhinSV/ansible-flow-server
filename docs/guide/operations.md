@@ -214,9 +214,13 @@ when it connects: let such runs end before you restore, when you can.
    - **Linux service**: unpack the new release bundle and run `sudo ./install.sh`.
 3. Forward-only database migrations run automatically on startup (`changes=` in the startup log);
    check `/readyz`. They are made all together or not at all: when the start is interrupted (a
-   killed container, a power cut), start the server again and they begin anew.
+   killed container, a power cut), start the server again and they begin anew. A second server
+   started meanwhile waits until they are made.
 4. **Rollback**: because database migrations are forward-only, stop the server, restore your
-   pre-upgrade backup into a clean data folder/database, and start the previous version.
+   pre-upgrade backup into a clean data folder/database, and start the previous version. An older
+   version does not start on a database a newer one has upgraded, and changes nothing there.
+   Versions before 2.0 say it as `corrupted migrations: previously executed migration … is
+   missing`: the database is not damaged, it is of the newer version.
 
    **Versions before 2.0.0-rc.6 go on with the work the backup had under way**: queued runs start,
    and schedules that have passed fire, also when the newer version ran them already, so a real

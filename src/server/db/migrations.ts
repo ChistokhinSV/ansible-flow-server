@@ -1767,6 +1767,46 @@ const ORDER = { allowUnorderedMigrations: true } as const;
 
 /** How long a start waits for another server, or a command, that is changing the same file. */
 const BUSY_MS = 120_000;
+/** The same on PostgreSQL, where the changes of a large database may take long. */
+const LOCKED_MS = 60 * 60_000;
+/** The key of Kysely's own lock, so a server of a version without this wait is waited for too. */
+const LOCK = sql.raw('3853314791062309107');
+
+export interface MigrateOptions {
+  /** Called once when another server, or a command, is changing the database. */
+  waiting?: () => void;
+}
+
+/**
+ * R6T5-5: Kysely locks only once it has listed the tables. A server started beside one that was
+ * upgrading then asked PostgreSQL after a table that was just renamed, and ended. So the lock is
+ * taken before anything is asked, on the connection that makes the changes.
+ */
+async function alone<T>(
+  db: Kysely<unknown>,
+  work: (on: Kysely<unknown>) => Promise<T>,
+  waiting?: () => void,
+): Promise<T> {
+  return db.connection().execute(async (connection) => {
+    const until = Date.now() + LOCKED_MS;
+    for (let first = true; ; first = false) {
+      const { rows } = await sql<{
+        got: boolean;
+      }>`select pg_try_advisory_lock(${LOCK}) as got`.execute(connection);
+      if (rows[0]?.got) break;
+      if (first) waiting?.();
+      if (Date.now() > until)
+        throw new Error('Another server or command has been changing the database for an hour');
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    try {
+      return await work(connection);
+    } finally {
+      // A connection that broke has let go of it already.
+      await sql`select pg_advisory_unlock(${LOCK})`.execute(connection).catch(() => undefined);
+    }
+  });
+}
 
 /**
  * AFS-475: Kysely runs the changes in one transaction on PostgreSQL but not on SQLite, where a
@@ -1777,9 +1817,11 @@ const BUSY_MS = 120_000;
 async function migrated<T extends { error?: unknown }>(
   db: Kysely<unknown>,
   work: (migrator: Migrator) => Promise<T>,
+  { waiting }: MigrateOptions = {},
 ): Promise<T> {
   const migratorOf = (on: Kysely<unknown>) => new Migrator({ db: on, provider, ...ORDER });
-  if (db.getExecutor().adapter.supportsTransactionalDdl) return work(migratorOf(db));
+  if (db.getExecutor().adapter.supportsTransactionalDdl)
+    return alone(db, (on) => work(migratorOf(on)), waiting);
   return db.connection().execute(async (connection) => {
     const until = Date.now() + BUSY_MS;
     for (;;) {
@@ -1826,11 +1868,19 @@ export async function migrateTo(db: Kysely<unknown>, name: string): Promise<void
  * when one fails (the database then has none of them) or when the database has a change
  * this server does not know: it was last used by a newer server.
  */
-export async function migrate(db: Kysely<unknown>): Promise<string[]> {
-  const { error, results } = await migrated(db, (m) => m.migrateToLatest());
+export async function migrate(
+  db: Kysely<unknown>,
+  options: MigrateOptions = {},
+): Promise<string[]> {
+  const { error, results } = await migrated(db, (m) => m.migrateToLatest(), options);
   const failed = results?.find((r) => r.status === 'Error');
   if (error || failed) {
     const why = error instanceof Error ? error.message : String(error ?? 'unknown error');
+    const newer = /previously executed migration (\S+) is missing/.exec(why)?.[1];
+    if (newer)
+      throw new Error(
+        `The database is of a newer version of the server: it has the change ${newer}, which this version does not know. Nothing was changed. Start the newer version again, or, to go back to this one, restore the backup made before the upgrade`,
+      );
     throw new Error(
       failed
         ? `The database change ${failed.migrationName} failed: ${why}`

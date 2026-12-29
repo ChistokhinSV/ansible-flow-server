@@ -74,6 +74,10 @@ describe('the log, as text', () => {
     expect(lines[0]).toBe(
       '[09:44:37 13.11.2026] INFO  request completed req.method=GET req.url=/api/v1/meta req.from=10.0.0.7 res.status=200 responseTime=1.5',
     );
+    // R6T5-5: as it was asked, not as it was looked up.
+    const req = { method: 'GET', url: '/api/v1/runs', originalUrl: '/api/v2/runs?token=abc' };
+    log.info({ req }, 'incoming request');
+    expect(lines.pop()).toContain('req.url=/api/v2/runs');
     log.error(new Error('connection refused'), 'The database does not answer');
     expect(lines[1]).toContain('The database does not answer err.message="connection refused"');
   });

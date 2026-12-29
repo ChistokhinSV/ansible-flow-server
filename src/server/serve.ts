@@ -240,7 +240,12 @@ async function startHeld(
   let settings: ServerSettings;
   try {
     await database.ping();
-    const applied = await atLeisure(() => migrate(database.db as never));
+    const applied = await atLeisure(() =>
+      migrate(database.db as never, {
+        waiting: () =>
+          log.info('Another server or command is changing the database: waiting until it is done'),
+      }),
+    );
     log.info(
       {
         kind: database.kind,
