@@ -327,7 +327,7 @@ describe('a change of an inventory with such names', () => {
       to: 'spare',
     });
     // As it was written, or with its port as the variable it is.
-    expect(moved.text).toMatch(/bare:2222|bare ansible_port=2222/);
+    expect(moved.text).toMatch(/bare:2222|bare ansible_port=2222|bare:\n +ansible_port: 2222/);
     const model = (await modelOfFs(memoryFs({ [path]: moved.text }), path)).model;
     expect(model.hosts.find((h) => h.name === 'bare')?.groups).toEqual(['spare']);
     const set = await plan(path, text, {
