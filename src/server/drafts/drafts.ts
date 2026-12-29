@@ -32,7 +32,7 @@ import type { Git } from '../projects/git';
 import { getProject, type Project, recordPushes } from '../projects/store';
 import type { ProjectSync } from '../projects/sync';
 import { notUtf8 } from '../projects/utf8';
-import { commentsLeftOut, newErrors } from './mergeCheck';
+import { commentsLeftOut, newErrors, wiresLeftOut } from './mergeCheck';
 import { type OldValues, putBackOldValues, stillThere } from './oldValues';
 import {
   openRoleDraft,
@@ -109,6 +109,16 @@ const breaks = (errors: string[]) =>
     'refused',
     `Nothing is saved: together with what changed on the branch since the draft began, the flow would break: ${errors.slice(0, 5).join('; ')}${errors.length > 5 ? ` and ${errors.length - 5} more` : ''}. Your draft is kept. If you were asked whose changes to keep, choose the other side; if not, or if that breaks it too, undo your change to these steps in the draft (an Update of a shared subflow the branch has updated too, for example) and save again`,
   );
+
+/** An undo or redo that would lose a wire someone made or moved since: refused, not done in part. */
+const refuseLostWires = (after: string, current: string, before: string, text: string) => {
+  const lost = wiresLeftOut(after, current, before, text);
+  if (lost.length)
+    throw new DraftError(
+      'refused',
+      `The steps it is about are wired or grouped in another way since: ${lost.slice(0, 5).join('; ')}`,
+    );
+};
 
 /** AFS-149: what one edit did, in words for the others' pages. */
 export interface EditChange {
@@ -358,9 +368,28 @@ interface KeptEdit {
   at: string;
 }
 
-/** AFS-149: one side's value of a clashing place, in short. */
-function shortValue(value: unknown): string | null {
+/** The titles of the steps of these versions, the first one's first. */
+function titlesOf(...texts: string[]): Map<string, string> {
+  const docs = texts.map((t) => parseFlow(t).doc).filter((d) => !!d);
+  return new Map(
+    docs
+      .reverse()
+      .flatMap((d) =>
+        [...buildModel(d).nodes.values()].map(({ node }) => [node.id, node.title] as const),
+      ),
+  );
+}
+
+/** AFS-149: one side's value of a clashing place, in short; steps by their titles. */
+function shortValue(value: unknown, titles: Map<string, string>): string | null {
   if (value === undefined || value === null) return null;
+  // A designer that asks about a wire or a level by its ids.
+  if (typeof value === 'object' && 'edge' in value) {
+    const { from, to } = (value.edge ?? {}) as Record<'from' | 'to', { node?: string } | undefined>;
+    const [a, z] = [from, to].map((end) => titles.get(end?.node ?? '') ?? 'a step');
+    return `a wire from "${a}" to "${z}"`;
+  }
+  if (typeof value === 'string' && titles.has(value)) return `the step "${titles.get(value)}"`;
   const cut = (text: string) => (text.length > 160 ? `${text.slice(0, 159)}…` : text);
   if (typeof value === 'string') return cut(value);
   if (typeof value === 'object' && 'title' in value && typeof value.title === 'string')
@@ -881,6 +910,7 @@ export class Drafts {
         );
       // AFD-508: nothing else changed since: the text goes back as it was written.
       const text = writeMergedFlow(current.text, merged.doc, [last.before_text]);
+      refuseLostWires(last.after_text, current.text, last.before_text, text);
       // AFS-172: an undo of a start says so, for its redo.
       const kind = last.kind === 'start' ? 'undo-start' : 'undo';
       const revision = await this.write(id, by, kind, current, text);
@@ -946,6 +976,7 @@ export class Drafts {
         );
       // AFD-508: nothing else changed since: the text goes back as it was written.
       const text = writeMergedFlow(current.text, merged.doc, [last.before_text]);
+      refuseLostWires(last.after_text, current.text, last.before_text, text);
       const started = last.kind === 'undo-start';
       // AFS-173: a start brought back brings back the sample's files of the start its undo took.
       const files = started ? await this.startFiles(id, by, last.revision) : undefined;
@@ -1161,18 +1192,23 @@ export class Drafts {
             );
           // AFS-149: a place with a side chosen is settled; any other refuses unless forced.
           const open = merged.merge.conflicts.filter((c) => !options.choices?.[c.id]);
+          const titles = titlesOf(draft.text, headText, base);
           const clashes = merged.merge.conflicts.map((c) => ({
             id: c.id,
             label: c.label,
-            draft: shortValue(c.ours),
-            branch: shortValue(c.theirs),
+            draft: shortValue(c.ours, titles),
+            branch: shortValue(c.theirs, titles),
           }));
+          const breaksIt = (after: string) => [
+            ...newErrors(draft.text, headText, after),
+            ...wiresLeftOut(base, draft.text, headText, after, merged.merge.conflicts),
+          ];
           // R3T5-6: no answer to the clashes makes a whole flow: nothing to ask.
           if (open.length && !options.force) {
             const answers = (['ours', 'theirs'] as const).map((side) => {
               const all = Object.fromEntries(clashes.map((c) => [c.id, side]));
               const m = mergeFlowTexts(base, draft.text, headText, all);
-              return m.kind === 'merged' ? newErrors(draft.text, headText, m.text) : [];
+              return m.kind === 'merged' ? breaksIt(m.text) : [];
             });
             if (answers.every((errors) => errors.length)) throw breaks(answers[0] ?? []);
           }
@@ -1209,7 +1245,7 @@ export class Drafts {
             } catch {
               // An anchor in the way: as merged, and what is missing is said.
             }
-          const broken = newErrors(draft.text, headText, text);
+          const broken = breaksIt(text);
           if (broken.length) throw breaks(broken);
         }
         // AFS-173: what a start from a sample brings, but never over what the branch has (it may
@@ -1524,7 +1560,10 @@ export class Drafts {
       // The new draft's side at each clash: what people did since is not written over.
       const merged = mergeFlows(b, ours, theirs);
       const text = writeMergedFlow(current.text, merged.doc);
-      const broken = newErrors(current.text, kept.text, text);
+      const broken = [
+        ...newErrors(current.text, kept.text, text),
+        ...wiresLeftOut(base, current.text, kept.text, text, merged.conflicts),
+      ];
       if (broken.length)
         throw new DraftError(
           'refused',
