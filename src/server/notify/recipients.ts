@@ -193,6 +193,12 @@ export async function namesWithoutAccess(
   return out;
 }
 
+/** Each name once, as it is written first: a schedule's owner may be on the operation's list too. */
+export const eachOnce = (names: readonly string[]): string[] => {
+  const lower = names.map((n) => n.trim().toLowerCase());
+  return names.filter((_, i) => lower.indexOf(lower[i] as string) === i);
+};
+
 /**
  * R4T6-1: of these logins and group names, the ones nobody is told through now, and why: the same
  * rules as `contactsOfNames`, for the pages and for the message to who is told instead.
@@ -202,7 +208,7 @@ export async function untoldNames(db: Db, names: string[], place: FlowPlace): Pr
   const groups = names.length
     ? await db.selectFrom('user_group').select(['id', 'name', 'email', 'webhook_url']).execute()
     : [];
-  for (const name of names) {
+  for (const name of eachOnce(names)) {
     const lower = name.trim().toLowerCase();
     if (!lower || placesOf(await contactsOfNames(db, [lower], place)).length) continue;
     const user = await db

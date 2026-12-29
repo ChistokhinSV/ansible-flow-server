@@ -705,7 +705,8 @@ for (const [name, config] of databases) {
       it('the operators are told of a failed run, else the administrators, and why', async () => {
         expect(await failed(['ed2'])).toMatchObject([{ recipient: 'ed2' }]);
         await updateUser(db(), ed, { disabled: true });
-        expect(await failed(['ed2'])).toMatchObject([
+        // Named twice (a schedule's owner who is on the operation's list), said once.
+        expect(await failed(['ed2', 'ED2'])).toMatchObject([
           {
             recipient: 'dana',
             status: 'sent',
@@ -782,6 +783,31 @@ for (const [name, config] of databases) {
             (d) => d.recipient,
           ),
         ).toContain('dana');
+      });
+
+      it('the approval mails name the operation, not the flow alone (R6T7-8)', async () => {
+        const run = await queue.enqueue(
+          launchOf(project),
+          {},
+          { id: ids.omar as string, login: 'omar' },
+          'Monthly firewall rules',
+        );
+        const g = await gate(run.id, { notify: ['omar'] });
+        const said = async () => {
+          await notifier.idle();
+          return (await db().selectFrom('notification').selectAll().execute())
+            .filter((n) => n.run_id === run.id)
+            .map((n) => JSON.stringify(n));
+        };
+        notifier.approvalWaiting(run.id, g.id);
+        for (const n of await said()) expect(n).toContain('Operation: Monthly firewall rules.');
+        const before = (await said()).length;
+        expect(before).toBeGreaterThan(0);
+        await closeGates(db(), run.id, 'omar');
+        notifier.approvalCancelled(run.id, g.id);
+        const all = await said();
+        expect(all.length).toBeGreaterThan(before);
+        for (const n of all) expect(n).toContain('Operation: Monthly firewall rules.');
       });
 
       it('an approval of an administrator who launched it, with nobody else: the launcher hears it', async () => {
