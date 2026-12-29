@@ -18,7 +18,10 @@ type Finding = Snapshot['findings'][number];
 const ROOTED = new RegExp(`^\\{\\{\\s*${REPO_ROOT_VAR}\\s*\\}\\}/(?<path>[^{}%]+)$`);
 
 /** The repository file a module step names, as written or from `{{ afd_repo_root }}/`. */
-function moduleFile(module: string, params: unknown): { param: string; path: string } | undefined {
+function moduleFile(
+  module: string,
+  params: unknown,
+): { param: string; path: string; folder?: string } | undefined {
   const plain = localFileOf(module, params);
   if (plain) return plain;
   const spec = LOCAL_FILES[shortName(module).replace(/^ansible\.windows\./, '')];
@@ -60,12 +63,15 @@ export function repoFileFindings(doc: FlowDocument, files: ReadonlySet<string>):
           ? moduleFile(impl.ref, impl.params)
           : undefined;
     if (!file) continue;
-    const at = normal(file.path);
+    // `configs/{{ inventory_hostname }}.cfg`: only the folder is known (designers after 2.0.0-rc.10).
+    const folder = 'folder' in file ? file.folder : undefined;
+    const at = normal(folder ?? file.path);
     if (at === undefined || files.has(at)) continue;
+    if (folder && (!at || [...files].some((f) => f.startsWith(`${at}/`)))) continue;
     out.push({
       code: FILE_MISSING,
       severity: 'warning',
-      message: `"${node.title}" reads ${file.path}, which is not in the repository: a relative path is from the repository root when the flow runs`,
+      message: `"${node.title}" reads ${file.path}, ${folder ? `but the folder ${folder}` : 'which'} is not in the repository: a relative path is from the repository root when the flow runs`,
       path: file.param ? [...path, 'impl', 'params', file.param] : [...path, 'impl', 'ref'],
       node: node.id,
     } as Finding);
