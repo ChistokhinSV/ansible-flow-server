@@ -70,7 +70,9 @@ function sqliteFor(file: string): SqliteDatabase {
     text === null ? null : String(text).toLowerCase(),
   );
   return {
-    close: () => database.close(),
+    close: () => {
+      if (database.isOpen) database.close();
+    },
     prepare(text) {
       // AFS-523: a full disk ends the transaction by itself; rolling back what is not there would
       // fail, and hide what went wrong.
@@ -99,14 +101,17 @@ export function openDatabase(
 ): Database {
   if (config.kind === 'sqlite') {
     if (config.file !== ':memory:') mkdirSync(dirname(config.file), { recursive: true });
-    const db = new Kysely<Schema>({
-      dialect: new SqliteDialect({ database: sqliteFor(config.file) }),
-    });
+    const file = sqliteFor(config.file);
+    const db = new Kysely<Schema>({ dialect: new SqliteDialect({ database: file }) });
     return {
       kind: 'sqlite',
       db,
       ping: async () => void (await sql`select 1`.execute(db)),
-      close: () => db.destroy(),
+      close: async () => {
+        await db.destroy();
+        // Kysely leaves a database it never asked anything open (a restore refused at once).
+        file.close();
+      },
     };
   }
   const url = unnamed(config.url);
