@@ -10,6 +10,7 @@ import {
   iniFile,
   messageFrom,
   refusalWords,
+  removeGroupWords,
   usedByWords,
 } from '../../src/web/inventory';
 
@@ -834,6 +835,22 @@ describe('the inventory change set (AFS-302)', () => {
 });
 
 // AFS-357 R1E2-5: a host added into a folded group is shown: its groups unfold, up to `all`.
+describe('the question before a group is removed (CR-D9)', () => {
+  it('names the hosts that leave the inventory and the groups that stay', () => {
+    const model = {
+      groups: [],
+      hosts: [
+        { name: 'sw-edge-01', written: true, groups: ['edge'] },
+        { name: 'fw-01', written: true, groups: ['edge', 'core'] },
+      ],
+    };
+    const group = { name: 'edge', children: ['lab'] } as never;
+    expect(removeGroupWords(group, model)).toBe(
+      'Remove the group edge? Its hosts stay in their other groups. In no other group, so they leave the inventory: sw-edge-01. The groups in it stay: lab.',
+    );
+  });
+});
+
 describe('the tree after Add host', () => {
   it('unfolds the groups a host or group added is in', () => {
     const model = {

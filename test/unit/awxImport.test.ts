@@ -276,7 +276,12 @@ for (const [dbName, config] of databases)
         name: 'Nightly',
         cron: '0 2 * * *',
         timezone: 'Europe/Berlin',
+        limit: 'fw-01',
+        vars: ['ntp_server'],
+        notInputs: ['dry_run'],
+        secretVars: ['enable_secret'],
       });
+      expect(r.body).not.toContain('192.0.2.9');
       expect(item.schedules[1].unsupported).toBeTruthy();
       // Kept without the flow's text in the answer, and no secret.
       expect(r.body).not.toContain('text');
@@ -300,8 +305,14 @@ for (const [dbName, config] of databases)
           key: 'firewall-baseline',
         },
       ]);
-      expect(done.operations).toHaveLength(1);
+      expect(done.operations.map((o: { name: string }) => o.name)).toEqual([
+        'Firewall baseline',
+        'Firewall baseline (Nightly)',
+      ]);
       expect(done.schedules).toHaveLength(1);
+      expect(done.left.join('\n')).toMatch(
+        /"Nightly" had variables in AWX that are left out: enable_secret .*; dry_run/,
+      );
       expect(done.left.join('\n')).toMatch(/Lab vault/);
       expect(done.left.join('\n')).toMatch(/Second Tuesday" is not imported/);
       expect(done.left.join('\n')).toMatch(/Schedules are off/);
@@ -317,11 +328,22 @@ for (const [dbName, config] of databases)
         eeImage: 'registry.example.com/ee/network:2.19',
         credentials: [sshCred],
       });
-      const schedules = (
-        await call(omar, 'GET', `/api/v2/operations/${done.operations[0].id}/schedules`)
-      ).json();
+      // CR-S6: its limit and its variables, not the template's.
+      const own = done.operations[1].id;
+      expect((await call(omar, 'GET', `/api/v2/operations/${own}`)).json()).toMatchObject({
+        limit: 'fw-01',
+        mode: 'check',
+        inventory: 'inventories/lab-firewalls.yml',
+        credentials: [sshCred],
+      });
+      const schedules = (await call(omar, 'GET', `/api/v2/operations/${own}/schedules`)).json();
       const list = Array.isArray(schedules) ? schedules : schedules.schedules;
-      expect(list[0]).toMatchObject({ name: 'Nightly', enabled: false, cron: '0 2 * * *' });
+      expect(list[0]).toMatchObject({
+        name: 'Nightly',
+        enabled: false,
+        cron: '0 2 * * *',
+        inputs: { ntp_server: '192.0.2.9' },
+      });
       // One commit on the new branch, by the person; the project's branch did not move.
       const commit = (
         await call(omar, 'GET', `/api/v2/projects/${project.id}/commits/${done.commit}`)
@@ -337,7 +359,7 @@ for (const [dbName, config] of databases)
         source: 'Lab AWX',
         branch: 'awx-import-2026-11-29',
         commit: done.commit,
-        configurations: '1',
+        configurations: '2',
         schedules: '1',
       });
       const made = await listAudit(database.db, { action: 'schedule.create' });

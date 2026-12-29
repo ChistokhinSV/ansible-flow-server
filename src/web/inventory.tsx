@@ -69,6 +69,25 @@ const inFile = (op: Extract<Op, { op: 'set_var' | 'remove_var' }>, file: string)
   // `file` is newer than the types of the designer release this may be built with.
   ({ ...op, ...{ file } });
 
+/** What Remove asks of a group: the hosts it takes out of the inventory are named. */
+export function removeGroupWords(
+  group: ModelGroup,
+  model: Pick<InventoryModel, 'groups' | 'hosts'>,
+): string {
+  const names = (list: string[]) =>
+    list.length > 8
+      ? `${list.slice(0, 8).join(', ')} and ${list.length - 8} more`
+      : list.join(', ');
+  const gone = model.hosts
+    .filter((h) => h.groups.length === 1 && h.groups[0] === group.name)
+    .map((h) => h.name);
+  return [
+    `Remove the group ${group.name}? Its hosts stay in their other groups.`,
+    ...(gone.length ? [`In no other group, so they leave the inventory: ${names(gone)}.`] : []),
+    ...(group.children.length ? [`The groups in it stay: ${names(group.children)}.`] : []),
+  ].join(' ');
+}
+
 export interface InventoryAnswer extends InventoryView {
   branch: string;
   commit: string;
@@ -1419,7 +1438,7 @@ function Detail({
                   !(await ask(
                     host
                       ? `Remove ${host.name} from the inventory (every group it is in)?`
-                      : `Remove the group ${group?.name}? Its hosts stay in their other groups.`,
+                      : removeGroupWords(group as ModelGroup, model),
                     { yes: 'Remove', danger: true },
                   ))
                 )
