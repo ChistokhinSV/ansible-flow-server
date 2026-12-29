@@ -122,10 +122,16 @@ export async function stillNamed(
     const at = { id: r.id, name: r.name, project: r.project_key, workspace: r.workspace_key };
     const pinned = !!r.commit_id;
     const op = (where: string) => ({ operation: at, where, ...(pinned ? { pinned } : {}) });
-    if (r.run_limit) say(namesIn(r.run_limit), op('its limit'));
+    // R7W-2: its published form runs an older commit with these too: changed now, they would name
+    // what that commit's inventory does not have.
+    const kept = (where: string) => ({
+      ...op(where),
+      ...(r.form_title && r.form_enabled && r.form_commit ? { pinned: true } : {}),
+    });
+    if (r.run_limit) say(namesIn(r.run_limit), kept('its limit'));
     const own = values(r.inputs_json);
     for (const [name, start] of lists)
-      if (name in own) say(namesIn(own[name]), op(`its start value of ${name}`));
+      if (name in own) say(namesIn(own[name]), kept(`its start value of ${name}`));
       else say(namesIn(start), op(`the start value of ${name} in its flow`));
     if (r.form_title) {
       const form = (where: string) => ({
@@ -148,7 +154,7 @@ export async function stillNamed(
       }
     }
     const scope = scopeOfText(r.form_scope);
-    if (scope) say(scope.allow, op('the devices its runs may touch'));
+    if (scope) say(scope.allow, kept('the devices its runs may touch'));
     for (const s of schedules.filter((x) => x.config_id === r.id)) {
       const mine = s.commit_id ? await hostLists(r, s.commit_id) : lists;
       for (const [name, value] of Object.entries(values(s.inputs_json)))
