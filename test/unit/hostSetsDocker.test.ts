@@ -58,6 +58,7 @@ describe.skipIf(!image)('host sets of real stopped runs (AFS-256)', () => {
   let source: TestRepo;
   let ex: Executor;
   let git: Git;
+  let projectId = '';
   const configs: Record<string, string> = {};
 
   beforeAll(async () => {
@@ -96,6 +97,7 @@ describe.skipIf(!image)('host sets of real stopped runs (AFS-256)', () => {
         )
       ).id,
     )) as Project;
+    projectId = project.id;
     const lc = new LaunchConfigs(db, git);
     for (const [name, flowFile, inventory, devices] of [
       ['one', 'flows/edge.flow.yaml', 'inventory/one.yaml', DEVICES],
@@ -306,4 +308,43 @@ describe.skipIf(!image)('host sets of real stopped runs (AFS-256)', () => {
     expect(sets.notOk).toEqual(['localhost']);
     expect(line).toBe('The host did not go well: 1 not approved at Change approval');
   }, 600_000);
+
+  it.each([
+    ['sw-edge-01, sw-edge-02, sw-edge-03', '!sw-edge-02'],
+    ['all:!sw-edge-02:!sw-edge-04', undefined],
+    ['sw-edge-01:sw-edge-03', 'all:!sw-edge-02'],
+  ] as const)(
+    '%s with the limit %s runs through its approval, on the others (R6T5-1, R6T5-4)',
+    async (devices, limit) => {
+      const said = `${devices} limit ${limit}`;
+      const { id: config } = await new LaunchConfigs(database.db, git).create(projectId, {
+        name: said,
+        flowFile: 'flows/gate.flow.yaml',
+        inventory: 'inventory/one.yaml',
+        inputs: { devices },
+        mode: 'real',
+        ...(limit ? { limit } : {}),
+      });
+      const id = await start(config, false, 'real');
+      await until('the approval', async () =>
+        ['waiting', 'failed'].includes((await queue.get(id))?.state ?? ''),
+      );
+      expect((await queue.get(id))?.error ?? '', said).toBe('');
+      const [gate] = await gatesOf(database.db, id);
+      await decideGate(database.db, gate?.id as string, { status: 'approved', by: 'sam' });
+      await queue.resume(id);
+      await ex.fill();
+      await until('the end', async () =>
+        ['failed', 'succeeded'].includes((await queue.get(id))?.state ?? ''),
+      );
+      const run = await queue.get(id);
+      expect(run?.state, `${said}: ${run?.error}`).toBe('succeeded');
+      const view = (await queue.view(id)) as { summary?: { hosts?: string[] } } | undefined;
+      expect((view?.summary?.hosts ?? []).filter((h) => h !== 'localhost').sort(), said).toEqual([
+        'sw-edge-01',
+        'sw-edge-03',
+      ]);
+    },
+    300_000,
+  );
 });
