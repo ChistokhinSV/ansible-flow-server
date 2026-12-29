@@ -55,6 +55,11 @@ const META = '.afs-backup';
 const MIGRATION_TABLES = /^kysely_migration/;
 /** About as much of a table is held in memory at once: a run's row alone can be of megabytes. */
 const PAGE_BYTES = 4 * 1024 * 1024;
+/**
+ * R4T3-2: an archive is read this much at a time. By itself tar reads 16 MB and unpacks all of it at
+ * once: rows pack so well that this is hundreds of megabytes, and the restore was killed for them.
+ */
+const READ_BYTES = 128 * 1024;
 const PAGE = { first: 20, most: 500 };
 
 export interface Manifest {
@@ -446,6 +451,7 @@ export async function readManifest(file: string): Promise<Manifest> {
   let text: string | undefined;
   await tar.list({
     file,
+    maxReadSize: READ_BYTES,
     filter: (path: string) => path === `${META}/manifest.json`,
     onReadEntry: (entry: { on(e: 'data', f: (b: Buffer) => void): void }) => {
       const parts: Buffer[] = [];
@@ -530,7 +536,10 @@ async function keyFor(
     return { text: '' };
   }
   const inside = `${META}/${KEY_FILE}`;
-  await tar.extract({ file, cwd: staging, strict: true, preservePaths: false }, [inside]);
+  await tar.extract(
+    { file, cwd: staging, strict: true, preservePaths: false, maxReadSize: READ_BYTES },
+    [inside],
+  );
   const text = await readFile(join(staging, inside), 'utf8').catch(() => {
     throw new BackupError(`${file} says it holds the master key, and it is not in it`);
   });
@@ -590,6 +599,7 @@ async function unpackRepos(
       cwd: staging,
       strict: true,
       preservePaths: false,
+      maxReadSize: READ_BYTES,
       filter: checkedFirst,
     } as never);
     const repos = join(staging, 'repos');
@@ -738,6 +748,7 @@ export async function restore(
       cwd: config.dataDir,
       strict: true,
       preservePaths: false,
+      maxReadSize: READ_BYTES,
       filter: (path: string) => !checkedFirst(path),
     } as never);
 

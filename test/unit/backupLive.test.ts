@@ -276,6 +276,35 @@ describe('a backup beside people who save', () => {
     expect(await opened(dir)).toEqual({ a: known, b: other });
   });
 
+  it('R4T3-2: an archive is unpacked piece by piece, however well it is packed', async () => {
+    const dir = join(root, 'large');
+    const s = await server(dir, ['a']);
+    await s.database.close();
+    mkdirSync(join(dir, 'output'), { recursive: true });
+    // As rows and outputs are: packs to a tenth, so one read of 16 MB would be 150 MB at once.
+    const out = createWriteStream(join(dir, 'output', 'r1.log'));
+    for (let i = 0; i < 2400; i++) {
+      const piece = randomBytes(8 * 1024);
+      if (!out.write(Buffer.concat(Array(10).fill(piece)))) await once(out, 'drain');
+    }
+    await new Promise((done) => out.end(done));
+    const file = join(root, 'large.tar.gz');
+    await backup(s.config, file);
+    expect(statSync(file).size).toBeGreaterThan(16 * 1024 * 1024);
+    let most = 0;
+    const real = process.memoryUsage().arrayBuffers;
+    const watch = setInterval(() => {
+      most = Math.max(most, process.memoryUsage().arrayBuffers - real);
+    }, 2);
+    try {
+      await restore(configOf(join(root, 'large-to')), file);
+    } finally {
+      clearInterval(watch);
+    }
+    expect(statSync(join(root, 'large-to', 'output', 'r1.log')).size).toBe(2400 * 80 * 1024);
+    expect(most / 1024 / 1024).toBeLessThan(90);
+  }, 120_000);
+
   it('removes what a killed backup left, and not the folder of one that goes on', async () => {
     const dir = join(root, 'left');
     const s = await server(dir, ['a']);
