@@ -42,8 +42,8 @@ a run also ends there when the name of a waiting device holds the text of a secr
   - whoever changed the operation it runs (its flow, inventory, devices, inputs, mode,
     credentials, environment or its published form) after the schedule or the link was made.
 
-  They are not asked for the decision. Those who may decide read who set the schedule, who changed
-  the operation, or which signed link was used, beside who launched the run. **Run again** keeps this. A new name, a new
+  They are not asked for the decision. Those who may decide read which schedule started the run, who
+  set it, who changed the operation, or which signed link was used, beside who launched the run. **Run again** keeps this. A new name, a new
   description or pausing the schedule bars nobody, and neither does a change made after the run was
   launched. Who edits the flow in Git or a workspace inventory is not barred: the evidence below
   shows those changes.

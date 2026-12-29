@@ -6,8 +6,8 @@ import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
 import { causeOf, standingOf } from '../launch/standing';
 import type { Message } from './channels';
-import { adminContacts, contactsOfNames, operatorContacts, placesOf } from './recipients';
-import { enqueue } from './store';
+import { tell, untoldWords } from './instead';
+import { contactsOfNames, placesOf, untoldNames } from './recipients';
 import type { EventKind, RunNotify } from './types';
 
 type Db = Kysely<Schema>;
@@ -52,15 +52,13 @@ export async function tellNotLaunched(
     .executeTakeFirst();
   if (!place) return;
   const names = place.notify ? (JSON.parse(place.notify) as RunNotify).to : [];
-  let to = placesOf(
-    await contactsOfNames(db, [...(by.owner ? [by.owner] : []), ...names], {
-      workspace: place.workspace,
-      project: place.project,
-      flowFile: place.flowFile,
-    }),
-  );
-  if (!to.length) to = placesOf(await operatorContacts(db, place));
-  if (!to.length) to = placesOf(await adminContacts(db));
+  const flow = { workspace: place.workspace, project: place.project, flowFile: place.flowFile };
+  const all = [...(by.owner ? [by.owner] : []), ...names];
+  const to = placesOf(await contactsOfNames(db, all, flow));
+  const missing = untoldWords([
+    ...(by.owner ? [] : [{ name: by.ownerLogin, why: 'no longer exists' }]),
+    ...(to.length ? [] : await untoldNames(db, all, flow)),
+  ]);
 
   const kind = by.kind === 'schedule' ? 'schedule.refused' : 'link.refused';
   const where = `${place.workspaceName} / ${place.projectName}`;
@@ -102,10 +100,11 @@ export async function tellNotLaunched(
       : told.off || !standing
         ? causeOf(told.why)
         : standing.cause;
-  await enqueue(
+  await tell(
     db,
     { kind, message, dedupe: `${kind}:${by.id}:${by.changed}:${told.off ? 'off:' : ''}${cause}` },
     to,
+    { place: flow, missing, named: true, unasked: true },
   );
 }
 
@@ -113,7 +112,7 @@ async function launcherOf(db: Db, told: NotLaunched) {
   if (told.schedule) {
     const s = await db
       .selectFrom('schedule')
-      .select(['id', 'name', 'config_id', 'owner_id', 'updated_at'])
+      .select(['id', 'name', 'config_id', 'owner_id', 'owner_login', 'updated_at'])
       .where('id', '=', told.schedule)
       .executeTakeFirst();
     return s
@@ -123,6 +122,7 @@ async function launcherOf(db: Db, told: NotLaunched) {
           name: s.name,
           config: s.config_id,
           owner: await loginOf(db, s.owner_id),
+          ownerLogin: s.owner_login,
           changed: s.updated_at,
         }
       : undefined;
@@ -140,6 +140,7 @@ async function launcherOf(db: Db, told: NotLaunched) {
         name: t.name,
         config: t.config_id,
         owner: await loginOf(db, t.created_by),
+        ownerLogin: 'who made the link',
         changed: '',
       }
     : undefined;

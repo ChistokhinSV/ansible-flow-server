@@ -648,7 +648,10 @@ export function Home({ me }: { me: User }) {
           ? [
               [
                 'rejected',
-                <Link key="rejected" to={dayLink('rejected')}>{`${today.rejected} rejected`}</Link>,
+                <Link
+                  key="rejected"
+                  to={dayLink('rejected')}
+                >{`${today.rejected} not approved`}</Link>,
               ] as [string, ReactNode],
             ]
           : []),
@@ -706,7 +709,9 @@ export function Home({ me }: { me: User }) {
     ));
   // How long a run has waited for this person: a draft or the certificate does not wait so.
   const oldest = needs
-    .filter((i) => ['approval', 'paused', 'failed', 'contact', 'twice'].includes(i.kind))
+    .filter((i) =>
+      ['approval', 'paused', 'failed', 'contact', 'twice', 'not-launched'].includes(i.kind),
+    )
     .reduce<string | undefined>((o, i) => (!o || i.since < o ? i.since : o), undefined);
   const week = box?.week;
   const runners = box?.runners;
@@ -993,7 +998,9 @@ export function Home({ me }: { me: User }) {
           <li>
             <span className="label">Needs you</span>
             <span className={box.count ? 'number warn-text' : 'number'}>{box.count}</span>
-            <span className="sub">{oldest ? `oldest ${span(oldest)}` : 'nothing waits'}</span>
+            <span className="sub">
+              {oldest ? `oldest ${span(oldest)}` : box.count ? 'listed below' : 'nothing waits'}
+            </span>
           </li>
           <li>
             <span className="label">Runners</span>

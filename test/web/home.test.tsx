@@ -168,6 +168,20 @@ afterEach(() => {
 });
 
 describe('home, the inbox', () => {
+  it('one not decided in time is not said to be rejected (R4T6-14)', async () => {
+    routes = {
+      ...PROJECTS,
+      'GET /session': () => ({ body: dana }),
+      'GET /runs?limit=100': () => ({ body: [run(1, 'failed')] }),
+      'GET /approvals': () => ({ body: [] }),
+      'GET /inbox': () => ({ body: inbox([], { today: day({ runs: 1, real: 1, rejected: 1 }) }) }),
+    };
+    render(<App />);
+    expect(
+      (await screen.findByRole('link', { name: '1 not approved' })).getAttribute('href'),
+    ).toContain('rejected');
+  });
+
   it('greets, says the day in a sentence and four numbers, and lists what needs you with what you may do', async () => {
     const stepped: unknown[] = [];
     routes = {
@@ -490,6 +504,9 @@ describe('home, the inbox', () => {
         'li',
       ) as HTMLElement;
     const schedule = await row('At three');
+    // R4T6-14: "nothing waits" is not said beside two that do.
+    const needs = screen.getByText('Needs you', { selector: '.label' }).closest('li');
+    expect(needs?.textContent).toMatch(/oldest 3 h/);
     expect(schedule.textContent).toMatch(
       /schedule of Nightly backup · The flow has 1 error · refused 4 times, first /,
     );

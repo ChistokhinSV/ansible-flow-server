@@ -92,6 +92,10 @@ const comparison = obj(
   'How one thing compares: same, differs (and how; a secret input only that it differs) or not verified',
 );
 /** AFS-493: someone besides the launcher who decided what a run does. */
+const SCHEDULE_NAME = {
+  ...str,
+  description: 'The schedule that started its run, by name; empty when it is deleted since',
+};
 const RUN_CHANGER = obj({ id: str, login: str, what: of('schedule', 'operation') }, { name: str });
 /** AFS-407: how many of a run's hosts ended in one place. */
 const OUTCOME_COUNT = obj(
@@ -859,6 +863,7 @@ export const SCHEMAS = {
     {
       changedBy: listOf(RUN_CHANGER),
       signedLink: str,
+      schedule: SCHEDULE_NAME,
       deadline: time,
       message: str,
       intent: str,
@@ -870,6 +875,10 @@ export const SCHEMAS = {
       notHere: listOf(obj({ name: str, words: str }, { reason: str })),
       decidedByName: str,
       deciders: strings,
+      administrators: {
+        const: true,
+        description: 'An administrator who is none of `deciders` can decide it too',
+      },
       nobodyDecides: obj({}, { accessPage: str }),
       next: obj({}, { approved: str, rejected: str, timeout: str }),
       after: strings,
@@ -1067,7 +1076,13 @@ export const SCHEMAS = {
       gate: ref('Gate'),
       mayDecide: bool,
     },
-    { requestedByName: str, why: str, changedBy: listOf(RUN_CHANGER), signedLink: str },
+    {
+      requestedByName: str,
+      why: str,
+      changedBy: listOf(RUN_CHANGER),
+      signedLink: str,
+      schedule: SCHEDULE_NAME,
+    },
     'An approval as the inbox lists it',
   ),
   FlowSummary: obj(
@@ -1118,6 +1133,11 @@ export const SCHEMAS = {
       noMail: {
         const: true,
         description: 'This server has no mail server: nobody is told by mail',
+      },
+      untold: {
+        ...listOf(obj({ name: str, why: str })),
+        description:
+          'Those of `notify` nobody is told through now, and why. When it is all of them, whose the run is, the operators of the flow or the administrators are told instead',
       },
       where: {
         ...obj(
@@ -1239,7 +1259,11 @@ export const SCHEMAS = {
       inputs: textMap,
       missed: of('once', 'skip'),
       overlap: of('skip', 'queue'),
-      owner: person,
+      owner: obj(
+        { id: str, login: str },
+        { name: str, gone: of('disabled', 'deleted') },
+        'Whose grants it runs with; `gone`: they cannot sign in, so every fire is refused',
+      ),
       upcoming: listOf(time),
       createdBy: str,
       createdAt: time,
@@ -1522,7 +1546,14 @@ export const SCHEMAS = {
   ),
   UserReach: obj(
     USER_REACH.always,
-    USER_REACH.maybe,
+    {
+      ...USER_REACH.maybe,
+      leaving: obj(
+        {},
+        { tells: strings, schedules: strings, links: strings, approvals: strings },
+        'What depends on them, by name: operations that tell them, their schedules and signed links, approvals waiting for them',
+      ),
+    },
     'What one person reaches, workspace by workspace; an administrator reaches all, without rows',
   ),
   Draft: obj(
@@ -1581,7 +1612,13 @@ export const SCHEMAS = {
       attempts: int,
       createdAt: time,
     },
-    { run: str, nextAt: time, lastError: str, sentAt: time },
+    {
+      why: { ...str, description: 'Why this one is told, when nobody it was for can be' },
+      run: str,
+      nextAt: time,
+      lastError: str,
+      sentAt: time,
+    },
     'One message to one place, as the delivery log shows it',
   ),
   NotifySettings: obj(

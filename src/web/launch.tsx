@@ -1171,6 +1171,7 @@ function WillRun({
             <dt>Tells</dt>
             <dd>
               {notifyWords(c.notify)}
+              <Untold config={c} />
               {c.noMail && <span className="warn-text"> · {NO_MAIL}</span>}
             </dd>
           </>
@@ -1222,6 +1223,25 @@ const NO_MAIL =
 /** Whom a configuration's runs tell, and when. */
 const notifyWords = (notify: NonNullable<LaunchConfig['notify']>) =>
   `${notify.to.join(', ')}, ${notify.when === 'failed' ? 'when a run fails' : 'whenever a run ends'}`;
+
+/** R4T6-1: those it tells that cannot be told any more, and who is told when that is all of them. */
+export const untoldText = (c: Pick<LaunchConfig, 'notify' | 'untold'>): string | undefined => {
+  if (!c.notify || !c.untold?.length) return undefined;
+  const who = c.untold.map((u) => `${u.name} ${u.why}`).join(', ');
+  return c.untold.length < c.notify.to.length
+    ? `${who}: not told.`
+    : `${who}: instead, whose the run is is told, else the flow's operators, else the administrators.`;
+};
+
+function Untold({ config }: { config: LaunchConfig }) {
+  const text = untoldText(config);
+  return text ? (
+    <span className="warn-text" data-untold>
+      {' '}
+      · {text}
+    </span>
+  ) : null;
+}
 
 /** A configuration's settings, read: for who may not change them. */
 function SettingsFacts({
@@ -1291,6 +1311,7 @@ function SettingsFacts({
       <dt>Tells</dt>
       <dd>
         {c.notify ? notifyWords(c.notify) : 'nobody'}
+        <Untold config={c} />
         {c.notify && c.noMail && <span className="warn-text"> · {NO_MAIL}</span>}
       </dd>
       <dt>Changed</dt>
@@ -2278,7 +2299,12 @@ export function LaunchConfigPage({
                 : `${c.credentials.length} ${c.credentials.length === 1 ? 'credential' : 'credentials'}`}
           </span>
           {/* AFS-169: whom its runs tell, as the Settings tab says it. */}
-          {c.notify && <span>tells {notifyWords(c.notify)}</span>}
+          {c.notify && (
+            <span>
+              tells {notifyWords(c.notify)}
+              <Untold config={c} />
+            </span>
+          )}
         </p>
       )}
       {c.flowGone && (
@@ -3701,6 +3727,11 @@ function ConfigFields({
           )}
         </Labelled>
       </div>
+      {tellWhen && existing && untoldText(existing) && (
+        <p className="notice warn" role="status" data-untold>
+          {untoldText(existing)}
+        </p>
+      )}
       {tellWhen && existing?.noMail && (
         <p className="notice warn" role="status" data-no-mail>
           {NO_MAIL}

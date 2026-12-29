@@ -474,6 +474,32 @@ describe('schedules of an operation', () => {
     await waitFor(() => expect(within(box).queryByRole('alert')).toBeNull());
   });
 
+  it('one whose owner cannot sign in does not run: why, and the way on (R4T6-2)', async () => {
+    const gone = (how: string) => ({ ...weekdays, owner: { id: 'u9', login: 'rita', gone: how } });
+    routes = { ...page(dana, () => [gone('deleted')]), 'GET /users': () => ({ body: [dana] }) };
+    show(dana);
+    const one = await within(await section()).findByRole('article', { name: 'Weekdays at three' });
+    expect(within(one).getByRole('status').textContent).toBe(
+      'It does not run: its owner rita no longer exists. Hand it to a service account or yourself below.',
+    );
+    expect(within(one).getByText('Next').nextElementSibling?.textContent).toBe('does not run');
+    // No service account on this server: it is theirs to take.
+    routes['PATCH /operations/c1/schedules/s1'] = () => ({ body: weekdays });
+    fireEvent.change(await within(one).findByLabelText('Hand to a service account or yourself'), {
+      target: { value: dana.id },
+    });
+    fireEvent.click(within(one).getByRole('button', { name: 'Hand over' }));
+    await waitFor(() =>
+      expect(sent('PATCH /operations/c1/schedules/s1')).toEqual([{ owner: dana.id }]),
+    );
+    cleanup();
+    routes = page(omar, () => [gone('disabled')]);
+    show(omar);
+    expect((await screen.findByText(/It does not run/)).textContent).toContain(
+      'rita is disabled. An administrator can hand it to a service account, or enable them again.',
+    );
+  });
+
   it('an operator reads them and changes nothing', async () => {
     routes = page(omar, () => [weekdays]);
     show(omar);

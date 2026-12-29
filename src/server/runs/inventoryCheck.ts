@@ -209,6 +209,15 @@ def reason_of(path: str, said) -> str:
             why = re.sub(r"^Failed to parse inventory: ", "", m.group(2))
             found[m.group(1).rsplit(".", 1)[-1]] = why.strip()
     why = found.get(_plugin_for(path)) or next(reversed(list(found.values())), "")
+    # Ansible's words for a word after a host name, a ";" most often, tell nobody what to do. The word
+    # is left out: it can be a password.
+    why = re.sub(
+        r"Expected key=value host variable assignment, got: (;?).*",
+        lambda m: "after a host only # starts a comment, not ;"
+        if m.group(1)
+        else "a word after a host is not name=value",
+        why,
+    )
     if len(why) > 400:
         why = why[:400].rstrip() + "..."
     return why or "Ansible could not parse it"

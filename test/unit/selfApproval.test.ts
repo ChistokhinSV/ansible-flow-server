@@ -198,7 +198,12 @@ for (const [name, config] of databases) {
         changedBy: [{ login: 'pat', name: 'PAT', what: 'schedule' }],
         mayDecide: true,
         gate: { deciders: ['SAM (change-board)'] },
+        // R4T6-5: that a schedule started it, not dana by hand.
+        schedule: 'Nightly',
       });
+      expect((await call('sam', 'GET', `/runs/${run}/approvals`)).json()[0].schedule).toBe(
+        'Nightly',
+      );
       expect((await call('pat', 'GET', '/approvals')).json()[0]).toMatchObject({
         mayDecide: false,
       });

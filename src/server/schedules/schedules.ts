@@ -468,13 +468,22 @@ export class Schedules {
     if (!ids.length) return list;
     const users = await this.db
       .selectFrom('user_account')
-      .select(['id', 'name'])
+      .select(['id', 'name', 'disabled'])
       .where('id', 'in', ids)
       .execute();
-    const names = new Map(users.map((u) => [u.id, u.name]));
+    const owners = new Map(users.map((u) => [u.id, u]));
     return list.map((s) => {
-      const name = names.get(s.owner.id);
-      return name ? { ...s, owner: { ...s.owner, name } } : s;
+      const owner = owners.get(s.owner.id);
+      // R4T6-2: nobody it could run as: its next times are not when it runs.
+      const gone = !owner ? 'deleted' : owner.disabled ? 'disabled' : undefined;
+      return {
+        ...s,
+        owner: {
+          ...s.owner,
+          ...(owner?.name ? { name: owner.name } : {}),
+          ...(gone ? { gone } : {}),
+        },
+      };
     });
   }
 

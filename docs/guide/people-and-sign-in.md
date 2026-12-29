@@ -48,6 +48,9 @@ says how many are ticked but not saved yet; **Find** says when it matches no one
   cannot contain the login, and are stored as `argon2id` hashes. **After five wrong passwords for a
   login within 15 minutes, sign-in for that login waits.** Sessions expire after 8 hours idle (7
   days max), and the last administrator cannot be demoted, disabled or deleted.
+- **What depends on a person**: the question before **Disable** or **Delete** names the operations
+  that tell them of runs, their schedules and signed links (these stop) and the approvals that wait
+  for them.
 - **What is open ends too**: when access is taken away (a grant or group, a token revoked or past its
   end, a sign-out, a disabled account), a run, draft or project someone was following live stops
   within about a second. The run itself goes on. A page left open does not count as using a session.

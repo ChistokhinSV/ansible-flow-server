@@ -370,8 +370,12 @@ export function launcher(deps: LauncherDeps) {
       environment?: string;
       limit?: string;
       credentials: string[];
-      notify?: unknown;
+      notify?: { when: string; to: string[] };
+      untold?: { name: string; why: string }[];
     };
+    // R4T6-1: one that is gone cannot be told by a new operation: left out, and said.
+    const gone = (from.untold ?? []).filter((u) => /^(no longer|has no access)/.test(u.why));
+    const to = from.notify?.to.filter((n) => !gone.some((u) => u.name === n)) ?? [];
     const name = await deps.askName(`${from.name} (copy)`);
     if (!name) return;
     const reply = await call(`/api/v2/projects/${encodeURIComponent(from.project)}/operations`, {
@@ -385,7 +389,7 @@ export function launcher(deps: LauncherDeps) {
       environment: from.environment ?? null,
       limit: from.limit ?? null,
       credentials: from.credentials,
-      notify: from.notify ?? null,
+      notify: from.notify && to.length ? { when: from.notify.when, to } : null,
       mode: dialog.plan.mode,
       inputs: {
         ...Object.fromEntries(
@@ -399,7 +403,11 @@ export function launcher(deps: LauncherDeps) {
         ...inputs,
       },
     }).catch(() => undefined);
-    if (reply?.ok) return notify('info', `Saved as the operation "${name}".`);
+    if (reply?.ok)
+      return notify(
+        'info',
+        `Saved as the operation "${name}".${gone.length ? ` It does not tell ${gone.map((u) => `${u.name} (${u.why})`).join(', ')}.` : ''}`,
+      );
     notify(
       'error',
       reply?.status === 403

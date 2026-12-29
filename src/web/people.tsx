@@ -6,6 +6,7 @@
 // starts with its members and the workspaces that name it.
 
 import { Fragment, useEffect, useId, useRef, useState } from 'react';
+import type { Leaving } from '../server/access/types';
 import { actionEditAddress } from '../server/actions/types';
 import { PASSWORD_RULES, passwordProblem } from '../server/auth/passwordRules';
 import { flowTitle, LEVEL_NAME, throughWords, useFlowTitles } from './access';
@@ -521,6 +522,29 @@ function SetPassword({ user }: { user: User }) {
   );
 }
 
+/**
+ * R4T6-1: what depends on a person, as sentences for the question before they are disabled or
+ * deleted; empty when nothing does.
+ */
+export function leavingWords(leaving: Leaving | undefined): string {
+  const list = (names: string[]) =>
+    `${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`;
+  const parts: [string, string[] | undefined][] = [
+    ['Operations that tell them of runs', leaving?.tells],
+    ['Schedules of theirs, which stop', leaving?.schedules],
+    ['Signed links of theirs, which stop', leaving?.links],
+    ['Approvals that wait for them', leaving?.approvals],
+  ];
+  return parts.map(([what, names]) => (names?.length ? ` ${what}: ${list(names)}.` : '')).join('');
+}
+
+/** The same, read now; said also when it cannot be. */
+const readLeaving = (user: string): Promise<string> =>
+  api.userAccess(user).then(
+    (reach) => leavingWords(reach.leaving),
+    () => ' What depends on them could not be read.',
+  );
+
 /** Disable or enable, and delete; the reasons the server refuses are shown as it words them. */
 function Standing({ user, me, onChanged }: { user: User; me: User; onChanged(u: User): void }) {
   const [error, setError] = useState<string>();
@@ -559,7 +583,7 @@ function Standing({ user, me, onChanged }: { user: User; me: User; onChanged(u: 
               if (
                 !user.disabled &&
                 !(await ask(
-                  `Disable ${user.name || user.login}? They are signed out at once, cannot sign in, and their tokens stop working. Their grants are kept.`,
+                  `Disable ${user.name || user.login}? They are signed out at once, cannot sign in, and their tokens stop working. Their grants are kept.${await readLeaving(user.id)}`,
                   { yes: 'Disable', danger: true },
                 ))
               )
@@ -579,7 +603,7 @@ function Standing({ user, me, onChanged }: { user: User; me: User; onChanged(u: 
                 if (
                   !(await ask(
                     // AFS-366 (R3E1-5): by name, as Disable asks and the result says.
-                    `Delete ${user.name ? `${user.name} (${user.login})` : user.login}? Their tokens and grants go with them; the audit log keeps what they did.`,
+                    `Delete ${user.name ? `${user.name} (${user.login})` : user.login}? Their tokens and grants go with them; the audit log keeps what they did.${await readLeaving(user.id)}`,
                     { yes: 'Delete', danger: true },
                   ))
                 )

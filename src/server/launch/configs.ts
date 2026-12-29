@@ -13,7 +13,7 @@ import { environmentImage } from '../environments/image';
 import { errorsSentence, type FlowError } from '../flowErrors';
 import { checkFlow } from '../flows';
 import { namesWithoutAccess, unknownNames } from '../notify/recipients';
-import type { RunNotify } from '../notify/types';
+import type { RunNotify, Untold } from '../notify/types';
 import { type Git, refProblem } from '../projects/git';
 import { getProject, getWorkspace, type Project } from '../projects/store';
 import type { LastRun } from '../runs/cursor';
@@ -117,6 +117,11 @@ export interface LaunchConfig {
   credentialNames?: string[];
   /** R3T6-12: read by id only: this server has no mail server, so nobody is told by mail. */
   noMail?: true;
+  /**
+   * R4T6-1: read by id only: of `notify.to`, those nobody is told through now, and why. When it is
+   * all of them, whose the run is is told, else the flow's operators, else the administrators.
+   */
+  untold?: Untold[];
   environmentInfo?: { name: string; image?: string; why?: string };
   /** AFS-147: in the list and read by id: the flow is not in the repository any more. */
   flowGone?: string;
@@ -535,15 +540,23 @@ export class LaunchConfigs {
       if (input.notify.when !== 'failed' && input.notify.when !== 'ended')
         throw invalid('Runs tell when they fail, or whenever they end', 'notify');
       if (to.length > 20) throw invalid('At most 20 people or groups are told', 'notify');
-      const unknown = await unknownNames(this.db, to);
+      // R4T6-1: one it told already and that is gone since does not stop a change of the other
+      // settings: the pages say so beside the name, and who is told in their place.
+      const kept = new Set(current?.notify?.to.map((n) => n.toLowerCase()));
+      const added = to.filter((n) => !kept.has(n.toLowerCase()));
+      const unknown = await unknownNames(this.db, added);
       if (unknown.length)
         throw invalid(`No user or group ${unknown.slice(0, 3).join(', ')}`, 'notify');
       // AFS-145: a run's message says what it did: only to who may see the flow's runs.
-      const outside = await namesWithoutAccess(this.db, to, {
-        workspace: project.workspace,
-        project: project.id,
-        flowFile,
-      });
+      const outside = await namesWithoutAccess(
+        this.db,
+        flowFile === current?.flowFile ? added : to,
+        {
+          workspace: project.workspace,
+          project: project.id,
+          flowFile,
+        },
+      );
       if (outside.length)
         throw invalid(
           `${outside.slice(0, 3).join(', ')}${outside.length > 3 ? ' and others' : ''} ${outside.length === 1 ? 'has' : 'have'} no access to this flow: give a grant first, or leave them out`,

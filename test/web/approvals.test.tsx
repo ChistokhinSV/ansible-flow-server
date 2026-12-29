@@ -294,6 +294,7 @@ describe('approvals', () => {
       gate: gate({
         id: 'g-r2',
         run: 'r2',
+        notHere: [{ name: 'sw-edge-05', words: 'unreachable at Precheck' }],
         next: { approved: 'Upgrade' },
         evidence: {},
         deciders: [],
@@ -326,6 +327,10 @@ describe('approvals', () => {
     expect(found.textContent).toContain(
       '1 host did not get here: your decision is not about it.sw-edge-04: unreachable at Precheck (No route to host)',
     );
+    // R4T6-13: who only reads it has no decision to give.
+    expect(
+      screen.getByText('sw-edge-05: unreachable at Precheck').closest('div')?.textContent,
+    ).toMatch(/1 host did not get here: the decision is not about it/);
     answer = false;
     fireEvent.click(within(yours).getByRole('button', { name: /^Approve…/ }));
     await waitFor(() => expect(questions).toHaveLength(1));
@@ -617,6 +622,7 @@ describe('approvals', () => {
       {
         ...waiting('r1', true),
         requestedByName: 'Dana Ruiz',
+        schedule: 'Nightly upgrade',
         run: {
           ...waiting('r1', true).run,
           projectName: 'Edge',
@@ -626,6 +632,7 @@ describe('approvals', () => {
         },
         gate: gate({
           deciders: ['Change Board', 'Omar Haddad'],
+          administrators: true,
           next: { approved: 'Upgrade', rejected: 'Not approved' },
         }),
       },
@@ -644,7 +651,10 @@ describe('approvals', () => {
       'section',
     ) as HTMLElement;
     expect(within(yours).getByText('Dana Ruiz')).toBeTruthy();
-    expect(within(yours).getByText(/Who decides: Change Board or Omar Haddad/)).toBeTruthy();
+    expect(
+      within(yours).getByText(/Who decides: Change Board, Omar Haddad or an administrator/),
+    ).toBeTruthy();
+    expect(within(yours).getByText('The schedule "Nightly upgrade" started it.')).toBeTruthy();
     expect(within(yours).getByText(/Inputs:/).textContent).toMatch(/target_version = 7\.4\.2/);
     expect(within(yours).getByText(/real run/)).toBeTruthy();
     // The badge reads again once the page has its list: both say the same.

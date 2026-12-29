@@ -13,7 +13,7 @@ import { createGrant } from '../../src/server/access/grants';
 import { buildApp } from '../../src/server/app';
 import { listAudit } from '../../src/server/audit/store';
 import { createToken } from '../../src/server/auth/tokens';
-import { createUser } from '../../src/server/auth/users';
+import { createUser, deleteUser } from '../../src/server/auth/users';
 import type { Config } from '../../src/server/config';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
@@ -21,6 +21,7 @@ import { LaunchConfigs } from '../../src/server/launch/configs';
 import { createLogger, type Logger } from '../../src/server/log';
 import { Notifier } from '../../src/server/notify/notifier';
 import type { NotLaunched } from '../../src/server/notify/notLaunched';
+import { listDeliveries } from '../../src/server/notify/store';
 import { Git } from '../../src/server/projects/git';
 import { createProject, createWorkspace, getProject } from '../../src/server/projects/store';
 import { ProjectSync } from '../../src/server/projects/sync';
@@ -313,6 +314,10 @@ for (const [name, config] of databases) {
       );
       const handed = await call('dana', 'PATCH', at(`/${s.id}`), { owner: ids.ci });
       expect(handed.json().owner).toEqual({ id: ids.ci, login: 'ci', name: 'CI' });
+      // R4T6-16: the audit log says from whom to whom.
+      expect(
+        (await listAudit(db(), { action: 'schedule.change', result: 'ok' })).entries[0]?.detail,
+      ).toMatchObject({ changed: ['owner'], from: 'rita', to: 'ci' });
       await createGrant(db(), workspace, { user: 'rita', level: 'rw' }, 'test');
       // rita may change the schedule, not hand it on.
       expect((await call('rita', 'PATCH', at(`/${s.id}`), { owner: ids.rita })).statusCode).toBe(
@@ -757,6 +762,18 @@ for (const [name, config] of databases) {
       await fire();
       expect(await told()).toEqual(['schedule.refused omar Schedule "Nightly check" did not run']);
       expect((await waits('omar'))[0]?.notLaunched.why).toBe('Its owner rita is disabled');
+      // R4T6-2: the schedule says that it will not run; R4T6-1: the message says why he gets it.
+      expect((await call('omar', 'GET', at())).json()).toContainEqual(
+        expect.objectContaining({
+          id: s.id,
+          owner: expect.objectContaining({ login: 'rita', gone: 'disabled' }),
+        }),
+      );
+      expect((await listDeliveries(db(), { limit: 1 }))[0]?.why).toBe(
+        'You get this because nobody it was for can be told (rita is disabled), and you operate this flow.',
+      );
+      const leaving = (await call('dana', 'GET', `/users/${ids.rita}/access`)).json().leaving;
+      expect(leaving).toEqual({ schedules: ['Nightly check'] });
       expect(await waits('dana')).toHaveLength(1);
       await mail('omar', null);
       await db().deleteFrom('notification').execute();
@@ -772,6 +789,35 @@ for (const [name, config] of databases) {
       await sync.sync(project);
       expect((await call('rita', 'DELETE', at(`/${s.id}`))).statusCode).toBe(204);
       expect(await waits('dana')).toEqual([]);
+    });
+
+    it('one its operation tells who is gone does not stop a change of its other settings (R4T6-1)', async () => {
+      const operation = `/operations/${configId}`;
+      const { id } = await createUser(db(), { login: 'noor', name: 'Noor' });
+      await createGrant(db(), workspace, { user: 'noor', level: 'ro' }, 'test');
+      const set = (body: object) => call('rita', 'PATCH', operation, body);
+      const to = ['noor', 'omar'];
+      expect((await set({ notify: { when: 'failed', to } })).statusCode).toBe(200);
+      expect((await call('dana', 'GET', `/users/${id}/access`)).json().leaving).toEqual({
+        tells: ['Hello nightly'],
+      });
+      await deleteUser(db(), id);
+      const read = (await call('rita', 'GET', operation)).json();
+      expect(read.untold).toEqual([
+        { name: 'noor', why: 'no longer exists' },
+        { name: 'omar', why: 'has no email address or webhook' },
+      ]);
+      // The form sends the whole back.
+      const saved = await set({ description: 'Every night', notify: { when: 'ended', to } });
+      expect(saved.json()).toMatchObject({ description: 'Every night', notify: { to } });
+      // A name that was not there is still refused, and one taken out does not come back.
+      expect((await set({ notify: { when: 'ended', to: [...to, 'nora'] } })).json()).toMatchObject({
+        field: 'notify',
+        message: expect.stringContaining('nora'),
+      });
+      expect((await set({ notify: { when: 'ended', to: ['omar'] } })).statusCode).toBe(200);
+      expect((await set({ notify: { when: 'ended', to } })).statusCode).toBeGreaterThanOrEqual(400);
+      await set({ notify: null, description: null });
     });
 
     it('AFS-150: a schedule whose flow is gone is turned off at its fire, saying why', async () => {

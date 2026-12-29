@@ -14,6 +14,7 @@ import type { ApprovalFields } from '@ansible-flow/core/flow/types';
 import type { RunApproval } from '@ansible-flow/core/protocol';
 import type { Kysely } from 'kysely';
 import type { Access } from '../access/grants';
+import { recordAudit } from '../audit/store';
 import { isOutage } from '../db/outage';
 import type { Schema } from '../db/schema';
 import { hostsChanged } from '../inventories/store';
@@ -754,8 +755,26 @@ export async function decidersOf(
   const ids = except.map((e) => e.id);
   if (gate.approvers.length) {
     const names = await namesOf(db, gate.approvers);
+    // R4T6-13: one who is deleted or disabled since does not decide it.
+    const wanted = gate.approvers.map((a) => a.toLowerCase());
+    const [people, groups] = await Promise.all([
+      db
+        .selectFrom('user_account')
+        .select('login')
+        .where('login', 'in', wanted)
+        .where('disabled', '=', 0)
+        .execute(),
+      db.selectFrom('user_group').select('name').execute(),
+    ]);
+    const there = new Set([
+      ...people.map((p) => p.login),
+      ...groups.map((g) => g.name.toLowerCase()),
+    ]);
     for (const a of gate.approvers)
-      if (!except.some((e) => e.login.toLowerCase() === a.toLowerCase()))
+      if (
+        there.has(a.toLowerCase()) &&
+        !except.some((e) => e.login.toLowerCase() === a.toLowerCase())
+      )
         out.push(names.get(a.toLowerCase()) ?? a);
     return apartFrom(db, out, ids);
   }
@@ -911,6 +930,22 @@ export async function nobodyDecides(
       .execute()
   ).filter((p) => !except.includes(p.id));
   if (people.some((p) => p.is_admin === 1)) return false;
+  return !(await grantedDecides(db, approvers, place, except));
+}
+
+/**
+ * R4T6-3: whether anybody who can sign in may decide it by a grant, not only as an administrator:
+ * without one the administrators are asked, who are told of no other approval.
+ */
+export async function grantedDecides(
+  db: Db,
+  approvers: readonly string[],
+  place: { workspace: string; project: string; flowFile: string },
+  except: readonly string[],
+): Promise<boolean> {
+  const people = (
+    await db.selectFrom('user_account').select(['id', 'login']).where('disabled', '=', 0).execute()
+  ).filter((p) => !except.includes(p.id));
   const grants = await db
     .selectFrom('access_grant')
     .select('principal_id')
@@ -930,7 +965,7 @@ export async function nobodyDecides(
     .innerJoin('user_group', 'user_group.id', 'group_member.group_id')
     .select(['group_member.user_id as user', 'user_group.id', 'user_group.name'])
     .execute();
-  return !people.some((p) => {
+  return people.some((p) => {
     const groups = members.filter((m) => m.user === p.id);
     return (
       (holders.has(p.id) || groups.some((g) => holders.has(g.id))) &&
@@ -1058,6 +1093,25 @@ export const timeOutGate = (queue: GateQueue, gate: Gate, now = new Date()): Pro
     now,
   );
 
+/** R4T6-16: the audit log has who decided every other approval: that nobody did is there too. */
+export async function timeOutSaid(db: Db, gate: Gate, now = new Date()): Promise<void> {
+  const run = await db
+    .selectFrom('run')
+    .select(['number', 'flow_name'])
+    .where('id', '=', gate.run)
+    .executeTakeFirst();
+  if (!run) return;
+  await recordAudit(db, {
+    at: now.toISOString(),
+    actor: null,
+    source: 'server',
+    action: 'approval.time-out',
+    object: { type: 'run', id: gate.run, name: `${run.flow_name} #${run.number}` },
+    result: 'ok',
+    detail: { approval: gate.node.title, decision: 'timed out' },
+  }).catch(() => undefined);
+}
+
 /**
  * Gates whose time ran out time out: the server decides them so, and their runs go on, the
  * waiting hosts through the approval's timeout port. Resolves with the runs that went on.
@@ -1072,6 +1126,7 @@ export async function timeOutDue(
   const went: string[] = [];
   for (const gate of await dueGates(db, now)) {
     if (!(await timeOutGate(queue, gate, now))) continue;
+    await timeOutSaid(db, gate, now);
     went.push(gate.run);
     timedOut?.(gate.run, gate.id);
   }

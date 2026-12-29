@@ -26,6 +26,13 @@ the schedule was changed; scenarios that did not pass are told once for each com
 people has an address, the flow's operators are told, then the administrators. A time skipped because
 the schedule says so (**skip** after downtime or while its run goes) is not told.
 
+**When everybody a message is for is gone** (deleted, disabled, without an address or without access
+to the flow, or a group with nobody left in it), it goes to whose the run is, else to the flow's
+operators, else to the administrators. The message and the delivery log say why they get it; when
+nobody at all has an address, the log says **told to nobody** and why. An approval that nobody else
+can both decide and be told of is told to the administrators: who may decide it stays the same. The
+operation's page says which of its recipients is gone; it can still be changed and saved.
+
 ## Email, webhooks and signing
 
 - **Email (SMTP)**: administrators configure SMTP (`STARTTLS` on `587`, `TLS` on `465`, or local

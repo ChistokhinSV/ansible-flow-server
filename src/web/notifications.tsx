@@ -352,15 +352,23 @@ function DeliveryLog({
                     {d.recipient}
                     {/* AFS-144: a test is sent to an address, not a person: said once. */}
                     <div className="muted">
-                      {d.target === d.recipient ? d.channel : `${d.channel}: ${d.target}`}
+                      {!d.target
+                        ? ''
+                        : d.target === d.recipient
+                          ? d.channel
+                          : `${d.channel}: ${d.target}`}
                     </div>
+                    {/* R4T6-1: told in place of others: why. */}
+                    {d.why && <div className="muted">{d.why}</div>}
                   </td>
                   <td>
                     <span className={`badge ${TONE[d.status] ?? ''}`}>
                       {d.status === 'pending'
                         ? 'being tried'
                         : d.status === 'failed'
-                          ? 'given up'
+                          ? d.target
+                            ? 'given up'
+                            : 'told to nobody'
                           : 'sent'}
                     </span>
                     {d.attempts > 1 && <div className="muted">{d.attempts} tries</div>}
@@ -372,7 +380,7 @@ function DeliveryLog({
                         Next try <Time at={d.nextAt} />
                       </div>
                     )}
-                    {d.status === 'failed' && (
+                    {d.status === 'failed' && d.target && (
                       <div>
                         <button
                           type="button"

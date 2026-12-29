@@ -389,6 +389,8 @@ for (const [name, config] of databases) {
         token[login] = (await createToken(db(), ids[login] as string, { name: 't' })).token;
       const managers = await createGroup(db(), { name: 'managers' });
       await setMembers(db(), managers.id, [ids.gail as string]);
+      const board = await createGroup(db(), { name: 'change-board' });
+      await setMembers(db(), board.id, [ids.approver as string]);
       const give = (login: string, level: 'ro' | 'operator' | 'rw' | 'approve') =>
         createGrant(db(), net.id, { user: login, level }, 'dana');
       await give('wanda', 'rw');
@@ -797,6 +799,13 @@ for (const [name, config] of databases) {
         'Say hello',
       ]);
       expect((mine.body.ask as string[])[0]).toMatch(/wanda \(who published this operation\)/);
+      // R4T6-6: nobody is sent to a person who cannot sign in.
+      const wanda = (disabled: 0 | 1) =>
+        db().updateTable('user_account').set({ disabled }).where('login', '=', 'wanda').execute();
+      await wanda(1);
+      const gone = await call('mia', 'GET', `/api/v2/operations/published/runs/${run}`);
+      expect(gone.body.ask).toEqual([expect.stringMatching(/^the administrator/)]);
+      await wanda(0);
       // AFS-176: not shared with another who may only run it; the full run page for who may
       // see the run.
       expect((await call('gail', 'GET', `/api/v2/operations/published/runs/${run}`)).status).toBe(

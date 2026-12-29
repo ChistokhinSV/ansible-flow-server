@@ -1050,10 +1050,27 @@ const stoppedWord = (h: Pick<HostAt, 'after' | 'waiting' | 'inside'>) =>
 
 interface HostLine {
   host: string;
+  /** R4T6-4: its approval let it go no further: nothing went wrong there. */
+  notApproved?: 'rejected' | 'timed out';
   words: string;
   tone: string;
   /** What went wrong, when it did. */
   why?: { task: string; msg?: string };
+}
+
+/**
+ * R4T6-4: how many hosts did not get to a good end, each in its own words: the ones an approval
+ * stopped are not the ones that failed or were not reached.
+ */
+export function badHostWords(lines: readonly HostLine[]): string {
+  const bad = lines.filter((l) => l.tone === 'bad-text');
+  const count = (n: number, words: string) => (n ? [`${n} ${words}`] : []);
+  const of = (how?: HostLine['notApproved']) => bad.filter((l) => l.notApproved === how).length;
+  return [
+    ...count(of('rejected'), 'not approved'),
+    ...count(of('timed out'), 'not decided in time'),
+    ...count(of(), 'with a problem'),
+  ].join(', ');
 }
 
 /**
@@ -1095,10 +1112,16 @@ export function hostLines(
         tone: 'bad-text',
         why: { task: plainWhy(f.task), ...(f.msg ? { msg: failureWords(f.msg) } : {}) },
       });
-  for (const [host, reason] of Object.entries(summary?.outcome ?? {}))
+  // The host sets say it of each host; before they are read, a host ended by its flow in a run
+  // that was decided against is taken for one of those.
+  const decided = new Map((sets?.failed ?? []).map((h) => [h.host, h.notApproved]));
+  const guessed = against === 'rejected' || against === 'timed out' ? against : undefined;
+  for (const [host, reason] of Object.entries(summary?.outcome ?? {})) {
+    const notApproved = sets ? decided.get(host) : guessed;
     if (!problem.has(host))
       problem.set(host, {
         host,
+        ...(notApproved ? { notApproved } : {}),
         // AFS-146: a host ended by a rejection ended there because of it, not because Ansible
         // failed: "Ended at Not approved (rejected)".
         words: against
@@ -1106,6 +1129,7 @@ export function hostLines(
           : plainWhy(reason),
         tone: 'bad-text',
       });
+  }
   // AFS-304: at a debug run's failure pause the hosts that failed the step, and why (the run's
   // summary has them only once the run goes on, or not at all when it is stopped there).
   for (const f of view.step?.paused?.failed ?? []) {
@@ -2010,7 +2034,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
   const lines = view
     ? hostLines(devicesOnly(view, run.controllerSteps), run.state, run.decidedAgainst, offer?.sets)
     : [];
-  const failed = lines.filter((l) => l.tone === 'bad-text').length;
+  const bad = badHostWords(lines);
   // AFS-258: a run paused before its first step counts the hosts waiting there.
   const hostCount = lines.length || ((step ?? view?.step)?.paused?.hosts.length ?? 0);
   const whys = lines.filter((l) => l.why);
@@ -2356,16 +2380,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
               <>
                 {' '}
                 · {hostCount} {hostCount === 1 ? 'host' : 'hosts'}
-                {failed > 0 && (
-                  <span className="bad-text">
-                    , {failed}{' '}
-                    {run.decidedAgainst === 'rejected'
-                      ? 'not approved'
-                      : run.decidedAgainst
-                        ? 'not decided in time'
-                        : 'with a problem'}
-                  </span>
-                )}
+                {bad && <span className="bad-text">, {bad}</span>}
               </>
             )}
             {/* AFS-147: targets Ansible dropped are said, also on a run that went well; named on

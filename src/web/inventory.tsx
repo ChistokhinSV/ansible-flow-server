@@ -680,7 +680,7 @@ export function InventoryEditor({
             problems={model.problems.filter((p: Said) => !p.goesOn)}
           />
           <Problems
-            head="Ansible reads these lines, but not as they look:"
+            head="These lines do not stop Ansible, but are not what they look like:"
             problems={model.problems.filter((p: Said) => p.goesOn)}
           />
           <div className="inv-main">

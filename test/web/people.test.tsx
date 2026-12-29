@@ -332,6 +332,28 @@ describe('People and groups', () => {
     // AFS-366 (R3E1-5): the question names the person, with the login people sign in with.
     expect(questions[0]).toMatch(/^Delete Omar Haddad \(omar\)\?/);
     expect(window.location.pathname).toBe('/admin/people');
+    // R4T6-1: nothing depends on them that was read: said, not passed over.
+    expect(questions[0]).toContain('What depends on them could not be read.');
+
+    // What stops or goes unheard with them is in the question; the rest is not.
+    routes['GET /users/u2/access'] = () => ({
+      body: {
+        admin: false,
+        workspaces: [],
+        leaving: {
+          tells: ['Backup', 'Patch', 'Reboot', 'Upgrade', 'VLANs'],
+          schedules: ['Nightly'],
+          approvals: ['Approve the change of Patch #7'],
+        },
+      },
+    });
+    open('/admin/people/u2');
+    fireEvent.click(await screen.findByRole('button', { name: 'Disable' }));
+    await waitFor(() => expect(questions).toHaveLength(2));
+    expect(questions[1]).toContain(
+      'Operations that tell them of runs: Backup, Patch, Reboot and 2 more. Schedules of theirs, which stop: Nightly. Approvals that wait for them: Approve the change of Patch #7.',
+    );
+    expect(questions[1]).not.toContain('Signed links');
   });
 
   it('a service account gets its tokens here, shown once; it has no password', async () => {

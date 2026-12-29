@@ -1071,6 +1071,23 @@ describe('a run', () => {
     expect(screen.getByText(/1 not approved/)).toBeTruthy();
     cleanup();
 
+    // R4T6-4: a host that was not reached did not get to the approval: it is not counted there.
+    routes['GET /runs/r1/view'] = () => {
+      const seen = view({ localhost: 'Ended at [not-approved] Not approved (outcome: failed)' });
+      return {
+        body: {
+          ...seen.body,
+          summary: { ...seen.body.summary, unreachable: ['sw-edge-01'] },
+        },
+      };
+    };
+    window.history.replaceState(null, '', '/runs/r1');
+    render(<App />);
+    expect((await screen.findByText(/not approved, /)).textContent).toMatch(
+      /1 not approved, 1 with a problem/,
+    );
+    cleanup();
+
     routes['GET /runs/r1'] = () => ({ body: { ...run, state: 'waiting' } });
     routes['GET /runs/r1/view'] = () => view({});
     render(<App />);
