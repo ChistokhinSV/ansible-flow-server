@@ -110,7 +110,8 @@ git clone -c http.sslCAInfo=/path/to/server-certificate.pem https://flows.exampl
 ```
 
 - **Permissions**: `ro` on the workspace clones and fetches; `rw` pushes (for mirrored projects,
-  pushes forward to the upstream repository first).
+  pushes forward to the upstream repository first). A push you stop, or a save that takes too long,
+  is no longer sent on; what the upstream repository had received whole by then may still count there.
 - **Branch protection**: **the project's active branch** (`gitRef`, `main` by default) cannot be
   deleted or force-pushed (history rewritten) through the server. Other branches allow force-pushes
   and deletion, and only branches (not tags) are pushed through the server.

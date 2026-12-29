@@ -3,7 +3,12 @@
 // read at a commit, and served to git clients. The git program does the work; this file is
 // about calling it safely: no shell, no prompts, no settings of the machine or its user, a time
 // limit on every call, and only addresses the server is willing to fetch from.
-import { type ChildProcessWithoutNullStreams, execFile, spawn } from 'node:child_process';
+import {
+  type ChildProcess,
+  type ChildProcessWithoutNullStreams,
+  execFile,
+  spawn,
+} from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
   chmodSync,
@@ -25,6 +30,7 @@ import {
   LOG_FORMAT,
   parseLog,
 } from '@ansible-flow/node/history/gitLog';
+import { endTree } from '@ansible-flow/node/run/exec';
 import * as tar from 'tar';
 import { sshUserProblem } from '../secrets/kinds';
 import { hideSaid } from '../secrets/said';
@@ -380,6 +386,18 @@ export function redirectedTo(url: string, location: string): string {
   to.username = from.username;
   return to.href;
 }
+
+/**
+ * R6T8-2: ends a git with all it started: its hook, the hook's own `git push`, the program that
+ * talks to the source. Ending git alone left those at work, and what was said to have failed
+ * arrived at the source minutes later. Resolves when they are gone. `group`: it leads one.
+ */
+export async function endGit(child: ChildProcess, group = false): Promise<void> {
+  if (child.pid && child.exitCode === null && child.signalCode === null)
+    await endTree(child.pid, { group: group && GROUPS, graceMs: 2_000 });
+}
+/** Windows has no process groups; there the tree is ended by who started whom. */
+const GROUPS = process.platform !== 'win32';
 
 /** What a git client asks the server to run. */
 export type GitService = 'upload-pack' | 'receive-pack';
@@ -916,24 +934,29 @@ export class Git {
     },
   ): Promise<Buffer> {
     return new Promise((resolve, reject) => {
+      let ending: Promise<void> | undefined;
+      const timer = setTimeout(() => {
+        ending = endGit(child);
+      }, options.timeoutMs);
       const child = execFile(
         'git',
         [...this.base(), ...args],
         {
           cwd: options.cwd,
-          timeout: options.timeoutMs,
           maxBuffer: options.maxBytes ?? 16 * 1024 * 1024,
           encoding: 'buffer',
           windowsHide: true,
           env: this.env(options.env),
         },
-        (error, stdout, stderr) => {
+        async (error, stdout, stderr) => {
+          clearTimeout(timer);
           if (!error) return resolve(stdout);
+          await ending;
           if ((error as { code?: string }).code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER')
             return reject(new GitError('Git gave more than was asked for', 'maxBuffer'));
           const said = scrub(stderr.toString('utf8'));
           if (this.othersRepo(said)) return reject(new NotOwner());
-          const timedOut = (error as { killed?: boolean }).killed === true;
+          const timedOut = ending !== undefined;
           const ssh = timedOut ? undefined : sshReason(said);
           reject(
             new GitError(
@@ -2063,7 +2086,8 @@ export class Git {
 
   /**
    * Starts git's side of a fetch or a push: the client's request goes to its input, its output
-   * is the answer. The caller ends it when the client goes away or it takes too long.
+   * is the answer. The caller ends it (`endGit`, as a group) when the client goes away or it takes
+   * too long.
    */
   serve(
     projectId: string,
@@ -2094,6 +2118,7 @@ export class Git {
       ],
       {
         windowsHide: true,
+        detached: GROUPS,
         env: this.env({
           ...(options.protocol ? { GIT_PROTOCOL: options.protocol } : {}),
           ...(push
