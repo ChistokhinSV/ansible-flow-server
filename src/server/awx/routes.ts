@@ -662,6 +662,8 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
               if (s.unsupported) {
                 const own = [
                   ...(s.limit ? [`limit ${s.limit}`] : []),
+                  ...(s.check ? ['job type check'] : []),
+                  ...(s.leftSettings ?? []),
                   ...(s.vars?.length ? [`variables ${s.vars.join(', ')}`] : []),
                   ...lost,
                 ];
@@ -680,16 +682,25 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
                 left.push(
                   `${item.name}: the schedule "${s.name}" had variables in AWX that are left out: ${lost.join('; ')}`,
                 );
+              if (s.leftSettings?.length)
+                left.push(
+                  `${item.name}: the schedule "${s.name}" had settings in AWX that are left out: ${s.leftSettings.join(', ')}`,
+                );
               try {
                 // CR-S6: a schedule has no limit here, and on the template's operation it would run
-                // on more hosts than AWX did. So it gets an operation that has its limit.
+                // on more hosts than AWX did. So it gets an operation that has its limit. The same
+                // for one AWX runs as a check (R6T1-4): the template's operation may be set to Real.
                 const config =
-                  s.limit && s.limit !== item.limit
+                  (s.limit && s.limit !== item.limit) || s.check
                     ? await operation(
                         nextConfigName(`${item.name.slice(0, 50)} (${s.name.slice(0, 40)})`, names),
-                        s.limit,
+                        s.limit ?? item.limit,
                       )
                     : base;
+                if (s.check)
+                  left.push(
+                    `${item.name}: AWX runs the schedule "${s.name}" as a check: leave its operation "${config.name}" in mode Check`,
+                  );
                 const at = s.onceAt && s.timezone ? zonedToUtc(s.onceAt, s.timezone) : undefined;
                 const made = await deps.schedules.create(
                   config,

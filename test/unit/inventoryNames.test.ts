@@ -279,6 +279,30 @@ describe('a change of an inventory with such names', () => {
     expect(plain.text).toContain('[a]\nfw-01 ansible_host=192.0.2.1\nx\n');
   });
 
+  it('a moved group changes no address and goes not into itself (R6T1-5, R6T1-6)', async () => {
+    // Refused with a designer that cannot do it, done right with one that can.
+    const two =
+      'all:\n  children:\n    site_a:\n      hosts:\n        fw-01:\n          ansible_host: 192.0.2.10\n    dmz:\n      hosts:\n        fw-01:\n          ansible_host: 192.0.2.99\n';
+    const moved = await plan('h.yml', two, { op: 'move_group', group: 'site_a', to: 'dmz' });
+    if ('error' in moved) expect(moved.error).toMatch(/ansible_host of fw-01 would change/);
+    else expect(moved.text).not.toContain('192.0.2.10');
+    const plain = await plan('h.yml', two.replace('.99', '.10'), {
+      op: 'move_group',
+      group: 'site_a',
+      to: 'dmz',
+    });
+    expect('error' in plain).toBe(false);
+    const data = await readInventory(
+      memoryFs({
+        'inv/10-a.yml': 'all:\n  children:\n    firewalls:\n      children:\n        site_a:\n',
+        'inv/20-b': '[switches]\nsw-edge-01\n\n[site_a]\nap-7\n\n[switches:children]\nfirewalls\n',
+      }),
+      'inv',
+    );
+    const loop = planNamed(data, [{ op: 'move_group', group: 'switches', to: 'site_a' }]);
+    expect('error' in loop && loop.error).toMatch(/a group cannot hold itself/);
+  });
+
   it.each([files[0], files[1]])('keeps each word as it is written (%s)', async (path, text) => {
     const renamed = await plan(path, text, { op: 'rename_host', host: 'bare', to: 'core-01' });
     expect(renamed.text).toBe(text.replace('bare:2222', 'core-01:2222'));

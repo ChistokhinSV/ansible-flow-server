@@ -98,6 +98,13 @@ describe('AWX import words', () => {
     expect(scheduleOwnWords({ ...base, unsupported: 'x', secretVars: ['token'] })).toBe(
       'its limit is fw-01; it sets site; token left out (looks like a secret)',
     );
+    // R6T1-4: one AWX runs as a check, on the template's limit.
+    expect(
+      scheduleOwnWords(
+        { ...base, cron: '0 2 * * *', vars: [], check: true, leftSettings: ['verbosity 2'] },
+        'fw-01',
+      ),
+    ).toBe('on an operation of its own, in mode Check as in AWX; verbosity 2 left out');
   });
 });
 

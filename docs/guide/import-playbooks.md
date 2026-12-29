@@ -181,7 +181,9 @@ four steps:
      by name.
    - **Schedules**: "every Saturday at 02:00, Europe/Berlin", made **turned off**, with the
      variables AWX gives them that are inputs of the flow. A schedule with a limit of its own gets
-     an operation of its own with that limit. Secret-looking variables, those the flow has no input
+     an operation of its own with that limit, and one AWX runs as a check gets one that stays in
+     Check. One that runs only some tags, or on another inventory or branch than its template, is
+     not made but listed: a schedule here would run the whole flow. Secret-looking variables, those the flow has no input
      for, and a rule the server's schedules cannot say ("every second Tuesday") are left out and
      listed.
    - **Into a new branch**: `awx-import-<date>` (`awx-import-<date>-2` and on when that branch
