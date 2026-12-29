@@ -318,6 +318,23 @@ describe('a publication with a scope (AFS-437)', () => {
     expect(JSON.parse(entry.detail_json ?? '{}')).toMatchObject({ engineering: true });
   });
 
+  it('a limit does not hide the devices of a launch that starts nothing (CR-C1)', async () => {
+    const runs = async () => (await database.db.selectFrom('run').select('id').execute()).length;
+    const before = await runs();
+    for (const limit of ['fw-01,@scope.ini', 'fw-01:@scope.ini', '@scope.ini', 'fw-01,ungrouped'])
+      for (const way of ['launch', 'check']) {
+        const got = await call('lina', 'POST', `${op()}/${way}`, {
+          inputs: { devices: 'all' },
+          limit,
+        });
+        expect(await runs(), `${way} ${limit}`).toBe(before);
+        expect(got.statusCode, got.body).toBe(/@/.test(limit) ? 422 : 409);
+      }
+    const held = { inputs: { devices: 'all' }, limit: 'fw-01' };
+    const run = await call('lina', 'POST', `${op()}/launch`, held);
+    expect(run.statusCode, run.body).toBe(201);
+  });
+
   it('runs a run again only inside the scope it has now', async () => {
     const first = await call('lina', 'POST', `${op()}/launch`, { inputs: { devices: 'fw-01' } });
     expect(first.statusCode, first.body).toBe(201);
