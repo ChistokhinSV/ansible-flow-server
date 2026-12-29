@@ -179,11 +179,17 @@ that was first. A second one serves its pages but takes no runs, for its own wor
 ones, fires no schedules and builds nothing; its log and the queue say so, and its `/readyz` is
 `degraded`. It also refuses to save files, to commit drafts, to change branches and to take a git
 push: the commit would be missing on the server that has the work. A remote worker that reaches it
-keeps its reports and sends them again, until it reaches the server that has the work. It takes the work over only when the first one has said nothing for two minutes, and
-gives it back when that one returns (within a minute); after a day it keeps it. A server that starts
+keeps its reports and sends them again, until it reaches the server that has the work. It takes the
+work over only when the first one has said nothing for two minutes, and gives it back when that one
+returns (within a minute); after a day it keeps it. A server that starts
 again on its own data folder does not wait for a crash or a stop of its own, nor does a new
 container started beside the old one on the same volume. A copy of a data folder counts as the same
 folder and is not told apart, and servers of an earlier version do not take part: stop those first.
+
+When the database goes away in the middle of a save, the answer says that the change is made, with
+its commit, but not written down yet. Do not make it again: the pages and the runs follow by
+themselves, within half a minute after the database answers. Until then a launch waits or is
+refused, and never runs the older commit. Only the list of pushes can lack that entry.
 
 The log and the [audit log](audit.md) say what was held. Only `restore` does this: a copy of the
 data folder or of the database put back by other means looks like an ordinary restart, and the

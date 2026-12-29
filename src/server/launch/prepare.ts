@@ -422,6 +422,8 @@ export async function prepareLaunch(
   let project = await getProject(deps.db, config.project);
   if (!project) return fail('The project is gone');
   if (look && project.gitUrl) project = (await deps.sync.sync(project.id)) ?? project;
+  // R5T4-1: never an older commit than the branch the pages show; refused when that cannot be known.
+  project = (await deps.sync.level(project.id)) ?? project;
 
   // Which commit: what the launch says, else what the configuration says, else the project's.
   if (request.ref && request.commit) return fail('Name a branch or a commit, not both', 'commit');

@@ -580,6 +580,21 @@ export async function recordSync(
     .execute();
 }
 
+/**
+ * R5T4-1: the commit the server's copy of a source is at, without a word on the source: it was not
+ * asked. Only while the project still names that source and branch.
+ */
+export async function recordCommit(db: Db, project: Project, commit: string): Promise<void> {
+  await db
+    .updateTable('project')
+    .set({ commit_id: commit })
+    .where('id', '=', project.id)
+    .where('git_url', '=', project.gitUrl ?? '')
+    .where('git_ref', '=', project.gitRef)
+    .where('commit_id', 'is not', null)
+    .execute();
+}
+
 /** The projects whose source it is time to look at again. */
 export async function dueProjects(db: Db, at = new Date()): Promise<Project[]> {
   return (await listProjects(db)).filter(

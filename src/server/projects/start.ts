@@ -16,7 +16,7 @@ import { extract } from 'tar-stream';
 import type { Schema } from '../db/schema';
 import { LaunchConfigs } from '../launch/configs';
 import type { Git } from './git';
-import { getProject, type Project, ProjectError, recordPushes } from './store';
+import { getProject, type Project, ProjectError } from './store';
 import type { ProjectSync } from './sync';
 
 /** A file of the start: its bytes, and whether it is a program (mode 100755). */
@@ -366,8 +366,7 @@ export async function startProject(
       author: { name: by.name, email: row?.email ?? `${by.login}@users.ansible-flow-server` },
       message: `Start ${project.key} from ${what}\n`,
     });
-    await recordPushes(deps.db, project.id, by, [{ ref: project.gitRef, to: made }], 'start');
-    await deps.sync.refresh(project.id);
+    await deps.sync.landed(project, { ref: project.gitRef, to: made }, by, 'start');
     return made;
   });
   return { project: (await getProject(deps.db, project.id)) ?? project, commit, files: files.size };

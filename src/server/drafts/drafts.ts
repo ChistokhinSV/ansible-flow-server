@@ -29,7 +29,7 @@ import { layoutLevel, shownLayout, shownPositions } from '../layout/autoLayout';
 import type { Logger } from '../log';
 import { FLOW_FILE } from '../projects/flows';
 import type { Git } from '../projects/git';
-import { getProject, type Project, recordPushes } from '../projects/store';
+import { getProject, type Project } from '../projects/store';
 import type { ProjectSync } from '../projects/sync';
 import { notUtf8 } from '../projects/utf8';
 import {
@@ -1375,14 +1375,12 @@ export class Drafts {
       project.gitUrl ? { url: project.gitUrl, auth: await sync.auth(project) } : undefined,
     );
     // AFS-136: a save is a push through this server, listed with the others.
-    await recordPushes(
-      this.deps.db,
-      project.id,
+    await sync.landed(
+      project,
+      { ref: project.gitRef, from: head, to: commit },
       { id: by.id, login: by.login },
-      [{ ref: project.gitRef, from: head, to: commit }],
       'save',
     );
-    await sync.refresh(project.id);
     await this.drop(id);
     const coAuthors = others.map((p) => p.name);
     this.tell(id, { kind: 'saved', commit, by, coAuthors });

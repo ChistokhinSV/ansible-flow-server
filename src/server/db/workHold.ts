@@ -118,8 +118,13 @@ export class WorkHold {
    * The commit would be in this server's folder only, and the database would name it to the server
    * that has the work. The database is asked, not `holds`: a machine that slept or was cut off
    * finds out here, before the change. It counts as this server's look, so another one waits anew.
+   * R5T4-1: `unknown` is no answer about whose the work is: never taken for "another server's".
    */
-  async notChanging(): Promise<string | undefined> {
+  async notChanging(): Promise<string | { unknown: string } | undefined> {
+    const unknown = {
+      unknown:
+        'Nothing was changed: the database of this server does not answer. Try again in a moment.',
+    };
     this.asking ??= (async () => {
       // Asked before `start` was through: the pages are served a moment earlier.
       if (!this.folder) this.folder = await folderId(this.dir);
@@ -131,9 +136,11 @@ export class WorkHold {
       await this.within(this.asking);
     } catch (e) {
       this.log.warn({ err: e }, 'A change was refused: whose work the database has is not known');
-      return 'Nothing was changed: the database of this server does not answer. Try again in a moment.';
+      return unknown;
     }
     if (this.holds) return undefined;
+    // The row changed under the look, or was not there: no other server has been seen.
+    if (!this.seen) return unknown;
     return 'Nothing was changed: another server works on the database of this one, and what is saved here would be missing there. Use that server. If it is gone, this one takes over within some two minutes: then try again.';
   }
 

@@ -13,7 +13,7 @@ import { defaultBody, defaultMessage } from './changeWords';
 import { type Git, GitError, MAX_FILE_BYTES, refProblem, type TreeEntry } from './git';
 import { missingFiles } from './notHeld';
 import { archiveFiles, fileAndFolder, MAX_FILES } from './start';
-import { type Project, recordPushes } from './store';
+import type { Project } from './store';
 import type { ProjectSync } from './sync';
 
 /** Text a page may send as one file's new content. */
@@ -331,7 +331,9 @@ export async function saveFiles(
     throw new FilesRefused('invalid', `More than ${MAX_CHANGES} changes in one save`);
   return deps.sync.changing(project.id, async () => {
     // A project with a source: where its branch is now, so nothing is pushed over.
+    // R5T4-1: a hosted one: runs follow its branch before "unchanged" is said of it.
     if (project.gitUrl) await deps.sync.refresh(project.id);
+    else await deps.sync.leveled(project.id);
     const head = await branchHead(deps, project, input.branch);
     if (!head.commit) {
       // AFS-113: a hosted project with no commit at all (a new flow in an empty project): the
@@ -400,14 +402,12 @@ export async function saveFiles(
       commit,
       project.gitUrl ? { url: project.gitUrl, auth: await deps.sync.auth(project) } : undefined,
     );
-    await recordPushes(
-      deps.db,
-      project.id,
+    await deps.sync.landed(
+      project,
+      { ref: head.branch, from: head.commit, to: commit },
       by,
-      [{ ref: head.branch, from: head.commit, to: commit }],
       'files',
     );
-    await deps.sync.refresh(project.id);
     return { branch: head.branch, commit, files: touched };
   });
 }
@@ -442,8 +442,7 @@ async function firstCommit(
     author: { name: by.name, email: row?.email ?? `${by.login}@users.ansible-flow-server` },
     message: `${subject}\n`,
   });
-  await recordPushes(deps.db, project.id, by, [{ ref: branch, to: commit }], 'files');
-  await deps.sync.refresh(project.id);
+  await deps.sync.landed(project, { ref: branch, to: commit }, by, 'files');
   return { branch, commit, files: touched };
 }
 
