@@ -31,6 +31,14 @@ import { flowOfSource, refuseDamaged, repositoryIO } from '../drafts/startFrom';
 import { freeFlow, repoInventories } from '../firstCheck/repo';
 import { valueText } from '../launch/values';
 import type { Git } from '../projects/git';
+import {
+  keepingSchedules,
+  madeOfOwn,
+  type OwnMade,
+  type ScheduleOwn,
+  schedulesInFile,
+  withOwn,
+} from './scheduleOwn';
 
 /** At most this many templates in one import. */
 export const MAX_TEMPLATES = 50;
@@ -61,6 +69,10 @@ export interface ScheduleItem {
   unsupported?: string;
   /** The schedule's own limit: it is made on an operation of its own, which has it. */
   limit?: string;
+  /** R6T1-4: AWX runs it as a check, its template not: an operation of its own, in mode Check. */
+  check?: true;
+  /** Other settings of its own that are left out, in words ("verbosity 2"). */
+  leftSettings?: string[];
   /** Its own variables by name: those it keeps, those that look secret, those the flow lacks. */
   vars?: string[];
   secretVars?: string[];
@@ -308,14 +320,19 @@ async function readTemplate(
       t.kind === 'job'
         ? await jobTemplateFromApi(from.api, t.id)
         : await workflowFromApi(from.api, t.id);
-    return { src, schedules: await schedulesFromApi(from.api, t.kind, t.id) };
+    const { reader, raw } = keepingSchedules(from.api);
+    const schedules = await schedulesFromApi(reader, t.kind, t.id);
+    return { src, schedules: withOwn(schedules, raw) };
   }
   const name = t.name ?? '';
   const src =
     t.kind === 'job' ? jobTemplateFromExport(from.file, name) : workflowFromExport(from.file, name);
   return {
     src,
-    schedules: schedulesFromExport(from.file as never, name, t.kind),
+    schedules: withOwn(
+      schedulesFromExport(from.file as never, name, t.kind),
+      schedulesInFile(from.file, name, t.kind),
+    ),
   };
 }
 
@@ -401,7 +418,11 @@ export const scheduleValues = (s: ScheduleSource, inputs: Inputs): Record<string
   );
 
 /** A schedule as the server's schedules can say it, or why not. */
-export function scheduleItem(s: ScheduleSource, inputs: Inputs = {}): ScheduleItem {
+export function scheduleItem(
+  s: ScheduleSource,
+  inputs: Inputs = {},
+  own: OwnMade = {},
+): ScheduleItem {
   const names = Object.keys(s.extraVars ?? {});
   const vars = names.filter((k) => Object.hasOwn(inputs, k));
   const notInputs = names.filter((k) => !Object.hasOwn(inputs, k));
@@ -412,8 +433,13 @@ export function scheduleItem(s: ScheduleSource, inputs: Inputs = {}): ScheduleIt
     ...(vars.length ? { vars } : {}),
     ...(notInputs.length ? { notInputs } : {}),
     ...(s.secretVars?.length ? { secretVars: s.secretVars } : {}),
+    ...(own.check ? { check: own.check } : {}),
+    ...(own.leftSettings ? { leftSettings: own.leftSettings } : {}),
   };
-  if ('unsupported' in s.when) return { ...base, unsupported: s.when.unsupported };
+  const rule = 'unsupported' in s.when ? s.when.unsupported : undefined;
+  if (rule || own.unsupported)
+    return { ...base, unsupported: [rule, own.unsupported].filter(Boolean).join('; ') };
+  if ('unsupported' in s.when) return base; // Said above; for the types.
   if ('once' in s.when) return { ...base, onceAt: s.when.at, timezone: s.when.timezone };
   return { ...base, cron: s.when.cron, timezone: s.when.timezone };
 }
@@ -562,7 +588,9 @@ export async function previewItems(
             },
           }
         : {}),
-      schedules: schedules.map((s) => scheduleItem(s, inputs)),
+      schedules: schedules.map((s) =>
+        scheduleItem(s, inputs, madeOfOwn((s as { own?: ScheduleOwn }).own, src)),
+      ),
       scheduleValues: schedules.map((s) => scheduleValues(s, inputs)),
       text: made.text,
       values: settings.extraVars,

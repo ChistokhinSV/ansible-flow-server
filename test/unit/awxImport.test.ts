@@ -23,6 +23,7 @@ import {
   prunePreviews,
 } from '../../src/server/awx/imports';
 import { zonedToUtc } from '../../src/server/awx/routes';
+import { keepingSchedules, withOwn } from '../../src/server/awx/scheduleOwn';
 import type { Config } from '../../src/server/config';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
@@ -500,6 +501,62 @@ for (const [dbName, config] of databases)
       ).json();
       expect(config.inventory).toBe('inventories/lab-firewalls.yml');
     });
+
+    it('R6T1-4: a schedule AWX runs as a check, in part or elsewhere is no ordinary one', async () => {
+      const exported = JSON.parse(readFileSync(join(FIXTURES, 'export.json'), 'utf8'));
+      const schedule = (name: string, set: object) => ({
+        name,
+        rrule: 'DTSTART:20270101T020000Z RRULE:FREQ=DAILY;INTERVAL=1',
+        unified_job_template: { name: 'Firewall baseline', type: 'job_template' },
+        ...set,
+      });
+      const other = { name: 'Edge upgrade', type: 'workflow_job_template' };
+      for (const t of exported.job_templates) delete t.related.schedules;
+      exported.schedules = [
+        schedule('Plain', { job_type: null, job_tags: '', inventory: null }),
+        schedule('Plain', { job_type: 'check', unified_job_template: other }),
+        schedule('Dry', { job_type: 'check', verbosity: 2 }),
+        schedule('Pre', { job_tags: 'pre' }),
+        schedule('Rest', { skip_tags: 'reload' }),
+        schedule('Lab two', { inventory: { name: 'Lab two' } }),
+        schedule('Same', { inventory: { name: 'Lab firewalls' } }),
+      ];
+      const file = Buffer.from(JSON.stringify(exported)).toString('base64');
+      const r = await call(omar, 'POST', `/api/v2/projects/${project.id}/awx/previews`, {
+        source: { file },
+        templates: [{ kind: 'job', name: 'Firewall baseline' }],
+        branch: 'awx-import-schedules',
+      });
+      expect(r.statusCode, r.body).toBe(201);
+      type Item = { name: string; check?: boolean; unsupported?: string; leftSettings?: string[] };
+      const items = r.json().items[0].schedules as Item[];
+      const of = (name: string) => items.find((s) => s.name === name);
+      expect(of('Dry')).toMatchObject({ check: true, leftSettings: ['verbosity 2'] });
+      expect(of('Pre')?.unsupported).toMatch(/only the tasks tagged pre/);
+      expect(of('Rest')?.unsupported).toMatch(/without the tasks tagged reload/);
+      expect(of('Lab two')?.unsupported).toMatch(/on the inventory Lab two/);
+      for (const name of ['Plain', 'Same'])
+        expect([of(name)?.check, of(name)?.unsupported]).toEqual([undefined, undefined]);
+      const made = await call(omar, 'POST', `/api/v2/awx-imports/${r.json().id}/import`, {
+        branch: 'awx-import-schedules',
+        inventories: { 'Lab firewalls': 'inventories/lab-firewalls.yml' },
+      });
+      expect(made.statusCode, made.body).toBe(201);
+      const done = made.json();
+      const [base, dry] = done.operations as { id: string; name: string }[];
+      expect(dry?.name).toMatch(/\(Dry\)$/);
+      const on = (name: string) =>
+        done.schedules.find((s: { name: string }) => s.name === name)?.operation;
+      expect([on('Plain'), on('Same'), on('Dry')]).toEqual([base?.id, base?.id, dry?.id]);
+      expect([on('Pre'), on('Rest'), on('Lab two')]).toEqual([undefined, undefined, undefined]);
+      const left = done.left.join('\n');
+      expect(left).toMatch(/"Pre" is not imported .*tagged pre/);
+      expect(left).toMatch(/runs the schedule "Dry" as a check: leave its operation/);
+      expect((await call(omar, 'GET', `/api/v2/operations/${dry?.id}`)).json()).toMatchObject({
+        mode: 'check',
+        limit: 'fw-01,fw-02',
+      });
+    });
   });
 
 describe('AWX mappings in words', () => {
@@ -522,6 +579,21 @@ describe('AWX mappings in words', () => {
       type: 'aws',
       choices: [],
     });
+  });
+
+  it("R6T1-4: reads a schedule's own settings with a designer that does not, over the API", async () => {
+    const row = { name: 'Dry', rrule: 'x', job_type: 'check', inventory: 5, diff_mode: true };
+    const { reader, raw } = keepingSchedules({
+      get: async <T>() => ({}) as T,
+      all: async <T>() => [row] as T[],
+    });
+    await reader.all('/api/v2/job_templates/7/schedules/');
+    const read = { name: 'Dry', rrule: 'x', enabled: true, when: { unsupported: 'x' } };
+    const own = { jobType: 'check', inventory: '#5', other: ['diff mode on'] };
+    expect(withOwn([read], raw)).toEqual([{ ...read, own }]);
+    // A designer that reads it: as it says.
+    const said = { ...read, own: { tags: 'pre' } };
+    expect(withOwn([said], raw)).toEqual([said]);
   });
 
   it('says a schedule in words and a local time in UTC', () => {

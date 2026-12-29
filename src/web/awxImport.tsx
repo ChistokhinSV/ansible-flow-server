@@ -76,6 +76,8 @@ export interface PreviewItem {
     timezone?: string;
     unsupported?: string;
     limit?: string;
+    check?: boolean;
+    leftSettings?: string[];
     vars?: string[];
     secretVars?: string[];
     notInputs?: string[];
@@ -148,15 +150,21 @@ export function scheduleOwnWords(s: PreviewItem['schedules'][number], limit?: st
   const said = s.unsupported
     ? [
         ...(s.limit ? [`its limit is ${s.limit}`] : []),
+        ...(s.check ? ['it is a check'] : []),
         ...(s.vars?.length ? [`it sets ${s.vars.join(', ')}`] : []),
       ]
     : [
-        ...(own ? [`on an operation of its own, limited to ${s.limit}`] : []),
+        ...(own || s.check
+          ? [
+              `on an operation of its own${s.check ? ', in mode Check as in AWX' : ''}${own ? `, limited to ${s.limit}` : ''}`,
+            ]
+          : []),
         ...(s.vars?.length ? [`with ${s.vars.join(', ')}`] : []),
       ];
   if (s.secretVars?.length) said.push(`${s.secretVars.join(', ')} left out (looks like a secret)`);
   if (s.notInputs?.length)
     said.push(`${s.notInputs.join(', ')} left out (not an input of the flow)`);
+  if (s.leftSettings?.length) said.push(`${s.leftSettings.join(', ')} left out`);
   return said.join('; ');
 }
 
