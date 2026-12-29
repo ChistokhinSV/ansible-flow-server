@@ -6,12 +6,14 @@
 
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import { hostNames } from '../server/launch/hostNames';
+import type { UnusedValue } from '../server/launch/unused';
 import { valueText } from '../server/launch/values';
 import { atLeast, useProjectAccess } from './access';
 import { type Action, ApiError, api } from './api';
 import { useChangedSince } from './changedSince';
 import { holdUnsaved, Link } from './router';
 import { Labelled, Loading, messageOf, useFocusLanding, useLoad } from './ui';
+import { UnusedValues } from './unusedValues';
 
 /** A flow input as the launch form reads it. */
 export interface ValueInput {
@@ -78,12 +80,19 @@ export function ActionValues({
   configPage,
   action,
   inputs,
+  unused,
+  published,
+  onSettled,
 }: {
   config: string;
   configName: string;
   configPage: string;
   action: Action;
   inputs: ValueInput[];
+  /** R6T7-4: values it keeps that the flow has no input for. */
+  unused?: UnusedValue[] | undefined;
+  published?: string | undefined;
+  onSettled?(): void;
 }) {
   const id = useId();
   const stored = useLoad(() => api.launchConfig(config), [config]);
@@ -229,6 +238,19 @@ export function ActionValues({
         These are the start values of the operation <Link to={configPage}>{configName}</Link>: a
         launch from its Launch tab starts with them too.
       </p>
+      <UnusedValues
+        config={config}
+        name={configName}
+        inputs={startValues}
+        unused={unused}
+        fields={inputs}
+        published={published}
+        mayChange={mayChange}
+        onChanged={() => {
+          stored.reload();
+          onSettled?.();
+        }}
+      />
       {asked.length > 0 && (
         <>
           <h3 className="values-head">Asked when it runs</h3>

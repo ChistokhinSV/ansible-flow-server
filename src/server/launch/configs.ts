@@ -531,6 +531,15 @@ export class LaunchConfigs {
     );
     for (const [key, value] of doc ? Object.entries(inputs) : []) {
       const field = fields.get(key);
+      // R6T7-4: one kept from before the flow changed does not stop a change of the other
+      // settings: its launches are, and its page takes it away or moves it.
+      if (
+        (!field || field.secret) &&
+        flowFile === current?.flowFile &&
+        key in current.inputs &&
+        JSON.stringify(current.inputs[key]) === JSON.stringify(value)
+      )
+        continue;
       if (!field) throw invalid(`The flow has no input ${key.slice(0, 60)}`, key);
       if (field.secret)
         throw invalid(

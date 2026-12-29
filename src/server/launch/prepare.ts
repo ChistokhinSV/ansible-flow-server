@@ -52,6 +52,7 @@ import { type SavedAt, savedAt } from './savedAt';
 import type { ModuleTask } from './setters';
 import type { StepDevices } from './stepDevices';
 import { type TypedHosts, typedHostsOf } from './typedHosts';
+import { type UnusedValue, unusedValues, unusedWords } from './unused';
 import { emptyValue, givenValue, runsWhenEmpty, valueText } from './values';
 import { type Assigned, type GroupBy, mergeAssigned, type WaySet } from './ways';
 import {
@@ -145,6 +146,8 @@ export interface LaunchRequest {
    * check): the flow run in place of the operation's. Never taken from a request.
    */
   flowFile?: string;
+  /** Unpushed work sent from VS Code (the server's own mark, as `flowFile`). */
+  unpushed?: true;
 }
 
 export interface Problem {
@@ -261,6 +264,8 @@ export type FormField = LaunchField & {
 export interface LaunchForm {
   /** R6T7-2: the publication and the commit it is pinned to: who may not change the flow runs that. */
   published?: { title: string; commit: string };
+  /** R6T7-4: values the operation keeps that this flow has no input for: a launch is refused. */
+  unused?: UnusedValue[];
   commit: string;
   ref?: string;
   flow: PreparedLaunch['flow'];
@@ -610,12 +615,24 @@ export async function prepareLaunch(
   const unasked = mode === 'real' ? approvalProblem(flow.doc, config.flowFile) : undefined;
   if (unasked) problems.push({ message: unasked });
   const known = new Set(fields.map((f) => f.name));
+  const stored = (await deps.queue?.storedInputs?.(config.id)) ?? {};
   for (const name of Object.keys(request.inputs ?? {}))
     if (!known.has(name))
       problems.push({ field: name, message: `The flow has no input ${name.slice(0, 60)}` });
+  // R6T7-4: nor does the operation keep a value the flow would leave out without a word. A run
+  // again has its run's inputs; a dev run tries a flow the operation is not told of yet.
+  if (!request.exact) {
+    const unused = unusedValues(fields, config.inputs, Object.keys(stored));
+    if (unused.length) form.unused = unused;
+    for (const value of request.unpushed ? [] : unused)
+      if (value.why === 'gone' || !request.inputs?.[value.name]?.trim())
+        problems.push({
+          field: value.name,
+          message: unusedWords(value, config.name, pinned ? commit : undefined),
+        });
+  }
   // AFS-400: a secret input the configuration has stored is the run's, unless the launch gives
   // one of its own. An input that is not secret (any more) never takes a stored value.
-  const stored = (await deps.queue?.storedInputs?.(config.id)) ?? {};
   for (const field of fields)
     if (field.secret && stored[field.name] !== undefined) field.stored = true;
   const typed = Object.fromEntries(

@@ -906,6 +906,7 @@ export function registerLaunch(
       ...rest,
       commit: bundle.commit,
       mode: 'check',
+      unpushed: true,
       ...(bundle.flowFile ? { flowFile: bundle.flowFile } : {}),
     };
   };

@@ -192,6 +192,10 @@ Open an operation's **Launch** tab (or click **Run** directly on a flow's canvas
   **Keep as start values** (`rw`) to save non-secret form edits back to the operation. Launching
   another branch or commit than the operation's requires `rw`. The start values, the hosts offered
   and the devices named are then read at that branch or commit, once you leave its field.
+- **A value whose input is gone**: when a flow loses or renames an input the operation keeps a value
+  for, nothing starts (a launch, a schedule or the published form), so the flow's own default never
+  takes its place unseen. The refusal names the value; the save of the flow says it, and the
+  **Launch** tab and the form's **Values** offer to remove it or move it to another input.
 - **A secret input** (an API token, a licence key) is typed hidden and is never a start value.
   With `rw`, **Store this value** under it keeps what you typed with the operation:
   encrypted with the server's key, never shown again, masked in the run's output. Launches,

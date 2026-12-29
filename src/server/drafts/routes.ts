@@ -34,13 +34,14 @@ import type {
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
 import { accessOf, atLeast } from '../access/grants';
+import { afterSave } from '../actions/afterSave';
 import { KEEP_ALIVE_MS, sayAlive } from '../api/streams';
 import { signedIn } from '../auth/guards';
 import type { SessionUser } from '../auth/sessions';
 import type { Schema } from '../db/schema';
 import { environmentImage } from '../environments/image';
 import { FlowError, snapshotOf } from '../projects/flows';
-import { GitError } from '../projects/git';
+import { type Git, GitError } from '../projects/git';
 import type { RepoRoles } from '../projects/roles';
 import { getProject } from '../projects/store';
 import type { CatalogState } from '../runs/catalogs';
@@ -111,34 +112,6 @@ const STATUS: Record<DraftError['code'], number> = {
   invalid: 400,
 };
 
-/**
- * R3T6-14: the published operations that run this flow of the project's branch at one commit, and
- * not at the one just saved: the save changes nothing for who runs them.
- */
-async function publishedBehind(
-  db: Kysely<Schema>,
-  projectId: string,
-  file: string,
-  commit: string,
-): Promise<{ name: string; commit: string }[]> {
-  const branch = (await getProject(db, projectId))?.gitRef;
-  const rows = await db
-    .selectFrom('launch_config')
-    .select(['name', 'git_ref', 'commit_id', 'form_commit'])
-    .where('project_id', '=', projectId)
-    .where('flow_file', '=', file)
-    .where('form_title', 'is not', null)
-    .where('form_enabled', '=', 1)
-    .orderBy('name')
-    .execute();
-  return rows.flatMap((r) => {
-    const runs = r.form_commit ?? r.commit_id;
-    return runs && runs !== commit && (!r.git_ref || r.git_ref === branch)
-      ? [{ name: r.name, commit: runs }]
-      : [];
-  });
-}
-
 const editorOf = (u: SessionUser): Editor => ({ id: u.id, login: u.login, name: u.name });
 
 export function registerDrafts(
@@ -156,6 +129,8 @@ export function registerDrafts(
     roles?: RepoRoles;
     /** AFS-451: a repository file at a commit, for a script step's text (the designer's `script`). */
     files?: { read(projectId: string, commit: string, path: string): Promise<Buffer | undefined> };
+    /** What a save leaves behind on an older commit is read from the repository. */
+    git?: Git;
     /** How long a save waits for the others' typing (tests: shorter). */
     flushMs?: number;
   },
@@ -670,11 +645,16 @@ export function registerDrafts(
       const of = await drafts.get(request.params.id);
       try {
         const done = await drafts.save(request.params.id, { ...editorOf(me), email }, options);
-        const stillOn =
-          of && !done.unchanged
-            ? await publishedBehind(deps.db, of.project, of.file, done.commit).catch(() => [])
-            : [];
-        return { ...done, ...(stillOn.length ? { stillOn } : {}) };
+        const project = of && !done.unchanged ? await getProject(deps.db, of.project) : undefined;
+        const left =
+          of && project && deps.git
+            ? await afterSave(deps.db, deps.git, project, {
+                branch: project.gitRef,
+                commit: done.commit,
+                files: [of.file, ...(done.added ?? [])],
+              }).catch(() => ({}))
+            : {};
+        return { ...done, ...left };
       } catch (e) {
         // AFS-149: the pages ask for clashes as an answer, not a refusal (a 409 is a console error).
         if (answerConflicts && e instanceof DraftError && e.code === 'conflict')

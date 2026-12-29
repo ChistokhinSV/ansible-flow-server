@@ -96,6 +96,7 @@ import {
   useReveal,
   WorkspaceName,
 } from './ui';
+import { UnusedValues } from './unusedValues';
 import { InventoryWords, workspaceInventoryApi } from './workspaceInventories';
 
 type LaunchField = LaunchForm['fields'][number];
@@ -2567,6 +2568,37 @@ export function LaunchConfigPage({
                   />
                 ) : c.flowGone ? null : (
                   <Loading state={form} />
+                )}
+                {form.data && !draftRun && (
+                  <WhichCommit
+                    form={form.data}
+                    asked={at.ref || at.commit}
+                    mayChoose={mayManage}
+                    onCommit={(to) => {
+                      setRef('');
+                      // The operation's own commit needs no typing for who runs it anyway.
+                      const typed = mayManage ? to : '';
+                      setCommit(typed);
+                      setAt({ ref: '', commit: typed });
+                    }}
+                  />
+                )}
+                {form.data && (
+                  <UnusedValues
+                    config={c.id}
+                    name={c.name}
+                    inputs={c.inputs}
+                    unused={form.data.unused}
+                    fields={form.data.fields}
+                    published={form.data.published?.commit}
+                    mayChange={mayManage}
+                    onChanged={() => {
+                      setError(undefined);
+                      setProblems([]);
+                      config.reload();
+                      form.reload();
+                    }}
+                  />
                 )}
                 {fields.length === 0 && form.data && (
                   <p className="muted">The flow takes no inputs.</p>

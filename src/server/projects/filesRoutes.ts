@@ -3,6 +3,7 @@
 // (api/catalog.ts checks both before the handler).
 import type { FastifyInstance } from 'fastify';
 import type { Kysely } from 'kysely';
+import { afterSave } from '../actions/afterSave';
 import { signedIn } from '../auth/guards';
 import type { Schema } from '../db/schema';
 import type { NotLaunched } from '../notify/notLaunched';
@@ -223,11 +224,22 @@ export function registerFiles(app: FastifyInstance, deps: FilesRouteDeps): void 
             },
             'Files saved',
           );
+        // R6T7-6: what it leaves behind; the save went well whatever stops this from being read.
+        const left = saved.unchanged
+          ? {}
+          : await afterSave(db, deps.git, project, saved).catch((err) => {
+              request.log.warn(
+                { err, project: project.key },
+                'What a save left behind is not known',
+              );
+              return {};
+            });
         // AFS-210: what the save did to the configurations and schedules of the flows it took away.
         return reply.code(saved.unchanged ? 200 : 201).send({
           ...saved,
           ...(gone.repointed.length ? { repointed: gone.repointed } : {}),
           ...(gone.off.length ? { turnedOff: gone.off } : {}),
+          ...left,
         });
       } catch (e) {
         // AFS-232: the branch moved on: the project's commit and "looked at" are read again now, so

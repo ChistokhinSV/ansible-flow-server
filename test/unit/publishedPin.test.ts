@@ -311,6 +311,69 @@ for (const [name, dbConfig] of databases) {
       expect(await commitOf(ran.body.id)).toBe(head);
     });
 
+    it('a value kept for an input the flow lost stops every start, until it is moved (R6T7-4)', async () => {
+      const file = 'flows/site/site.flow.yaml';
+      const at = (input: string) =>
+        FLOW.replace('  key: rules', '  key: site').replace('    site:', `    ${input}:`);
+      await save([{ op: 'write', path: file, text: at('site') }]);
+      const kept = { devices: ['fw-01'], site: 'production' };
+      const id = await operation({ name: 'Site rules', flowFile: file, inputs: kept });
+      await publish(id, { follow: true });
+      const night = await call('dana', 'POST', `/operations/${id}/schedules`, {
+        name: 'Nightly',
+        kind: 'once',
+        onceAt: new Date(Date.now() + 3_600_000).toISOString(),
+        mode: 'real',
+      });
+      expect(night.status, JSON.stringify(night.body)).toBe(201);
+      const pinned = await operation({ name: 'Pinned site', flowFile: file, inputs: kept });
+      await publish(pinned);
+
+      const saved = await save([{ op: 'write', path: file, text: at('location') }]);
+      const unused = { operationName: 'Site rules', name: 'site', why: 'gone' };
+      expect(saved.unusedValues).toEqual([
+        expect.objectContaining({ operationName: 'Pinned site', name: 'site' }),
+        expect.objectContaining(unused),
+      ]);
+
+      const form = (await call('olga', 'GET', `/operations/${id}/form`)).body;
+      expect(form.unused).toEqual([{ name: 'site', why: 'gone' }]);
+      const launched = await call('olga', 'POST', `/operations/${id}/launch`, { inputs: ONE });
+      expect(launched.status, JSON.stringify(launched.body)).toBe(422);
+      expect(launched.body.message).toContain(
+        'The operation Site rules keeps a start value for site',
+      );
+      expect((await call('olga', 'GET', `/operations/published/${id}`)).body.blocked).toContain(
+        'start value for site',
+      );
+      const byForm = await call('olga', 'POST', `/operations/published/${id}/run`, { inputs: ONE });
+      expect(byForm.status).toBe(422);
+      await schedules.tick(new Date(Date.now() + 3_700_000));
+      const [fired] = (await call('dana', 'GET', `/operations/${id}/schedules`)).body;
+      expect(fired.last).toMatchObject({
+        result: 'failed',
+        detail: expect.stringContaining('start value for site'),
+      });
+      const report = (await call('dana', 'GET', '/upgrade-report')).body;
+      expect(report.unusedValues).toContainEqual(
+        expect.objectContaining({ ...unused, projectKey: 'fw' }),
+      );
+      // The published commit still has the input: its form runs on.
+      expect(await commitOf(await end(await runForm('olga', pinned)))).not.toBe(saved.commit);
+
+      // Another setting is changed all the same; then the value is moved.
+      const renamed = await call('dana', 'PATCH', `/operations/${id}`, { description: 'By night' });
+      expect(renamed.status, JSON.stringify(renamed.body)).toBe(200);
+      const moved = await call('dana', 'PATCH', `/operations/${id}`, {
+        inputs: { devices: ['fw-01'], location: 'production' },
+      });
+      expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+      const ran = await call('olga', 'POST', `/operations/${id}/launch`, { inputs: ONE });
+      expect(ran.status, JSON.stringify(ran.body)).toBe(201);
+      expect(await queue.inputsOf(ran.body.id)).toMatchObject({ location: 'production' });
+      await end(ran.body.id);
+    });
+
     it('a flow and an inventory that moved leave the pinned form working (R6T7-5)', async () => {
       const file = 'flows/ntp/ntp.flow.yaml';
       const hosts = 'inventories/fw/hosts.ini';
@@ -330,6 +393,7 @@ for (const [name, dbConfig] of databases) {
         { repoint: true },
       );
       expect(moved.repointed).toHaveLength(1);
+      expect(moved.stillOn).toContainEqual({ name: 'Set NTP', commit: pin });
       const to = await call('dana', 'PATCH', `/operations/${id}`, {
         inventory: 'sites/fw/hosts.ini',
       });
@@ -367,6 +431,52 @@ for (const [name, dbConfig] of databases) {
         { op: 'delete', path: 'lab/hosts.ini' },
         { op: 'write', path: 'inventory/hosts.ini', text: '[firewalls]\nfw-01\nfw-02\n' },
       ]);
+    });
+
+    it('a save names the pinned operations that read what it changed, and no other (R6T7-6)', async () => {
+      const file = 'flows/base/base.flow.yaml';
+      const role = FLOW.replace('  key: rules', '  key: base').replace(
+        'kind: module\n    ref: ansible.builtin.ping',
+        'kind: role\n    ref: fw_base',
+      );
+      expect(role).toContain('ref: fw_base');
+      await save([
+        { op: 'write', path: file, text: role },
+        {
+          op: 'write',
+          path: 'roles/fw_base/tasks/main.yml',
+          text: '- ansible.builtin.template:\n    src: rules.j2\n    dest: /etc/rules\n',
+        },
+        { op: 'write', path: 'roles/fw_base/templates/rules.j2', text: '{{ rules }}\n' },
+        { op: 'write', path: 'roles/other/tasks/main.yml', text: '- ansible.builtin.ping:\n' },
+        { op: 'write', path: 'inventory/group_vars/firewalls.yml', text: 'rules: []\n' },
+        { op: 'write', path: 'lab/hosts.ini', text: '[firewalls]\nfw-lab-01\n' },
+      ]);
+      const id = await operation({ name: 'Base rules', flowFile: file });
+      await publish(id);
+      const named = async (path: string, text = `# ${path}\n`) => {
+        const { stillOn } = await save([{ op: 'write', path, text }]);
+        return ((stillOn ?? []) as { name: string }[]).some((o) => o.name === 'Base rules');
+      };
+      expect(await named('inventory/group_vars/firewalls.yml', 'rules: [allow]\n')).toBe(true);
+      expect(await named('inventory/hosts.ini', '[firewalls]\nfw-01\nfw-02\nfw-03\n')).toBe(true);
+      expect(await named('roles/fw_base/templates/rules.j2')).toBe(true);
+      expect(await named('roles/fw_base/defaults/main.yml')).toBe(true);
+      expect(await named('ansible.cfg', '[defaults]\n')).toBe(true);
+      expect(await named('roles/other/tasks/main.yml')).toBe(false);
+      expect(await named('lab/hosts.ini')).toBe(false);
+      expect(await named('lab/group_vars/all.yml')).toBe(false);
+      expect(await named(FILE, FLOW.replace('default: lab', 'default: dc'))).toBe(false);
+      expect(await named('README.md')).toBe(false);
+      // Back to what the published commit has: nothing is missing from its runs.
+      expect(await named('inventory/group_vars/firewalls.yml', 'rules: []\n')).toBe(false);
+
+      const inventory = await call('dana', 'POST', `/projects/${project}/inventory/changes`, {
+        inventory: 'inventory/hosts.ini',
+        ops: [{ op: 'add_host', host: 'fw-04', group: 'firewalls' }],
+      });
+      expect(inventory.status, JSON.stringify(inventory.body)).toBe(201);
+      expect(inventory.body.stillOn.map((o: { name: string }) => o.name)).toContain('Base rules');
     });
   });
 }

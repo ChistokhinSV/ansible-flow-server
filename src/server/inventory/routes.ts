@@ -7,6 +7,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { Kysely } from 'kysely';
 import { accessOf } from '../access/grants';
+import { type AfterSave, afterSave } from '../actions/afterSave';
 import { recordOwnAudit } from '../audit/own';
 import { signedIn } from '../auth/guards';
 import type { Schema } from '../db/schema';
@@ -220,9 +221,12 @@ export function registerInventory(app: FastifyInstance, deps: InventoryRouteDeps
           },
           'Inventory changed',
         );
+        const { stillOn }: AfterSave = saved.unchanged
+          ? {}
+          : await afterSave(db, deps.git, project, saved).catch((): AfterSave => ({}));
         return reply
           .code(saved.unchanged ? 200 : 201)
-          .send({ ...saved, lines: planned.plan.lines });
+          .send({ ...saved, lines: planned.plan.lines, ...(stillOn ? { stillOn } : {}) });
       } catch (e) {
         if (e instanceof InventoryRefused)
           return reply.code(STATUS[e.code]).send({

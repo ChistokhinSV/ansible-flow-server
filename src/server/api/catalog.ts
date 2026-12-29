@@ -584,7 +584,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     P,
   )(
-    'Save a change set as one commit on a branch: write (text or base64), delete, move (files or folders) and unpack (a zip or tar.gz into a folder); refused when the branch changed the same files since `base` (a change may name the commit it was made on itself, as its own `base`). Operations that run a flow it deletes or moves have their schedules turned off (`turnedOff`), unless `repoint` makes those of a moved flow run it from its new file (`repointed`)',
+    'Save a change set as one commit on a branch: write (text or base64), delete, move (files or folders) and unpack (a zip or tar.gz into a folder); refused when the branch changed the same files since `base` (a change may name the commit it was made on itself, as its own `base`). Operations that run a flow it deletes or moves have their schedules turned off (`turnedOff`), unless `repoint` makes those of a moved flow run it from its new file (`repointed`). `stillOn`: the published operations that read what changed and go on with an older commit; `unusedValues`: values kept for inputs the flows no longer have',
     { ...json(ANSWERS.filesSaved, 201), also: 200 },
   ),
   // AFS-225 (ADR-0040 §1): the inventory editor.
@@ -1056,7 +1056,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrators',
     'server',
   )(
-    'Publications and schedules with real runs that follow a branch, each with the commit it runs now. They keep working; pin them to run one commit',
+    'Publications and schedules with real runs that follow a branch, each with the commit it runs now. They keep working; pin them to run one commit. `unusedValues`: values kept for inputs flows no longer have, for which runs are refused',
     json(ANSWERS.upgradeReport),
   ),
   'DELETE /api/v1/operations/:id/publication': S(

@@ -6,6 +6,7 @@ import { Fragment, type ReactNode, useCallback, useEffect, useId, useRef, useSta
 import { createPortal } from 'react-dom';
 import { devicesOnly } from '../server/runs/controller';
 import { atLeast, flowLevel, useProjectAccess } from './access';
+import { listWords, stillOnWords, unusedWords } from './afterSave';
 import { AnsiText } from './ansi';
 import {
   ApiError,
@@ -1389,18 +1390,7 @@ export function addActivity(list: Activity[], next: Activity): Activity[] {
   return [next, ...list].slice(0, 20);
 }
 
-/** AFS-186: "A", "A and B", "A, B and C". */
-const listWords = (names: string[]) =>
-  names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? '');
-
-/** R3T6-14: after a save, the published operations it changes nothing for. */
-export function stillOnWords(ops?: { name: string; commit: string }[]): string {
-  if (!ops?.length) return '';
-  const [one] = ops;
-  return ops.length === 1 && one
-    ? ` The published operation ${one.name} still runs ${one.commit.slice(0, 12)}, without this change, until it is updated on its Settings page.`
-    : ` These published operations still run an older commit, without this change, until each is updated on its Settings page: ${listWords(ops.map((o) => o.name))}.`;
-}
+export { stillOnWords };
 
 /** AFS-186: " with Mia Ortega as co-author", " with A and B as co-authors", or nothing. */
 export function coAuthorWords(names?: string[]): string {
@@ -1845,6 +1835,7 @@ export function DraftBar({
               ? `, with the sample's ${done.added.length} file${done.added.length === 1 ? '' : 's'}`
               : ''}
             {coAuthorWords(done.coAuthors)}.{stillOnWords(done.stillOn)}
+            {unusedWords(done.unusedValues)}
             {done.leftOut?.length
               ? ` Not in it, as what they stood at is gone or was replaced: the comment${done.leftOut.length === 1 ? '' : 's'} ${done.leftOut.join(' ; ')}`
               : ''}
