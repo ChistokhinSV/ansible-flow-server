@@ -408,6 +408,30 @@ describe("the repository's Ansible config (AFS-80)", () => {
     await ex.stop();
     expect((await queue.get(run.id))?.state).toBe('succeeded');
     expect(seen[0]?.request.callbacks).toBeUndefined();
+    expect(readFileSync(ex.outputFile(run.id), 'utf8')).toContain(
+      "Note: the repository's Ansible config could not be read",
+    );
+  });
+
+  it('CR-S2: one that cannot be read stops a run whose repository needs it', async () => {
+    const { ex, seen } = executor(async () => ({ rc: 0 }), {
+      repoConfig: async (o) => {
+        mkdirSync(join(o.root, 'group_vars'));
+        writeFileSync(join(o.root, 'group_vars', 'all.yml'), 'mtu: 9000\n');
+        writeFileSync(join(o.root, 'ansible.cfg'), '[defaults]\ncallbacks_enabled = audit\n');
+        throw new Error('The Ansible probe did not start in time\nno space left on device');
+      },
+    });
+    const run = await launch();
+    await ex.start();
+    await ended(run.id);
+    await ex.stop();
+    expect(seen).toHaveLength(0);
+    expect(await queue.get(run.id)).toMatchObject({
+      state: 'failed',
+      error:
+        "Not started: the repository's Ansible config could not be read in the image afd-ee:2.19 (The Ansible probe did not start in time: no space left on device), and the run needs it for group_vars/, callbacks_enabled in ansible.cfg, so nothing ran on any device. Run it again",
+    });
   });
 });
 

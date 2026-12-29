@@ -623,6 +623,11 @@ runs outside a container needs no such answer.
 A run that was about to start as the engine went away, and whose container was never started, fails
 with **Not started**: nothing ran on any device, or nothing after the approval.
 
+Before a run the server asks its image how Ansible reads the repository's `ansible.cfg`, and pulls
+an image that is not there first. When it gets no answer after three tries, a run whose repository
+has `group_vars/`, `roles/`, plugins or the like at its top is **Not started** too, and says why:
+without the answer it would run without them.
+
 ## Step by step
 
 Tick **Step by step** on the **Launch** tab (or **Run ▾ › Run Step by Step** on the canvas) to pause
