@@ -5,6 +5,7 @@ import { rm } from 'node:fs/promises';
 import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
 import type { Logger } from '../log';
+import { bindFirst, elsewhereProblem } from '../secrets/gitBinding';
 import { type Git, type GitAuth, GitError, NotOurs, NotOwner } from './git';
 import { dueProjects, getProject, type Project, recordSync } from './store';
 
@@ -35,13 +36,18 @@ export class ProjectSync {
      * Gives what a project signs in to its source with. Rejects when the project names a
      * credential that cannot be used (gone, or sealed with another key).
      */
-    private readonly authFor: (project: Project) => Promise<GitAuth | undefined> = async () =>
-      undefined,
+    private readonly authFor: (
+      project: Pick<Project, 'gitCredential'>,
+    ) => Promise<GitAuth | undefined> = async () => undefined,
   ) {}
 
   /** What the project signs in to its source with; a GitError says why there is none to use. */
-  async auth(project: Project): Promise<GitAuth | undefined> {
-    if (!project.gitCredential) return undefined;
+  async auth(
+    project: Pick<Project, 'key' | 'gitCredential' | 'gitUrl'>,
+  ): Promise<GitAuth | undefined> {
+    if (!project.gitCredential || !project.gitUrl) return undefined;
+    const elsewhere = await elsewhereProblem(this.db, project.gitCredential, project.gitUrl);
+    if (elsewhere) throw new GitError(elsewhere);
     try {
       return await this.authFor(project);
     } catch (e) {
@@ -105,8 +111,10 @@ export class ProjectSync {
     if (!project) return undefined;
     try {
       await this.git.ensure(project.id, project.gitRef);
-      if (project.gitUrl)
+      if (project.gitUrl) {
         await this.git.fetch(project.id, project.gitUrl, await this.auth(project));
+        if (project.gitCredential) await bindFirst(this.db, project.gitCredential, project.gitUrl);
+      }
       // A hosted project nobody has pushed to yet is not a failure: it has nothing to run.
       else if (!(await this.git.branches(project.id)).length) return project;
       const commit = await this.git.resolve(project.id, project.gitRef);

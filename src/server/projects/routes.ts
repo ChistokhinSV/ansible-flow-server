@@ -378,9 +378,7 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
       }
       let branches: string[];
       try {
-        const auth = gitCredential
-          ? await deps.sync.auth({ gitCredential } as Parameters<ProjectSync['auth']>[0])
-          : undefined;
+        const auth = await deps.sync.auth({ key: '(new)', gitCredential, gitUrl });
         branches = await deps.git.remoteBranches(gitUrl, auth);
       } catch (e) {
         if (!(e instanceof GitError)) throw e;

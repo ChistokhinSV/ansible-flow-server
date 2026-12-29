@@ -14,7 +14,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { type Access, accessOf, atLeast } from '../access/grants';
 import { recordAudit } from '../audit/store';
 import type { SessionUser } from '../auth/sessions';
-import { type GitService, MAX_PUSH_BYTES, scrub } from './git';
+import { type GitAuth, GitError, type GitService, MAX_PUSH_BYTES, scrub } from './git';
 import type { ProjectDeps } from './routes';
 import { getWorkspace, listProjects, type Project, type PushedRef, recordPushes } from './store';
 
@@ -146,12 +146,16 @@ export function registerGit(app: FastifyInstance, deps: ProjectDeps): void {
 
       const serve = async () => {
         const before = push ? await git.refs(project.id) : undefined;
-        const auth =
-          push && project.gitUrl ? await sync.auth(project).catch(() => undefined) : undefined;
-        const target =
-          push && project.gitUrl
-            ? await git.pushTarget(project.gitUrl, auth)
-            : { upstream: project.gitUrl };
+        let auth: GitAuth | undefined;
+        let target: Awaited<ReturnType<typeof git.pushTarget>> = { upstream: project.gitUrl };
+        if (push && project.gitUrl)
+          try {
+            auth = await sync.auth(project);
+            target = await git.pushTarget(project.gitUrl, auth);
+          } catch (e) {
+            if (!(e instanceof GitError)) throw e;
+            target = { upstream: project.gitUrl, refused: e.message };
+          }
         const child = git.serve(project.id, toGit(service), {
           protocol: push ? undefined : protocolOf(request),
           protectedRef: project.gitRef,

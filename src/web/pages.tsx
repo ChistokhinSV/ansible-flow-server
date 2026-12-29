@@ -3,6 +3,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { refProblem } from '../server/projects/refName';
+import { sameServer } from '../server/secrets/sameServer';
 import {
   atLeast,
   launchesInProject,
@@ -1019,15 +1020,33 @@ function SourceRefusal() {
 }
 
 /** AFS-140: the address of an external project's source, changed by administrators. */
-function SourceAddress({ project, onSaved }: { project: Project; onSaved(): void }) {
+function SourceAddress({
+  project,
+  workspace,
+  onSaved,
+}: {
+  project: Project;
+  workspace: string;
+  onSaved(): void;
+}) {
   const [url, setUrl] = useState(project.gitUrl ?? '');
+  const [credential, setCredential] = useState('');
+  // A credential stays with its server: another one takes another, in the same change.
+  const elsewhere =
+    !!project.gitCredential &&
+    https(url) &&
+    https(project.gitUrl) &&
+    !sameServer(project.gitUrl, url);
   return (
     <Form
       quiet
       submit="Change the address and look"
       onSubmit={async () => {
         if (url.trim() === project.gitUrl) refuse('gitUrl', 'This is the address already.');
-        await api.changeProject(project.id, { gitUrl: url.trim() });
+        await api.changeProject(project.id, {
+          gitUrl: url.trim(),
+          ...(elsewhere ? { gitCredential: credential || null } : {}),
+        });
         onSaved();
       }}
     >
@@ -1040,6 +1059,20 @@ function SourceAddress({ project, onSaved }: { project: Project; onSaved(): void
         spellCheck={false}
         hint="https://, ssh:// or git@host:path. The project's commit is read again from it."
       />
+      {elsewhere && (
+        <>
+          <p className="notice" role="status">
+            This is another server: the credential the project has is not sent there by itself.
+            Choose what it signs in with there.
+          </p>
+          <GitCredentialChoice
+            ssh={false}
+            workspace={workspace}
+            value={credential}
+            onChange={setCredential}
+          />
+        </>
+      )}
     </Form>
   );
 }
@@ -1750,7 +1783,7 @@ export function ProjectPage({
           {project.sync.error && <div className="bad-text">{project.sync.error}</div>}
         </dd>
       </dl>
-      {manages && <SourceAddress project={project} onSaved={found.reload} />}
+      {manages && <SourceAddress project={project} workspace={workspace} onSaved={found.reload} />}
       {sshUrl(project.gitUrl) && (
         <HostKey project={project} admin={manages} onChanged={found.reload} />
       )}

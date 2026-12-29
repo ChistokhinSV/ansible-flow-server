@@ -873,6 +873,7 @@ export const api = {
       kind: string;
       description?: string;
       fields?: Record<string, string>;
+      servers?: string[];
       secret: Record<string, string>;
       /** AFS-241: secret parts taken from a secret provider. */
       refs?: Record<string, SecretRef>;
@@ -885,6 +886,7 @@ export const api = {
       name?: string;
       description?: string | null;
       fields?: Record<string, string>;
+      servers?: string[];
       secret?: Record<string, string>;
       /** AFS-241: replaces the parts taken from secret providers, whole; null: none. */
       refs?: Record<string, SecretRef> | null;

@@ -52,6 +52,7 @@ import { ScenarioChecks } from './scenarios/checks';
 import { Schedules } from './schedules/schedules';
 import { checkKey, gitAuthOf, reveal } from './secrets/credentials';
 import { SealError } from './secrets/crypto';
+import { bindUsed } from './secrets/gitBinding';
 import { loadMasterKey, type MasterKey } from './secrets/masterKey';
 import { SecretResolver } from './secrets/providers/resolver';
 import { type Env, ServerSettings, type StartProbe } from './settings/settings';
@@ -364,6 +365,8 @@ async function startHeld(
         );
       throw e;
     }
+    const bound = await bindUsed(database.db);
+    if (bound) log.info({ credentials: bound }, 'Git credentials are bound to their servers');
     // AFS-200: secret settings saved in the pages (the metrics token) open with the key.
     settings.openSecrets(masterKey);
     if (masterKey.source === 'generated')

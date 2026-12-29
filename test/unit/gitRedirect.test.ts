@@ -416,6 +416,11 @@ describe('a project whose source redirects', () => {
       .set({ git_url: `${renamed.origin}/net/edge.git` } as never)
       .where('id', '=', made.id)
       .execute();
+    // The credential was bound to the first host as it was read.
+    await database.db
+      .updateTable('credential')
+      .set({ fields_json: JSON.stringify({ servers: renamed.origin }) })
+      .execute();
     const again = await client(dir, 'push', 'origin', 'HEAD:refs/heads/mine');
     expect(again.err).not.toMatch(/afs:/);
     expect(again.ok).toBe(true);

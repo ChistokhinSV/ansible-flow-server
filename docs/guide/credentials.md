@@ -44,9 +44,13 @@ secret provider, an OpenID Connect provider, a directory, a stream's headers and
   signs in and pulls the image first. The part after an approval goes on all the same when the very
   image the first part ran in is still on that machine; its output says so. A registry that refuses
   the sign-in or the image ends the run there too.
-- **A Git credential stays with its host.** A `git_token` or a `login` is sent to the scheme, host and
-  port of the project's repository address and nowhere else, also when that host
-  [redirects](workspaces-and-projects.md#hosted-vs-mirrored-projects).
+- **A Git credential stays with its servers.** As a project's sign-in, a `git_token` or a `login` is
+  sent only to its **Git servers** (`servers` in the API: the scheme, host and port, like
+  `https://git.example.net`), also when a server
+  [redirects](workspaces-and-projects.md#hosted-vs-mirrored-projects). Name them when you add the
+  credential: left empty, the first repository it opens decides. A project on another server is
+  refused with it. Choose another credential there, or add the server and give the secret again.
+  Credentials saved by an earlier version go on with every server their projects read from.
 - **Passwords are data.** A password or a user name with `{{` in it is given to Ansible as it is and is
   never read as a template.
 
