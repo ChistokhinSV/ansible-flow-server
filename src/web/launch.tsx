@@ -60,6 +60,7 @@ import { Link, navigate, useUnsaved } from './router';
 import { ModeBadge, OlderRuns, RunList, RunWords, useRunPages } from './runs';
 import {
   type CheckSaid,
+  checking,
   checkWords,
   LaunchScenarios,
   runCheck,
@@ -1039,6 +1040,23 @@ function approvalWords(approvals: NonNullable<LaunchForm['approvals']>, real: bo
     .join('; ');
 }
 
+/** R6T6-8: what a form read again after a refusal has that the one on the page had not. */
+function formMovedWords(was: LaunchForm, now: LaunchForm, own: ReadonlySet<string>): string {
+  const names = (of: LaunchForm) => of.fields.map((f) => f.name);
+  const gone = names(was).filter((n) => !names(now).includes(n));
+  const added = names(now).filter((n) => !names(was).includes(n));
+  const typed = gone.filter((n) => own.has(n));
+  return [
+    `Nothing ran. The project moved while this form was open: from commit ${was.commit.slice(0, 7)} to ${now.commit.slice(0, 7)}${now.ref ? `, the newest of ${now.ref}` : ''}. The form shows it as it is now, with what you typed.`,
+    gone.length
+      ? `The flow no longer has ${gone.length === 1 ? 'the input' : 'the inputs'} ${gone.join(', ')}${typed.length ? ': what you typed there is not used' : ''}.`
+      : '',
+    added.length ? `New in the flow: ${added.join(', ')}.` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
 /**
  * AFS-272 (ADR-0039 §8): what a launch will run, beside the form and kept current as it changes:
  * the flow at its commit, its steps, the hosts the targets match now, the image, the credentials,
@@ -1559,6 +1577,19 @@ export function LaunchConfigPage({
   }, [form.data]);
   const [problems, setProblems] = useState<Problem[]>([]);
   const [error, setError] = useState<string>();
+  /**
+   * R6T6-7, R6T6-8: the form as it was when the server refused, for its reading after that: the
+   * server judges the newest commit, and this form may be of the one before.
+   */
+  const refusedOn = useRef<LaunchForm>(undefined);
+  const [formMoved, setFormMoved] = useState<string>();
+  useEffect(() => {
+    const [was, now] = [refusedOn.current, form.data];
+    if (!was || !now || now === was) return;
+    refusedOn.current = undefined;
+    if (now.commit === was.commit) return;
+    setFormMoved(formMovedWords(was, now, own.current));
+  }, [form.data]);
   // AFS-45: a check of the flow's scenarios asked from the refusal: what came of it.
   const [scenariosAsked, setScenariosAsked] = useState(0);
   // AFS-358 R1E3-7: the scenarios refuse a real run now: Launch says so without asking first.
@@ -1919,8 +1950,14 @@ export function LaunchConfigPage({
     !!c.flowGone ||
     (form.failure instanceof ApiError &&
       !!form.failure.details.problems?.some((p) => p.field === 'flowFile'));
+  /** A refusal may be of a newer commit than the form's: it is read again, what is typed stays. */
+  const readAfterRefusal = () => {
+    refusedOn.current = form.data;
+    form.reload();
+  };
   const refused = (e: unknown) => {
     if (e instanceof ApiError && e.details.problems?.length) {
+      readAfterRefusal();
       setProblems(e.details.problems);
       const general = e.details.problems.filter((p) => !p.field || !isShown(p.field));
       setError(general.length ? general.map((p) => p.message).join(' ') : undefined);
@@ -1953,6 +1990,8 @@ export function LaunchConfigPage({
     setBusy(what);
     setProblems([]);
     setError(undefined);
+    setFormMoved(undefined);
+    refusedOn.current = undefined;
     setScenariosSaid(undefined);
     setSaved(undefined);
     if (what !== 'save') setResult(undefined);
@@ -2049,6 +2088,7 @@ export function LaunchConfigPage({
       setScenariosSaid(undefined);
       setProblems([{ field: 'scenarios', message: why }]);
       setError(why);
+      readAfterRefusal();
       return;
     }
     // AFS-436, AFS-482: what the server would run now is read once more, and held to what this
@@ -2881,7 +2921,20 @@ export function LaunchConfigPage({
                           data-refusal-run-scenarios
                           onClick={async () => {
                             setCheckingScenarios(true);
-                            const done = await runCheck(c.project, c.flowFile, form.data?.commit);
+                            // R6T6-7: the commit a run would take now, not the one this form
+                            // was read at.
+                            const now = await api
+                              .launchForm(c.id, {
+                                ...(mode ? { mode } : {}),
+                                ...placeOf(ref.trim(), commit.trim()),
+                              })
+                              .catch(() => undefined);
+                            if (now && now.commit !== form.data?.commit) readAfterRefusal();
+                            const done = await runCheck(
+                              c.project,
+                              c.flowFile,
+                              now?.commit ?? form.data?.commit,
+                            );
                             setCheckingScenarios(false);
                             setScenariosSaid(done);
                             setScenariosAsked((n) => n + 1);
@@ -2900,6 +2953,14 @@ export function LaunchConfigPage({
                     {scenariosSaid ? (
                       <p className="small" role="status" tabIndex={-1} ref={scenariosSaidRef}>
                         {checkWords(scenariosSaid, scenariosNow)}
+                      </p>
+                    ) : scenariosNow?.check &&
+                      scenariosNow.commit === form.data?.commit &&
+                      !form.loading &&
+                      !checking(scenariosNow.check.state) ? (
+                      // The refusal's words are of when it refused; the check may have ended since.
+                      <p className="small" role="status" data-scenarios-now>
+                        Now: scenarios at {scenariosNow.commit.slice(0, 7)}: {scenariosNow.words}.
                       </p>
                     ) : null}
                   </div>
@@ -2921,6 +2982,11 @@ export function LaunchConfigPage({
                 {problems.some((p) => p.field && isShown(p.field)) && !error && (
                   <p className="notice error" role="alert">
                     Some fields need a look: see the ones marked.
+                  </p>
+                )}
+                {formMoved && (
+                  <p className="notice warn" role="status" data-form-moved>
+                    {formMoved}
                   </p>
                 )}
                 {saved && (

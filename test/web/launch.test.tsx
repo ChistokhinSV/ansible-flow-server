@@ -1999,6 +1999,109 @@ describe('the launch form refused for its scenarios (AFS-45)', () => {
     expect(asked.some((a) => a.key === 'POST /operations/c1/launch')).toBe(false);
   });
 
+  it('R6T6-7: a newer commit refused it: Run scenarios checks that one, and its verdict is said', async () => {
+    const NEW = 'a6bb71f'.padEnd(40, '0');
+    const at = (commit: string, passed: boolean) => ({
+      body: {
+        flow: flow.file,
+        commit,
+        hasScenarios: true,
+        verdict: passed ? 'passed' : 'failed',
+        words: passed ? 'passed 2 of 2' : '1 of 2 failed',
+        names: ['a', 'b'],
+        check: { id: commit, commit, state: passed ? 'passed' : 'failed', at: '', scenarios: [] },
+      },
+    });
+    const scen = (commit: string) =>
+      `/projects/p1/scenarios?path=${encodeURIComponent(flow.file)}&commit=${commit}`;
+    let moved = false;
+    const why =
+      'Scenarios of Firewall upgrade at a6bb71f: being checked. Real runs of this operation need passing scenarios';
+    routes = {
+      ...common(dana),
+      'GET /operations/c1': () => ({ body: { ...config, requireScenarios: true } }),
+      'GET /operations/c1/form?': () => ({ body: moved ? { ...form, commit: NEW } : form }),
+      [`GET ${scen(COMMIT)}`]: () => at(COMMIT, true),
+      [`GET ${scen(NEW)}`]: () => at(NEW, false),
+      'POST /operations/c1/check': () => ({
+        status: 409,
+        body: {
+          error: 'scenarios_not_passed',
+          message: why,
+          problems: [{ field: 'scenarios', message: why }],
+        },
+      }),
+      'POST /projects/p1/scenarios/checks': (body) => ({
+        status: 200,
+        body: {
+          check: { id: 'k2', commit: (body as { commit: string }).commit, at: '', scenarios: [] },
+          words: '1 of 2 failed',
+        },
+      }),
+    };
+    window.history.replaceState(null, '', '/w/net/core/launch/c1');
+    render(<App />);
+    await screen.findByText('Scenarios at 9f2c1e7: passed 2 of 2');
+    moved = true;
+    fireEvent.click(await screen.findByRole('button', { name: 'What would run' }));
+    const refusal = (await screen.findByText(/a6bb71f: being checked/)).closest(
+      '[data-scenarios-refused]',
+    ) as HTMLElement;
+    // The check ended since the refusal: how, without a press.
+    expect(
+      await within(refusal).findByText('Now: scenarios at a6bb71f: 1 of 2 failed.'),
+    ).toBeTruthy();
+    expect(document.querySelector('[data-form-moved]')?.textContent).toMatch(
+      /^Nothing ran\. The project moved while this form was open: from commit 9f2c1e7 to a6bb71f/,
+    );
+    fireEvent.click(within(refusal).getByRole('button', { name: 'Run scenarios' }));
+    await waitFor(() =>
+      expect(asked.find((a) => a.key === 'POST /projects/p1/scenarios/checks')?.body).toEqual({
+        path: flow.file,
+        commit: NEW,
+      }),
+    );
+  });
+
+  it('R6T6-8: an input taken out of the flow meanwhile is said, and the rest of the form stays', async () => {
+    const NEW = 'a6bb71f'.padEnd(40, '0');
+    let moved = false;
+    routes = {
+      ...common(dana),
+      'GET /operations/c1/form?': () => ({
+        body: moved
+          ? { ...form, commit: NEW, fields: form.fields.filter((f) => f.name !== 'retries') }
+          : form,
+      }),
+      'POST /operations/c1/check': () => ({
+        status: 422,
+        body: {
+          error: 'invalid',
+          message: 'The flow has no input retries',
+          problems: [{ field: 'retries', message: 'The flow has no input retries' }],
+        },
+      }),
+    };
+    window.history.replaceState(null, '', '/w/net/core/launch/c1');
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText(/^retries/), { target: { value: '7' } });
+    fireEvent.change(screen.getByLabelText(/^api_password/), { target: { value: 'fictional' } });
+    moved = true;
+    fireEvent.click(screen.getByRole('button', { name: 'What would run' }));
+    const said = await waitFor(() => {
+      const at = document.querySelector('[data-form-moved]');
+      if (!at) throw new Error('not said yet');
+      return at.textContent;
+    });
+    expect(said).toContain(
+      'The flow no longer has the input retries: what you typed there is not used.',
+    );
+    expect(screen.queryByLabelText(/^retries/)).toBeNull();
+    expect((screen.getByLabelText(/^api_password/) as HTMLInputElement).value).toBe('fictional');
+    // No field is left to correct, so none is said to be marked.
+    expect(screen.queryByText(/^Some fields need a look/)).toBeNull();
+  });
+
   it('says why, and Run scenarios checks the commit it would run', async () => {
     const SCEN = `/projects/p1/scenarios?path=${encodeURIComponent(flow.file)}&commit=${COMMIT}`;
     const made = {
