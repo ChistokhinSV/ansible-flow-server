@@ -31,7 +31,7 @@ import type { Said } from '../server/inventory/reads';
 import { secretLooking } from '../server/inventory/secretNames';
 import type { Credential } from '../server/secrets/credentials';
 import { atLeast, useProjectAccess } from './access';
-import { ApiError, api, apiCall, type User } from './api';
+import { ApiError, answerLost, api, apiCall, type User } from './api';
 import { ask } from './confirm';
 import { MissingProject } from './help';
 import {
@@ -438,6 +438,8 @@ export interface BindableCredential {
   kind: 'ssh_key' | 'login' | 'become';
 }
 
+/** How soon a preview whose answer was lost is asked for again. */
+const PREVIEW_AGAIN_MS = 3_000;
 const CREDENTIAL_VAR = 'afs_credential';
 
 /** AFS-225: the editor of an inventory: a tree, details, and a change set kept in this browser. */
@@ -495,26 +497,42 @@ export function InventoryEditor({
   // The inventory as the change set would leave it, from the server.
   const [preview, setPreview] = useState<Preview>();
   const [refused, setRefused] = useState<string>();
+  // R6T6-9: the server did not answer: nothing is refused, so it is asked again by itself.
+  const [unanswered, setUnanswered] = useState(false);
+  const [previewTurn, setPreviewTurn] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: previewTurn asks for the same set again
   useEffect(() => {
     if (!set.ops.length) {
+      setUnanswered(false);
       setPreview(undefined);
       setRefused(undefined);
       return;
     }
     let live = true;
+    let again: ReturnType<typeof setTimeout> | undefined;
     src.current.preview(set.ops, set.base).then(
       (p) => {
         if (!live) return;
         setPreview(p);
         setRefused(undefined);
+        setUnanswered(false);
       },
-      (e) => live && setRefused(refusalWords(messageOf(e))),
+      (e) => {
+        if (!live) return;
+        const lost = answerLost(e);
+        setUnanswered(lost);
+        setRefused(lost ? undefined : refusalWords(messageOf(e)));
+        if (lost) again = setTimeout(() => setPreviewTurn((n) => n + 1), PREVIEW_AGAIN_MS);
+      },
     );
     return () => {
       live = false;
+      clearTimeout(again);
     };
-  }, [set]);
+  }, [set, previewTurn]);
 
+  /** What the server last said is not of the changes as they are now. */
+  const noPreview = !!refused || unanswered;
   const model = preview?.model ?? source.model;
   const touched = useMemo(() => new Set(set.ops.flatMap(opTouches)), [set.ops]);
   const [picked, setPicked] = useState<Picked>();
@@ -560,7 +578,7 @@ export function InventoryEditor({
   }, [focusDetails]);
   // AFS-302: Ctrl+S (Cmd+S) opens Save while there are changes; in the open Save box it submits
   // it, as the page's form being typed in.
-  const maySave = mayChange && set.ops.length > 0 && !!preview && !refused;
+  const maySave = mayChange && set.ops.length > 0 && !!preview && !noPreview;
   useSaveKey(
     set.ops.length > 0 && !saving
       ? () => {
@@ -683,6 +701,15 @@ export function InventoryEditor({
               </p>
             </div>
           )}
+          {unanswered && (
+            <p className="notice warn" role="status" data-preview-lost>
+              The server did not answer, so what Save writes is not known yet. Your changes are
+              kept; it is asked again by itself.{' '}
+              <button type="button" onClick={() => setPreviewTurn((n) => n + 1)}>
+                Ask now
+              </button>
+            </p>
+          )}
           {(form?.kind === 'add-host' || form?.kind === 'add-group') && (
             <AddForm
               kind={form.kind}
@@ -763,12 +790,12 @@ export function InventoryEditor({
           </div>
           {review && set.ops.length > 0 && (
             <section className="panel inv-review" aria-labelledby="inv-review">
-              <h2 id="inv-review">{preview && !refused ? 'What Save writes' : 'The changes'}</h2>
+              <h2 id="inv-review">{preview && !noPreview ? 'What Save writes' : 'The changes'}</h2>
               <ol className="inv-lines">
                 {/* AFS-302: each change can be taken back alone, also one the server refused
                     (its preview then has no lines: the change is said here). */}
                 {set.ops.map((op, i) => {
-                  const line = (!refused && preview?.lines[i]) || `${opWords(op)}.`;
+                  const line = (!noPreview && preview?.lines[i]) || `${opWords(op)}.`;
                   return (
                     // biome-ignore lint/suspicious/noArrayIndexKey: a line is its op's place
                     <li key={i}>
@@ -785,7 +812,7 @@ export function InventoryEditor({
                   );
                 })}
               </ol>
-              {!refused && preview?.files.map((f) => <Diff key={f.path} diff={f} />)}
+              {!noPreview && preview?.files.map((f) => <Diff key={f.path} diff={f} />)}
             </section>
           )}
           {set.ops.length > 0 && (
@@ -795,7 +822,7 @@ export function InventoryEditor({
                   {set.ops.length} change{set.ops.length === 1 ? '' : 's'}
                 </strong>{' '}
                 <span className="muted">
-                  {(refused ? set.ops.map(opWords) : (preview?.lines ?? [])).join(' · ')}
+                  {(noPreview ? set.ops.map(opWords) : (preview?.lines ?? [])).join(' · ')}
                 </span>
                 {inMemory > 0 && (
                   <>
@@ -836,7 +863,7 @@ export function InventoryEditor({
                       onChange={(e) => setMessage(e.target.value)}
                     />
                   </label>
-                  <button type="submit" className="primary" disabled={busy || !!refused}>
+                  <button type="submit" className="primary" disabled={busy || noPreview}>
                     {busy ? 'Saving…' : source.saveLabel}
                   </button>
                   <button
@@ -874,7 +901,7 @@ export function InventoryEditor({
                     type="button"
                     aria-pressed={review}
                     onClick={() => setReview((r) => !r)}
-                    disabled={!preview && !refused}
+                    disabled={!preview && !noPreview}
                   >
                     Review
                   </button>

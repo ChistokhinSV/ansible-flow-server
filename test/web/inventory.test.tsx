@@ -616,6 +616,23 @@ describe('the inventory change set (AFS-302)', () => {
     expect(within(v).getByRole('alert').textContent).toMatch(/A variable name has letters/);
   });
 
+  it('R6T6-9: a preview whose answer is lost is asked for again: Save comes back by itself', async () => {
+    const preview = routes['POST /projects/p1/inventory/changes'] as (b?: unknown) => object;
+    routes['POST /projects/p1/inventory/changes'] = () => {
+      throw new TypeError('Failed to fetch');
+    };
+    await open();
+    fireEvent.click(within(addHost('sw-edge-03')).getByRole('button', { name: 'Add' }));
+    expect(await screen.findByText(/^The server did not answer, so what Save writes/)).toBeTruthy();
+    const save = () => screen.getByRole('button', { name: 'Save…' }) as HTMLButtonElement;
+    expect(save().disabled).toBe(true);
+    // Nothing was refused: nothing asks to take a change back.
+    expect(screen.queryByRole('button', { name: 'Take back the last change' })).toBeNull();
+    routes['POST /projects/p1/inventory/changes'] = preview;
+    await waitFor(() => expect(save().disabled).toBe(false), { timeout: 6_000 });
+    expect(document.querySelector('[data-preview-lost]')).toBeNull();
+  }, 12_000);
+
   it('takes back one change, also one the server refused', async () => {
     const preview = routes['POST /projects/p1/inventory/changes'] as (b?: unknown) => {
       status?: number;
