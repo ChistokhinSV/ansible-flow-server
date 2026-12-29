@@ -1,9 +1,10 @@
 // AFS-461: what a page follows is taken away from its reader: the page stops asking, says why with
 // a Reload button, and a signed-out reader gets the sign-in page then.
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../src/web/api';
 import { App } from '../../src/web/app';
+import { behindSince } from '../../src/web/behind';
 import { clearRefused, sayRefused } from '../../src/web/refused';
 import { navigate } from '../../src/web/router';
 import { useLoad } from '../../src/web/ui';
@@ -175,4 +176,57 @@ describe('a canvas no longer followed', () => {
     expect(told).toEqual([{ type: 'afs-refused', ...refusal }]);
     parent.mockRestore();
   });
+});
+
+// Without an answer about the thing itself (no connection, a server in trouble), what was read
+// stays: a page without its data takes down its forms, with what is typed in them.
+function Listed({ id }: { id: string }) {
+  const list = useLoad(() => api.run(id), [id]);
+  polled = list.poll;
+  return list.data ? (
+    <label>
+      Note on {list.data.number}
+      <input />
+    </label>
+  ) : (
+    <p>{list.error ?? 'Loading'}</p>
+  );
+}
+it.each([0, 429, 502, 503])(
+  'a failed reading again (%i) keeps the page and what is typed',
+  async (status) => {
+    render(<Listed id="r1" />);
+    const note = (await screen.findByLabelText('Note on 7')) as HTMLInputElement;
+    fireEvent.change(note, { target: { value: 'ask Dana first' } });
+    const good = routes['GET /runs/r1'];
+    if (status === 0)
+      vi.stubGlobal('fetch', async () => {
+        calls.push('GET /runs/r1');
+        throw new TypeError('Failed to fetch');
+      });
+    else routes = { 'GET /runs/r1': { status, body: { error: 'x', message: 'Trouble' } } };
+    vi.useFakeTimers();
+    const before = calls.length;
+    await act(async () => polled());
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(screen.getByLabelText('Note on 7')).toBe(note);
+    expect(note.value).toBe('ask Dana first');
+    expect(behindSince() !== undefined).toBe(true);
+    // It asks again by itself, and says no more of it once it has an answer.
+    await act(() => vi.advanceTimersByTimeAsync(16_000));
+    expect(calls.length).toBeGreaterThan(before + 1);
+    if (status === 0) return;
+    routes = { 'GET /runs/r1': good as { body?: unknown } };
+    await act(() => vi.advanceTimersByTimeAsync(16_000));
+    expect(behindSince() !== undefined).toBe(false);
+    expect(note.value).toBe('ask Dana first');
+  },
+);
+it('a failed reading of another thing does not show the one before', async () => {
+  const page = render(<Listed id="r1" />);
+  await screen.findByLabelText('Note on 7');
+  routes = { 'GET /runs/r2': { status: 503, body: { error: 'x', message: 'Trouble' } } };
+  page.rerender(<Listed id="r2" />);
+  await screen.findByText('Trouble');
+  expect(screen.queryByLabelText('Note on 7')).toBeNull();
 });

@@ -36,8 +36,21 @@ export const messageOf = (error: unknown): string =>
  *
  * AFS-461: `poll` is the reload of a timer: it asks no more once the answer was a refusal (401,
  * 403, 404), and the page then says that it is no longer kept up to date.
+ *
+ * What was read stays when reading the same thing again fails without an answer about it (no
+ * connection, a busy or broken server): the page says that it is not up to date and asks again.
+ * Without its data a page would take down its forms, with what is being typed in them.
  */
 const ANSWER_MS = 15_000;
+const AGAIN_MS = 15_000;
+
+/** A failure that says nothing of the thing asked for. */
+const saysNothing = (error: unknown): boolean =>
+  !(error instanceof ApiError) ||
+  error.status === 0 ||
+  error.status === 408 ||
+  error.status === 429 ||
+  error.status >= 500;
 
 /**
  * R3T6-3: what is read again on a timer and gets no answer (nor an error) is not up to date. One
@@ -56,8 +69,13 @@ function useAnswers() {
   const asked = useCallback(() => {
     waiting.current ??= setTimeout(() => sayBehind(id, heard.current), ANSWER_MS);
   }, [id]);
+  const failed = useCallback(() => {
+    clearTimeout(waiting.current);
+    waiting.current = undefined;
+    sayBehind(id, heard.current);
+  }, [id]);
   useEffect(() => answered, [answered]);
-  return { asked, answered };
+  return { asked, answered, failed };
 }
 
 export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
@@ -73,7 +91,9 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
   const [turn, setTurn] = useState(0);
   const over = useRef(false);
   const polled = useRef(false);
-  const { asked, answered } = useAnswers();
+  const { asked, answered, failed } = useAnswers();
+  /** What the data on the page was read for: a failed read of something else does not keep it. */
+  const readFor = useRef<unknown[]>(undefined);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the caller names what a load depends on
   useEffect(() => {
     let current = true;
@@ -82,12 +102,26 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
     over.current = false;
     setState((before) => ({ ...before, loading: true, error: undefined, failure: undefined }));
     if (byTimer) asked();
-    const answer = load();
-    answer.then(answered, answered);
-    answer.then(
-      (data) => current && setState({ data, loading: false }),
-      (error) => {
+    let again: ReturnType<typeof setTimeout> | undefined;
+    load().then(
+      (data) => {
+        answered();
         if (!current) return;
+        readFor.current = data === undefined ? undefined : deps;
+        setState({ data, loading: false });
+      },
+      (error) => {
+        // One asked since answers for itself.
+        if (!current) return;
+        const kept = readFor.current;
+        if (kept?.every((d, i) => Object.is(d, deps[i])) && saysNothing(error)) {
+          failed();
+          setState((before) => ({ ...before, loading: false }));
+          again = setTimeout(poll, AGAIN_MS);
+          return;
+        }
+        readFor.current = undefined;
+        answered();
         over.current = error instanceof ApiError && isRefusal(error.status);
         if (over.current && byTimer)
           sayRefused({
@@ -99,6 +133,7 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
     );
     return () => {
       current = false;
+      clearTimeout(again);
     };
   }, [...deps, turn]);
   const reload = useCallback(() => setTurn((n) => n + 1), []);
