@@ -444,11 +444,12 @@ export function FlowPage({
   const [scenariosOpen, setScenariosOpen] = useState(
     () => new URLSearchParams(window.location.search).get('scenarios') === '1',
   );
+  /** Bumped when the canvas asked for a check: the panel reads its list again. */
   const [scenarioTurn, setScenarioTurn] = useState(0);
   const scenarios = useLoad(
     async () =>
       project && commit && !at && exists ? api.scenarios(project.id, file, { commit }) : undefined,
-    [project?.id, file, commit, !!at, exists, scenarioTurn],
+    [project?.id, file, commit, !!at, exists],
   );
   // AFS-359 R1E4-3: a new commit (a save here, a push seen) is checked by the server a moment
   // later: its "not checked" is read again until the check shows, as while a check goes; the
@@ -503,6 +504,7 @@ export function FlowPage({
     }
     const done = await runCheck(project.id, file, commit);
     saidCheck(done);
+    scenarios.reload();
     setScenarioTurn((n) => n + 1);
   };
   useEffect(() => {

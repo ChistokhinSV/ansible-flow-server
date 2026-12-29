@@ -35,6 +35,7 @@ import {
   ApiError,
   api,
   type Credential,
+  type FlowScenarios,
   type LaunchCheck,
   type LaunchConfig,
   type LaunchConfigInput,
@@ -57,7 +58,13 @@ import { noHostWhy } from './noHost';
 import { movedWords, planChangedWords, screenFacts } from './planWords';
 import { Link, navigate, useUnsaved } from './router';
 import { ModeBadge, OlderRuns, RunList, RunWords, useRunPages } from './runs';
-import { LaunchScenarios, runCheck, scenariosAddress } from './scenarios';
+import {
+  type CheckSaid,
+  checkWords,
+  LaunchScenarios,
+  runCheck,
+  scenariosAddress,
+} from './scenarios';
 import { SchedulesSection } from './schedules';
 import {
   draftsOf,
@@ -1043,11 +1050,13 @@ function WillRun({
   mayRun,
   scenariosAsked,
   onScenariosBlock,
+  onScenariosRead,
 }: {
   form: LaunchForm;
   real: boolean;
   /** AFS-358 R1E3-7: told whether a real run would be refused for its scenarios now. */
   onScenariosBlock?(blocked: boolean): void;
+  onScenariosRead?(now: FlowScenarios): void;
   /** AFS-45: may check the flow's scenarios (operator on it). */
   mayRun: boolean;
   /** AFS-45: bumped when the page asked for a check: the verdict is read again. */
@@ -1132,6 +1141,7 @@ function WillRun({
           mayRun={mayRun}
           changed={scenariosAsked}
           {...(onScenariosBlock ? { onBlocked: onScenariosBlock } : {})}
+          {...(onScenariosRead ? { onRead: onScenariosRead } : {})}
         />
         <dt>Inventory</dt>
         <dd>
@@ -1547,7 +1557,8 @@ export function LaunchConfigPage({
   const [scenariosAsked, setScenariosAsked] = useState(0);
   // AFS-358 R1E3-7: the scenarios refuse a real run now: Launch says so without asking first.
   const [scenariosBlock, setScenariosBlock] = useState(false);
-  const [scenariosSaid, setScenariosSaid] = useState<string>();
+  const [scenariosSaid, setScenariosSaid] = useState<CheckSaid>();
+  const [scenariosNow, setScenariosNow] = useState<FlowScenarios>();
   // AFS-368 (R3E3-3): the flow has no scenarios at all: running them cannot help.
   const [noScenarios, setNoScenarios] = useState(false);
   const scenariosSaidRef = useRef<HTMLParagraphElement>(null);
@@ -2863,7 +2874,7 @@ export function LaunchConfigPage({
                             setCheckingScenarios(true);
                             const done = await runCheck(c.project, c.flowFile, form.data?.commit);
                             setCheckingScenarios(false);
-                            setScenariosSaid(done.words);
+                            setScenariosSaid(done);
                             setScenariosAsked((n) => n + 1);
                             // AFS-368: the button was disabled while it checked: the focus goes
                             // to what the check said.
@@ -2879,7 +2890,7 @@ export function LaunchConfigPage({
                     </p>
                     {scenariosSaid ? (
                       <p className="small" role="status" tabIndex={-1} ref={scenariosSaidRef}>
-                        {scenariosSaid}
+                        {checkWords(scenariosSaid, scenariosNow)}
                       </p>
                     ) : null}
                   </div>
@@ -3036,6 +3047,7 @@ export function LaunchConfigPage({
                 mayRun={mayLaunch}
                 scenariosAsked={scenariosAsked}
                 onScenariosBlock={setScenariosBlock}
+                onScenariosRead={setScenariosNow}
               />
             )}
           </div>

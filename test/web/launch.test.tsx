@@ -2001,6 +2001,14 @@ describe('the launch form refused for its scenarios (AFS-45)', () => {
 
   it('says why, and Run scenarios checks the commit it would run', async () => {
     const SCEN = `/projects/p1/scenarios?path=${encodeURIComponent(flow.file)}&commit=${COMMIT}`;
+    const made = {
+      id: 'k1',
+      commit: COMMIT,
+      state: 'queued',
+      at: '2026-12-04T13:30:00.000Z',
+      scenarios: [],
+    };
+    let checked = '';
     routes = {
       ...common(dana),
       'GET /operations/c1': () => ({ body: { ...config, requireScenarios: true } }),
@@ -2012,6 +2020,8 @@ describe('the launch form refused for its scenarios (AFS-45)', () => {
           verdict: 'not-checked',
           words: 'not checked yet',
           names: ['Every host says hello'],
+          ...(checked ? { check: { ...made, state: checked } } : {}),
+          ...(checked === 'passed' ? { verdict: 'passed', words: 'passed 1 of 1' } : {}),
         },
       }),
       'POST /operations/c1/check': () => ({
@@ -2029,14 +2039,13 @@ describe('the launch form refused for its scenarios (AFS-45)', () => {
           ],
         },
       }),
-      'POST /projects/p1/scenarios/checks': () => ({
-        status: 201,
-        body: {
-          check: { commit: COMMIT, state: 'queued', scenarios: [] },
-          words: 'simulated only: 1 of 1 passed',
-          job: 'j1',
-        },
-      }),
+      'POST /projects/p1/scenarios/checks': () => {
+        checked = 'running';
+        return {
+          status: 201,
+          body: { check: made, words: 'simulated only: 1 of 1 passed', job: 'j1' },
+        };
+      },
     };
     window.history.replaceState(null, '', '/w/net/core/launch/c1');
     render(<App />);
@@ -2057,6 +2066,13 @@ describe('the launch form refused for its scenarios (AFS-45)', () => {
       path: flow.file,
       commit: COMMIT,
     });
+    // The note under the refusal says how it ended too: the page reads on while it is checked.
+    checked = 'passed';
+    expect(
+      await within(refusal).findByText('Scenarios at 9f2c1e7: passed 1 of 1.', undefined, {
+        timeout: 8_000,
+      }),
+    ).toBeTruthy();
   });
 });
 
