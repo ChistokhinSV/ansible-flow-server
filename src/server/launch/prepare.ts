@@ -853,10 +853,16 @@ export async function prepareLaunch(
     const readAll = (listed?: typeof files, more: Partial<Fixed> = {}) =>
       Promise.all(
         refs.map((ref) =>
-          readPlaybook(readText, ref, listed, async () => {
-            const got = await fixed();
-            return got && { ...got, ...more, moves: got.moves || !!more.moves };
-          }),
+          readPlaybook(
+            readText,
+            ref,
+            listed,
+            async () => {
+              const got = await fixed();
+              return got && { ...got, ...more, moves: got.moves || !!more.moves };
+            },
+            files,
+          ),
         ),
       );
     const byName = (all: readonly PlaybookReading[]) =>

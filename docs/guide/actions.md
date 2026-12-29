@@ -94,12 +94,16 @@ gone](runs.md#operations), which stop their runs.
   picked, and are named in **What would run**. Whatever sends a task to another address than the
   inventory's is refused: `ansible_host` or the ssh arguments (`ansible_ssh_common_args` and its
   like) set by a step, a role with its variable files or a wrapped playbook, or built in the
-  inventory from an input or from something the run sets. A module of the repository that answers with
-  `ansible_facts` can set any variable: when an input goes into it, an address built from a variable
-  is refused too, and with a module of a collection that is not a public one, an address built from
+  inventory from an input or from something the run sets. So is one built from a fact that a step can
+  write on the device: its fact files (`ansible_local`), environment (`ansible_env`), name, addresses
+  and distribution; what it is (`ansible_system`, `ansible_architecture`) is fine. A module of the
+  repository that answers with `ansible_facts` sets the variables whose names are written in its
+  code, or any, when its code puts names together: when an input goes into it or into a step of the
+  run, an address built from one of those is refused too, and with a module of a collection that is not a public one, an address built from
   a variable some of the devices do not have. An address read outside the inventory
-  (`lookup('file', ...)`, `pipe`, `env`, `url` and other lookups, or a file that is there or not) is
-  refused as well; a password may come from one. The same holds for what chooses the way to
+  (`lookup('file', ...)`, `pipe`, `url` and other lookups, or a file that is there or not) is
+  refused as well; a password may come from one. `lookup('env', ...)` is fine: a run's environment
+  comes from the server and its credentials. The same holds for what chooses the way to
   a device (`ansible_connection`, `ansible_port` and their like, but not `ansible_network_os`, also as
   `connection` or `port` of a step): a fixed value, or one the inventory has per host or group, is
   fine; one built from an input is refused, and the reason names the variable to give a fixed value.
@@ -120,8 +124,11 @@ gone](runs.md#operations), which stop their runs.
   tell (a template that is not one of the inputs, a pattern, a group of a dynamic inventory, a role
   the repository does not have, `add_host`, `include_vars` of a file named by anything but the
   host's facts or a value that is fixed text in the inventory or the playbook
-  (`vars/{{ net_os }}.yml`, also for `include_tasks` and `vars_files`: every file it can be is read), variable files of a role encrypted as a whole) is refused with the reason: name the host in the flow or
-  in an input. An input that a run leaves out counts as one of those: the inventory may have a
+  (`vars/{{ net_os }}.yml`, also for `include_tasks`, `include_role` and `vars_files`, and with
+  `{{ item }}` of a written list), variable files of a role encrypted as a whole) is refused with the reason: name the host in the flow or
+  in an input. Of a file named so, or by the host's facts
+  (`include_tasks: "{{ ansible_facts['os_family'] }}.yml"`), every file it can be is read, and the
+  run is held to the strictest of them. An input that a run leaves out counts as one of those: the inventory may have a
   variable of that name. A file of the repository that was not read (an inventory, `group_vars`,
   `host_vars`, a role or a task file that is over the size limit or not text) is refused
   too, and named. A link is followed inside the repository; one that leads out of it, nowhere or in

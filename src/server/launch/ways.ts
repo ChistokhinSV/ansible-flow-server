@@ -5,7 +5,7 @@
 // name put together only when it runs, is not known before the run.
 import type { InventoryNames } from '../actions/store';
 import { codes, dataOf, fixedParts, masked, piecesOf, textsIn } from './jinja';
-import { type OpenNames, opened } from './setters';
+import { canBeFact, inFacts, type OpenNames, opened, writtenFact } from './setters';
 
 /** The variables that choose the way to a device, besides its address (`ADDRESS` in wrapped.ts). */
 const WAYS = [
@@ -235,7 +235,7 @@ function namesRead(value: string): string[] {
 }
 
 /** The facts a template reads out of `ansible_facts`, each as a pattern of their names. */
-function factsRead(code: string): RegExp[] {
+export function factsRead(code: string): RegExp[] {
   const out: RegExp[] = [];
   for (const m of code.matchAll(/\bansible_facts\b/g)) {
     const rest = code.slice((m.index ?? 0) + m[0].length).replace(/^['"]\s*\]/, '');
@@ -248,7 +248,8 @@ function factsRead(code: string): RegExp[] {
   return out;
 }
 
-const ANY = /^/;
+/** A fact that a template does not name: it can be any. */
+export const ANY = /^/;
 const OPEN = '([{';
 const CLOSE = ')]}';
 
@@ -352,9 +353,13 @@ function computed(code: string, statement: boolean): RegExp[] {
   return out;
 }
 
-/** Lookups that only turn what they are given: the others read files, the controller or the network. */
+/**
+ * Lookups that only turn what they are given: the others read files, the controller or the network.
+ * R7S-5: and `env`: the server and its credentials give a run its environment, no input is in it and
+ * no step changes it.
+ */
 const INSIDE =
-  /^((ansible\.(builtin|legacy|utils)|community\.general)\.)?(vars|items|dict|list|flattened|indexed_items|nested|together|sequence|subelements|random_choice|cartesian|index_of|get_path|to_paths)$/;
+  /^((ansible\.(builtin|legacy|utils)|community\.general)\.)?(env|vars|items|dict|list|flattened|indexed_items|nested|together|sequence|subelements|random_choice|cartesian|index_of|get_path|to_paths)$/;
 const FILES = '(?:\\w+\\.)*(?:fileglob|expandvars|expanduser|realpath)';
 const TESTS =
   '(?:\\w+\\.)*(?:exists|(?:is_)?(?:file|link|mount|same_file)|directory|is_dir|link_exists|resolvable)';
@@ -421,11 +426,17 @@ export function turnedBy(
     results = undefined as Assigned | undefined,
     /** What is read outside the inventory counts too. */
     outside = false,
+    /** R7S-1: facts that a step can write on the device count too; `own`: only those surely so. */
+    facts = undefined as 'all' | 'own' | undefined,
     seen = new Set<string>(),
   } = {},
 ): string | undefined {
   const pending = [...values];
   let beyond: string | undefined;
+  const fact = (name: string) => {
+    if (facts && writtenFact(name, facts === 'own', Object.hasOwn(defs, name)))
+      beyond ??= `${name}, a fact that a step can write on the device`;
+  };
   const known = (name: string) => {
     const given = sets.get(name);
     return !given || onlyInputs || (fixed && given.every((v) => v !== undefined));
@@ -449,24 +460,34 @@ export function turnedBy(
       if (!known(word)) return `${word}, which the run sets`;
       const set = own.has(word) ? undefined : opened(word, open, sets.has(word));
       if (set) return `${word}, ${set}`;
+      if (!own.has(word)) fact(word);
       read(word);
     }
     for (const { code, statement } of all) {
       if (outside) beyond ??= outsideOf(code, statement);
-      for (const fact of kept.length ? factsRead(code) : [])
+      for (const at of factsRead(code)) {
         for (const name of kept) {
-          if (!fact.test(name.slice(KEPT.length)) || seen.has(name)) continue;
+          if (!at.test(name.slice(KEPT.length)) || seen.has(name)) continue;
           if (!known(name)) return `${name}, which the run sets`;
           read(name);
         }
+        const given = [...(open?.names ?? [])].find(([n]) => at.test(n.replace(/^ansible_/, '')));
+        if (given) return `ansible_facts.${given[0]}, ${given[1]}`;
+        if (at !== ANY) fact(inFacts(at.source.slice(1, -1)));
+        else if (facts) beyond ??= 'a fact it names when it runs';
+      }
       for (const name of computed(code, statement)) {
         const put = 'a name it puts together when it runs, which can be';
         const input = [...inputs].find((n) => name.test(n));
         if (input !== undefined) return `${put} the input ${input}`;
         const set = [...sets.keys()].find((n) => name.test(n) && !kept.includes(n) && !known(n));
         if (set !== undefined) return `${put} ${set}, which the run sets`;
+        if (facts && canBeFact(name)) beyond ??= `${put} a fact that a step can write`;
         const there = Object.keys(defs).some((n) => name.test(n));
-        const free = open?.any ?? (there ? undefined : open?.missing);
+        const free =
+          open?.any ??
+          [...(open?.names ?? [])].find(([n]) => name.test(n))?.[1] ??
+          (there ? undefined : open?.missing);
         if (free) return `${put} one ${free}`;
         for (const n of [
           ...Object.keys(defs),
