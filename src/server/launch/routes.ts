@@ -39,6 +39,7 @@ import {
 import { namesIndex } from '../inventory/ansibleNames';
 import { Overlay, refusedInventory } from '../inventory/inventory';
 import { rangeProblem } from '../inventory/ranges';
+import { viaMcp } from '../mcp/mark';
 import { untoldNames } from '../notify/recipients';
 import { smtpSettings } from '../notify/settings';
 import { GitError } from '../projects/git';
@@ -1165,7 +1166,9 @@ export function registerLaunch(
         plan,
         expect,
         required:
-          !!me.token && prepared.launch.mode === 'real' && versionOf(request.originalUrl) === 'v2',
+          !!me.token &&
+          prepared.launch.mode === 'real' &&
+          (versionOf(request.originalUrl) === 'v2' || viaMcp(request)),
         checkAt: 'POST /api/v2/operations/<id>/check',
       });
       if (refused) return reply.code(refused.status).send(refused.body);

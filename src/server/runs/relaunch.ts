@@ -29,6 +29,7 @@ import {
   withoutSecrets,
 } from '../launch/prepare';
 import { valueText } from '../launch/values';
+import { viaMcp } from '../mcp/mark';
 import { getProject } from '../projects/store';
 import { notFinished } from './contact';
 import { lostReportOf } from './contactRoutes';
@@ -838,7 +839,10 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       const refused = planRefusal({
         plan: runPlan,
         expect: body.expect,
-        required: !!me.token && plan.mode === 'real' && versionOf(request.originalUrl) === 'v2',
+        required:
+          !!me.token &&
+          plan.mode === 'real' &&
+          (versionOf(request.originalUrl) === 'v2' || viaMcp(request)),
         checkAt: 'POST /api/v2/runs/<id>/relaunch/check',
       });
       if (refused) return reply.code(refused.status).send(refused.body);
