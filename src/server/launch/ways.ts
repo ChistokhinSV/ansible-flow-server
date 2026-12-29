@@ -5,6 +5,7 @@
 // name put together only when it runs, is not known before the run.
 import type { InventoryNames } from '../actions/store';
 import { codes, dataOf, fixedParts, masked, piecesOf, textsIn } from './jinja';
+import { type OpenNames, opened } from './setters';
 
 /** The variables that choose the way to a device, besides its address (`ADDRESS` in wrapped.ts). */
 const WAYS = [
@@ -358,7 +359,18 @@ export interface Turns {
   inputs: ReadonlySet<string>;
   /** What the run's code gives a value to. */
   sets: Assigned;
+  /** What it can set besides, without a name in its code. */
+  open?: OpenNames;
 }
+
+/** The names a template gives a value itself. */
+const ownNames = (all: readonly { code: string; statement: boolean }[]) =>
+  new Set(
+    all.flatMap(({ code, statement }) => {
+      const names = statement ? /^[-+]?\s*set\s+([\w\s,]+)/.exec(code)?.[1] : undefined;
+      return names?.match(/\w+/g) ?? [];
+    }),
+  );
 
 /**
  * What the templates of `values` come from that is not known before the run, also through other
@@ -367,7 +379,7 @@ export interface Turns {
  */
 export function turnedBy(
   values: readonly string[],
-  { defs, inputs, sets }: Turns,
+  { defs, inputs, sets, open }: Turns,
   {
     fixed = false,
     /** Only an input counts: what a task registers is the device's own, as a fact is. */
@@ -393,13 +405,17 @@ export function turnedBy(
   /** The facts the run keeps itself; what a device says of itself is none of them. */
   const kept = [...sets.keys()].filter((n) => n.startsWith(KEPT));
   for (let value = pending.pop(); value !== undefined; value = pending.pop()) {
+    const all = codes(value);
+    const own = ownNames(all);
     for (const word of namesRead(value)) {
       if (inputs.has(word)) return `the input ${word}`;
       if (seen.has(word)) continue;
       if (!known(word)) return `${word}, which the run sets`;
+      const set = own.has(word) ? undefined : opened(word, open, sets.has(word));
+      if (set) return `${word}, ${set}`;
       read(word);
     }
-    for (const { code, statement } of codes(value)) {
+    for (const { code, statement } of all) {
       for (const fact of kept.length ? factsRead(code) : [])
         for (const name of kept) {
           if (!fact.test(name.slice(KEPT.length)) || seen.has(name)) continue;
@@ -412,6 +428,9 @@ export function turnedBy(
         if (input !== undefined) return `${put} the input ${input}`;
         const set = [...sets.keys()].find((n) => name.test(n) && !kept.includes(n) && !known(n));
         if (set !== undefined) return `${put} ${set}, which the run sets`;
+        const there = Object.keys(defs).some((n) => name.test(n));
+        const free = open?.any ?? (there ? undefined : open?.missing);
+        if (free) return `${put} one ${free}`;
         for (const n of [
           ...Object.keys(defs),
           ...(fixed || onlyInputs ? sets.keys() : []),

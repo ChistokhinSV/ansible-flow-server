@@ -46,6 +46,7 @@ import { readExact, shownNumbers } from './numbers';
 import { stepDevicesOf } from './reach';
 import { commitReader, readInventoryVars } from './reading';
 import { type SavedAt, savedAt } from './savedAt';
+import type { ModuleTask } from './setters';
 import type { StepDevices } from './stepDevices';
 import { type TypedHosts, typedHostsOf } from './typedHosts';
 import { emptyValue, givenValue, runsWhenEmpty, valueText } from './values';
@@ -735,6 +736,7 @@ export async function prepareLaunch(
   const groupBys: GroupBy[] = [];
   const loopTexts: Assigned = new Map();
   const results: Assigned = new Map();
+  const modules: ModuleTask[] = [];
   const playbooks = playbookSteps(flow.doc);
   if (playbooks.length) {
     const readings = await Promise.all(
@@ -750,6 +752,7 @@ export async function prepareLaunch(
       groupBys.push(...(r.groupBys ?? []));
       mergeAssigned(loopTexts, r.loopTexts);
       mergeAssigned(results, r.results);
+      modules.push(...(r.modules ?? []));
     }
     // Ansible gives a prompt nobody answers no value: a template wrote the word "None" on a device.
     // Only an extra variable answers it, and those are the flow's inputs: not a step's own variables.
@@ -832,6 +835,7 @@ export async function prepareLaunch(
           groupBys,
           loopTexts,
           results,
+          modules,
           devices: targets,
           reading: async () => {
             const cfg = kept || inventory ? undefined : await readText('ansible.cfg');

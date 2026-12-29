@@ -651,16 +651,23 @@ describe('the devices the steps reach on their own', () => {
       );
     const roleReach = (tasks: string, vars: Record<string, string>) =>
       reach(ROLE, vars, { 'roles/backup/tasks/main.yml': tasks });
-    const playbook = async (text: string, vars: Record<string, string>) => {
+    const playbook = async (
+      text: string,
+      vars: Record<string, string>,
+      files: Record<string, string> = {},
+      more = {},
+    ) => {
       const got = await readPlaybook(
-        async (path) => (path === 'pb/a.yml' ? text : undefined),
+        async (path) => (path === 'pb/a.yml' ? text : files[path]),
         'pb/a.yml',
-        async () => [],
+        async () => Object.keys(files),
       );
       if (got.refused.length) return got.refused.join('; ');
-      const { sets, ways, groupBys, loopTexts, results } = got;
-      return reach(HELLO, vars, {}, { sets, ways, groupBys, loopTexts, results });
+      const { sets, ways, groupBys, loopTexts, results, modules } = got;
+      const read = { sets, ways, groupBys, loopTexts, results, modules };
+      return reach(HELLO, vars, files, { ...read, ...more });
     };
+    const play = (tasks: string) => `- hosts: all\n  tasks:\n${tasks.replace(/^(?=.)/gm, '    ')}`;
 
     it('what the run keeps of a step, under the name its code gives it (R5T2-1, R5T2-3)', async () => {
       const out = HELLO.replace(
@@ -785,6 +792,132 @@ describe('the devices the steps reach on their own', () => {
           {},
         ),
       ).toMatch(/the step sets ansible_host/);
+    });
+
+    it('a variable that a parameter of a module names (R6T2-1)', async () => {
+      const parse = (more: string) =>
+        `{text: '{"a": "{{ where }}"}', parser: {name: ansible.utils.json}${more}}`;
+      const CP = 'ansible.utils.cli_parse';
+      const why = /builds ansible_host from (alt|net), which the run sets/;
+      expect(await reach(step(CP, parse(', set_fact: alt')), host('alt.a'))).toMatch(why);
+      const site = 'addr: "{{ where }}"\n';
+      for (const [tasks, files] of [
+        [`- ${CP}: ${parse(', set_fact: alt')}\n`, {}],
+        [`- ${CP}:\n  args: ${parse(', set_fact: alt')}\n`, {}],
+        [`- action: ${CP} command=x set_fact=alt\n`, {}],
+        ['- include_vars: {file: v.yml, name: net}\n', { 'roles/backup/vars/v.yml': site }],
+        ['- include_vars: file=v.yml name=net\n', { 'roles/backup/vars/v.yml': site }],
+        ['- include_vars: v.yml name=net\n', { 'roles/backup/vars/v.yml': site }],
+        ['- include_vars: v.yml\n  args: {name: net}\n', { 'roles/backup/vars/v.yml': site }],
+        ['- include_vars: {dir: vd, name: net}\n', { 'roles/backup/vars/vd/v.yml': site }],
+        [
+          '- include_vars: v.yml\n  module_defaults: {include_vars: {name: net}}\n',
+          { 'roles/backup/vars/v.yml': site },
+        ],
+      ] as [string, Record<string, string>][]) {
+        const vars = host(tasks.includes('net') ? 'net.addr' : 'alt.a');
+        const all = { 'roles/backup/tasks/main.yml': tasks, ...files };
+        expect(await reach(ROLE, vars, all), tasks).toMatch(why);
+        const beside = Object.fromEntries(
+          Object.entries(files).map(([p, t]) => [p.replace('roles/backup', 'pb'), t]),
+        );
+        expect(await playbook(play(tasks), vars, beside), tasks).toMatch(why);
+        // Ordinary use: no address is built from it.
+        expect(await reach(ROLE, host('mgmt_2'), all), tasks).toBe('');
+        expect(await playbook(play(tasks), host('mgmt_2'), beside), tasks).toBe('');
+      }
+      const named = /names (the|its) variable (it sets )?only when it runs/;
+      for (const tasks of [
+        '- include_vars: {file: v.yml, name: "{{ where }}"}\n',
+        `- ${CP}: ${parse(', set_fact: "{{ where }}"')}\n`,
+      ])
+        expect(await playbook(play(tasks), {}, { 'pb/v.yml': site }), tasks).toMatch(named);
+      // The group it names.
+      const group = `- ${CP}: ${parse(', set_fact: alt')}\n- group_by: {key: "{{ alt.a }}"}\n`;
+      expect(await playbook(play(group), host('alt_ip'))).toMatch(
+        /group chosen by a step's result/,
+      );
+    });
+
+    it('a module that is not known can set any variable from an input (R6T2-1)', async () => {
+      const FX = 'module.exit_json(changed=False, ansible_facts={key: value})\n';
+      const files = { 'library/fx.py': FX };
+      const why =
+        /builds ansible_host from \w+, which the module [\w.]+ can set from the input where/;
+      const fx = (v: string, name = 'fx') => `- ${name}: {v: "${v}"}\n`;
+      for (const [at, text] of [
+        ['library/fx.py', FX],
+        ['roles/backup/library/fx', '#!/bin/sh\necho {\\"ansible_facts\\": $1}\n'],
+        ['plugins/action/fx.py', FX],
+      ] as const) {
+        const more = { [at]: text };
+        const role = { 'roles/backup/tasks/main.yml': fx('{{ where }}'), ...more };
+        expect(await reach(step('fx', '{v: "{{ where }}"}'), host('alt'), more), at).toMatch(why);
+        expect(await reach(ROLE, host('alt'), role), at).toMatch(why);
+        expect(await playbook(play(fx('{{ where }}')), host('alt'), more), at).toMatch(why);
+      }
+      // Also over what the inventory has, through a result, module_defaults and in a group's name.
+      const own = { ansible_host: '{{ mgmt_ip }}', mgmt_ip: '192.0.2.1' };
+      expect(await playbook(play(fx('{{ where }}')), own, files)).toMatch(why);
+      expect(
+        await playbook(
+          play(`- command: x {{ where }}\n  register: r\n${fx('{{ r.stdout }}')}`),
+          own,
+          files,
+        ),
+      ).toMatch(why);
+      const preset = '- fx: {}\n  module_defaults: {fx: {v: "{{ where }}"}}\n';
+      expect(await playbook(play(preset), own, files)).toMatch(why);
+      expect(
+        await playbook(
+          play(`${fx('{{ where }}')}- group_by: {key: "{{ alt }}"}\n`),
+          { ansible_host: '192.0.2.1' },
+          files,
+          { reading: async () => ({ unread: [], defs: { ansible_port: def('2022', 'alt') } }) },
+        ),
+      ).toMatch(
+        /group chosen by alt, which the module fx can set .*the group alt sets ansible_port/,
+      );
+      const shared = {
+        'library/fx.py': 'from ansible.module_utils.acme import answer\nanswer()\n',
+        'module_utils/acme.py': FX,
+      };
+      expect(await playbook(play(fx('{{ where }}')), own, shared)).toMatch(why);
+
+      // No input goes into it, it answers with no facts, or the address reads nothing.
+      expect(await playbook(play(fx('{{ inventory_hostname }}')), host('alt'), files)).toBe('');
+      expect(
+        await playbook(play(fx('{{ where }}')), host('alt'), { 'library/fx.py': 'exit_json()\n' }),
+      ).toBe('');
+      for (const value of ['192.0.2.1', '{{ inventory_hostname }}.example.com'])
+        expect(await playbook(play(fx('{{ where }}')), { ansible_host: value }, files)).toBe('');
+
+      // One of a collection that is not read: only a name the inventory leaves out somewhere.
+      const acme = play(fx('{{ where }}', 'acme.net.vlan'));
+      const some = (scope: object, more = {}) => ({
+        devices: ['fw-01', 'fw-02'],
+        reading: async () => ({
+          unread: [],
+          defs: {
+            ansible_host: def('{{ mgmt_ip | default(inventory_hostname) }}'),
+            mgmt_ip: [{ scope, value: '192.0.2.1' }],
+          },
+        }),
+        ...more,
+      });
+      expect(await playbook(acme, {}, {}, some({ kind: 'host', host: 'fw-01' }))).toMatch(why);
+      expect(await playbook(acme, {}, {}, some({ kind: 'group', group: 'edge' }))).toBe('');
+      const one = some({ kind: 'host', host: 'fw-01' }, { devices: ['fw-01'] });
+      expect(await playbook(acme, {}, {}, one)).toBe('');
+      // The same address, with modules everybody knows, or none that an input goes into.
+      const partly = some({ kind: 'host', host: 'fw-01' });
+      for (const tasks of [
+        fx('{{ where }}', 'cisco.ios.ios_config'),
+        fx('{{ where }}', 'ansible.builtin.command'),
+        fx('{{ where }}', 'ios_config'),
+        fx('fixed', 'acme.net.vlan'),
+      ])
+        expect(await playbook(play(tasks), {}, {}, partly), tasks).toBe('');
     });
 
     it('a group named by a result an input can change (reggroup)', async () => {

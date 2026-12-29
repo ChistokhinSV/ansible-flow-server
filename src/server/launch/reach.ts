@@ -12,6 +12,7 @@ import { groupHosts, hostsOf, type InventoryNames } from '../actions/store';
 import { hostNames, patternWords } from './hostNames';
 import { fixedParts, textsIn } from './jinja';
 import type { InventoryReading } from './reading';
+import { type ModuleTask, namedVariables, openNames } from './setters';
 import type { StepDevices } from './stepDevices';
 import {
   type Assigned,
@@ -124,6 +125,18 @@ function delegated(
     ? { hosts: [host] }
     : { hosts: [], unknown: `${short(host)} is not a host of the inventory` };
 }
+
+/** Whether a variable written here is one of this host's. */
+const givenTo = (
+  scope: Turns['defs'][string][number]['scope'],
+  host: string,
+  inventory: InventoryNames | undefined,
+) =>
+  scope.kind === 'host'
+    ? scope.host === host
+    : !scope.group ||
+      scope.group === 'all' ||
+      (groupHosts(inventory?.groups ?? {}, scope.group) ?? []).includes(host);
 
 /** What the inventory builds an address, or the way to one, from. */
 const builtFrom = (name: string, turns: Turns) =>
@@ -324,6 +337,9 @@ const FIX = (name: string) => `give ${name} a value of its own per host or group
 const moduleOf = (ref: string | undefined) =>
   (ref ?? '').trim().replace(/^ansible\.(builtin|legacy)\./, '');
 
+/** Modules of Ansible itself, whatever the repository has. */
+const OWN_MODULE = /^ansible\.builtin\./;
+
 /** What the generated code gives every play itself: no value of a step or of an input is in it. */
 const OWN_NAMES = new Set(['flow_node_id', 'afd_repo_root']);
 
@@ -353,6 +369,7 @@ function generatedNames(doc: FlowDocument): { sets: Assigned; results: Assigned 
         const named = key === 'vars' || moduleOf(key) === 'set_fact';
         if (named && v && typeof v === 'object')
           for (const [name, value] of Object.entries(v)) set(name, value);
+        if (key === 'set_fact') for (const name of namedVariables({ set_fact: v })) set(name);
         if (key === 'register' && typeof v === 'string') set(v);
         walk(v, inner);
       }
@@ -425,6 +442,8 @@ export interface ReachOf {
   loopTexts?: Assigned;
   /** What the results of their tasks are made of. */
   results?: Assigned;
+  /** Their tasks, by module. */
+  modules?: readonly ModuleTask[];
   /** The devices the run is for, as names and groups. */
   devices?: readonly string[];
   /** The inventory's variables read whole; absent: the short ones its names came with. */
@@ -469,6 +488,7 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
   /** What the results of the steps are made of, by the names they are read by. */
   const results: Assigned = new Map();
   mergeAssigned(results, opts.results);
+  const modules: ModuleTask[] = [...(opts.modules ?? [])];
   /** What a step's inputs are read from, as templates. */
   const links: Assigned = new Map();
   /** What the part of the run after an approval gets over its inputs (`set_stats`). */
@@ -513,7 +533,20 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
     const sets = line
       ? [...line.matchAll(/([^\s=]+)=/g)].map((m) => m[1] ?? '')
       : Object.keys(given);
+    // R6T2-1: a variable that a parameter names, and the one an include_vars of a role gets.
+    const named = opts.read
+      ? [
+          ...(impl.kind === 'module' && ref !== 'set_fact' ? namedVariables(params) : []),
+          ...namedVariables([keywords.args, keywords.module_defaults]),
+          ...byDefault('include_vars').flatMap((a) =>
+            typeof a === 'object' ? [String((a as { name?: unknown }).name ?? '')] : [],
+          ),
+        ].filter(Boolean)
+      : [];
+    if (named.some((n) => TEMPLATE.test(n)))
+      add(node, 'delegate', 'set_fact', { unknown: 'it names its variable only when it runs' });
     const names = [
+      ...named,
       ...Object.keys(vars),
       ...Object.keys(node.inputs ?? {}),
       ...Object.keys(node.outputs ?? {}),
@@ -551,7 +584,10 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
       ...resultTexts({ ...keywords, params: impl.params, inputs: node.inputs }),
       ...(ref === 'template' ? resultTexts({ template: impl.params }) : []),
     ];
+    if (impl.kind === 'module' && !OWN_MODULE.test(impl.ref ?? ''))
+      modules.push({ module: impl.ref ?? '', texts: answers });
     for (const name of [
+      ...named,
       ...Object.keys(node.outputs ?? {}),
       ...[impl.register, keywords.register].filter((n) => typeof n === 'string'),
     ])
@@ -676,9 +712,10 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
     for (const name of got.loops) assign(assigned, name);
     mergeAssigned(loopTexts, got.loopTexts);
     mergeAssigned(results, got.results);
-    for (const name of got.results.keys())
-      for (const text of textsIn([keywords.environment, keywords.module_defaults]))
-        assign(results, name, text);
+    const over = textsIn([keywords.environment, keywords.module_defaults]);
+    for (const { module, texts } of got.modules)
+      modules.push({ module, texts: [...texts, ...over] });
+    for (const name of got.results.keys()) for (const text of over) assign(results, name, text);
     groupBys.push(...got.groupBys.map((g) => ({ ...g, step: node.title?.trim() || node.key })));
     for (const name of got.stats) carried.add(name);
     for (const why of got.refused) add(node, 'delegate', String(file ?? role), { unknown: why });
@@ -723,9 +760,42 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
     inputs: new Set(names),
     sets: assigned,
   };
+  const from: Assigned = new Map();
+  for (const all of [assigned, loopTexts, links]) mergeAssigned(from, all);
+  const files = opts.read && opts.files ? await opts.files() : [];
+  let whole: Promise<void> | undefined;
+  /** `results`, with the templates that are read into them. */
+  const read = () => {
+    whole ??= opts.read ? readTemplates(results, opts.read, files) : Promise.resolve();
+    return whole;
+  };
+  /** The devices the steps run on; undefined: not all of them are known. */
+  const on = [
+    opts.devices?.join(','),
+    ...[...uses.values()].filter((u) => u.by === 'target').map((u) => u.to),
+  ].map((text) => {
+    const to =
+      text && filledIn(text, inputs, new Set([...loopTexts.keys(), ...(approval ? carried : [])]));
+    const got = to ? named(to, inventory) : undefined;
+    return !got || got.unknown ? undefined : got.hosts;
+  });
+  if (opts.read && modules.length) {
+    const by = async (texts: string[]) => {
+      await read();
+      return turnedBy(texts, { ...turns, sets: from }, { onlyInputs: true, results });
+    };
+    turns.open = {
+      ...(await openNames(modules, by, opts.read, files)),
+      covers: (name) => {
+        const own = Object.hasOwn(turns.defs, name) ? (turns.defs[name] ?? []) : [];
+        if (on.some((hosts) => !hosts)) return own.length > 0;
+        return on
+          .flatMap((hosts) => hosts ?? [])
+          .every((h) => own.some(({ scope }) => givenTo(scope, h, inventory)));
+      },
+    };
+  }
   if (opts.read && groupBys.length) {
-    const from: Assigned = new Map();
-    for (const all of [assigned, loopTexts, links]) mergeAssigned(from, all);
     const over = new Set([...loopTexts.keys(), ...(approval ? carried : [])]);
     // An input of a step stands for what it is read from.
     const link = (name: string) =>
@@ -733,16 +803,7 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
         const to = Object.hasOwn(inputs, n) || over.has(n) ? undefined : links.get(n);
         return (to?.length === 1 ? to[0] : undefined) ?? all;
       });
-    if (opts.files) await readTemplates(results, opts.read, await opts.files());
-    /** The devices the steps run on; undefined: not all of them are known. */
-    const on = [
-      opts.devices?.join(','),
-      ...[...uses.values()].filter((u) => u.by === 'target').map((u) => u.to),
-    ].map((text) => {
-      const to = text && filledIn(text, inputs, over);
-      const got = to ? named(to, inventory) : undefined;
-      return !got || got.unknown ? undefined : got.hosts;
-    });
+    await read();
     const found = regrouped(
       groupBys,
       { ...turns, sets: from },

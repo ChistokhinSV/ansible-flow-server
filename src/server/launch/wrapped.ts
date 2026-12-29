@@ -26,6 +26,7 @@ import {
 import { hostsOf, type InventoryNames } from '../actions/store';
 import { patternWords } from './hostNames';
 import { codes, masked, piecesOf, quotedIn, textsIn } from './jinja';
+import { type ModuleTask, modulesOf, namedVariables } from './setters';
 import {
   type Assigned,
   assign,
@@ -118,6 +119,8 @@ export interface PlaybookReading {
   loopTexts?: Assigned;
   /** What the results of its tasks can be made of, by the names they are kept under. */
   results?: Assigned;
+  /** R6T2-1: its tasks by their modules: one that is not known may set any variable. */
+  modules?: ModuleTask[];
 }
 
 /** AFS-463: the code a flow's own steps pull in (roles, task files), as read before the run. */
@@ -139,6 +142,7 @@ export interface CodeReading {
   groupBys: GroupBy[];
   loopTexts: Assigned;
   results: Assigned;
+  modules: ModuleTask[];
 }
 
 /**
@@ -161,6 +165,7 @@ export async function readCode(
     groupBys: [],
     loopTexts: new Map(),
     results: new Map(),
+    modules: [],
   };
   const files = codeReader(read, code.why, { ...out, plays: [] }, out, listed);
   if (code.role) await files.role(code.role.name, code.why, code.role);
@@ -238,6 +243,7 @@ export async function readPlaybook(
           groupBys: [],
           loopTexts: new Map(),
           results: new Map(),
+          modules: [],
         }
       : {}),
   };
@@ -565,15 +571,21 @@ function codeReader(
   /** What the result of a task is made of, for the tasks that read it. */
   const answers = (item: YAMLMap) => {
     if (!files) return;
-    const { results } = code ?? out;
+    const { results, modules } = code ?? out;
     const kept = text(item.get('register', true));
-    for (const given of resultTexts(data(item)))
-      for (const name of [...FAILED, ...(kept ? [kept] : [])]) assign(results, name, given);
+    const task = data(item);
+    const texts = resultTexts(task);
+    for (const module of modulesOf(task)) modules?.push({ module, texts });
+    const named = namedVariables(task);
+    for (const given of texts)
+      for (const name of [...FAILED, ...(kept ? [kept] : []), ...named])
+        assign(results, name, given);
   };
   const end = () => {
-    const { results } = code ?? out;
+    const { results, modules } = code ?? out;
     for (const name of results?.keys() ?? [])
       for (const given of around) assign(results, name, given);
+    for (const task of modules ?? []) task.texts.push(...around);
     if (keepsAll)
       for (const [name, value] of loose) assign((code ?? out).sets, factName(name), value);
   };
@@ -599,6 +611,8 @@ function codeReader(
         ? ['file', 'dir', '_raw_params'].some((k) => node.has(k))
         : module === 'include_vars';
       if (module !== 'include_vars' || named) await effects(task, file, where, true);
+      // R6T2-1: the name alone goes to every one under it.
+      else note((isMap(node) && text(node.get('name', true))) || '');
     }
   };
   /** AFS-463: what a task of a step's own code changes for the tasks after it. */
@@ -606,10 +620,20 @@ function codeReader(
     if (!files) return;
     addresses(item, at);
     keywordWays(item, where);
+    named(item, where);
     await effects(item, file, where);
     await defaults(item, file, where);
     // A loop's variable has a value per turn.
     if (!code) for (const name of loopsOf(item)) note(name);
+  };
+  /** R6T2-1: the variables a parameter of its module names, with what they are made of. */
+  const named = (item: YAMLMap, where: string) => {
+    for (const name of namedVariables(data(item)))
+      if (TEMPLATED.test(name))
+        out.refused.push(`${where}: a task names the variable it sets only when it runs`);
+      else if (ADDRESS.test(name) || WAY.test(name))
+        out.refused.push(`${where}: it sets ${name}, so it may connect to another device`);
+      else note(name);
   };
   /** What its module does to the tasks after it. `given`: by a `module_defaults`. */
   const effects = async (item: YAMLMap, file: string, where: string, given = false) => {
@@ -668,6 +692,40 @@ function codeReader(
   /** AFS-463: the variable files an include_vars may read, each read here for an address. */
   const included = async (item: YAMLMap, vars: Node, file: string, where: string) => {
     if (!files) return;
+    const oneLine = text(vars);
+    const more = item.get('args', true);
+    const under = [vars, more, words(oneLine ?? '')]
+      .map((n) => (isMap(n) ? n.get('name', true) : undefined))
+      .find((n) => n !== undefined) as Node | undefined;
+    const took = await includedFiles(item, vars, file, where, files);
+    // R6T2-1: `name:` puts them into one variable, which is set as they are.
+    if (under === undefined) return;
+    const name = text(under) ?? '{{ name }}';
+    if (TEMPLATED.test(name))
+      out.refused.push(`${where}: include_vars names its variable only when it runs`);
+    else if (ADDRESS.test(name) || WAY.test(name))
+      out.refused.push(`${where}: it sets ${name}, so it may connect to another device`);
+    else if (!took.length) note(name);
+    for (const f of took) assign((code ?? out).sets, name, await mapOf(f));
+  };
+  /** A file of variables as data; undefined: it cannot be read. */
+  const mapOf = async (path: string): Promise<unknown> => {
+    try {
+      const text = await read(path);
+      return text === undefined ? undefined : (asAnsible(text).toJS() ?? {});
+    } catch {
+      return undefined;
+    }
+  };
+  /** Reads them, and says which. */
+  const includedFiles = async (
+    item: YAMLMap,
+    vars: Node,
+    file: string,
+    where: string,
+    files: () => Promise<readonly string[]>,
+  ) => {
+    const took: string[] = [];
     const oneLine = isMap(vars) ? undefined : text(vars);
     const args = oneLine !== undefined && /^\w+=/.test(oneLine) ? words(oneLine) : vars;
     const dir = isMap(args) ? text(args.get('dir', true)) : undefined;
@@ -686,6 +744,7 @@ function codeReader(
     const take = async (test: (path: string) => boolean) => {
       const found = all.filter(test);
       for (const f of found) await varFile(f, where);
+      took.push(...found);
       return found.length;
     };
     const at = (d: string, name: string) => posix.normalize(posix.join(d, name));
@@ -699,7 +758,7 @@ function codeReader(
                 folders.some((d) => f.startsWith(`${at(d, named).replace(/\/$/, '')}/`)),
             );
       if (!found) out.refused.push(`${where}: include_vars reads a file that is not known`);
-      return;
+      return took;
     }
     // Named by the host's facts: every file of the role it could be. Its texts name no other folder.
     const own = new Set<string>();
@@ -733,7 +792,7 @@ function codeReader(
       !texts.every((s) => ofFacts(s, own))
     ) {
       out.refused.push(`${where}: include_vars names its file only when it runs`);
-      return;
+      return took;
     }
     if (role)
       await take(
@@ -754,7 +813,12 @@ function codeReader(
       posix.dirname(f) === posix.normalize(d) &&
       (!could.length || could.some((c) => c.test(posix.basename(f))));
     await take((f) => [play, '.'].some((d) => couldBe(f, `${d}/vars`)));
-    for (const f of all) if ([play, '.'].some((d) => couldBe(f, d))) await looseFile(f, where);
+    for (const f of all)
+      if ([play, '.'].some((d) => couldBe(f, d))) {
+        await looseFile(f, where);
+        took.push(f);
+      }
+    return took;
   };
   /** Where a task, a block or an `apply` is delegated to. */
   const delegation = (item: YAMLMap, where: string) => {
