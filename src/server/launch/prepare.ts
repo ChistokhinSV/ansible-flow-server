@@ -34,6 +34,7 @@ import { missingFiles } from '../projects/notHeld';
 import { getProject } from '../projects/store';
 import type { ProjectSync } from '../projects/sync';
 import { VarIndexes } from '../projects/vars';
+import { cutsDown, limitWithoutController } from '../runs/limit';
 import type { RunQueue } from '../runs/queue';
 import type { ScenarioChecks } from '../scenarios/checks';
 import { approvalProblem } from './approvalPlaces';
@@ -121,6 +122,8 @@ export interface LaunchRequest {
    * survives the inventory and the limit.
    */
   devices?: string[];
+  /** Set by a run again of chosen hosts: its file of them takes the place of the limit. */
+  heldToHosts?: boolean;
   /** AFS-422: nobody is there to confirm such a pick (a signed link): it is refused. */
   unattended?: boolean;
   /**
@@ -873,6 +876,12 @@ export async function prepareLaunch(
     });
     if ('problem' in held) return refuseDevices(held.problem);
     wrapped = { ...held, narrowed: true };
+  }
+  // R6T5-4: with approvals, a limit that leaves the controller out ends the run at the first one,
+  // with its first steps done. A run held to a file of hosts does not get this limit.
+  if (limit && mode === 'real' && approvals.length && !wrapped && !request.heldToHosts) {
+    const message = cutsDown(limit) && limitWithoutController(limit, await namesOf());
+    if (message) return { ok: false, problems: [{ field: 'limit', message }], form };
   }
   // R2T2-2, R2T2-3: whether localhost has to be in a limit of chosen devices, and whether it is one.
   const isController = (h: string) => CONTROLLER.has(h);

@@ -103,7 +103,7 @@ import {
   wantedNames,
 } from './inventoryCheck';
 import { type JobLink, type JobSecrets, LocalLink } from './jobLink';
-import { addsController, runLimit, withLimit } from './limit';
+import { addsController, cutsDown, runLimit, withLimit } from './limit';
 import { GUARD_REFUSED, guardHosts, withGuard, writeGuard } from './limitGuard';
 import { failStranded, strandedHosts } from './outcomes';
 import { withPlaybookChanges } from './playbookChanges';
@@ -1942,11 +1942,17 @@ export class Executor implements Stepper {
               const fromLaunch =
                 !!job.limitHosts?.some((h) => controllers.includes(h)) &&
                 (!!playbookSteps(doc).length || !r.targets.some((t) => controllers.includes(t)));
-              const guarded = fromLaunch || (carries && addsController(r.limit, job.limitHosts));
+              // R6T5-4: nor may the limit leave localhost out again: the run would end at its first
+              // approval, with its first steps done and nobody asked.
+              const keep =
+                carries && !job.limitHosts?.length && cutsDown(limit) ? limit : undefined;
+              const guarded =
+                fromLaunch || !!keep || (carries && addsController(r.limit, job.limitHosts));
               if (guarded)
                 await writeGuard(folder(runId), {
                   ...(inventoryArg ? { inventory: inventoryArg } : {}),
                   ...(!job.limitHosts?.length && r.limit ? { limit: r.limit } : {}),
+                  ...(keep ? { keep } : {}),
                   ...guardHosts(doc, r.targets, inputs),
                 });
               if (asksFor.length) {

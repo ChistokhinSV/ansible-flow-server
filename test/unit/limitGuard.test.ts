@@ -38,7 +38,10 @@ if "--list" in args:
 hosts = set(inv["_meta"]["hostvars"])
 def match(pattern):
     out = set()
-    for p in pattern.split(","):
+    parts = [p for p in pattern.split(",") if p]
+    for p in parts:
+        if p[0] in "!&":
+            continue
         if p == "all":
             out |= hosts
         elif p in inv and p != "_meta":
@@ -48,6 +51,13 @@ def match(pattern):
         elif p in ("localhost", "127.0.0.1", "::1"):
             # Ansible takes an entry of any of the names as its localhost, else its own.
             out |= (hosts & {"localhost", "127.0.0.1", "::1"}) or {"localhost"}
+    # As Ansible: what a pattern leaves out comes after what it takes.
+    for p in parts:
+        if p[0] == "&":
+            out &= match(p[1:])
+    for p in parts:
+        if p[0] == "!":
+            out -= match(p[1:])
     return out
 found = match(args[-1])
 if "--limit" in args:
@@ -152,6 +162,29 @@ describe.skipIf(!python)(
         expect(await check(inventory as never, facts as never)).toEqual({ starts: true, said: '' });
     });
 
+    it('does not start it when the limit leaves localhost out again, naming the limit (R6T5-4)', async () => {
+      const plain = { groups: { edge: ['fw-01'], lab: ['fw-01'] }, vars: { 'fw-01': {} } };
+      const own = {
+        groups: { edge: ['fw-01', 'localhost'], lab: ['fw-01'] },
+        vars: { 'fw-01': {}, localhost: CONTROLLER },
+      };
+      const facts = (limit: string) => ({
+        limit,
+        keep: `${limit},localhost`,
+        hosts: ['edge'],
+      });
+      for (const [inventory, limit] of [
+        [plain, 'edge,&lab'],
+        [own, 'fw-01,!edge'],
+      ] as const) {
+        const got = await check(inventory, facts(limit));
+        expect(got.starts).toBe(false);
+        expect(got.said).toContain(`Not started: the limit ${limit} leaves out localhost`);
+      }
+      expect(await check(plain, facts('edge,!fw-01'))).toEqual({ starts: true, said: '' });
+      expect(await check(own, facts('edge,&edge'))).toEqual({ starts: true, said: '' });
+    });
+
     it('does not start it where a playbook may name localhost, or the inventory cannot be read', async () => {
       const vars = { 'fw-01': {}, localhost: DEVICE };
       const wrapped = await check(
@@ -186,7 +219,7 @@ describe('the check in the run command (AFS-466)', () => {
     expect(addsController(undefined, ['fw-01'])).toBe(true);
     expect(addsController('fw-01,localhost', undefined)).toBe(false);
     expect(addsController(undefined, ['localhost'])).toBe(false);
-    expect(addsController('all,!fw-01', undefined)).toBe(false);
+    expect(addsController('all,!fw-01', undefined)).toBe(true);
     expect(addsController(undefined, undefined)).toBe(false);
   });
 
