@@ -1673,13 +1673,11 @@ export function ConfigActionSection({
     done: (now) => {
       setSaved(action ? 'The published operation is changed.' : 'It is published now.');
       close();
-      // AFS-413: a first publish ends on the operation's form as its runners see it.
-      if (!action && now.enabled) {
-        navigate(`/operations/${encodeURIComponent(config)}#published`);
-        return;
-      }
       state.reload();
       onChange?.();
+      // AFS-413: a first publish ends on the operation's form as its runners see it. R5T8-7: a
+      // person may stay (typing elsewhere on this page), so the section is read again first.
+      if (!action && now.enabled) navigate(`/operations/${encodeURIComponent(config)}#published`);
     },
     drop: () => {
       close();

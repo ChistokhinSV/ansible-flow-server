@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ActionEditPage, LaunchFormSection } from '../../src/web/actionEdit';
 import { linkWithValues } from '../../src/web/actions';
 import { App } from '../../src/web/app';
-import { Link } from '../../src/web/router';
+import { holdUnsaved, Link } from '../../src/web/router';
 
 const wanda = { id: 'u1', login: 'wanda', name: 'Wanda Rossi', admin: false, groups: [] };
 const action = {
@@ -582,6 +582,40 @@ describe("an operation's Settings", () => {
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Publish it' })),
     );
+  });
+
+  it('R5T8-7: published, and the person stays for typing elsewhere: it is shown published', async () => {
+    let publication: object | null = null;
+    vi.stubGlobal('confirm', () => false);
+    routes = {
+      ...pageRoutes(true),
+      'GET /operations/c1/publication': () => ({
+        body: { publication, place, mayManage: true, grants: [], tokens: [] },
+      }),
+      'PUT /operations/c1/publication': () => {
+        publication = action;
+        return { body: action };
+      },
+    };
+    section();
+    const limit = {};
+    holdUnsaved(limit, true);
+    try {
+      fireEvent.click(await screen.findByRole('button', { name: 'Publish it' }));
+      fireEvent.change(screen.getByRole('textbox', { name: /^Title/ }), {
+        target: { value: action.title },
+      });
+      fireEvent.change(screen.getByRole('textbox', { name: /^What it does/ }), {
+        target: { value: action.summary },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Publish it' }));
+      expect(await screen.findByText('It is published now.')).toBeTruthy();
+      expect(await screen.findByRole('button', { name: 'Change the form' })).toBeTruthy();
+      expect(screen.queryByText(/^Not published/)).toBeNull();
+      expect(window.location.pathname).toBe(SETTINGS);
+    } finally {
+      holdUnsaved(limit, false);
+    }
   });
 
   it('say nothing of a launch form to who may not make one', async () => {
