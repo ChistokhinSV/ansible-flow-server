@@ -1,7 +1,7 @@
 // The master key, sealing, and the credentials store: the rules on both databases the server
 // supports (PostgreSQL when AFS_TEST_POSTGRES_URL is set), the API and the commands.
 
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -474,6 +474,7 @@ for (const [name, config] of databases) {
       const login = await createCredential(db(), key, workspace, {
         name: 'login',
         kind: 'login',
+        servers: ['https://git.example.net'],
         fields: { username: 'deploy' },
         secret: { password: 'p' },
       });
@@ -803,6 +804,15 @@ describe('the secrets commands', () => {
       password: 'kept through a rotation',
     });
     expect((await run('status')).code).toBe(0);
+    // Killed between its last two renames: no key is made in place of the one that is there.
+    const file = join(dataDir, 'master.key');
+    renameSync(file, `${file}.new`);
+    for (const create of [true, false])
+      expect(() => loadMasterKey({ dataDir }, create)).toThrow(/is in .*master\.key\.new: rename/);
+    expect((await run('status')).text).toContain('master.key.new');
+    renameSync(`${file}.new`, `${file}.away`);
+    expect(() => loadMasterKey({ dataDir })).toThrow(/an old key is beside it.*No new key is made/);
+    renameSync(`${file}.away`, file);
     expect(rotated.text).toContain('1 certificate key(s) sealed again.');
     expect(new CertificateStore(join(dataDir, 'tls'), next).current()?.key).toBe(certificate.key);
     expect(() => new CertificateStore(join(dataDir, 'tls'), key).current()).toThrow(

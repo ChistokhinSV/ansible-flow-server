@@ -201,6 +201,30 @@ const RUN_VARIABLES = [
   /^ANSIBLE_\w+_PLUGINS$/,
   /^ANSIBLE_INVENTORY(_ENABLED)?$/,
 ];
+
+/**
+ * CR-S9: names the docker and podman clients read for themselves, the programs they start read (ssh
+ * for an engine reached over it, netavark), and what the loader, the C library and Go take at any
+ * program's start. A credential's variable of such a name goes to the container only. No more than
+ * these: they go by a file with one line for each, and a team's own SSH_PRIVATE_KEY has many.
+ */
+const CLIENT_READS = [
+  /^_?(DOCKER|CONTAINERS?|PODMAN|NETAVARK|OTEL)_/i,
+  /^(REGISTRY_AUTH_FILE|STORAGE_(DRIVER|OPTS|CONF))$/i,
+  /^(HTTPS?|ALL|FTP|NO)_PROXY$/i,
+  /^SSH_(AUTH_SOCK|ASKPASS|ASKPASS_REQUIRE|SK_PROVIDER|SK_HELPER|PKCS11_HELPER)$/i,
+  /^(SSL_CERT_(FILE|DIR)|DBUS_SESSION_BUS_ADDRESS|NOTIFY_SOCKET|LISTEN_(FDS|PID|FDNAMES))$/i,
+  /^(LD|DYLD|XDG)_/i,
+  /^(BASH_ENV|GLIBC_TUNABLES|GCONV_PATH|HOSTALIASES|LOCALDOMAIN|RES_OPTIONS)$/i,
+  /^GO(DEBUG|TRACEBACK|MAXPROCS|GC|MEMLIMIT|COVERDIR)$/i,
+  /^(PATH|HOME|TMP|TEMP|TMPDIR|USERPROFILE|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES|SYSTEMROOT|PATHEXT)$/i,
+];
+export const steersClient = (name: string): boolean => CLIENT_READS.some((r) => r.test(name));
+/** Why a variable cannot be given to a run with this value, or undefined. */
+export const envValueProblem = (name: string, value: string): string | undefined =>
+  steersClient(name) && /[\r\n\0]/.test(value)
+    ? `${name} has a value of more than one line. The container engine reads this name too, so a run can be given it only on one line: write the value on one line, or give the variable another name.`
+    : undefined;
 export const changesRun = (name: string): boolean => RUN_VARIABLES.some((r) => r.test(name));
 export const envNameProblem = (name: string): string | undefined =>
   changesRun(name)

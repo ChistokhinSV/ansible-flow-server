@@ -2,7 +2,8 @@
 // from is set by whoever manages the workspace, who was never told the secret: without this, a
 // project pointed at a server of their own had it sent there. The servers are named when the
 // credential is made, or learned from the first repository it opens; another one needs the secret
-// again. An SSH key is not bound: signing in with one gives nothing away.
+// again. A login is most often for devices, and nobody thinks of Git when saving one: it goes to no
+// Git server until one is named on it, with the password. An SSH key is not bound: signing in with one gives nothing away.
 import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
 import { GIT_KINDS } from './kinds';
@@ -39,7 +40,11 @@ export async function elsewhereProblem(
   const row = to ? await rowOf(db, credentialId) : undefined;
   if (!row || !to || !isGitKind(row.kind)) return undefined;
   const { servers } = openFields(row.fields_json);
-  if (!servers.length || servers.includes(to)) return undefined;
+  if (servers.includes(to)) return undefined;
+  if (!servers.length)
+    return row.kind === 'login'
+      ? `The login "${row.name}" names no Git server, so it is not sent to ${to}. Change "${row.name}": add ${to} to its Git servers and give its password again`
+      : undefined;
   const secret = row.kind === 'git_token' ? 'token' : 'password';
   return `The credential "${row.name}" was given for ${servers.join(' and ')}, so it is not sent to ${to}. Choose a credential made for ${to}, or change "${row.name}": add ${to} to its Git servers and give its ${secret} again`;
 }
@@ -62,13 +67,14 @@ export async function bindFirst(db: Db, credentialId: string, gitUrl: string): P
 
 /**
  * At each start: the credentials an earlier version left are bound to the servers of all projects
- * that sign in with them, so that these go on. One no project ever read with is left open.
+ * that sign in with them, so that these go on. A token no project ever read with is left open; a
+ * login is not sent without a server, so what a project of that version names for it counts.
  */
 export async function bindUsed(db: Db): Promise<number> {
   const rows = await db
     .selectFrom('project as p')
     .innerJoin('credential as c', 'c.id', 'p.git_credential_id')
-    .select(['c.id', 'c.fields_json', 'p.git_url', 'p.commit_id'])
+    .select(['c.id', 'c.kind', 'c.fields_json', 'p.git_url', 'p.commit_id'])
     .where('c.kind', 'in', GIT_KINDS)
     .execute();
   let bound = 0;
@@ -76,7 +82,7 @@ export async function bindUsed(db: Db): Promise<number> {
     const uses = rows.filter((r) => r.id === id);
     const json = uses[0]?.fields_json as string;
     const { fields, servers } = openFields(json);
-    if (servers.length || !uses.some((u) => u.commit_id)) continue;
+    if (servers.length || !uses.some((u) => u.commit_id || u.kind === 'login')) continue;
     const to = uses.map((u) => gitServer(u.git_url)).filter((s) => s !== undefined);
     if (!to.length) continue;
     await db

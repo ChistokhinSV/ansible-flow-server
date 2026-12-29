@@ -1073,6 +1073,27 @@ for (const [name, config] of databases) {
       expect(after.enabled).toBe(true);
       expect(after.last).toMatchObject({ result: 'failed' });
       expect(after.last.detail).toMatch(/cannot read commit cccccccccccc.*fault of the server/);
+      // R6T2-6: a limit saved by an earlier version, which no launch takes any more.
+      const limited = (run_limit: string | null) =>
+        db()
+          .updateTable('launch_config')
+          .set({ run_limit })
+          .where('id', '=', s.operation)
+          .execute();
+      await limited('@limits.txt');
+      try {
+        await due(s.id);
+        await schedules.tick();
+      } finally {
+        await limited(null);
+      }
+      const said = (await call('rita', 'GET', at()))
+        .json()
+        .find((x: { id: string }) => x.id === s.id);
+      expect(said.last).toMatchObject({
+        result: 'failed',
+        detail: expect.stringMatching(/^A limit cannot take its hosts from a file/),
+      });
       expect((await call('rita', 'DELETE', at(`/${s.id}`))).statusCode).toBe(204);
     });
 

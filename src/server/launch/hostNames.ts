@@ -124,5 +124,15 @@ export function wholeLimit(
   return { limit };
 }
 
+/** Why no launch takes this limit, whatever the inventory: asked as it is saved and at each launch. */
+export function limitProblem(limit: string): string | undefined {
+  if (limit.length > 500 || /[\n\r\0]/.test(limit))
+    return 'A limit is one line of at most 500 characters';
+  // Ansible reads each line of the file as a pattern: nobody would know here what it runs on.
+  return patternWords(limit).some((w) => w.startsWith('@'))
+    ? 'A limit cannot take its hosts from a file (@): name the hosts or groups in the limit'
+    : undefined;
+}
+
 /** One item of a run's list as a pattern of its own, read as the item it is in the list. */
 export const itemPattern = (name: string): string => (/\s/.test(name.trim()) ? `${name},` : name);

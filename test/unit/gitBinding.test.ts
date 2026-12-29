@@ -228,6 +228,63 @@ describe('a git token nobody named a server for', () => {
     expect(theirs.sent).toEqual([]);
   });
 });
+describe('a login made for devices (R6T2-4)', () => {
+  const login = (more: object = {}) =>
+    credential({
+      kind: 'login',
+      fields: { username: 'netops' },
+      secret: { password: SECRET },
+      ...more,
+    });
+  it('is sent to no Git server until one is named on it with its password', async () => {
+    const made = await login();
+    const refusal = new RegExp(
+      `^The login "${made.name}" names no Git server, so it is not sent to ${ours.origin}\\. Change .* give its password again`,
+    );
+    for (const answer of [await check(ours.url, made.id), await project(ours.url, made.id)])
+      expect(answer).toMatchObject({
+        status: 400,
+        body: { message: expect.stringMatching(refusal) },
+      });
+    const at = `/credentials/${made.id}`;
+    const servers = [ours.origin];
+    expect(await call('PATCH', at, { servers })).toMatchObject({
+      status: 400,
+      body: { field: 'password', message: expect.stringMatching(/for no Git server yet/) },
+    });
+    expect(ours.sent).toEqual([]);
+    // Everything else of it is changed as before, without the password.
+    expect((await call('PATCH', at, { fields: { username: 'net' } })).status).toBe(200);
+    expect((await call('PATCH', at, { servers, secret: { password: SECRET } })).status).toBe(200);
+    expect((await check(ours.url, made.id)).body.ok).toBe(true);
+    expect((await project(ours.url, made.id)).status).toBe(201);
+    expect((await check(theirs.url, made.id)).status).toBe(400);
+    expect(theirs.sent).toEqual([]);
+  });
+
+  it('goes on for the projects of an earlier version, read already or not', async () => {
+    const made = await login({ servers: [ours.origin] });
+    const one = (await project(ours.url, made.id)).body;
+    await database.db
+      .updateTable('credential')
+      .set({ fields_json: JSON.stringify({ username: 'netops' }) })
+      .where('id', '=', made.id)
+      .execute();
+    expect(await bindUsed(database.db)).toBe(1);
+    ours.sent.length = 0;
+    await call('POST', `/projects/${one.id}/sync`);
+    expect(ours.sent.length).toBeGreaterThan(0);
+  });
+});
+
+it('a check that opens a repository binds the token as a project does (R6T2-4)', async () => {
+  const token = await credential();
+  expect((await check(ours.url, token.id)).body).toMatchObject({ ok: true });
+  expect((await call('GET', `/credentials/${token.id}`)).body.servers).toEqual([ours.origin]);
+  expect((await check(theirs.url, token.id)).status).toBe(400);
+  expect(theirs.sent).toEqual([]);
+});
+
 describe('the credentials of an upgraded server', () => {
   it('go on with every server they were used on, and with no other', async () => {
     const token = await credential();

@@ -1817,6 +1817,20 @@ export class Executor implements Stepper {
       const ownInventory = job.inventoryText !== undefined && !creds.inventoryFile;
       const inventoryArg = typedHosts ? undefined : mainInventory;
       let agentFailure: string | undefined;
+      /** What fails before the container starts is the run's error: the designer drops the words. */
+      const told =
+        <A extends unknown[]>(start: (...args: A) => Promise<Execution>) =>
+        async (...args: A): Promise<Execution> => {
+          try {
+            return await start(...args);
+          } catch (e) {
+            const reason = hide((e as Error).message, hidden);
+            agentFailure = `${laterPart ? 'Stopped before its next part' : 'Not started'}: ${reason}`;
+            line(agentFailure);
+            say.error({ why: reason }, 'A run could not be started');
+            throw new Error(reason);
+          }
+        };
       /** Runs one playbook of the flow: the whole flow, or one of its segments (AFS-28). */
       /** AFS-177: a step-by-step run's pause, as the run goes: kept in its record and its output. */
       const notePause = (
@@ -1910,13 +1924,17 @@ export class Executor implements Stepper {
             },
             log: line,
             // The engine gets the container's variables in its own environment, not as arguments.
-            execute: async (spec, processEnv) => {
+            execute: told(async (spec, processEnv) => {
               ansibleRan = true;
               // Ansible in the image writes its events into the run's folder: as its own user,
               // which is not the server's when the server runs as root (found on the lab VM).
               if (owner) await chown(folder(runId), owner.uid, owner.gid);
               // The key's agent script says why it stopped before Ansible: that is the run's error.
+              let heard = false;
               const said = (text: string) => {
+                // The client reads the file of values before it says or starts anything.
+                if (!heard) void apart.done().catch(() => undefined);
+                heard = true;
                 const failure =
                   AGENT_FAILURES.find((f) => text.includes(f)) ??
                   // AFS-466: so does the check of the limit.
@@ -2003,7 +2021,7 @@ export class Executor implements Stepper {
                 terminate: () => started.terminate(),
                 exit: inventoryFile ? exit.finally(() => rm(inventoryFile, { force: true })) : exit,
               } satisfies Execution;
-            },
+            }),
           },
         );
         const events = await readFile(join(folder(runId), 'events.jsonl'), 'utf8').catch(() => '');

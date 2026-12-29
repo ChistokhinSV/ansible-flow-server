@@ -35,9 +35,11 @@ secret provider, an OpenID Connect provider, a directory, a stream's headers and
 - **One vault password per run.** An operation takes one `vault` credential. The run tries it on every
   vaulted value, whatever its vault id: `vaultId` is a label for people. Values locked with different
   passwords cannot be used in one run; re-key them to one password.
-- **Names the container engine reads too** (`DOCKER_HOST`, `CONTAINER_HOST`, `HTTPS_PROXY` and the
-  like) reach the run only: they do not change which engine the server uses, or how. Such a value
-  must be on one line.
+- **Names the container engine reads too** (`DOCKER_…`, `CONTAINER_…`, `PODMAN_…`, `HTTPS_PROXY`,
+  `REGISTRY_AUTH_FILE`, `SSL_CERT_FILE`, `SSH_AUTH_SOCK` and the like) reach the run only: they do not
+  change which engine the server uses, or how. Such a value must be on one line: one with more is
+  refused when you save it, and at the launch when it was saved before. Other names, like
+  `SSH_PRIVATE_KEY`, take a value of many lines.
 - **Names an `env` credential cannot have.** Variables that change how Ansible or the server runs are
   refused: `PATH`, `HOME`, `LD_…`, `AFS_…`, `AFD_…`, `PYTHONPATH`, `ANSIBLE_CONFIG`,
   `ANSIBLE_INVENTORY`, `ANSIBLE_ROLES_PATH`, the `ANSIBLE_…_PLUGINS` folders and a few more. Set
@@ -51,7 +53,9 @@ secret provider, an OpenID Connect provider, a directory, a stream's headers and
   sent only to its **Git servers** (`servers` in the API: the scheme, host and port, like
   `https://git.example.net`), also when a server
   [redirects](workspaces-and-projects.md#hosted-vs-mirrored-projects). Name them when you add the
-  credential: left empty, the first repository it opens decides. A project on another server is
+  credential. A `git_token` left without them is bound by the first repository it opens, also by the
+  check of a new project's address. A `login` without them is for devices and is sent to no Git
+  server: to use it for a project, add the server to it and give the password again. A project on another server is
   refused with it. Choose another credential there, or add the server and give the secret again.
   Credentials saved by an earlier version go on with every server their projects read from.
 - **Passwords are data.** A password or a user name with `{{` in it is given to Ansible as it is and is
@@ -151,7 +155,8 @@ encrypted with a 32-byte **master key** kept outside the database:
 
 `secrets rotate` opens every stored certificate key before it changes anything, and says which one
 stops it. With `AFS_MASTER_KEY` it prints the new key before the secrets are sealed with it, and
-again at the end: keep both keys until it has ended.
+again at the end: keep both keys until it has ended. When it was cut off just before its last step,
+the server does not start and says which file (`master.key.new`) to put in place.
 
 The [API reference](/docs/api) lists every `/api/v2/workspaces/:id/credentials` and
 `/credentials/:id` call and who may make it.

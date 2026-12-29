@@ -21,6 +21,7 @@ import { administrator, signedIn } from '../auth/guards';
 import { FailureLimiter } from '../auth/limiter';
 import type { Schema } from '../db/schema';
 import { lastRuns } from '../runs/queue';
+import { bindFirst } from '../secrets/gitBinding';
 import type { MasterKey } from '../secrets/masterKey';
 import { BranchRefused, createBranch, deleteBranch, listBranches } from './branches';
 import { FLOW_FILE, FlowError, flowInventoryOf, ProjectFlows, withRepo } from './flows';
@@ -380,6 +381,8 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
       try {
         const auth = await deps.sync.auth({ key: '(new)', gitCredential, gitUrl });
         branches = await deps.git.remoteBranches(gitUrl, auth);
+        // Its first repository, as a sync's: the next check cannot take it to another server.
+        if (gitCredential) await bindFirst(db, gitCredential, gitUrl);
       } catch (e) {
         if (!(e instanceof GitError)) throw e;
         return { ok: false, message: e.message };

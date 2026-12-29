@@ -315,6 +315,18 @@ describe('people and groups, for administrators', () => {
     expect((await change(admin.id, { admin: true })).statusCode).toBe(200);
     const up = await change(omar.json().id, { admin: true }, { cookie: admin.cookie });
     expect(up.json()).toMatchObject({ admin: true });
+    // R6T2-5: one who left is disabled by a pipeline, and enabled again on the pages only.
+    expect((await change(omar.json().id, { disabled: true })).statusCode).toBe(200);
+    const back = await change(omar.json().id, { disabled: false });
+    expect(back.statusCode).toBe(403);
+    expect(back.json()).toMatchObject({ error: 'session_needed' });
+    const seen = await call('GET', `/api/v2/users/${omar.json().id}`, { headers });
+    expect(seen.json()).toMatchObject({ admin: true, disabled: true });
+    // Without the right, and somebody who never had it.
+    const plain = await change(omar.json().id, { disabled: false, admin: false });
+    expect(plain.json()).toMatchObject({ admin: false, disabled: false });
+    expect((await change(bot.json().id, { disabled: true })).statusCode).toBe(200);
+    expect((await change(bot.json().id, { disabled: false })).statusCode).toBe(200);
   });
 
   it('an administrator adds, changes, disables and deletes people', async () => {

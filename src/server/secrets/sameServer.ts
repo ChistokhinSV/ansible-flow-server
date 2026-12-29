@@ -57,5 +57,7 @@ export const notGitServer = (what: string): string =>
   `"${what.slice(0, 60)}" is not the address of a Git server: write it like https://git.example.net`;
 
 /** What a change of the Git servers without the secret is refused with, and what the form says. */
-export const serverAgain = (what: string): string =>
-  `The ${what} kept here was given for the Git servers before: give the ${what} again to have it sent to another`;
+export const serverAgain = (what: string, none = false): string =>
+  none
+    ? `The ${what} kept here was given for no Git server yet: give the ${what} again to have it sent to one`
+    : `The ${what} kept here was given for the Git servers before: give the ${what} again to have it sent to another`;

@@ -79,7 +79,8 @@ export function endedShort(view: ViewOfEnd | undefined): boolean {
     // Its last word came while it went: nobody saw its end.
     view.state === 'running' ||
     view.errorCode === 'cancelled' ||
-    view.error === 'The run could not be started' ||
+    // A newer designer says why after it.
+    !!view.error?.startsWith('The run could not be started') ||
     !!view.error?.startsWith(NO_EVENTS) ||
     killed(view.rc)
   );
