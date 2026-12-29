@@ -172,6 +172,8 @@ const HOW = new RegExp(
   'i',
 );
 
+const UNREAD = ", and the variables of a dynamic inventory's groups are known only when it runs";
+
 /** It says how to talk to the device that is reached, not which one that is. */
 const NOT_WHERE = /^ansible_network_os$/;
 
@@ -214,7 +216,8 @@ function regrouped(
   results: Assigned,
   /** Whether every device of the run is in this group already: it gets nothing new there. */
   inside: (group: string) => boolean,
-  dynamic: boolean,
+  /** The groups known of an inventory whose others, with their variables, only the run finds. */
+  dynamic: readonly string[] | undefined,
 ): { why: string; step?: string }[] {
   const out: { why: string; step?: string }[] = [];
   const known = new Set(Object.entries(parents).flat(2));
@@ -224,11 +227,16 @@ function regrouped(
     const chosen: string[] = [];
     /** Those a step's result names, where an input can change that result; and which. */
     const answered: string[] = [];
+    /** Those an input names, as written and as filled in. */
+    const direct: [string, string][] = [];
     let by: string | undefined;
     let through: string | undefined;
     for (const name of names) {
       const from = turnedBy([name], turns, { onlyInputs: true });
-      if (from) by ??= from;
+      if (from) {
+        by ??= from;
+        direct.push([name, fill(name)]);
+      }
       if (from || !TEMPLATE.test(name)) chosen.push(from ? fill(name) : name);
       const made = from ? undefined : turnedBy([name], turns, { onlyInputs: true, results });
       if (made) {
@@ -249,12 +257,18 @@ function regrouped(
       for (const g of groups) for (const p of parents[g] ?? []) if (p !== 'all') groups.add(p);
       return groups;
     };
+    /** Whether one can be a group that is not read; a text of its own that no known group has is new. */
+    const unread = (names: readonly (readonly [string, string])[]) =>
+      !!dynamic &&
+      names.some(
+        ([name, filled]) =>
+          !/\w/.test(name.replace(/\{\{.*?\}\}|\{%.*?%\}/gs, '')) ||
+          [...known, ...dynamic].some(groupsNamed(filled)),
+      );
+    if (by && unread(direct)) say(` chosen by ${by}${UNREAD}`);
     if (through) {
       const from = ` chosen by a step's result, which is built from ${through}`;
-      if (dynamic)
-        say(
-          `${from}, and the variables of a dynamic inventory's groups are known only when it runs`,
-        );
+      if (unread(answered.map((n) => [n, n]))) say(`${from}${UNREAD}`);
       const groups = groupsOf(answered);
       const got = new Set<string>();
       for (const [name, own] of Object.entries(turns.defs))
@@ -739,7 +753,7 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
         const has = new Set(groupHosts(inventory?.groups ?? {}, group));
         return on.every((hosts) => hosts?.every((h) => has.has(h)));
       },
-      !!inventory?.dynamic,
+      inventory?.dynamic ? Object.keys(inventory.groups) : undefined,
     );
     for (const { why, step } of found)
       uses.set(why, {
