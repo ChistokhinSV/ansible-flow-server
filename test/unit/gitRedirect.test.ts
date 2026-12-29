@@ -178,10 +178,13 @@ describe('a source that redirects to another origin', () => {
 
   it('nor when only the later requests are redirected', async () => {
     const elsewhere = await host();
+    // Something to fetch: two repositories made within one second have the same first commit.
+    repo.commit({ 'later.txt': 'later\n' });
     const source = await host((request, response) =>
       request.method === 'POST' ? to(() => elsewhere.origin, 307)(request, response) : false,
     );
     const said = await problem(git.fetch('p1', `${source.origin}/edge.git`, AUTH));
+    expect(source.seen.map((s) => s.ask)).toContain('POST /edge.git/git-upload-pack');
     expect(elsewhere.seen).toEqual([]);
     expect(said).toMatch(/redirect that is not followed with a credential/);
   });
