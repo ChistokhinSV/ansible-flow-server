@@ -215,7 +215,8 @@ An inventory's page has three tabs:
   each goes back to the same host or group and the same name, wherever you move that host. Where
   that is not certain (another host or name, a changed list item, a host with several different
   values) the save is refused and says which value, of which host and on which line: type it again,
-  or set it on **Hosts and groups** with **Replace**.
+  or set it on **Hosts and groups** with **Replace**. When somebody else saves a version while you
+  type, your text stays and the page says so: go on from the newest version with it, or take it back.
 - **Versions**: every save, newest first, with its note, who and when. **Show** gives a version's
   text (masked), **Restore** saves it again as the newest version.
 

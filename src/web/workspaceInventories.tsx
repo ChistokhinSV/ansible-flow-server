@@ -5,7 +5,7 @@
 // the configuration.
 
 import type { InventoryChangeOp } from '@ansible-flow/core/inventory/plan';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type {
   InventoryPlanned,
   InventoryRead,
@@ -13,10 +13,10 @@ import type {
   WorkspaceInventory,
 } from '../server/inventories/store';
 import type { FileDiff } from '../server/inventory/inventory';
-import { api, apiCall } from './api';
+import { ApiError, api, apiCall } from './api';
 import { ask } from './confirm';
 import { type BindableCredential, InventoryEditor, vaultsOf } from './inventory';
-import { Link, navigate } from './router';
+import { Link, navigate, useUnsaved } from './router';
 import {
   Breadcrumb,
   Field,
@@ -28,6 +28,7 @@ import {
   Scroll,
   Tabs,
   Time,
+  useFocusLanding,
   useLoad,
   useRefresh,
   WorkspaceName,
@@ -407,7 +408,7 @@ export function WorkspaceInventoryPage({
       )}
       {part === 'yaml' && (
         <YamlText
-          key={inv.version}
+          key={inv.id}
           inventory={inv}
           text={data.text}
           mayChange={data.mayChange}
@@ -433,27 +434,49 @@ function YamlText({
   mayChange: boolean;
   onSaved(): void;
 }) {
-  const [draft, setDraft] = useState(text);
+  /**
+   * What is typed, the version it was begun from and that version's text; undefined while nothing
+   * is typed. A version somebody else saves meanwhile leaves it as it is, and is said.
+   */
+  const [typed, setTyped] = useState<{ text: string; base: number; of: string }>();
+  /** The version saved here, shown until the page has read it. */
+  const [own, setOwn] = useState<{ text: string; version: number }>();
+  const newest =
+    own && own.version > inventory.version ? own : { text, version: inventory.version };
+  const draft = typed?.text ?? newest.text;
+  const base = typed?.base ?? newest.version;
   const [note, setNote] = useState('');
   const [checked, setChecked] = useState<{ lines: string[]; files: FileDiff[] }>();
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const changed = draft !== text;
+  const land = useFocusLanding();
+  const area = useRef<HTMLTextAreaElement>(null);
+  const changed = !!typed && typed.text !== typed.of;
+  const moved = changed && base < newest.version;
+  useUnsaved(changed || !!note.trim());
   const dynamic = !!inventory.dynamic;
   const run = async (save: boolean) => {
     setBusy(true);
     setProblem(undefined);
     try {
       if (save) {
-        await workspaceInventoryApi.save(inventory.id, {
-          base: inventory.version,
+        const done = await workspaceInventoryApi.save(inventory.id, {
+          base,
           text: draft,
           ...(note.trim() ? { note: note.trim() } : {}),
         });
+        const version = done.inventory.version;
+        setOwn({ text: draft, version });
+        // What was typed while it was being saved is not in it: it goes on from the new version.
+        setTyped((now) =>
+          now && now.text !== draft ? { text: now.text, base: version, of: draft } : undefined,
+        );
+        setNote((now) => (now === note ? '' : now));
+        setChecked(undefined);
         onSaved();
       } else {
         const p = await workspaceInventoryApi.preview(inventory.id, {
-          base: inventory.version,
+          base,
           text: draft,
         });
         setChecked({ lines: p.lines, files: p.files });
@@ -461,6 +484,8 @@ function YamlText({
     } catch (e) {
       setChecked(undefined);
       setProblem(messageOf(e));
+      // Somebody else saved it: the page reads their version, and says so beside what is typed.
+      if (e instanceof ApiError && e.status === 409) onSaved();
     }
     setBusy(false);
   };
@@ -477,18 +502,48 @@ function YamlText({
         {(props) => (
           <textarea
             {...props}
+            ref={area}
             className="mono inv-text"
             rows={20}
             spellCheck={false}
             readOnly={!mayChange}
             value={draft}
             onChange={(e) => {
-              setDraft(e.target.value);
+              const value = e.target.value;
+              setTyped((now) => ({
+                text: value,
+                base: now?.base ?? newest.version,
+                of: now?.of ?? newest.text,
+              }));
               setChecked(undefined);
             }}
           />
         )}
       </Labelled>
+      {moved && (
+        <div className="notice warn" role="alert" data-newer-version>
+          <p>
+            Version {newest.version} was saved since you began from version {base}. What you typed
+            is still here and not saved. To keep both, copy what you need, take it back and type it
+            into the newest version. Saved over the newest version, your text undoes what it
+            changed: Check shows that first.
+          </p>
+          <p className="actions">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setTyped({ text: draft, base: newest.version, of: newest.text });
+                setChecked(undefined);
+                setProblem(undefined);
+                land(() => area.current);
+              }}
+            >
+              Go on from version {newest.version} with my text
+            </button>
+          </p>
+        </div>
+      )}
       {mayChange && (
         <>
           <Field
@@ -499,19 +554,27 @@ function YamlText({
             onChange={(e) => setNote(e.target.value)}
           />
           <p className="actions">
-            <button type="button" disabled={!changed || busy} onClick={() => run(false)}>
+            <button type="button" disabled={!changed || moved || busy} onClick={() => run(false)}>
               Check
             </button>
             <button
               type="button"
               className="primary"
-              disabled={!changed || busy}
+              disabled={!changed || moved || busy}
               onClick={() => run(true)}
             >
               {busy ? 'Saving…' : 'Save as a new version'}
             </button>
             {changed && (
-              <button type="button" disabled={busy} onClick={() => setDraft(text)}>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setTyped(undefined);
+                  setChecked(undefined);
+                  setProblem(undefined);
+                }}
+              >
                 Take back
               </button>
             )}
