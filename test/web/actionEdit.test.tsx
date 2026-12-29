@@ -2,7 +2,7 @@
 // Launch form: its settings, the full link with values (checked by the link's own question, which
 // runs nothing), and who may run it. The address these settings had (/operations/<id>/edit, AFS-201)
 // goes on to that section; a runner copies a link with the values they filled in.
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ActionEditPage, LaunchFormSection } from '../../src/web/actionEdit';
 import { linkWithValues } from '../../src/web/actions';
@@ -452,6 +452,33 @@ describe('a pinned publication', () => {
         to: LATEST,
       }),
     );
+  });
+
+  it('R7W-3: the link beside the start values opens what the update brings, and Cancel closes it', async () => {
+    routes = {
+      ...pageRoutes(true),
+      'GET /operations/c1/publication': () => ({
+        body: {
+          publication: { ...action, commit: PINNED, follow: false },
+          place,
+          mayManage: true,
+          grants: [],
+          tokens: [],
+          people: { users: [], groups: [] },
+        },
+      }),
+      'GET /operations/c1/publication/update': () => ({
+        body: { pinned: PINNED, branch: 'main', latest: LATEST, commits: [], files: [] },
+      }),
+    };
+    window.history.replaceState(null, '', '/w/net/core/launch/c1/settings#update-latest');
+    render(<LaunchFormSection config="c1" />);
+    expect(await screen.findByRole('button', { name: 'Update to bbbbbbbbbbbb' })).toBeTruthy();
+    const preview = document.querySelector('[data-update-preview]') as HTMLElement;
+    fireEvent.click(within(preview).getByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByRole('button', { name: 'Update to latest' })).toBeTruthy();
+    expect(window.location.hash).toBe('');
+    window.history.replaceState(null, '', '/');
   });
 });
 
