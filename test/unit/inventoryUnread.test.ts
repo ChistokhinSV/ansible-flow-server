@@ -76,7 +76,9 @@ describe('an inventory that writes a name twice', () => {
       [5, true],
       [9, true],
     ]);
-    expect(problems.find((p) => p.line === 9)?.message).toMatch(/^core is written more than once here \(also on line 7\)/);
+    expect(problems.find((p) => p.line === 9)?.message).toMatch(
+      /^core is written more than once here \(also on line 7\)/,
+    );
   });
 
   it('is refused where ansible.cfg asks for that', async () => {
