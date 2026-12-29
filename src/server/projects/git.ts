@@ -17,6 +17,7 @@ import {
 import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import {
   type Commit,
   commitMatches,
@@ -179,6 +180,34 @@ export function gitReason(said: string): string {
     : 'The source could not be read, and it did not say why: check the address, and that the credential reaches the repository';
 }
 
+/**
+ * A repository this server may not use now: nothing is known of what is in it, so it must not read
+ * as empty or as one that lacks something. Its message says why, for whoever asked.
+ */
+export class RepoClosed extends Error {
+  readonly statusCode = 503;
+}
+
+/** R4T3-1: the work of the database is another server's: no repository is changed here. */
+export class NotOurs extends RepoClosed {}
+
+/** R4T3-3: git takes no repository of another account than the one it runs as. */
+export class NotOwner extends RepoClosed {
+  constructor() {
+    super(
+      "The server cannot read this project's repository: its files belong to another account than the one the server runs as, and git refuses them. Nothing is lost. An administrator gives the folder repos in the server's data folder, with all that is in it, to the server's account (chown -R)",
+    );
+  }
+}
+
+/** `otherwise` for a git that failed, unless the repository may not be used at all. */
+export const unlessClosed =
+  <T>(otherwise: T) =>
+  (e: unknown): T => {
+    if (e instanceof RepoClosed) throw e;
+    return otherwise;
+  };
+
 export interface GitOptions {
   /** Where the mirrors are kept (`<data folder>/repos`). */
   reposDir: string;
@@ -197,6 +226,8 @@ export interface GitOptions {
   caBundle?: string;
   /** AFS-60: told when the server trusts an SSH host it had not seen (trust on first use). */
   onTrusted?: (host: string, fingerprints: string[]) => void;
+  /** R4T3-1: why no repository may be changed now (another server has the work); undefined: it may. */
+  notChanging?: () => Promise<string | undefined>;
 }
 
 /**
@@ -422,6 +453,24 @@ export class Git {
     const hook = join(this.hooksDir, 'pre-receive');
     writeFileSync(hook, PRE_RECEIVE);
     chmodSync(hook, 0o755);
+  }
+
+  /** R4T3-3: git refused one of the server's own repositories for its owner (not a source's). */
+  private othersRepo(said: string): boolean {
+    const at = /detected dubious ownership in repository at '([^']+)'/.exec(said)?.[1];
+    const plain = (p: string) => p.replaceAll('\\', '/').toLowerCase();
+    return !!at && plain(at).startsWith(plain(this.options.reposDir));
+  }
+
+  /** Whether a project has a repository here at all. */
+  isThere(projectId: string): boolean {
+    return existsSync(join(this.mirror(projectId), 'HEAD'));
+  }
+
+  /** R4T3-1: refuses a change while the work of the database is another server's. */
+  async mayChange(): Promise<void> {
+    const why = await this.options.notChanging?.();
+    if (why) throw new NotOurs(why);
   }
 
   /** Where a project's mirror is. */
@@ -775,6 +824,7 @@ export class Git {
           if ((error as { code?: string }).code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER')
             return reject(new GitError('Git gave more than was asked for', 'maxBuffer'));
           const said = scrub(stderr.toString('utf8'));
+          if (this.othersRepo(said)) return reject(new NotOwner());
           const timedOut = (error as { killed?: boolean }).killed === true;
           const ssh = timedOut ? undefined : sshReason(said);
           reject(
@@ -846,8 +896,9 @@ export class Git {
       const commit = out.toString('utf8').trim();
       if (!COMMIT.test(commit)) throw new Error('not a commit');
       return commit;
-    } catch {
-      const branches = await this.branches(projectId).catch(() => []);
+    } catch (e) {
+      if (e instanceof RepoClosed) throw e;
+      const branches = await this.branches(projectId).catch(unlessClosed([] as string[]));
       throw new GitError(
         `The repository has no branch ${ref}${branches.length ? ` (it has ${branches.slice(0, 8).join(', ')})` : ''}`,
       );
@@ -951,7 +1002,8 @@ export class Git {
         });
         const commit = out.toString('utf8').trim();
         if (COMMIT.test(commit)) return commit;
-      } catch {
+      } catch (e) {
+        if (e instanceof RepoClosed) throw e;
         // Not a commit: perhaps a branch named like one.
       }
     }
@@ -971,6 +1023,7 @@ export class Git {
   ): Promise<void> {
     const problem = refProblem(branch);
     if (problem) throw new GitError(problem);
+    await this.mayChange();
     const { old, commit } = change;
     if ((old && !COMMIT.test(old)) || (commit && !COMMIT.test(commit)) || (!old && !commit))
       throw new GitError('Not a commit');
@@ -1043,7 +1096,7 @@ export class Git {
     } catch (e) {
       if (e instanceof GitError && /maxBuffer/i.test(e.detail + e.message))
         throw new GitError(`The file is larger than ${MAX_FILE_BYTES / 1024 / 1024} MB`);
-      return undefined;
+      return unlessClosed(undefined)(e);
     }
   }
 
@@ -1183,19 +1236,30 @@ export class Git {
       [...this.base(), '--git-dir', this.mirror(projectId), 'archive', '--format=tar.gz', commit],
       { windowsHide: true, env: this.env() },
     );
+    // R4T8-1: git's own output has ended by the time git says that it failed: what is handed out
+    // ends only after that, or an archive cut short passes for a whole one.
+    const out = new PassThrough();
     const timer = setTimeout(() => child.kill(), FETCH_TIMEOUT_MS);
+    const failed = (why: string) => {
+      clearTimeout(timer);
+      out.destroy(new GitError(why));
+    };
+    // Whoever reads it hears of it; before anybody does, it must not end the server.
+    out.on('error', () => undefined);
+    out.on('close', () => child.kill());
+    child.on('error', (e) => failed(`Git could not be started: ${e.message}`));
     let said = '';
-    child.stderr.on('data', (chunk: Buffer) => {
+    child.stderr?.on('data', (chunk: Buffer) => {
       if (said.length < 4000) said += chunk.toString('utf8');
     });
     child.on('close', (code) => {
-      clearTimeout(timer);
       if (code !== 0)
-        child.stdout.destroy(
-          new GitError(scrub(said).split(/\r?\n/).filter(Boolean).at(-1) ?? 'Git failed'),
-        );
+        return failed(scrub(said).split(/\r?\n/).filter(Boolean).at(-1) ?? 'Git failed');
+      clearTimeout(timer);
+      out.end();
     });
-    return child.stdout;
+    child.stdout?.pipe(out, { end: false });
+    return out;
   }
 
   /** AFS-510: folders this process reads a commit in now: a sweep leaves them. */
@@ -1242,6 +1306,7 @@ export class Git {
    */
   async devBundle(projectId: string, file: string, id: string): Promise<string> {
     if (!/^[A-Za-z0-9-]{1,64}$/.test(id)) throw new GitError('Not a bundle id');
+    await this.mayChange();
     const cwd = this.mirror(projectId);
     try {
       await this.run(['bundle', 'verify', '--quiet', file], { cwd, timeoutMs: FETCH_TIMEOUT_MS });
@@ -1279,6 +1344,7 @@ export class Git {
    * as a bundle's commit is kept: on no branch, never shown to who clones.
    */
   async keepDev(projectId: string, id: string, commit: string): Promise<void> {
+    await this.mayChange();
     if (!/^[A-Za-z0-9-]{1,64}$/.test(id)) throw new GitError('Not a bundle id');
     if (!COMMIT.test(commit) || !(await this.hasCommit(projectId, commit)))
       throw new GitError('Not a commit of this repository');
@@ -1303,10 +1369,7 @@ export class Git {
     return this.run(['cat-file', '-e', `${commit}^{commit}`], {
       cwd: this.mirror(projectId),
       timeoutMs: READ_TIMEOUT_MS,
-    }).then(
-      () => true,
-      () => false,
-    );
+    }).then(() => true, unlessClosed(false));
   }
 
   /** AFS-357: true when `ancestor` is `commit` or in its history. */
@@ -1741,6 +1804,7 @@ export class Git {
     const problem = refProblem(branch);
     if (problem) throw new GitError(problem);
     if (!COMMIT.test(old) || !COMMIT.test(commit)) throw new GitError('Not a commit');
+    await this.mayChange();
     const cwd = this.mirror(projectId);
     const ref = `refs/heads/${branch}`;
     if (upstream) {
@@ -1840,7 +1904,7 @@ export class Git {
     const out = await this.run(
       ['ls-tree', '-z', '--name-only', commit, '--', path.replace(/\/+$/, '')],
       { cwd: this.mirror(projectId), timeoutMs: READ_TIMEOUT_MS },
-    ).catch(() => Buffer.alloc(0));
+    ).catch(unlessClosed(Buffer.alloc(0)));
     return out.length > 0;
   }
 

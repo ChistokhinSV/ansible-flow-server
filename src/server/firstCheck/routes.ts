@@ -36,7 +36,7 @@ import { type LaunchConfig, LaunchConfigs, LaunchError } from '../launch/configs
 import { keepPlan, planOf } from '../launch/plan';
 import { prepareLaunch, withoutSecrets } from '../launch/prepare';
 import { FilesRefused } from '../projects/files';
-import { type Git, GitError } from '../projects/git';
+import { type Git, GitError, unlessClosed } from '../projects/git';
 import { getProject, type Project, ProjectError } from '../projects/store';
 import type { ProjectSync } from '../projects/sync';
 import type { RunQueue } from '../runs/queue';
@@ -163,7 +163,7 @@ export function registerFirstCheck(app: FastifyInstance, deps: FirstCheckDeps): 
     const project = await getProject(db, id);
     if (!project) throw new StartFromError('not_found', 'No such project');
     const ref = branch?.trim() || project.gitRef;
-    const commit = await git.resolve(project.id, ref).catch(() => undefined);
+    const commit = await git.resolve(project.id, ref).catch(unlessClosed(undefined));
     if (!commit)
       throw new StartFromError(
         'not_found',

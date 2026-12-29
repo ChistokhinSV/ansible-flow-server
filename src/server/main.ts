@@ -11,7 +11,9 @@ import { userCommand } from './auth/cli';
 import { type Config, ConfigError, loadConfig } from './config';
 import { openDatabase } from './db/database';
 import { migrate } from './db/migrations';
+import { isOutage } from './db/outage';
 import { summarizeFlow } from './flows';
+import { lastGuard } from './lastGuard';
 import { createLogger } from './log';
 import { serverMeta } from './meta';
 import { opsCommand } from './ops/cli';
@@ -72,11 +74,19 @@ async function serve(config: Config): Promise<void> {
   process.on('unhandledRejection', (e) =>
     log.error({ err: e }, 'Something went wrong in the background: the server goes on'),
   );
-  let server: RunningServer;
+  let server: RunningServer | undefined;
+  lastGuard(process, log, 'server', () => server?.stop('an unexpected error'), SHUTDOWN_MS);
   try {
     server = await startServer(config, log, { env: process.env });
   } catch (e) {
-    log.fatal({ err: e }, 'The server could not start');
+    // R4T3-4: a driver's own words do not say what did not answer.
+    const away = config.database.kind === 'postgres' && isOutage(e);
+    log.fatal(
+      { err: e },
+      away
+        ? 'The server could not start: its PostgreSQL database (AFS_DATABASE_URL) does not answer'
+        : 'The server could not start',
+    );
     process.exitCode = 1;
     return;
   }
@@ -87,7 +97,7 @@ async function serve(config: Config): Promise<void> {
       process.exit(1);
     }, SHUTDOWN_MS);
     timer.unref();
-    server.stop(signal).catch((e) => {
+    server?.stop(signal).catch((e) => {
       log.error({ err: e }, 'Shutdown did not finish cleanly');
       process.exitCode = 1;
     });
@@ -163,6 +173,7 @@ async function worker(): Promise<void> {
     log.error({ err: e }, 'Something went wrong in the background: the worker goes on'),
   );
   const agent = new WorkerAgent(config, log);
+  lastGuard(process, log, 'worker', () => agent.stop(), SHUTDOWN_MS);
   try {
     await agent.start();
   } catch (e) {

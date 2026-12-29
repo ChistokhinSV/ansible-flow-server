@@ -50,6 +50,7 @@ import { registerNotifications } from './notify/routes';
 import { type ReadinessDeps, readiness } from './ops/health';
 import type { Metrics } from './ops/metrics';
 import { registerFiles } from './projects/filesRoutes';
+import { RepoClosed } from './projects/git';
 import { registerGit } from './projects/gitHttp';
 import { registerHistory } from './projects/historyRoutes';
 import { Library } from './projects/library';
@@ -593,6 +594,11 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       return reply
         .code(409)
         .send({ error: 'changed_since', message: error.message, now: error.now });
+    if (error instanceof RepoClosed)
+      return reply
+        .code(503)
+        .header('retry-after', '30')
+        .send({ error: 'unavailable', message: error.message, request: request.id });
     const status = error.statusCode && error.statusCode >= 400 ? error.statusCode : 500;
     if (status >= 500) request.log.error({ err: error }, 'The request failed');
     // AFS-523: nothing is wrong with the request, and it may go through soon.

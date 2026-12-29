@@ -55,23 +55,24 @@ function engine(
 ): Promise<{ code: number; said: string }> {
   return new Promise((resolve) => {
     const child = spawn(command, args, { windowsHide: true });
-    let said = '';
-    const keep = (b: Buffer) => {
-      if (said.length < 4000) said += b.toString('utf8');
-    };
-    child.stdout.on('data', keep);
-    child.stderr.on('data', keep);
     const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
+    // R4T8-1: before the pipes, which a process that could not be started may not have.
     child.on('error', (e) => {
       clearTimeout(timer);
       resolve({ code: 127, said: e.message });
     });
+    let said = '';
+    const keep = (b: Buffer) => {
+      if (said.length < 4000) said += b.toString('utf8');
+    };
+    child.stdout?.on('data', keep);
+    child.stderr?.on('data', keep);
     child.on('close', (code) => {
       clearTimeout(timer);
       resolve({ code: code ?? 137, said });
     });
-    child.stdin.on('error', () => undefined);
-    child.stdin.end(input ?? '');
+    child.stdin?.on('error', () => undefined);
+    child.stdin?.end(input ?? '');
   });
 }
 

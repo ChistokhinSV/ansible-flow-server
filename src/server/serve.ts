@@ -335,6 +335,7 @@ async function startHeld(
       reposDir: join(config.dataDir, 'repos'),
       workDir: join(config.dataDir, 'work'),
       allowLocal: config.gitLocal,
+      ...(work ? { notChanging: () => work.notChanging() } : {}),
       // With authorities of the network's own (AFS_CA_FILE), git is given all the server trusts.
       ...(config.caFile ? { caBundle: tls.getCACertificates('default').join('\n') } : {}),
       // AFS-60: an SSH host seen for the first time is trusted (its key kept): said and audited.

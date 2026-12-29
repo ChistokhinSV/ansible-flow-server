@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { strToU8, zipSync } from 'fflate';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../../src/server/app';
 import { listAudit } from '../../src/server/audit/store';
 import { createUser } from '../../src/server/auth/users';
@@ -27,6 +27,8 @@ let database: Database;
 let app: FastifyInstance;
 let notifier: Notifier;
 let git: Git;
+/** Why the server may change no repository; undefined: it may. */
+let notChanging: string | undefined;
 let dana: string;
 let omar: string;
 let lina: string;
@@ -36,7 +38,11 @@ beforeAll(async () => {
   database = openDatabase({ kind: 'sqlite', file: ':memory:' });
   await migrate(database.db as never);
   const log = createLogger({ level: 'error', format: 'json', write: () => undefined });
-  git = new Git({ reposDir: join(root, 'repos'), allowLocal: true });
+  git = new Git({
+    reposDir: join(root, 'repos'),
+    allowLocal: true,
+    notChanging: async () => notChanging,
+  });
   const sync = new ProjectSync(database.db, git, log);
   notifier = new Notifier(database.db, [], log, { keepDays: 30 });
   app = buildApp({
@@ -74,7 +80,7 @@ afterAll(async () => {
   await database.close();
 });
 
-function call(cookie: string, method: 'GET' | 'POST', url: string, body?: unknown) {
+function call(cookie: string, method: 'GET' | 'POST' | 'DELETE', url: string, body?: unknown) {
   return app.inject({
     method,
     url,
@@ -637,5 +643,85 @@ describe('the files of a project', () => {
       422,
     );
     project.commit = third;
+  });
+});
+
+describe('a repository this server may not use', () => {
+  const at = async () => (await getProject(database.db, project.id))?.commit;
+  const url = (rest: string) => `/api/v2/projects/${project.id}${rest}`;
+
+  it('R4T3-1: refuses every change while another server has the work, and leaves nothing behind', async () => {
+    const before = { commit: await at(), refs: await git.refs(project.id) };
+    const change = { changes: [{ op: 'write', path: 'late.txt', text: 'x' }] };
+    const empty = (
+      await call(dana, 'POST', '/api/v2/workspaces/net/projects', { key: 'fresh', name: 'Fresh' })
+    ).json();
+    notChanging = 'Nothing was changed: another server works on the database of this one';
+    try {
+      for (const reply of [
+        await save(omar, change),
+        await save(omar, { ...change, branch: 'main' }),
+        await call(omar, 'POST', url('/branches'), { name: 'mine', from: 'main' }),
+        await call(omar, 'POST', `/api/v2/projects/${empty.id}/start`, { sample: 'hello' }),
+      ]) {
+        expect([reply.statusCode, reply.json()]).toEqual([
+          503,
+          expect.objectContaining({ error: 'unavailable', message: notChanging }),
+        ]);
+        expect(reply.headers['retry-after']).toBe('30');
+      }
+      // Reading goes on; and where a project is at is not written down from this folder.
+      expect((await files()).statusCode).toBe(200);
+      await database.db
+        .updateTable('project')
+        .set({ commit_id: 'd'.repeat(40) })
+        .where('id', '=', project.id)
+        .execute();
+      await call(dana, 'POST', `/api/v1/projects/${project.id}/sync`);
+      expect(await at()).toBe('d'.repeat(40));
+    } finally {
+      notChanging = undefined;
+      await database.db
+        .updateTable('project')
+        .set({ commit_id: before.commit ?? null })
+        .where('id', '=', project.id)
+        .execute();
+    }
+    expect(await git.refs(project.id)).toEqual(before.refs);
+    expect(await git.branches(empty.id)).toEqual([]);
+    expect(
+      (await call(omar, 'POST', url('/branches'), { name: 'mine', from: 'main' })).statusCode,
+    ).toBe(201);
+    expect((await call(omar, 'DELETE', url('/branches?name=mine'))).statusCode).toBeLessThan(300);
+  });
+
+  it('R4T3-3: files of another account are an error that says what to do, not an empty project', async () => {
+    const before = await git.refs(project.id);
+    // Git's own switch for its tests: every repository then belongs to somebody else.
+    const plain = (git as unknown as { env: (x?: object) => object }).env.bind(git);
+    const others = vi
+      .spyOn(git as unknown as { env: (x?: object) => object }, 'env')
+      .mockImplementation((x) => ({ ...plain(x), GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' }));
+    try {
+      const file = before.get('main');
+      for (const reply of [
+        await files(),
+        await call(lina, 'GET', url('/commits')),
+        await call(lina, 'GET', url('/branches')),
+        await content(file as string, 'inventory.ini'),
+        await save(omar, { changes: [{ op: 'write', path: 'late.txt', text: 'x' }] }),
+      ]) {
+        const { message } = reply.json();
+        expect([reply.statusCode, message]).toEqual([
+          503,
+          expect.stringMatching(/belongs? to another account.*repos.*chown/),
+        ]);
+        expect(message).not.toContain('safe.directory');
+      }
+    } finally {
+      others.mockRestore();
+    }
+    expect(await git.refs(project.id)).toEqual(before);
+    expect((await files()).json().files.length).toBeGreaterThan(0);
   });
 });

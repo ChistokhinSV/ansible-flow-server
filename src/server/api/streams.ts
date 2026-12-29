@@ -66,6 +66,9 @@ export function watchStream(
   raw: ServerResponse,
   may: (now: FastifyRequest) => Promise<boolean>,
 ): void {
+  // R4T8-1: something written just after the stream ended (the server closing, a page going away)
+  // is an error of the stream; one nobody listens to ends the server.
+  raw.on('error', () => undefined);
   if (!request.user) return;
   let timer: NodeJS.Timeout | undefined;
   let closed = false;

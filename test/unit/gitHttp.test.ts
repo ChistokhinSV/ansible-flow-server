@@ -46,6 +46,8 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 let database: Database;
 let app: FastifyInstance;
 let git: Git;
+/** Why the server may change no repository; undefined: it may. */
+let notChanging: string | undefined;
 let sync: ProjectSync;
 let base: string;
 let lines: string[];
@@ -65,7 +67,12 @@ beforeEach(async () => {
   database = openDatabase({ kind: 'sqlite', file: ':memory:' });
   await migrate(database.db as never);
   const log = createLogger({ level: 'info', format: 'json', write: (l) => lines.push(l) });
-  git = new Git({ reposDir: join(work, 'repos'), allowLocal: true });
+  notChanging = undefined;
+  git = new Git({
+    reposDir: join(work, 'repos'),
+    allowLocal: true,
+    notChanging: async () => notChanging,
+  });
   sync = new ProjectSync(database.db, git, log);
   app = buildApp({
     log,
@@ -224,6 +231,22 @@ describe('a project the server hosts', () => {
     );
     expect(await git.branches(project.id)).toEqual(['main']);
     expect((await getProject(database.db, project.id))?.commit).toBe(second);
+  });
+
+  it('R4T3-1: takes no push while another server has the work, and is read all the same', async () => {
+    const project = await hosted();
+    const dir = await clone(project, admin, 'other');
+    await must(dir, 'checkout', '--quiet', '-B', 'main');
+    await commit(dir, { 'site.flow.yaml': 'flow: {}\n' }, 'First flow');
+    notChanging = 'Nothing was changed: another server works on the database of this one';
+    const refused = await client(dir, 'push', '--quiet', 'origin', 'main');
+    expect(refused.ok).toBe(false);
+    expect(refused.err).toContain('503');
+    expect(await git.branches(project.id)).toEqual([]);
+    await clone(project, admin, 'read');
+    notChanging = undefined;
+    await must(dir, 'push', '--quiet', 'origin', 'main');
+    expect(await git.branches(project.id)).toEqual(['main']);
   });
 
   it('is put aside, not removed, when the project is deleted', async () => {

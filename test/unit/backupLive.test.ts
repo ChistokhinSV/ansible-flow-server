@@ -1,7 +1,18 @@
 // R3T3-1, R3T3-3: a backup taken while people save and runs go holds every project whole, or says
 // that it does not; and an archive of an earlier version that lacks a project's newest commit is
 // not restored without a word.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
+import {
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -238,16 +249,107 @@ describe('a backup beside people who save', () => {
     expect(await opened(dir)).toEqual({ a: known, b: other });
   });
 
+  it('R4T3-1: the commit a project is at is missing on the server: said by the backup and the restore', async () => {
+    const s = await server(join(root, 'behind'), ['a', 'b']);
+    const [a, b] = s.ids as [string, string];
+    const known = await s.save(a);
+    const other = await s.save(b);
+    // Saved on another server of the same database, which is lost: only the row knows of it.
+    const lost = 'c'.repeat(40);
+    await recordSync(s.db, a, { commit: lost });
+    await s.database.close();
+    const file = join(root, 'behind.tar.gz');
+    const said = `Site a \\(a\\): main should be at ${lost.slice(0, 12)}`;
+    await expect(backup(s.config, file)).rejects.toThrow(
+      new RegExp(`No backup was made: a repository is not whole on this server\\. ${said}`),
+    );
+    const { manifest } = await backup(s.config, file, { allowBroken: true });
+    expect(manifest.broken).toHaveLength(1);
+
+    const dir = join(root, 'behind-to');
+    await expect(restore(configOf(dir), file)).rejects.toThrow(
+      new RegExp(`${said}.*With --allow-broken: it goes on from ${known.slice(0, 12)}`),
+    );
+    const done = await restore(configOf(dir), file, { allowBroken: true });
+    expect(done.broken).toHaveLength(1);
+    // Its row names the commit it goes on from (checked by `opened`), so its operations run.
+    expect(await opened(dir)).toEqual({ a: known, b: other });
+  });
+
+  it('R4T3-2: an archive is unpacked piece by piece, however well it is packed', async () => {
+    const dir = join(root, 'large');
+    const s = await server(dir, ['a']);
+    await s.database.close();
+    mkdirSync(join(dir, 'output'), { recursive: true });
+    // As rows and outputs are: packs to a tenth, so one read of 16 MB would be 150 MB at once.
+    const out = createWriteStream(join(dir, 'output', 'r1.log'));
+    for (let i = 0; i < 2400; i++) {
+      const piece = randomBytes(8 * 1024);
+      if (!out.write(Buffer.concat(Array(10).fill(piece)))) await once(out, 'drain');
+    }
+    await new Promise((done) => out.end(done));
+    const file = join(root, 'large.tar.gz');
+    await backup(s.config, file);
+    expect(statSync(file).size).toBeGreaterThan(16 * 1024 * 1024);
+    let most = 0;
+    const real = process.memoryUsage().arrayBuffers;
+    const watch = setInterval(() => {
+      most = Math.max(most, process.memoryUsage().arrayBuffers - real);
+    }, 2);
+    try {
+      await restore(configOf(join(root, 'large-to')), file);
+    } finally {
+      clearInterval(watch);
+    }
+    expect(statSync(join(root, 'large-to', 'output', 'r1.log')).size).toBe(2400 * 80 * 1024);
+    expect(most / 1024 / 1024).toBeLessThan(90);
+  }, 120_000);
+
+  it('R4T3-4: a place it cannot write to is said in words, before the work', async () => {
+    const s = await server(join(root, 'where'), ['a']);
+    await s.database.close();
+    const none = join(root, 'no-such-folder', 'a.tar.gz');
+    await expect(backup(s.config, none)).rejects.toThrow(
+      `No backup was made: there is no folder ${join(root, 'no-such-folder')}.`,
+    );
+    // A file where the folder should be: nothing can be made in it, on any system.
+    writeFileSync(join(root, 'a-file'), '');
+    await expect(backup(s.config, join(root, 'a-file', 'a.tar.gz'))).rejects.toThrow(
+      /^No backup was made: .* cannot be written .*Name a file in another folder$/,
+    );
+    expect(readdirSync(join(root, 'where')).filter((n) => n.startsWith('.afs'))).toEqual([]);
+  });
+
+  it('R4T3-4: of two backups to one file one is made whole and the other says why not', async () => {
+    const s = await server(join(root, 'twice'), ['a']);
+    await s.database.close();
+    const file = join(root, 'twice.tar.gz');
+    const both = await Promise.allSettled([backup(s.config, file), backup(s.config, file)]);
+    expect(both.map((b) => b.status).sort()).toEqual(['fulfilled', 'rejected']);
+    const bad = both.find((b) => b.status === 'rejected') as PromiseRejectedResult;
+    expect(String(bad.reason)).toContain('is there already: name another file');
+    expect(readdirSync(root).filter((n) => n.startsWith('twice.tar.gz'))).toEqual(['twice.tar.gz']);
+    expect((await restore(configOf(join(root, 'twice-to')), file)).broken).toEqual([]);
+  });
+
   it('removes what a killed backup left, and not the folder of one that goes on', async () => {
     const dir = join(root, 'left');
     const s = await server(dir, ['a']);
     await s.database.close();
     for (const name of ['.afs-backup', '.afs-backup-dead', '.afs-backup-live'])
       mkdirSync(join(dir, name, 'database'), { recursive: true });
+    // R4T3-4: the half archives they were writing, under names of their own (a date).
+    const halves = ['dead', 'live'].map((n) => join(root, `left-${n}.tar.gz.0a1b2c3d.part`));
+    for (const half of halves) {
+      writeFileSync(half, 'half');
+      const of = half.includes('dead') ? '.afs-backup-dead' : '.afs-backup-live';
+      writeFileSync(join(dir, of, '.writing'), half);
+    }
     const hold = new FolderHold(join(dir, '.afs-backup-live'));
     expect(await hold.take()).toEqual({ state: 'held' });
     await backup(s.config, join(root, 'left.tar.gz'));
     expect(readdirSync(dir).filter((n) => n.startsWith('.afs'))).toEqual(['.afs-backup-live']);
+    expect(halves.map((h) => existsSync(h))).toEqual([false, true]);
     await hold.release();
   });
 });

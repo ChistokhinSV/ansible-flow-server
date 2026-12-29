@@ -87,6 +87,7 @@ export class WorkHold {
   private seen?: { word: string; since: number };
   private timer?: NodeJS.Timeout;
   private going?: Promise<void>;
+  private asking?: Promise<void>;
   /** Called each time the work becomes this server's. */
   onHeld?: () => void;
 
@@ -110,6 +111,30 @@ export class WorkHold {
     return this.seen
       ? 'takes no runs: another server works on its database'
       : 'waits for its database, which does not answer';
+  }
+
+  /**
+   * R4T3-1: why this server may not change a repository now, for whoever asked; undefined: it may.
+   * The commit would be in this server's folder only, and the database would name it to the server
+   * that has the work. The database is asked, not `holds`: a machine that slept or was cut off
+   * finds out here, before the change. It counts as this server's look, so another one waits anew.
+   */
+  async notChanging(): Promise<string | undefined> {
+    this.asking ??= (async () => {
+      // Asked before `start` was through: the pages are served a moment earlier.
+      if (!this.folder) this.folder = await folderId(this.dir);
+      await this.look();
+    })().finally(() => {
+      this.asking = undefined;
+    });
+    try {
+      await this.within(this.asking);
+    } catch (e) {
+      this.log.warn({ err: e }, 'A change was refused: whose work the database has is not known');
+      return 'Nothing was changed: the database of this server does not answer. Try again in a moment.';
+    }
+    if (this.holds) return undefined;
+    return 'Nothing was changed: another server works on the database of this one, and what is saved here would be missing there. Use that server. If it is gone, this one takes over within some two minutes: then try again.';
   }
 
   /** Rejects when the database does not answer, as the rest of a start does. */

@@ -86,7 +86,7 @@ export async function createBranch(
   const name = input.name.trim();
   const problem = refProblem(name);
   if (problem) throw new ProjectError('invalid', problem);
-  return deps.sync.exclusive(project.id, async () => {
+  return deps.sync.changing(project.id, async () => {
     // A project with a source: look at it first, so the branch is made from what it has now.
     if (project.gitUrl) await deps.sync.refresh(project.id);
     const refs = await deps.git.refs(project.id);
@@ -122,7 +122,7 @@ export async function deleteBranch(
       'project_branch',
       `${name} is the project's branch: make another branch the project's first`,
     );
-  return deps.sync.exclusive(project.id, async () => {
+  return deps.sync.changing(project.id, async () => {
     if (project.gitUrl) await deps.sync.refresh(project.id);
     const branch = (await deps.git.branchDetails(project.id, project.gitRef)).find(
       (b) => b.name === name,

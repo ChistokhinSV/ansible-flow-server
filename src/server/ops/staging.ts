@@ -11,16 +11,21 @@ import {
   lstat,
   mkdir,
   readdir,
+  readFile,
   readlink,
   rename,
   rm,
   stat,
   symlink,
+  writeFile,
 } from 'node:fs/promises';
 import { join } from 'node:path';
 import { FolderHold } from '../runs/folderHold';
 
 const PREFIX = '.afs-backup';
+/** In the folder of a backup: the path of the archive it writes, until that has its own name. */
+const WRITING = '.writing';
+const HALF = '.part';
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Files looked at together. */
 const TOGETHER = 32;
@@ -42,6 +47,9 @@ async function sweep(dataDir: string): Promise<void> {
       // One that goes on beside this one keeps its own.
       if (state === 'taken') continue;
       if (state === 'unknown' && Date.now() - (await lstat(dir)).mtimeMs < DAY_MS) continue;
+      // R4T3-4: and the half archive it was writing, wherever that is.
+      const half = await readFile(join(dir, WRITING), 'utf8').catch(() => '');
+      if (half.endsWith(HALF)) await rm(half, { force: true }).catch(() => undefined);
       await rm(dir, { recursive: true, force: true });
     } catch {
       // Looked at again by the next one.
@@ -78,6 +86,18 @@ export async function openStaging(dataDir: string): Promise<Staging> {
       },
     };
   }
+}
+
+/**
+ * R4T3-4: where an archive is written until it is whole: a name of its own, so two backups to one
+ * file do not write into each other's, made at once, so a place that cannot be written to is known
+ * before the work, and noted, so the next backup removes it when this one is killed.
+ */
+export async function halfOf(staging: Staging, file: string): Promise<string> {
+  const half = `${file}.${randomBytes(4).toString('hex')}${HALF}`;
+  await writeFile(join(staging.dir, WRITING), half);
+  await writeFile(half, '', { mode: 0o600, flag: 'wx' });
+  return half;
 }
 
 /** One file into the staging folder. False: it is gone by now. */
