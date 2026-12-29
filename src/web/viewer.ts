@@ -35,6 +35,7 @@ import { LiveStream } from './liveStream';
 import { followPageColours, pageColours } from './palette';
 import { isSaveKey, SAVE_KEY } from './saveKey';
 import { typingInField } from './typing';
+import { decideShown } from './viewerApprove';
 import { answerCatalog } from './viewerCatalog';
 import { followFlow } from './viewerChanges';
 import { editDraft, NO_CODE_SYNC, openWebLink } from './viewerDraft';
@@ -584,6 +585,7 @@ async function start(): Promise<void> {
       hosts?: string[];
       notHere?: { name: string; words: string; reason?: string }[];
       next?: Record<string, string>;
+      evidence?: object;
     };
     const told = new Map((gates.data as Told[]).map((g) => [g.node.id, g]));
     return Object.fromEntries(
@@ -609,6 +611,8 @@ async function start(): Promise<void> {
             // R3T6-4: said by a designer that knows it; an older one leaves it out.
             ...(g.notHere?.length ? { notHere: g.notHere } : {}),
             ...(g.next ? { next: g.next } : {}),
+            // The check it compares with, and its version, which the decision sends back.
+            ...(g.evidence ? { evidence: g.evidence } : {}),
           },
         ];
       }),
@@ -1189,29 +1193,14 @@ async function start(): Promise<void> {
             void stopShown(shown);
             return;
           case 'approve': {
-            if (!shown) return;
-            const { node, decision, comment } = message;
-            void fetch(
-              `/api/v2/runs/${encodeURIComponent(shown)}/approvals/${encodeURIComponent(node)}`,
-              {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ decision, ...(comment ? { comment } : {}) }),
-              },
-            ).then(async (reply) => {
-              if (reply.ok) {
-                // AFS-146: the page around the frame counts what waits again at once (its
-                // Approvals badge) and reads the run's approvals again.
-                if (window.parent !== window)
-                  window.parent.postMessage(
-                    { type: 'afs-approvals-changed' },
-                    window.location.origin,
-                  );
-                return;
-              }
-              const why = (await reply.json().catch(() => undefined))?.message;
-              send({ type: 'notify', level: 'error', text: why ?? 'The decision was not taken' });
+            void decideShown(message, shown, send, () => {
+              // AFS-146: the page around the frame counts what waits again at once (its
+              // Approvals badge) and reads the run's approvals again.
+              if (window.parent !== window)
+                window.parent.postMessage(
+                  { type: 'afs-approvals-changed' },
+                  window.location.origin,
+                );
             });
             return;
           }
