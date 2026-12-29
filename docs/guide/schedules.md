@@ -19,6 +19,9 @@ outcomes; editors (`rw` on the flow) add, edit, pause and delete schedules, and 
   screen reader hears which schedule was deleted. After **Add schedule**, **Save** or **Cancel** the
   focus goes back to the button that opened the form (**Add schedule**, or the schedule's
   **Change**).
+- **No answer**: when the server's answer to **Add schedule** is lost, the page says that it is not
+  known whether it was added and reads the list again; pressed again, it asks first. Adding a
+  credential, a person, a project and the like does the same.
 - **Who launched it**: a run a schedule started reads "scheduled" in its header and the Runs list.
   **Run again ▾** or **Launch for real** on it starts a run of the person who pressed it, not of the
   schedule.

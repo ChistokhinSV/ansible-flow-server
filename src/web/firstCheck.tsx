@@ -6,7 +6,7 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { freeConfigName } from '../server/firstCheck/names';
-import { api, call, type LaunchConfig, type Project } from './api';
+import { api, call, create, type LaunchConfig, type Project } from './api';
 import { Link, navigate } from './router';
 import { messageOf, useLoad } from './ui';
 
@@ -307,8 +307,7 @@ export function FirstCheckSheet({
     setBusy(true);
     setProblem(undefined);
     try {
-      const made = await call<FirstCheckDone>(
-        'POST',
+      const made = await create<FirstCheckDone>(
         `/projects/${encodeURIComponent(project.id)}/first-check`,
         {
           ...(flow

@@ -17,7 +17,7 @@ import type {
   WorkerJobs,
   WorkerRegistration,
 } from '../server/workers/types';
-import { ApiError, api, apiCall, type OnWas } from './api';
+import { ApiError, api, apiCall, create, type OnWas } from './api';
 import { useChangedSince } from './changedSince';
 import { ask } from './confirm';
 import { Link, navigate, noteHere } from './router';
@@ -52,7 +52,7 @@ export const workersApi = {
   list: () => apiCall<WorkerInfo[]>('GET', '/admin/workers'),
   get: (id: string) => apiCall<WorkerInfo>('GET', path(id)),
   register: (input: WorkerInput & { name: string }) =>
-    apiCall<WorkerRegistration>('POST', '/admin/workers', input),
+    create<WorkerRegistration>('/admin/workers', input),
   newRegistration: (id: string) => apiCall<WorkerRegistration>('POST', path(id, '/registration')),
   change: (id: string, input: WorkerInput & OnWas) => apiCall<WorkerInfo>('PATCH', path(id), input),
   remove: (id: string) => apiCall<void>('DELETE', path(id)),

@@ -13,7 +13,7 @@ import type {
   WorkspaceInventory,
 } from '../server/inventories/store';
 import type { FileDiff } from '../server/inventory/inventory';
-import { ApiError, api, apiCall } from './api';
+import { ApiError, api, apiCall, create } from './api';
 import { ask } from './confirm';
 import { type BindableCredential, InventoryEditor, vaultsOf } from './inventory';
 import { Link, navigate, useUnsaved } from './router';
@@ -44,7 +44,7 @@ export const workspaceInventoryApi = {
   create: (
     workspace: string,
     body: { name: string; description?: string; text?: string; kind?: 'static' | 'dynamic' },
-  ) => apiCall<WorkspaceInventory>('POST', `/workspaces/${enc(workspace)}/inventories`, body),
+  ) => create<WorkspaceInventory>(`/workspaces/${enc(workspace)}/inventories`, body),
   read: (id: string, host?: string) =>
     apiCall<InventoryRead & { mayChange: boolean }>(
       'GET',

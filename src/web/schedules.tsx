@@ -8,6 +8,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { errorsLead } from '../server/flowErrors';
 import {
   ApiError,
+  answerLost,
   api,
   type LaunchForm,
   type Schedule,
@@ -204,6 +205,7 @@ function ScheduleForm({
   takes,
   editing,
   onDone,
+  onUnknown,
   onCancel,
 }: {
   config: string;
@@ -212,6 +214,8 @@ function ScheduleForm({
   takes: Takes;
   editing?: Schedule;
   onDone(): void;
+  /** Whether it was added is not known: its answer was lost. */
+  onUnknown?: () => void;
   onCancel(): void;
 }) {
   const [input, setInput] = useState({
@@ -291,7 +295,11 @@ function ScheduleForm({
       onCancel={onCancel}
       onSubmit={async () => {
         if (editing) return changed.save();
-        await api.addSchedule(config, body());
+        await api.addSchedule(config, body()).catch((e: unknown) => {
+          // R5T8-8: it may be there: the list below says so once it is read again.
+          if (answerLost(e)) onUnknown?.();
+          throw e;
+        });
         onDone();
       }}
     >
@@ -606,7 +614,14 @@ export function SchedulesSection({
         {said}
       </p>
       {open === 'new' && (
-        <ScheduleForm config={config} form={form} takes={takes} onDone={done} onCancel={close} />
+        <ScheduleForm
+          config={config}
+          form={form}
+          takes={takes}
+          onDone={done}
+          onUnknown={list.poll}
+          onCancel={close}
+        />
       )}
       {error && (
         <p className="notice error" role="alert">
