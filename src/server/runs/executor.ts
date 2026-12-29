@@ -1930,7 +1930,11 @@ export class Executor implements Stepper {
               // which is not the server's when the server runs as root (found on the lab VM).
               if (owner) await chown(folder(runId), owner.uid, owner.gid);
               // The key's agent script says why it stopped before Ansible: that is the run's error.
+              let heard = false;
               const said = (text: string) => {
+                // The client reads the file of values before it says or starts anything.
+                if (!heard) void apart.done().catch(() => undefined);
+                heard = true;
                 const failure =
                   AGENT_FAILURES.find((f) => text.includes(f)) ??
                   // AFS-466: so does the check of the limit.

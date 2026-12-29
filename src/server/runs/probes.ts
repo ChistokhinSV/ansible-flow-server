@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { CONTAINER, probeProcess } from '@ansible-flow/core/run/command';
+import { CONTAINER, type ProcessSpec, probeProcess } from '@ansible-flow/core/run/command';
 import type { Environment } from '@ansible-flow/core/run/environment';
 import { targetsOf } from '@ansible-flow/core/run/launch';
 import { ProbeClient } from '@ansible-flow/node/env/probeClient';
@@ -19,7 +19,7 @@ import type { Logger } from '../log';
 import type { MasterKey } from '../secrets/masterKey';
 import { SecretResolver } from '../secrets/providers/resolver';
 import { hideSaid } from '../secrets/said';
-import { apartFromClient } from './clientEnv';
+import { type ApartFromClient, apartFromClient } from './clientEnv';
 import { inventoryEnv, registrySignIn } from './credentials';
 import type { Engine } from './executor';
 import { rewriteMounts, type ToHost } from './hostPaths';
@@ -164,6 +164,43 @@ export function namedTargets<C extends { call(...args: never[]): Promise<unknown
       return { ...got, unknown: unknown.filter((n) => !empty.includes(n)) };
     },
   });
+}
+
+/**
+ * A probe whose container is given values by a file. The probe starts again by itself after it ended
+ * or a call took too long, so the file is there for each start, and only until it has started: the
+ * container has the values then, and an idle probe leaves none on the disk.
+ */
+export class FiledProbeClient extends ProbeClient {
+  private readonly now: { starting: boolean; again: boolean };
+
+  constructor(
+    spec: ProcessSpec,
+    private readonly apart: ApartFromClient,
+    root: string,
+    inside: string | undefined,
+    log: (line: string) => void,
+  ) {
+    const now = { starting: false, again: false };
+    super({ ...spec, args: apart.args, env: apart.env }, root, inside, log, async () => {
+      // Asked before each call too, when nothing starts.
+      if (!now.starting) return;
+      now.again = true;
+      await apart.again();
+    });
+    this.now = now;
+  }
+
+  override start(): ReturnType<ProbeClient['start']> {
+    this.now.starting = true;
+    this.now.again = false;
+    const ready = super.start();
+    this.now.starting = false;
+    if (!this.now.again) return ready;
+    const gone = () => this.apart.done().catch(() => undefined);
+    void ready.then(gone, gone);
+    return ready;
+  }
 }
 
 export class InventoryProbes {
@@ -332,13 +369,9 @@ export class InventoryProbes {
         vars.processEnv,
         this.options.secretsDir,
       );
-      const client = new ProbeClient(
-        { ...spec, args: apart.args, env: apart.env },
-        workdir.dir,
-        CONTAINER.root,
-        (line) => this.options.log.debug({ probe: id }, line),
+      const client = new FiledProbeClient(spec, apart, workdir.dir, CONTAINER.root, (line) =>
+        this.options.log.debug({ probe: id }, line),
       );
-      // Kept as long as the probe: its client starts it again when it ended by itself.
       const done = apart.done;
       await client.start().catch(async (e) => {
         await done();

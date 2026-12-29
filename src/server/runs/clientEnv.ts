@@ -10,6 +10,8 @@ import { envValueProblem, steersClient } from '../secrets/kinds';
 export interface ApartFromClient {
   args: string[];
   env: Record<string, string>;
+  /** Writes the file again, for a client that starts the same container once more. */
+  again(): Promise<void>;
   /** Removes the file; for when the client has started the container. */
   done(): Promise<void>;
 }
@@ -26,7 +28,8 @@ export async function apartFromClient(
 ): Promise<ApartFromClient> {
   const names = new Set(Object.keys(given).filter(steersClient));
   const run = args.indexOf('run');
-  if (!names.size || run < 0) return { args, env, done: async () => undefined };
+  if (!names.size || run < 0)
+    return { args, env, again: async () => undefined, done: async () => undefined };
   const lines = [...names].map((name) => {
     // The file has a line for each variable and no way to write a line end. Saving and launching
     // refuse it: this one was read from a secret provider, or is of a run queued before.
@@ -36,7 +39,8 @@ export async function apartFromClient(
   });
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const file = join(dir, `env-${randomUUID()}`);
-  await writeFile(file, lines.join(''), { mode: 0o600, flag: 'wx' });
+  const again = () => writeFile(file, lines.join(''), { mode: 0o600 });
+  await again();
   const kept: string[] = [];
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '-e' && names.has(args[i + 1] ?? '')) i++;
@@ -46,6 +50,7 @@ export async function apartFromClient(
   return {
     args: kept,
     env: Object.fromEntries(Object.entries(env).filter(([name]) => !names.has(name))),
+    again,
     done: () => rm(file, { force: true }),
   };
 }
