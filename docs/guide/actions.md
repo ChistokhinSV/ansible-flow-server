@@ -91,7 +91,10 @@ main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when i
   `connection` or `port` of a step): a fixed value, or one the inventory has per host or group, is
   fine; one built from an input is refused, and the reason names the variable to give a fixed value.
   A name put together in a template (`lookup('vars', 'mgmt_' ~ site)`) is refused when it can be an
-  input's name. A step whose devices only the run can
+  input's name. The `group_vars` and `host_vars` beside a wrapped playbook, and beside each playbook
+  it imports, are held to the same rule as the inventory's. A `group_by` whose group an input names
+  is refused when that group sets an address or the way to a device; one by the device's facts is
+  fine. A step whose devices only the run can
   tell (a template that is not one of the inputs, a pattern, a group of a dynamic inventory, a role
   the repository does not have, `add_host`, `include_vars` of a file named by anything but the
   host's facts, variable files of a role encrypted as a whole) is refused with the reason: name the host in the flow or

@@ -49,7 +49,7 @@ import { type SavedAt, savedAt } from './savedAt';
 import type { StepDevices } from './stepDevices';
 import { type TypedHosts, typedHostsOf } from './typedHosts';
 import { emptyValue, givenValue, runsWhenEmpty, valueText } from './values';
-import { type Assigned, mergeAssigned, type WaySet } from './ways';
+import { type Assigned, type GroupBy, mergeAssigned, type WaySet } from './ways';
 import {
   CONTROLLER,
   type DroppedDevice,
@@ -714,6 +714,9 @@ export async function prepareLaunch(
   const sets: Assigned = new Map();
   const ways: WaySet[] = [];
   const stats = new Set<string>();
+  const dirs = new Set<string>();
+  const groupBys: GroupBy[] = [];
+  const loopTexts: Assigned = new Map();
   const playbooks = playbookSteps(flow.doc);
   if (playbooks.length) {
     const readings = await Promise.all(
@@ -725,6 +728,9 @@ export async function prepareLaunch(
       mergeAssigned(sets, r.sets);
       ways.push(...(r.ways ?? []));
       for (const name of r.stats ?? []) stats.add(name);
+      for (const dir of r.dirs ?? []) dirs.add(dir);
+      groupBys.push(...(r.groupBys ?? []));
+      mergeAssigned(loopTexts, r.loopTexts);
     }
     // Ansible gives a prompt nobody answers no value: a template wrote the word "None" on a device.
     // Only an extra variable answers it, and those are the flow's inputs: not a step's own variables.
@@ -804,6 +810,8 @@ export async function prepareLaunch(
           sets,
           ways,
           stats,
+          groupBys,
+          loopTexts,
           reading: async () => {
             const cfg = kept || inventory ? undefined : await readText('ansible.cfg');
             const said = typeof cfg === 'string' ? commentedSources(cfg) : undefined;
@@ -816,6 +824,7 @@ export async function prepareLaunch(
                 ? { own: (await inventoryFs(kept.text).read(INVENTORY_FILE)) ?? '' }
                 : { inventory: inventory ?? said?.[0] ?? '' },
               await namesOf(),
+              [...dirs],
             );
             return said && said.length > 1
               ? {

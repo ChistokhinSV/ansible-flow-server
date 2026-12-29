@@ -94,6 +94,33 @@ describe('the variables of an inventory, for a device scope', () => {
     expect(Object.keys(got.defs)).toEqual(expect.arrayContaining(['ansible_user', 'site', 'mtu']));
   });
 
+  it('reads those beside a playbook, and beside a role when ansible.cfg says so (R4T2-2)', async () => {
+    const files = {
+      'hosts.ini': `${INI}\n[site:children]\nedge\n\n[site:vars]\ntz=utc\n`,
+      'pb/group_vars/edge.yml': 'a: 1\n',
+      'pb/host_vars/fw-01/x.yml': 'b: 1\n',
+      'other/group_vars/all.yml': 'c: 1\n',
+      'roles/r/tasks/group_vars/all.yml': 'd: 1\n',
+    };
+    const read = async (more: Record<string, string>, dirs: string[]) => {
+      const { project, commit, tree } = await commitOf({ ...files, ...more });
+      const from = { inventory: 'hosts.ini' };
+      const got = await readInventoryVars(git, project, commit, tree, from, NAMES, dirs);
+      // The same commit, asked for without them, is another reading.
+      const none = await readInventoryVars(git, project, commit, tree, from, NAMES);
+      return { ...got, names: Object.keys(got.defs).sort().join(), none: Object.keys(none.defs) };
+    };
+    const got = await read({}, ['pb', '.']);
+    expect(got.names).toBe('a,b,tz');
+    expect(got.none).toEqual(['tz']);
+    expect(got.defs.a?.[0]?.scope).toEqual({ kind: 'group', group: 'edge' });
+    expect(got.defs.tz?.[0]?.scope).toEqual({ kind: 'group', group: 'site' });
+    expect(got.parents).toEqual({ edge: ['site'] });
+    const root = (v: string) => ({ 'ansible.cfg': `[defaults]\nplaybook_vars_root = ${v}\n` });
+    expect((await read(root('top'), ['pb'])).names).toBe('a,b,tz');
+    expect((await read(root('all'), ['pb'])).names).toBe('a,b,c,d,tz');
+  });
+
   it('a file that is there and was not read is named', async () => {
     const big = `a: ${'x'.repeat(300_000)}\n`;
     expect(await unread({ 'group_vars/all.yml': big })).toEqual([

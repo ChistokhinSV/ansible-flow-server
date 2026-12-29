@@ -23,7 +23,16 @@ import {
 } from 'yaml';
 import { hostsOf, type InventoryNames } from '../actions/store';
 import { patternWords } from './hostNames';
-import { type Assigned, assign, textOf, WAY, type WaySet, wayIn } from './ways';
+import {
+  type Assigned,
+  assign,
+  type GroupBy,
+  groupNames,
+  textOf,
+  WAY,
+  type WaySet,
+  wayIn,
+} from './ways';
 
 /** Names that are the controller, never a device. */
 export const CONTROLLER = new Set(['localhost', '127.0.0.1', '::1']);
@@ -94,6 +103,11 @@ export interface PlaybookReading {
   ways?: WaySet[];
   /** The names it gives `set_stats`: after an approval they take the place of the run's inputs. */
   stats?: Set<string>;
+  /** The folders of the playbooks read: Ansible reads the group_vars and host_vars in each. */
+  dirs?: Set<string>;
+  /** R4T2-2: where it puts devices into groups, and what its loops go over, by their variable. */
+  groupBys?: GroupBy[];
+  loopTexts?: Assigned;
 }
 
 /** AFS-463: the code a flow's own steps pull in (roles, task files), as read before the run. */
@@ -112,6 +126,8 @@ export interface CodeReading {
   ways: WaySet[];
   /** The names it gives `set_stats`: after an approval they take the place of the run's inputs. */
   stats: Set<string>;
+  groupBys: GroupBy[];
+  loopTexts: Assigned;
 }
 
 /**
@@ -131,6 +147,8 @@ export async function readCode(
     sets: new Map(),
     ways: [],
     stats: new Set(),
+    groupBys: [],
+    loopTexts: new Map(),
   };
   const files = codeReader(read, code.why, { ...out, plays: [] }, out, listed);
   if (code.role) await files.role(code.role.name, code.why, code.role);
@@ -199,7 +217,16 @@ export async function readPlaybook(
     controller: [],
     refused: [],
     prompts: [],
-    ...(listed ? { sets: new Map(), ways: [], stats: new Set<string>() } : {}),
+    dirs: new Set(),
+    ...(listed
+      ? {
+          sets: new Map(),
+          ways: [],
+          stats: new Set<string>(),
+          groupBys: [],
+          loopTexts: new Map(),
+        }
+      : {}),
   };
   await codeReader(read, path, out, undefined, listed).playbook(
     posix.normalize(path),
@@ -475,8 +502,36 @@ function codeReader(
     const module = text(item.get('action', true)) ?? text(item.get('local_action', true)) ?? '';
     if (/^\s*\S*\{[{%]/.test(module) && !ofFacts(module, new Set()))
       out.refused.push(`${where}: it names its module only when it runs`);
+    const grouped = key(item, 'group_by');
+    if (grouped !== undefined) {
+      const more = item.get('args', true) as Node | undefined;
+      const names = [grouped, ...(more ? [more] : [])].flatMap((n) => groupNames(plain(n)));
+      // `args: "{{ given }}"`: any group.
+      if (TEMPLATED.test(args)) names.push(args);
+      (code ?? out).groupBys?.push({ names, at: where });
+    }
+    for (const p of item.items)
+      if (/^(loop|with_\w+)$/.test(text(p.key) ?? ''))
+        for (const name of loopsOf(item))
+          assign((code ?? out).loopTexts, name, plain(p.value as Node | null));
+    // A loop's variable has a value per turn.
+    if (!code) for (const name of loopsOf(item)) note(name);
     const vars = key(item, 'include_vars');
     if (vars !== undefined) await included(item, vars, file, where);
+  };
+
+  /** The variables the loop of a task sets. */
+  const loopsOf = (item: YAMLMap): string[] => {
+    const control = item.get('loop_control', true);
+    return loopVars({
+      ...Object.fromEntries(item.items.map((p) => [text(p.key) ?? '', true])),
+      loop_control: isMap(control)
+        ? {
+            loop_var: text(control.get('loop_var', true)),
+            index_var: text(control.get('index_var', true)),
+          }
+        : undefined,
+    });
   };
 
   const isVars = (f: string) => /\.(ya?ml|json)$/.test(f);
@@ -664,20 +719,7 @@ function codeReader(
           keywordWays(merged(apply), where);
         } else if (apply !== undefined) out.refused.push(`${where}: apply that cannot be read`);
       }
-      if (code) {
-        const control = item.get('loop_control', true);
-        const keywords = Object.fromEntries(item.items.map((p) => [text(p.key) ?? '', true]));
-        const set = {
-          ...keywords,
-          loop_control: isMap(control)
-            ? {
-                loop_var: text(control.get('loop_var', true)),
-                index_var: text(control.get('index_var', true)),
-              }
-            : undefined,
-        };
-        for (const name of loopVars(set)) code.loops.add(name);
-      }
+      if (code) for (const name of loopsOf(item)) code.loops.add(name);
       if (key(item, 'local_action')) out.controller.push(`${where}: a local_action`);
       if (key(item, 'add_host')) out.refused.push(`${where}: add_host adds hosts while it runs`);
       const meta = text(key(item, 'meta'))
@@ -738,6 +780,7 @@ function codeReader(
       return;
     }
     const { root } = f;
+    out.dirs?.add(posix.dirname(file));
     await within(f.of, () =>
       inside({ play: posix.dirname(file), dirs: [] }, () => plays(root.items, file, f.at)),
     );

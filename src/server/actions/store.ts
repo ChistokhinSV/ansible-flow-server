@@ -1024,7 +1024,12 @@ export interface InventoryNames {
   /** Its variables' definitions, where they were read. */
   defs?: Record<
     string,
-    readonly { scope: { kind: string; host?: string }; value?: string; template?: string }[]
+    readonly {
+      /** `group`: whose it is; a group without a name: not told apart. */
+      scope: { kind: string; host?: string; group?: string };
+      value?: string;
+      template?: string;
+    }[]
   >;
 }
 
