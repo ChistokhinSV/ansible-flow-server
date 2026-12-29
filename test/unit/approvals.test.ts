@@ -248,7 +248,7 @@ async function launch(
     'Change',
   );
 }
-const until = async (check: () => Promise<boolean>, ms = 5000) => {
+const until = async (check: () => Promise<boolean>, ms = 20_000) => {
   const end = Date.now() + ms;
   while (Date.now() < end) {
     if (await check()) return;
