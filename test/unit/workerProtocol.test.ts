@@ -201,6 +201,7 @@ let git: Git;
 let sync: ProjectSync;
 let queue: RunQueue;
 let registry: WorkerRegistry;
+let jobs: WorkerJobs;
 let app: FastifyInstance;
 let source: TestRepo;
 let project: Project;
@@ -278,7 +279,7 @@ beforeAll(async () => {
     })
   ).id;
   const hub = new RunHub();
-  const jobs = new WorkerJobs({
+  jobs = new WorkerJobs({
     db,
     queue,
     git,
@@ -1755,6 +1756,48 @@ describe('AFS-472: a refused report, a lost answer, a full disk', () => {
       'TASK [two]',
       'TASK [three]',
     ]);
+  });
+
+  it('R6T8: a part the disk never takes holds the rest of the report up for a while only', async () => {
+    const { run, say, seq, folder } = await begun('dc-crops-4');
+    const file = join(folder, 'r-1', 'events.jsonl');
+    const steps = { kind: 'events', dir: 'r-1', text: '{"event":"play"}\n' };
+    const batch = (text: string) => [steps, { kind: 'output', text }];
+    // Nobody may write it, and that stays so.
+    mkdirSync(file, { recursive: true });
+    expect((await say(1, batch('TASK [one]\n'))).statusCode).toBeGreaterThanOrEqual(500);
+    jobs.giveUpMs = 50;
+    await new Promise((done) => setTimeout(done, 100));
+    try {
+      expect((await say(1, batch('TASK [one]\n'))).json()).toEqual({ kept: 1 });
+      expect((await say(2, [{ kind: 'output', text: 'TASK [two]\n' }])).json()).toEqual({
+        kept: 2,
+      });
+      // Kept, but for its number: it comes again, and is there once all the same.
+      await numberRefused(async () => {
+        expect((await say(3, batch('TASK [three]\n'))).statusCode).toBeGreaterThanOrEqual(500);
+      });
+      expect((await say(3, batch('TASK [three]\n'))).json()).toEqual({ kept: 3 });
+      // The wait is not begun anew with every batch.
+      expect((await say(4, batch('TASK [four]\n'))).json()).toEqual({ kept: 4 });
+    } finally {
+      jobs.giveUpMs = 600_000;
+    }
+    expect(await seq()).toBe(4);
+    const output = outputOf(run.id);
+    expect(output.match(/TASK \[\w+\]/g)).toEqual([
+      'TASK [one]',
+      'TASK [two]',
+      'TASK [three]',
+      'TASK [four]',
+    ]);
+    // Said where people look, once, without the server's own paths.
+    expect(output.match(/could not keep the record of its steps/g)).toHaveLength(1);
+    expect(output).not.toContain('events.jsonl');
+    // It can be written again: the newest record is whole.
+    rmSync(file, { recursive: true });
+    expect((await say(5, [steps])).json()).toEqual({ kept: 5 });
+    expect(readFileSync(file, 'utf8')).toContain('play');
   });
 
   it('CR-S4: the first batch of a late report that comes again is under one line of its own', async () => {

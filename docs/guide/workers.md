@@ -251,6 +251,9 @@ that cannot reach the server.
   them together, so nothing is missing. A proxy that takes less than about 22 KB gets a shortened report:
   the run's output says how many lines are missing. An end whose results are refused altogether
   makes the run **failed** and says to check its devices, also when it had ended well on the worker.
+- **The server may not write a part of a report** (wrong rights on its data folder): the worker sends
+  it again for 10 minutes. Then the run goes on without that part, and its output says what is
+  missing.
 - **The worker's disk is full:** its runs go on. What they say is kept in memory (up to 10 MB of
   output per run, then the newest) and sent; the output says so once. It is lost if the worker
   stops before it was sent. A run that has not begun is not started: it says why. A new worker
