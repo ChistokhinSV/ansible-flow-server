@@ -530,10 +530,30 @@ different hosts (chosen by name or by reason) go side by side.
 
 **Rules**: every **Run again** validates against the operation **as it stands now**
 (current credentials and environment). **A run whose operation was deleted cannot run
-again** — launch from an active operation instead. Who may run an operation, or was given
-its published form, runs its runs again at the commit they ran: the one the operation or its
-publication names, or one it was published at before. A run of any other branch or commit, or a dev
-run, requires `rw` on the flow. **Change and run…** keeps the run's commit and hosts in the same way.
+again** — launch from an active operation instead.
+
+### Who may run what again
+
+Running again never gives more than you could start now. The menu offers what is allowed, and says
+why the rest is not.
+
+| The run's commit                                                                                       | Who may change the flow (`rw`) | Operators of the flow                                                                      | Who was only given the published form                            |
+| ------------------------------------------------------------------------------------------------------ | ------------------------------ | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- |
+| **The one a launch runs now**: the published commit, or the newest of the branch the operation follows | Anything                       | Anything they could launch now; its hosts that did not go well also with the values it had | All of it, or its hosts that did not go well, as the form is now |
+| **An older one of the branch** that the operation follows, with no published commit                    | Anything                       | The same, in the run's own mode or as a check                                              | The same                                                         |
+| **One it runs no more**: published before, or run by a schedule beside the published commit            | Anything                       | Only the hosts that did not go well, in the mode and with the values it had                | Only the hosts that did not go well, as the form is now          |
+| **Any other** branch or commit, or a dev run                                                           | Anything                       | Nothing                                                                                    | Nothing                                                          |
+
+- _As the form is now_: the mode it runs in, what it asks, its choices, its groups and number of
+  devices, and the values the operation has for the rest. The run's values are judged as if they were
+  filled in today, so a run of a form that has become check-only does not run for real again. The mode
+  is always the run's own.
+- For operators, _what they could launch now_ holds the values to a published form in the same way.
+- A check run is never run again for real, except at the commit a launch runs now by someone who may
+  start a real run of it.
+- The operation's **Device scope** holds for everybody here.
+- For who may not change the flow, **Change and run…** keeps the run's commit only when a launch
+  runs that one now.
 
 **The whole inventory, or no run**: Ansible itself only warns when it cannot read an inventory to its
 end, and goes on without the hosts after the mistake. The server does not: such a run ends before its

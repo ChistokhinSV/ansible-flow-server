@@ -2468,7 +2468,7 @@ const NEEDS: Record<string, Who> = {
   'POST /api/v1/runs/:id/approvals/:node': 'ro',
 };
 const RELAUNCHERS =
-  'operator on its flow, or ro and the published form it was started with; rw for a commit that neither the operation nor its publication ran';
+  'operator on its flow, or ro and the published form it was started with; never more than this person could start now (the guide, "Who may run what again"); rw for any other commit, mode or value';
 /** R4T6-21: who may, where the level a route asks for is not enough: its handler decides. */
 const WHO_SAYS: Record<string, string> = {
   'POST /api/v1/runs/:id/approvals/:node':

@@ -19,12 +19,17 @@ export interface Fixed {
   moves?: boolean;
 }
 
+/** Names with values of their own where a file is named: one, or one for each turn of a loop. */
+export type Own = Record<string, string | string[]>;
+
 /** A file named by a template, with the names it was read by: asked once more when all is known. */
 export interface NamedFile {
   text: string;
   values: string[];
-  /** The folders Ansible itself names there. */
-  own: Record<string, string>;
+  /** The folders Ansible itself names there, and the turns of its loop. */
+  own: Own;
+  /** R7S-4: named by what a device is: `values` are all the files of the commit it can be. */
+  facts?: true;
   /** What names it, and where, in words. */
   why: string;
 }
@@ -86,12 +91,25 @@ function cut(code: string, sign: RegExp): string[] {
   return out;
 }
 
+/** A list only on its way through the filters: `split('.') | last`. */
+type Value = string | string[];
+
+/** Cuts a text as Python does. */
+const split = (value: string, at?: string) =>
+  at ? value.split(at) : value.trim() ? value.trim().split(/\s+/) : [];
+
 /** What a filter makes of a value; undefined: not known here. */
-function filtered(value: string, filter: string): string | undefined {
+function filtered(value: Value, filter: string): Value | undefined {
   const [, name = '', given = ''] =
     /^\s*(?:ansible\.builtin\.)?(\w+)\s*(?:\((.*)\))?\s*$/s.exec(filter) ?? [];
   const args = given.trim() ? cut(given, /,/).map(textOf) : [];
   if (args.some((a) => a === undefined)) return undefined;
+  if (Array.isArray(value)) {
+    if (name === 'first' && !args.length) return value[0];
+    if (name === 'last' && !args.length) return value.at(-1);
+    return name === 'join' && args.length < 2 ? value.join(args[0] ?? '') : undefined;
+  }
+  if (name === 'split' && args.length < 2 && args[0] !== '') return split(value, args[0]);
   if (name === 'lower') return value.toLowerCase();
   if (name === 'upper') return value.toUpperCase();
   if (name === 'trim' && !args.length) return value.trim();
@@ -104,7 +122,7 @@ function filtered(value: string, filter: string): string | undefined {
 export function valuesOf(
   text: string,
   fixed: Fixed,
-  own: Record<string, string> = {},
+  own: Own = {},
   depth = 0,
 ): string[] | undefined {
   if (depth > 8 || dataOf(text)) return undefined;
@@ -121,17 +139,24 @@ export function valuesOf(
   return out;
 }
 
-function expression(
-  code: string,
-  fixed: Fixed,
-  own: Record<string, string>,
-  depth: number,
-): string[] | undefined {
+function expression(code: string, fixed: Fixed, own: Own, depth: number): string[] | undefined {
   let out = [''];
   for (const part of cut(code, /~/)) {
     const [head = '', ...filters] = cut(part, /\|/);
     const literal = textOf(head);
-    let these = literal !== undefined ? [literal] : named(head.trim(), fixed, own, depth);
+    // `ansible_network_os.split('.')[-1]`
+    const [, of = head, at, turn] =
+      /^\s*(\w+)\s*\.\s*split\(([^()]*)\)\s*(?:\[\s*(-?\d+)\s*\]\s*)?$/.exec(head) ?? [];
+    let these: Value[] | undefined =
+      literal !== undefined ? [literal] : named(of.trim(), fixed, own, depth);
+    if (at !== undefined && these) {
+      const made = these.map((v) => filtered(v, `split(${at})`));
+      const taken = turn
+        ? made.map((v) => (Array.isArray(v) ? v.at(Number(turn)) : undefined))
+        : made;
+      if (taken.some((v) => v === undefined)) return undefined;
+      these = taken as Value[];
+    }
     for (const f of filters) {
       const fallback = /^\s*(?:default|d)\s*\((.*)\)\s*$/s.exec(f)?.[1];
       if (fallback !== undefined) {
@@ -141,10 +166,10 @@ function expression(
       } else if (these) {
         const made = these.map((v) => filtered(v, f));
         if (made.some((v) => v === undefined)) return undefined;
-        these = made as string[];
+        these = made as Value[];
       }
     }
-    if (!these?.length) return undefined;
+    if (!these?.length || these.some(Array.isArray)) return undefined;
     out = [...new Set(out.flatMap((a) => (these as string[]).map((b) => a + b)))];
     if (out.length > MOST) return undefined;
   }
@@ -152,14 +177,9 @@ function expression(
 }
 
 /** What a variable can be; empty: nothing gives it a value. */
-function named(
-  name: string,
-  fixed: Fixed,
-  own: Record<string, string>,
-  depth: number,
-): string[] | undefined {
+function named(name: string, fixed: Fixed, own: Own, depth: number): string[] | undefined {
   if (!/^[A-Za-z_]\w*$/.test(name)) return undefined;
-  if (Object.hasOwn(own, name)) return [own[name] as string];
+  if (Object.hasOwn(own, name)) return [own[name] ?? []].flat();
   if (name === 'inventory_hostname') return [...fixed.hosts];
   if (name === 'inventory_hostname_short') return fixed.hosts.map((h) => h.split('.')[0] as string);
   // Any other is a fact, or one that Ansible gives.
@@ -196,7 +216,7 @@ function named(
 export function filesNamed(
   text: string,
   fixed: Fixed | undefined,
-  own?: Record<string, string>,
+  own?: Own,
 ): string[] | undefined {
   const values = fixed && valuesOf(text, fixed, own);
   return values?.every((v) => v.trim() && !/^[/~]|[\\\n]/.test(v.trim())) ? values : undefined;

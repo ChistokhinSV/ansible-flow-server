@@ -2626,9 +2626,12 @@ export const ANSWERS = {
       ),
       line: str,
       reasons: listOf(obj({ code: str, hosts: listOf(HOST_AT), preselected: bool })),
-      may: obj({ again: bool, change: bool, debug: bool }, { commit: bool, why: str }),
+      may: obj(
+        { again: bool, change: bool, debug: bool },
+        { commit: bool, failed: bool, real: bool, why: str },
+      ),
     },
-    'What Run again offers for a run: how its hosts went, what a host limit changes, its approvals; `reasons`: its hosts by why they are offered (one reason a host), `preselected` ones ticked to start with; `sets.notOk` (1.x) also holds rollbacks, missing approvals, stops and hosts not reached',
+    'What Run again offers for a run: how its hosts went, what a host limit changes, its approvals; `reasons`: its hosts by why they are offered (one reason a host), `preselected` ones ticked to start with; `sets.notOk` (1.x) also holds rollbacks, missing approvals, stops and hosts not reached; `may.failed`: not the whole run, but its hosts that did not go well, in the mode it had; `may.real` false: a check run they may not run for real',
   ),
   repositoryCheck: obj(
     { ok: bool },

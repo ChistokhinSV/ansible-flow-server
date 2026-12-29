@@ -714,8 +714,11 @@ describe('the devices the steps reach on their own', () => {
         expect(await reach(kept(', cacheable: true'), host(read)), read).toMatch(
           /from ansible_facts\.alt, which the run sets/,
         );
-        expect(await reach(kept(', cacheable: false'), host(read)), read).toBe('');
-        expect(await reach(kept(''), host(read)), read).toBe('');
+        // Not kept, it is not there: what else can be is no fact the run may turn (R7S-1).
+        for (const more of [', cacheable: false', ''])
+          expect(await reach(kept(more), host(read)), read).toMatch(
+            /from (ansible_alt, a fact that a step can write|a fact it names when it runs)/,
+          );
       }
       const line = '- set_fact: alt={{ x }} cacheable=yes\n';
       const map = '- set_fact: {ansible_alt: "{{ x }}", cacheable: true}\n';
@@ -727,7 +730,7 @@ describe('the devices the steps reach on their own', () => {
         const text = `- hosts: all\n  tasks:\n${tasks.replace(/^(?=.)/gm, '    ')}`;
         expect(await playbook(text, host('ansible_facts.alt')), tasks).toMatch(from);
         // What the device says of itself stays its own.
-        expect(await roleReach(tasks, host('ansible_facts.fqdn')), tasks).toBe('');
+        expect(await roleReach(tasks, host('ansible_facts.system')), tasks).toBe('');
       }
     });
 
@@ -947,7 +950,7 @@ describe('the devices the steps reach on their own', () => {
           "{{ query('ansible.builtin.pipe', 'cat /tmp/addr') | first }}",
           'the lookup ansible.builtin',
         ],
-        ["{{ mgmt_ip | default(lookup('env', 'ADDR')) }}", 'the lookup env'],
+        ["{{ lookup('community.general.dig', inventory_hostname) }}", 'the lookup community.gen'],
         ["{{ q('url', 'https://ipam.example.com/' ~ inventory_hostname)[0] }}", 'the lookup url'],
         ["{{ lookup('acme.net.ipam', inventory_hostname) }}", 'the lookup acme.net.ipam'],
         ["{{ '192.0.2.9' if '/tmp/flag' is exists else mgmt_ip }}", 'exists, which looks'],
@@ -979,6 +982,12 @@ describe('the devices the steps reach on their own', () => {
         { ansible_host: "{{ lookup('dict', nets) | first }}", file: 'x' },
         { ansible_host: '{{ file | default(mgmt_ip) }}', file: 'x' },
         { ansible_become_password: "{{ lookup('env', 'ENABLE_SECRET') }}" },
+        // R7S-5: the server and its credentials give a run its environment.
+        { ansible_host: "{{ lookup('env', 'NAT_IP') or mgmt_ip }}" },
+        { ansible_port: "{{ q('ansible.builtin.env', 'SSH_PORT', default='22') | first }}" },
+        {
+          ansible_ssh_common_args: "-o ProxyCommand='ssh -W %h:%p {{ lookup('env', 'JUMP') }}'",
+        },
         { ansible_password: "{{ lookup('community.hashi_vault.hashi_vault', 'secret/net:pw') }}" },
         {
           ansible_ssh_common_args:
@@ -986,8 +995,108 @@ describe('the devices the steps reach on their own', () => {
         },
       ] as Record<string, string>[])
         expect(await reach(HELLO, vars), JSON.stringify(vars)).toBe('');
-      const jump = "-o ProxyCommand='ssh -W %h:%p {{ lookup('env', 'JUMP') }}'";
-      expect(await reach(HELLO, { ansible_ssh_common_args: jump })).toMatch(from('the lookup env'));
+      // Which of its variables an input chooses.
+      expect(await reach(HELLO, { ansible_host: "{{ lookup('env', where) }}" })).toMatch(
+        /from the input where/,
+      );
+    });
+
+    it('a fact that a step can write on the device is not known before the run (R7S-1)', async () => {
+      const why = /from ansible_\w+, a fact that a step can write|can be a fact that a step can/;
+      const WRITE = '- copy: {content: "{{ where }}", dest: /etc/ansible/facts.d/addr.fact}\n';
+      const GATHER = '- setup: {fact_path: /tmp/fx}\n';
+      for (const read of [
+        '{{ ansible_local.addr | default(mgmt_ip) }}',
+        '{{ ansible_facts.ansible_local.addr | default(mgmt_ip) }}',
+        "{{ ansible_facts['ansible_local']['addr'] | default(mgmt_ip) }}",
+        "{{ vars['ansible_local'].addr }}",
+        '{{ hostvars[inventory_hostname].ansible_local.addr }}',
+        "{{ hostvars[inventory_hostname]['ansible_facts']['ansible_local'].addr }}",
+        "{{ lookup('vars', 'ansible_' ~ 'local') }}",
+        '{{ ansible_env.NEXT_HOP }}',
+        '{{ ansible_hostname }}.example.com',
+        '{{ ansible_facts.fqdn }}',
+        '{{ ansible_default_ipv4.address }}',
+        '{{ ansible_net_hostname }}',
+        '{{ mgmt_a if ansible_distribution_release == "x" else mgmt_ip }}',
+      ])
+        for (const vars of [
+          { ansible_host: read },
+          { ansible_port: '{{ p }}', p: read },
+          { ansible_ssh_common_args: `-o ProxyJump=${read}` },
+        ] as Record<string, string>[]) {
+          expect(await roleReach(WRITE + GATHER, vars), read).toMatch(why);
+          expect(await playbook(play(WRITE + GATHER), vars), read).toMatch(why);
+        }
+      expect(await reach(HELLO, { ansible_host: '{{ ansible_facts[mgmt_ip] }}' })).toMatch(
+        /from a fact it names when it runs/,
+      );
+      // Also where the inventory has a variable of that name: a fact is over it.
+      const over = { ansible_host: '{{ ansible_local.addr }}', ansible_local: 'x' };
+      expect(await reach(HELLO, over)).toMatch(why);
+      // Set by a task, and in the name of a group that sets an address.
+      const way = '{vars: {ansible_port: "{{ ansible_local.port }}"}}';
+      expect(await reach(step('ansible.builtin.ping', '{}', way), {})).toMatch(
+        /sets ansible_port from ansible_local, a fact that a step can write/,
+      );
+      const group = (key: string) => step('ansible.builtin.group_by', JSON.stringify({ key }));
+      expect(await reach(group('{{ ansible_local.site }}'), host('alt_ip'))).toMatch(why);
+
+      // What a device is; a variable of the inventory; a group by what the device says.
+      for (const vars of [
+        { ansible_connection: "{{ 'winrm' if ansible_system == 'Win32NT' else 'ssh' }}" },
+        { ansible_connection: "{{ 'local' if ansible_facts['architecture'] == 'x' else 'ssh' }}" },
+        { ansible_host: '{{ inventory_hostname }}.{{ ansible_zone }}', ansible_zone: 'x.example' },
+        { ansible_port: '{{ ansible_ssh_port | default(22) }}' },
+        { ansible_password: '{{ ansible_local.secret }}' },
+      ] as Record<string, string>[])
+        expect(await roleReach(WRITE + GATHER, vars), JSON.stringify(vars)).toBe('');
+      expect(await reach(group('os_{{ ansible_distribution }}'), host('alt_ip'))).toBe('');
+    });
+
+    it('a module of the repository counts for the facts its code names (R7S-5)', async () => {
+      const own = { ansible_host: '{{ mgmt_ip }}', mgmt_ip: '192.0.2.1' };
+      const fx = (facts: string) => ({
+        'library/fx.py': `module.exit_json(changed=False, ansible_facts=${facts})\n`,
+      });
+      const RUNS = '- fx: {v: "{{ where }}"}\n';
+      const OTHER = '- command: say {{ where }}\n- fx: {v: fixed}\n';
+      const why = /from mgmt_ip, which the module fx can set/;
+      for (const tasks of [RUNS, OTHER]) {
+        const with_ = (facts: string, vars: Record<string, string> = own) =>
+          playbook(play(tasks), vars, fx(facts));
+        expect(await with_("{'ntp_state': m.params['v']}"), tasks).toBe('');
+        expect(await with_("{'mgmt_ip': m.params['v']}"), tasks).toMatch(why);
+        // Of any name.
+        expect(await with_('{name: 1}'), tasks).toMatch(why);
+        const kept = { ansible_host: "{{ ansible_facts['system'] }}" };
+        expect(await with_("{'system': 1}", kept), tasks).toMatch(/the module fx can set/);
+        const put = { ansible_host: "{{ vars['ntp_' ~ 'state'] }}" };
+        expect(await with_("{'ntp_state': 1}", put), tasks).toMatch(/the module fx can set/);
+      }
+      expect(await reach(step('fx', '{v: "{{ where }}"}'), own, fx("{'ntp_state': 1}"))).toBe('');
+      // No input in any step.
+      expect(await playbook(play('- fx: {v: fixed}\n'), own, fx('{name: 1}'))).toBe('');
+      // One that gathers the facts in the place of Ansible's own.
+      const gather = { 'library/net_facts.py': fx('read()')['library/fx.py'] };
+      const SAY = '- command: say {{ where }}\n';
+      const by = /the module (net_facts|setup) can set after a step that gets the input where/;
+      expect(
+        await playbook(play(SAY), { ...own, ansible_facts_modules: 'net_facts' }, gather),
+      ).toMatch(by);
+      const cfg = { ...gather, 'ansible.cfg': '[defaults]\nfacts_modules = smart, net_facts\n' };
+      expect(await playbook(play(SAY), own, cfg)).toMatch(by);
+      expect(await playbook(play(SAY), own, gather)).toBe('');
+      expect(
+        await playbook(play(SAY), own, { 'library/setup.py': fx('read()')['library/fx.py'] }),
+      ).toMatch(by);
+      // One of a public collection that lies in the repository: its facts are of its own names.
+      const vendored = 'collections/ansible_collections/cisco/ios/plugins/modules/ios_facts.py';
+      expect(
+        await playbook(play(`${SAY}- cisco.ios.ios_facts: {}\n`), own, {
+          [vendored]: fx('read()')['library/fx.py'],
+        }),
+      ).toBe('');
     });
 
     it('a file named by a value of the inventory is read as one with a fixed name (R6T2-7)', async () => {
@@ -1108,7 +1217,103 @@ describe('the devices the steps reach on their own', () => {
         await run(play('- include_tasks: "{{ ansible_os_family | default(\'x\') }}.yml"\n'), {}),
       ).toMatch(/names its file only when it runs/);
 
+      // R7S-4: its files by that name are all read, wherever they can be; the strictest counts.
+      const byFacts = (name: string, given: Record<string, string>, defs = {}) =>
+        run('- hosts: all\n  roles: [{role: ntp}]\n', defs, {
+          more: {
+            'pb/roles/ntp/tasks/main.yml': `- include_tasks: "${name}"\n`,
+            ...Object.fromEntries(
+              Object.entries(given).map(([k, v]) => [k.replace(/^:/, 'pb/roles/ntp/tasks/'), v]),
+            ),
+          },
+        });
+      const OS = "{{ ansible_facts['os_family'] }}.yml";
+      for (const name of [
+        OS,
+        '{{ ansible_os_family | lower }}.yml',
+        "{{ role_path }}/tasks/{{ ansible_distribution | default('any') }}.yml",
+      ]) {
+        const good = { ':Debian.yml': PINGS, ':RedHat.yml': PINGS };
+        expect(await byFacts(name, good), name).toBe('');
+        expect(await byFacts(name, { ...good, ':Suse.yml': AWAY }), name).toMatch(
+          /Suse\.yml:1: it sets ansible_host/,
+        );
+        expect(await byFacts(name, { ...good, 'group_vars/all.yml': 'a: 1\n' }), name).toBe('');
+      }
+      expect(await byFacts(OS, { ':Debian.yml': PINGS, 'pb/Suse.yml': AWAY })).toMatch(
+        /pb\/Suse\.yml:1: it sets ansible_host/,
+      );
+      const parted = 'os-{{ ansible_os_family }}.yml';
+      expect(await byFacts(parted, { ':os-Debian.yml': PINGS, ':Suse.yml': AWAY })).toBe('');
+      // No file there, a fact file of the device, a path, or a name the inventory or the run gives.
+      for (const name of [
+        OS,
+        '{{ ansible_facts.ansible_local.os }}.yml',
+        '{{ ansible_facts[x] }}.yml',
+        "{{ ansible_os_family | replace('-', '/') }}.yml",
+        '../{{ ansible_os_family }}.yml',
+      ])
+        expect(await byFacts(name, name === OS ? {} : { ':Debian.yml': PINGS }), name).toMatch(
+          /names its file only when it runs/,
+        );
+      const known = { ansible_os_family: [{ scope: { kind: 'group' }, template: '{{ where }}' }] };
+      expect(await byFacts('{{ ansible_os_family }}.yml', { ':Debian.yml': PINGS }, known)).toMatch(
+        /names its file (from the input where|only when it runs)/,
+      );
+      const said = play(
+        '- set_fact: {ansible_os_family: "{{ x }}"}\n- include_tasks: "{{ ansible_os_family }}.yml"\n',
+      );
+      expect(await run(said, {}, { more: { 'pb/Debian.yml': PINGS } })).toMatch(/names its file/);
+
+      // A written list, filters over a fixed value, and a role by one.
+      const LOOP = '- include_tasks: "os/{{ item }}.yml"\n';
+      const turns = (list: string, first = LOOP) => run(play(`${first}  ${list}\n`), {});
+      for (const list of ['loop: [ios]', 'with_items: [ios, ios]'])
+        expect(await turns(list), list).toBe('');
+      expect(await turns('loop: [ios, nxos]')).toMatch(/nxos\.yml:1: it sets ansible_host/);
+      const own = '- include_tasks: "os/{{ os }}.yml"\n  loop_control: {loop_var: os}\n';
+      expect(await turns('loop: [ios]', own)).toBe('');
+      for (const list of ['loop: ["{{ where }}"]', 'loop: "{{ all_os }}"', 'loop: [{a: ios}]'])
+        expect(await turns(list), list).toMatch(/names its file/);
+      const net = (value: string) => ({
+        ansible_network_os: [{ scope: at('group', 'edge'), value }],
+      });
+      for (const name of [
+        "{{ ansible_network_os | split('.') | last }}",
+        "{{ ansible_network_os.split('.')[-1] }}",
+        "{{ (ansible_network_os | split('.'))[2] }}",
+      ]) {
+        const tasks = play(`- include_tasks: "os/${name}.yml"\n`);
+        // One that is not worked out is every file it could be.
+        expect(await run(tasks, net('cisco.ios.ios')), name).toMatch(
+          name.includes('))[') ? /nxos\.yml:1/ : /^$/,
+        );
+        expect(await run(tasks, net('cisco.nxos.nxos')), name).toMatch(/nxos\.yml:1/);
+      }
+      const roles = { 'pb/roles/ios/tasks/main.yml': PINGS, 'pb/roles/nxos/tasks/main.yml': AWAY };
+      const BY = play('- include_role: {name: "{{ net_os }}"}\n');
+      expect(await run(BY, ios, { more: roles })).toBe('');
+      expect(
+        await run(BY, { net_os: [{ scope: at('host', 'fw-01'), value: 'nxos' }] }, { more: roles }),
+      ).toMatch(/nxos\/tasks\/main\.yml:1: it sets ansible_host/);
+      expect(await run(BY, {}, { more: roles })).toMatch(/a role named only when it runs/);
+
       // A step of the flow, and a role it calls.
+      const chosen = (params: string, more = '', of = 'tasks') =>
+        reach(
+          step(`ansible.builtin.include_${of}`, params, more),
+          { net_os: 'ios' },
+          {
+            'os/ios.yml': PINGS,
+            'os/nxos.yml': '- ping:\n  delegate_to: fw-02\n',
+            'roles/ios/tasks/main.yml': '- ping:\n  delegate_to: sw-core-01\n',
+          },
+        );
+      expect(await chosen('{file: "os/{{ item }}.yml"}', '{loop: [ios]}')).toBe('');
+      expect(await chosen('{file: "os/{{ item }}.yml"}', '{loop: [ios, nxos]}')).toBe('fw-02');
+      expect(await chosen('{file: "os/{{ ansible_os_family }}.yml"}')).toBe('fw-02');
+      expect(await chosen('{name: "{{ net_os }}"}', '', 'role')).toBe('sw-core-01');
+      expect(await chosen('{name: "{{ where }}"}', '', 'role')).toMatch(/named only when it runs/);
       const flow = (tasks: string) =>
         reach(
           tasks,
@@ -1614,15 +1819,18 @@ describe('a scope holds for every step (R1T2-4)', () => {
     expect((await run()).statusCode).toBe(201);
   });
 
-  it('a playbook with a file for each system of the inventory runs, with a scope and without (R6T2-7)', async () => {
+  it('a playbook with a file for each system of the inventory runs, with a scope and without (R6T2-7, R7S-4)', async () => {
     const wrapped = HELLO.replace(
       `    kind: module\n${PING}`,
       '    kind: playbook\n    ref: pb/site.yml\n',
     );
     const files = {
       'pb/site.yml':
-        '- hosts: all\n  tasks:\n    - include_tasks: "os/{{ net_os }}.yml"\n    - include_vars: "{{ net_os }}.yml"\n',
+        '- hosts: all\n  tasks:\n    - include_tasks: "os/{{ net_os }}.yml"\n    - include_vars: "{{ net_os }}.yml"\n    - include_tasks: "os/{{ item }}.yml"\n      loop: [ios]\n    - include_role: {name: "{{ net_os }}"}\n',
       'pb/os/ios.yml': '- ping:\n',
+      'pb/roles/ios/tasks/main.yml': `- include_tasks: "{{ ansible_facts['os_family'] }}.yml"\n`,
+      'pb/roles/ios/tasks/Debian.yml': '- ping:\n',
+      'pb/roles/ios/tasks/Suse.yml': '- ping:\n',
       'pb/vars/ios.yml': 'cmd: show version\n',
       'pb/group_vars/all.yml': 'net_os: ios\n',
     };
@@ -1642,6 +1850,7 @@ describe('a scope holds for every step (R1T2-4)', () => {
       expect(fine.statusCode, fine.body).toBe(201);
       for (const [path, text, why] of [
         ['pb/os/ios.yml', '- ping:\n  delegate_to: sw-core-01\n', /sw-core-01/],
+        ['pb/roles/ios/tasks/Suse.yml', '- ping:\n  delegate_to: sw-core-01\n', /sw-core-01/],
         [
           'pb/site.yml',
           `${files['pb/site.yml']}    - set_fact: {net_os: "{{ where }}"}\n`,

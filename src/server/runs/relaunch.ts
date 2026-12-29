@@ -14,10 +14,20 @@
 import { REDACTED } from '@ansible-flow/core/run/redact';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { type Access, accessOf, atLeast } from '../access/grants';
-import { forLauncher, mayRepeat } from '../actions/pinned';
+import { heldToForm } from '../actions/form';
+import {
+  type AgainAsked,
+  type Asker,
+  againRule,
+  forLauncher,
+  pinOf,
+  publicationIn,
+  type Standing,
+  standingOf,
+} from '../actions/pinned';
 import { scopeRefusal } from '../actions/scope';
 import { getAction, grantedActions } from '../actions/store';
-import type { Action } from '../actions/types';
+import type { Action, AtMost } from '../actions/types';
 import { versionOf } from '../api/versions';
 import { signedIn } from '../auth/guards';
 import { flowAt, type LaunchConfig, LaunchConfigs } from '../launch/configs';
@@ -26,11 +36,13 @@ import { flowPathAt } from '../launch/moved';
 import { fingerprintOf, keepPlan, planOf, planRefusal, type RunPlan } from '../launch/plan';
 import {
   branchTip,
+  type LaunchRequest,
   type PrepareDeps,
   prepareLaunch,
   refusedError,
   refusedStatus,
   type StepAsked,
+  varsFor,
   withoutSecrets,
 } from '../launch/prepare';
 import { valueText } from '../launch/values';
@@ -434,45 +446,212 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       .select(['dev_bundle', 'plan_json'])
       .where('id', '=', run.id)
       .executeTakeFirst();
-    const dev = !!row?.dev_bundle;
     const action = await getAction(deps.db, config.id);
-    const operates = atLeast(level, 'operator');
-    if (!operates && !(await runsItsForm(request, run, action)))
-      return none('Operators of this flow run it again');
-    const branch = config.gitRef ?? project.gitRef;
-    const { own, published } = await mayRepeat(deps.db, {
-      run,
-      config,
-      branch,
-      action,
-      plan: row?.plan_json,
-    });
-    const runs = atLeast(level, 'rw') || (!dev && own);
+    const who = await askerOf(request, level, run, action);
+    if (!who) return none('Operators of this flow run it again');
+    const operates = who !== 'form';
+    const standing = await standingNow(run, config, project, action, row?.plan_json);
+    const dev = !!row?.dev_bundle;
     const debugWhy = await debugRefusal(deps.db, project.workspace, level, run.flow.file);
     // AFS-257: Run again of a debug run is a debug run (settle asks the same of it).
-    const again = runs && !(run.step?.debug && debugWhy);
-    const debug = runs && !debugWhy;
-    const why = !runs
-      ? `${notTheirs(run, dev, action)}: people who may change this flow run it again`
-      : !again
+    const debugs = !!run.step?.debug && !!debugWhy;
+    const inputs = (await queue.inputsOf(run.id)) ?? {};
+    const mayBe = async (onlyFailed: boolean, mode = run.mode): Promise<string | undefined> => {
+      if (who === 'changes') return undefined;
+      const rule = againRule(
+        who,
+        dev ? 'other' : standing,
+        askedOfRun(run, action, onlyFailed, { mode }),
+      );
+      if (!rule.ok) return notTheirs(run, dev, action, standing, rule.why);
+      if (!rule.held) return undefined;
+      const more = heldDevices(row?.plan_json);
+      return (await heldNow({ config, project, action, old: run, inputs, mode, who, more }))
+        ?.message;
+    };
+    const not = await mayBe(false);
+    const again = !not && !debugs;
+    const failed = !again && !debugs && !(await mayBe(true));
+    const why =
+      not ??
+      (debugs
         ? `Run #${run.number} is a debug run: running it again debugs it again, which needs rw on ${run.flow.file} (or operator, where the workspace lets operators debug)`
-        : undefined;
+        : undefined);
     return {
       again,
       change: operates,
-      debug: operates && debug,
-      ...(operates && !dev && published ? { commit: true } : {}),
+      // The debugger may start in another mode: only at a commit they could launch now.
+      debug: operates && !debugWhy && !dev && (who === 'changes' || standing === 'now'),
+      ...(failed ? { failed: true } : {}),
+      // A check run's page offers it for real beside its result.
+      ...(again && run.mode === 'check' && (await mayBe(false, 'real')) ? { real: false } : {}),
+      ...(operates && !dev && run.commit === pinOf(action) ? { commit: true } : {}),
       ...(why ? { why } : {}),
     };
   };
 
+  /** The devices a run was held to, fewer than its operation's: it runs again on those. */
+  const heldDevices = (plan: string | null | undefined): { devices?: string[] } => {
+    const was = plan ? (JSON.parse(plan) as RunPlan) : undefined;
+    return was?.narrowed && was.devices?.length ? { devices: was.devices } : {};
+  };
+
+  /** Who is asking, by the rule of actions/pinned.ts; undefined: nobody who may. */
+  const askerOf = async (
+    request: FastifyRequest,
+    level: ReturnType<typeof levelOn>,
+    run: Run,
+    action: Action | undefined,
+  ): Promise<Asker | undefined> =>
+    atLeast(level, 'rw')
+      ? 'changes'
+      : atLeast(level, 'operator')
+        ? 'operates'
+        : (await runsItsForm(request, run, action))
+          ? 'form'
+          : undefined;
+
+  const standingNow = async (
+    run: Run,
+    config: LaunchConfig,
+    project: Project,
+    action: Action | undefined,
+    plan: string | null | undefined,
+  ) =>
+    standingOf(deps.db, {
+      run,
+      config,
+      branch: config.gitRef ?? project.gitRef,
+      tip: await branchTip(deps, project, config.id),
+      action,
+      plan,
+    });
+
+  const askedOfRun = (
+    run: Run,
+    action: Action | undefined,
+    onlyFailed: boolean,
+    more: Partial<AgainAsked> = {},
+  ): AgainAsked => ({
+    was: run.mode,
+    mode: run.mode,
+    ...(action?.enabled
+      ? { form: action.mode === 'real' ? ('real' as const) : ('check' as const) }
+      : {}),
+    onlyFailed,
+    ...more,
+  });
+
+  /**
+   * R7S-3: the run's values and devices as a launch by this person now: held to the published form
+   * by the check a filled form gets, then prepared as that launch is. Undefined: they could start
+   * it; else why not. `atMost` goes to the run.
+   */
+  const heldNow = async (of: {
+    config: LaunchConfig;
+    project: Project;
+    action: Action | undefined;
+    old: Run;
+    inputs: Record<string, unknown>;
+    mode: 'check' | 'real';
+    who: Asker;
+    newest?: boolean;
+    more?: Partial<LaunchRequest>;
+    keep?(atMost: AtMost[] | undefined): void;
+  }): Promise<Refusal | undefined> => {
+    const { action, old, mode } = of;
+    const say = (message: string, field?: string, status = 403): Refusal => ({
+      ...refuse(
+        status,
+        `Run #${old.number} cannot run again as it was, since you could not start it so now: ${message}. Launch it with values of today`,
+        field,
+      ),
+    });
+    const config = forLauncher(of.config, action, false);
+    const at = of.newest ? { mode } : { commit: old.commit, mode };
+    const now = await prepareLaunch(deps, config, at, false);
+    if (!now.form)
+      return say((now.ok ? undefined : now.problems[0]?.message) ?? 'its flow cannot be read');
+    const form = now.form;
+    if (
+      !of.newest &&
+      (form.workspaceInventory?.id !== old.workspaceInventory?.id ||
+        (!form.workspaceInventory && !old.typedHosts && form.inventory !== old.inventory))
+    )
+      return say(
+        `the operation takes its devices from ${form.workspaceInventory?.name ?? form.inventory ?? 'no inventory'} now, and that run took them from ${old.workspaceInventory?.name ?? old.inventory ?? 'none'}`,
+        'inventory',
+      );
+    if (of.who === 'form' && form.limit && form.limit !== old.limit)
+      return say(`the operation is limited to ${form.limit} now`, 'limit');
+    const types = new Map(form.fields.map((f) => [f.name, f.type]));
+    const typed = Object.fromEntries(
+      Object.entries(of.inputs).map(([k, v]) => [k, valueText(v, types.get(k))]),
+    );
+    const given: Record<string, string> = { ...typed };
+    if (action?.enabled) {
+      const stored = (await queue.storedInputs(config.id)) ?? {};
+      const asks = new Set(action.asked.map((a) => a.name));
+      for (const f of form.fields) {
+        const had = typed[f.name];
+        // A secret is never the form's to ask: the run's must be the one kept now.
+        if (f.secret) {
+          if ((had ?? '') !== (stored[f.name] ?? ''))
+            return say(`the operation keeps another value for ${f.name} now`, f.name);
+          delete given[f.name];
+        } else if (had === undefined && f.text.trim() && config.inputs[f.name] !== undefined)
+          return say(`${f.name} starts with a value now, and that run had none`, f.name);
+        else if (!asks.has(f.name) && had?.trim() === f.text.trim()) delete given[f.name];
+      }
+      const held = await heldToForm(
+        { db: deps.db, vars: varsFor(deps) },
+        config,
+        action,
+        form,
+        given,
+      );
+      if ('refused' in held) {
+        const { status, body } = held.refused;
+        return say(
+          String(body.message ?? 'its form does not take these values'),
+          typeof body.field === 'string' ? body.field : undefined,
+          status === 422 ? 422 : 403,
+        );
+      }
+      of.keep?.(held.atMost);
+      Object.assign(given, held.inputs);
+    }
+    const could = await prepareLaunch(
+      deps,
+      config,
+      { ...at, inputs: given, limit: old.limit ?? '', ...of.more },
+      false,
+    );
+    if (could.ok) return undefined;
+    return say(could.problems[0]?.message ?? 'it is not ready', could.problems[0]?.field);
+  };
+
   /** What a run ran that only who may change the flow runs again, in words. */
-  const notTheirs = (run: Run, dev: boolean, action: Action | undefined) =>
-    dev
+  const notTheirs = (
+    run: Run,
+    dev: boolean,
+    action: Action | undefined,
+    standing: Standing,
+    why: string,
+    needs = false,
+  ) => {
+    const what = dev
       ? `Run #${run.number} ran unpushed work (a dev run)`
-      : action?.enabled && action.commit
-        ? `Run #${run.number} ran commit ${run.commit.slice(0, 12)}, which "${action.title}" was never published at (it runs ${action.commit.slice(0, 12)})`
-        : `Run #${run.number} ran another branch or commit than its operation names`;
+      : standing !== 'other'
+        ? `Run #${run.number} ran commit ${run.commit.slice(0, 12)}: ${why}`
+        : action?.enabled && action.commit
+          ? `Run #${run.number} ran commit ${run.commit.slice(0, 12)}, which "${action.title}" was never published at (it runs ${action.commit.slice(0, 12)})`
+          : `Run #${run.number} ran another branch or commit than its operation names`;
+    const own = !dev && standing !== 'other';
+    return needs
+      ? `${what}${own ? '. Else running it again' : ': running it again'} needs rw on ${run.flow.file}`
+      : `${what}${own ? '. People' : ': people'} who may change this flow run it again`;
+  };
 
   /** R6T7-1: a run of an operation's form, seen by someone who was given that form to run. */
   const runsItsForm = async (request: FastifyRequest, run: Run, action: Action | undefined) =>
@@ -480,6 +659,21 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     !!action?.enabled &&
     !!request.user &&
     (await grantedActions(deps.db, request.user.id)).has(action.id);
+
+  /** Whether a run again asks only for hosts that did not go well in the run. */
+  const wentBadly = async (old: Run, body: RelaunchBody): Promise<boolean> => {
+    if (body.reasons) return !body.reasons.includes('handled');
+    const hosts = body.hosts ?? 'all';
+    if (hosts === 'all') return false;
+    if (!Array.isArray(hosts)) return !body.includeHandled;
+    const view = (await queue.view(old.id)) as ViewOfHosts | undefined;
+    const { sets, reasons } = await setsOf(old, view);
+    const bad = new Set([
+      ...sets.notOk,
+      ...reasons.filter((r) => r.code !== 'handled').flatMap((r) => r.hosts.map((h) => h.host)),
+    ]);
+    return hosts.every((h) => bad.has(h));
+  };
 
   /** Settles a run again, or says what stands in its way. */
   const settle = async (
@@ -506,18 +700,10 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       );
     const access = await accessOf(deps.db, request);
     const level = levelOn(access, project, config, old);
-    const rw = atLeast(level, 'rw');
     const action = await getAction(deps.db, config.id);
-    if (!atLeast(level, 'operator')) {
-      if (!(await runsItsForm(request, old, action)))
-        return refuse(403, `Running it again needs operator on ${old.flow.file}`);
-      // Their form asks no other mode, no steps and no other commit.
-      if ((body.mode ?? old.mode) !== old.mode || body.step || body.commit === 'newest')
-        return refuse(
-          403,
-          `You run "${action?.title}" by its form: another mode, commit or step by step needs operator on ${old.flow.file}`,
-        );
-    }
+    const who = await askerOf(request, level, old, action);
+    if (!who) return refuse(403, `Running it again needs operator on ${old.flow.file}`);
+    const rw = who === 'changes';
 
     const commit = body.commit ?? 'same';
     const mode = body.mode ?? old.mode;
@@ -546,13 +732,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     // The launch's rule: another branch or commit than the configuration names is rw's.
     const configRef = config.gitRef ?? project.gitRef;
     const ownBranch = !!old.ref && old.ref !== configRef;
-    const repeat = await mayRepeat(deps.db, {
-      run: old,
-      config,
-      branch: configRef,
-      action,
-      plan: row?.plan_json,
-    });
+    const standing = await standingNow(old, config, project, action, row?.plan_json);
     // AFS-427: hosts typed at its launch go again, as rw's on the workspace, in check mode.
     if (
       old.typedHosts &&
@@ -562,12 +742,24 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
         403,
         `Run #${old.number} ran on hosts not in its inventory (${old.typedHosts.hosts.join(', ')}): running it again needs rw on the workspace`,
       );
-    const needsRw = !!dev || (commit === 'same' ? !repeat.own : ownBranch);
-    if (needsRw && !rw)
+    if (!rw && commit === 'newest' && ownBranch)
       return refuse(
         403,
-        `${commit === 'same' ? notTheirs(old, !!dev, action) : `Run #${old.number} ran another branch than its operation names`}: running it again needs rw on ${old.flow.file}`,
+        `Run #${old.number} ran another branch than its operation names: running it again needs rw on ${old.flow.file}`,
       );
+    // R7S-2, R7S-3: never more than this person could start now.
+    const onlyFailed = await wentBadly(old, body);
+    const rule = againRule(
+      who,
+      dev ? 'other' : standing,
+      askedOfRun(old, action, onlyFailed, {
+        mode,
+        newest: commit === 'newest',
+        // A form starts nothing step by step: nor does it repeat a run that was.
+        step: !!body.step || (who === 'form' && !!row?.step_json && body.step !== null),
+      }),
+    );
+    if (!rule.ok) return refuse(403, notTheirs(old, !!dev, action, standing, rule.why, true));
 
     // AFS-214: the step-by-step part: as the run was asked (absent), none (null), or new.
     let step: StepAsked | null;
@@ -587,7 +779,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
 
     // A run held to fewer devices than its operation's runs again on those, never on the rest.
     const was = row?.plan_json ? (JSON.parse(row.plan_json) as RunPlan) : undefined;
-    const held = was?.narrowed && was.devices?.length ? { devices: was.devices } : {};
+    const held = heldDevices(row?.plan_json);
     // Its chosen hosts take the place of the run's limit.
     const ofHosts = body.reasons || (body.hosts ?? 'all') !== 'all' ? { heldToHosts: true } : {};
     // The launch's checks, with the run's inputs, at its commit or the newest.
@@ -647,6 +839,28 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
         message: prepared.problems[0]?.message ?? 'The run cannot run again',
       };
     const launch = prepared.launch;
+    let atMost = was?.atMost;
+    if (rule.held) {
+      const not = await heldNow({
+        config,
+        project,
+        action,
+        old,
+        inputs,
+        mode,
+        who,
+        newest: commit === 'newest',
+        more: {
+          ...held,
+          ...ofHosts,
+          ...(old.typedHosts ? { typedHosts: old.typedHosts } : {}),
+        },
+        keep: (counts) => {
+          atMost = counts;
+        },
+      });
+      if (not) return not;
+    }
 
     // The flow at the commit that runs: its steps for the pause points, its titles for the sets.
     const nodes = await nodesAt(old, launch.commit, launch.flow.file);
@@ -856,13 +1070,15 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       names ? { ...launch, limitedTo: names } : launch,
       prepared.form,
     );
-    // What its first run could be run again by, this one can too.
+    // A repeat of a published commit is one of it still, once the publication runs another.
     const publication =
-      commit === 'newest' || !repeat.own ? now : repeat.published ? 'pinned' : undefined;
+      commit === 'same' && now === 'other' && standing === 'once' && !old.schedule
+        ? (publicationIn(row?.plan_json) ?? (old.published ? 'pinned' : undefined))
+        : now;
     const runPlan: RunPlan = {
       ...facts,
       ...(publication ? { publication } : {}),
-      ...(was?.atMost ? { atMost: was.atMost } : {}),
+      ...(atMost ? { atMost } : {}),
       again: { run: old.id, ...(names ? { hosts: names } : {}) },
     };
     return { plan, runPlan, ...(names ? { names } : {}) };

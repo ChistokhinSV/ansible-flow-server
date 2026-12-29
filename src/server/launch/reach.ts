@@ -12,7 +12,7 @@ import { parse } from 'yaml';
 import { groupHosts, hostsOf, type InventoryNames } from '../actions/store';
 import { filesNamed, fixedFor, givenTo, type NamedFile } from './fixedNames';
 import { hostNames, patternWords } from './hostNames';
-import { fixedParts, piecesOf, textsIn } from './jinja';
+import { fixedParts, textsIn } from './jinja';
 import type { InventoryReading } from './reading';
 import { type ModuleTask, namedVariables, openNames } from './setters';
 import type { StepDevices } from './stepDevices';
@@ -39,11 +39,14 @@ import {
   ADDRESS,
   addressIn,
   addressSet,
+  factWords,
+  filesByFacts,
   loopVars,
   OWN_HOST,
   type Reader,
   readCode,
   roleFiles,
+  writtenLoop,
 } from './wrapped';
 
 /** Ansible runs these on the controller: they are never devices. */
@@ -133,7 +136,12 @@ const builtFrom = (name: string, turns: Turns, outside = false) =>
   turnedBy(
     (turns.defs[name] ?? []).map((d) => d.template ?? d.value ?? ''),
     turns,
-    { fixed: !ADDRESS.test(name), outside, seen: new Set([name]) },
+    {
+      fixed: !ADDRESS.test(name),
+      outside,
+      ...(outside ? { facts: 'all' } : {}),
+      seen: new Set([name]),
+    },
   );
 
 /**
@@ -144,7 +152,7 @@ const builtFrom = (name: string, turns: Turns, outside = false) =>
 function redirected(turns: Turns): string | undefined {
   for (const [name, own] of Object.entries(turns.defs)) {
     if (!ADDRESS.test(name) && !WAY.test(name)) continue;
-    const by = builtFrom(name, turns, !own.every(({ template }) => ofEnvironment(name, template)));
+    const by = builtFrom(name, turns, true);
     if (by) return `the inventory builds ${name} from ${by}: ${FIX(name)}`;
     for (const d of own) {
       const host = d.scope.kind === 'host' ? d.scope.host : undefined;
@@ -220,21 +228,6 @@ function onlyHow(name: string, value: string | undefined): boolean {
   return true;
 }
 
-/** Harmless ssh arguments with a value of the controller's environment: no step changes that. */
-const ofEnvironment = (name: string, value: string | undefined) => {
-  const texts = piecesOf(value ?? '');
-  return (
-    texts.every(
-      ({ kind, text }) =>
-        kind === 'text' ||
-        (kind === 'expression' &&
-          /^\s*(lookup|query|q)\(\s*(['"])(ansible\.builtin\.)?env\2\s*,\s*(['"])\w+\4\s*\)\s*$/.test(
-            text,
-          )),
-    ) && onlyHow(name, texts.map(({ kind, text }) => (kind === 'text' ? text : 'x')).join(''))
-  );
-};
-
 /**
  * R4T2-2: a `group_by` gives a device the variables of a group it was not in. Where an input chooses
  * the group, one that sets an address or the way to a device is refused, and what the others set is
@@ -281,7 +274,7 @@ function regrouped(
         ? undefined
         : (turnedBy([name], turns, { onlyInputs: true, results }) ??
           // What a step is given from a file says nothing of the device; the name of a group does.
-          turnedBy([name], turns, { onlyInputs: true, outside: true }));
+          turnedBy([name], turns, { onlyInputs: true, outside: true, facts: 'own' }));
       if (made) {
         through ??= made;
         answered.push(name);
@@ -639,8 +632,8 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
       ...resultTexts({ ...keywords, params: impl.params, inputs: node.inputs }),
       ...(ref === 'template' ? resultTexts({ template: impl.params }) : []),
     ];
-    if (impl.kind === 'module' && !OWN_MODULE.test(impl.ref ?? ''))
-      modules.push({ module: impl.ref ?? '', texts: answers });
+    const module = impl.kind === 'module' && !OWN_MODULE.test(impl.ref ?? '') ? impl.ref : '';
+    modules.push({ module: module ?? '', texts: answers });
     for (const name of [
       ...named,
       ...Object.keys(node.outputs ?? {}),
@@ -738,20 +731,25 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
     const role = impl.kind === 'role' ? impl.ref : include === 'role' ? params.name : undefined;
     if (impl.kind !== 'role' && !include) continue;
     const own = roleFiles((k) => params[k]);
-    const templated = TEMPLATE.test(String(file ?? role));
-    const could =
-      templated && typeof file === 'string' && ref === 'include_tasks'
-        ? filesNamed(file, await fixedNow())
-        : undefined;
+    const name = file ?? role;
+    const templated = TEMPLATE.test(String(name));
+    const chosen = templated && typeof name === 'string' && /^include_/.test(ref);
+    const turns = writtenLoop(keywords);
+    const could = chosen ? filesNamed(name, await fixedNow(), turns) : undefined;
+    const there = chosen && include === 'tasks' ? ((await opts.files?.()) ?? []) : [];
+    const byFacts =
+      chosen && !could && include === 'tasks' ? filesByFacts(name, there, ['.']) : undefined;
     // One that is not there fails the task of its device.
-    const there = could?.length ? ((await opts.files?.()) ?? []) : [];
-    const values = could?.filter((v) => there.includes(posix.normalize(v)));
-    if (could && values?.length)
+    const values =
+      byFacts ??
+      (include === 'role' ? could : could?.filter((v) => there.includes(posix.normalize(v))));
+    if (values?.length)
       namedFiles.push({
-        text: String(file),
-        values: could,
-        own: {},
-        why: `the step ${node.key} names its file`,
+        text: String(name),
+        values: could ?? values,
+        own: turns,
+        ...(byFacts ? { facts: true } : {}),
+        why: `the step ${node.key} names its ${include === 'role' ? 'role' : 'file'}`,
       });
     if (
       !own ||
@@ -770,7 +768,7 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
         why: `the step ${node.key}`,
         ...(typeof file === 'string'
           ? { tasks: values ?? [file] }
-          : { role: { name: String(role), ...own } }),
+          : { role: { names: values ?? [String(role)], ...own } }),
       },
       opts.files ?? (async () => []),
       fixedNow,
@@ -853,7 +851,17 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
     const got = to ? named(to, inventory) : undefined;
     return !got || got.unknown ? undefined : got.hosts;
   });
-  if (opts.read && modules.length) {
+  if (opts.read) {
+    // R7S-1: what gathers the facts of a device may be a module of the repository too.
+    const gather = /^[ \t]*facts_modules[ \t]*[=:][ \t]*(.+)$/m.exec(
+      String((await opts.read('ansible.cfg')) ?? ''),
+    )?.[1];
+    const named = [
+      ...(turns.defs.ansible_facts_modules ?? []).map((d) => d.template ?? d.value ?? ''),
+      ...(assigned.get('ansible_facts_modules') ?? []).map((v) => v ?? ''),
+    ];
+    for (const module of `setup ${[gather, ...named].join(' ')}`.match(/[\w.]+/g) ?? [])
+      modules.push({ module, texts: [] });
     const by = async (texts: string[]) => {
       await read();
       return turnedBy(texts, { ...turns, sets: from }, { onlyInputs: true, results });
@@ -901,8 +909,21 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
         unknown: why,
       });
   }
-  for (const { text, values, own, why } of opts.read ? namedFiles : []) {
-    const by = turnedBy([text], turns, { fixed: true, outside: true });
+  for (const { text, values, own, facts, why } of opts.read ? namedFiles : []) {
+    const seen = new Set(Object.keys(own));
+    const by = turnedBy([text], turns, { fixed: true, outside: true, seen });
+    if (
+      facts &&
+      !by &&
+      // Given a value there, it may be the way to a file elsewhere.
+      factWords(text).every((n) =>
+        [
+          ...(turns.defs[n] ?? []).map((d) => d.template ?? d.value),
+          ...(assigned.get(n) ?? []),
+        ].every((v) => v !== undefined && !/[/\\{]/.test(v)),
+      )
+    )
+      continue;
     const known = fixedFor(
       inventory,
       turns.defs,
@@ -926,6 +947,7 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
     const by = turnedBy([w.value], turns, {
       fixed: true,
       outside: true,
+      facts: 'all',
       seen: new Set([w.name]),
     });
     if (!by) continue;
