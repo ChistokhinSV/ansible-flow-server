@@ -38,6 +38,7 @@ import {
   VALUE_MASK,
   VAULT_MASK,
 } from './secretNames';
+import { unusedCredentials } from './unusedCredential';
 import { planWithVaulted } from './vaulted';
 
 export { maskText } from './mask';
@@ -344,7 +345,7 @@ export async function modelOf(
   inventory: string,
   host?: string,
 ): Promise<{ data: InventoryData; model: InventoryModel; hostVarsLeftOut: boolean }> {
-  return modelOfFs(overlay.fs(), settingOf(inventory), host);
+  return modelOfFs(overlay.fs(), settingOf(inventory), host, unusedCredentials);
 }
 
 /** AFS-424: the same, of any files (a workspace inventory's one file in memory). */
@@ -352,10 +353,16 @@ export async function modelOfFs(
   fs: InventoryFs,
   inventory: string,
   host?: string,
+  /** What else there is to say of its files. */
+  notes?: (files: { path: string; text: string }[]) => Said[],
 ): Promise<{ data: InventoryData; model: InventoryModel; hostVarsLeftOut: boolean }> {
   const { read, strict } = await readNamed(fs, inventory);
   const named = asShown(read, strict);
-  const problems: Said[] = [...named.problems, ...rangeProblems(read.texts, named.problems)];
+  const problems: Said[] = [
+    ...named.problems,
+    ...rangeProblems(read.texts, named.problems),
+    ...(notes?.([...read.texts, ...read.varFiles]) ?? []),
+  ];
   const data = { ...named, problems: problems.map((p) => withoutSecret(p, read.texts)) };
   const overview = inventoryModel(data, { hostVars: false });
   const large = overview.hosts.length > INVENTORY_HOST_VARS_UP_TO;

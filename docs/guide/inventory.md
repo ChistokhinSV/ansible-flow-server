@@ -291,6 +291,10 @@ What you write in the inventory yourself, such as `ansible_user` on the same hos
 over a named credential. An empty list (`afs_credential: []`) means the operation's own
 credentials, also for a host in a group that names others.
 
+`afs_credential` works in workspace inventories only. In an inventory file of the repository, or in
+its `group_vars/` and `host_vars/`, it does nothing: the project's **Inventory** page and the run's
+output say so, with the file and the line.
+
 A save is refused when a name is not a credential of the workspace, is not one of those three
 kinds, or names two to connect (or two to become) with. A credential an inventory names cannot be
 deleted or renamed while the inventory names it: the refusal says which inventory and group. An
