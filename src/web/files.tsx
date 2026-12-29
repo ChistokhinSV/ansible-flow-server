@@ -31,6 +31,7 @@ import { MakeOperationButton } from './makeOperation';
 import { ProjectStatus } from './pages';
 import { ROLE_FOLDER, roleEditAddress } from './roleEdit';
 import { Link, navigate, useSearch, useUnsaved } from './router';
+import { useSaveKey } from './saveKey';
 import { kindOf, type ThemeChoice } from './theme';
 import {
   AdminNames,
@@ -1176,6 +1177,18 @@ function BranchFiles({
       setBusy(false);
     }
   };
+
+  // R5T8-5: Ctrl+S saves the change set, as the guide says; in a form of this page (a new name) it
+  // is that form's.
+  useSaveKey(
+    canEdit && set.changes.length > 0 && !busy && clashes.length === 0
+      ? () => {
+          const form = document.activeElement?.closest('form');
+          if (form) form.requestSubmit();
+          else void save();
+        }
+      : undefined,
+  );
 
   const editable =
     canEdit &&

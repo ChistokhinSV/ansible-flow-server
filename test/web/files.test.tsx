@@ -162,6 +162,29 @@ describe('the files page', () => {
     expect(screen.queryByText(/Changes not saved/)).toBeNull();
   });
 
+  it('R5T8-5: Ctrl+S saves the change set; in the new-file form it is that form', async () => {
+    window.history.replaceState(null, '', '/w/net/core/files?path=templates%2Fweb.conf.j2');
+    render(<App />);
+    await screen.findByText(/last changed by/);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await screen.findByText('Changes not saved (1)');
+    routes['POST /projects/p1/files'] = () => ({
+      status: 201,
+      body: { branch: 'main', commit: 'a'.repeat(40), files: ['x'] },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'New file' }));
+    const name = (await screen.findByLabelText(/New file/)) as HTMLInputElement;
+    fireEvent.change(name, { target: { value: 'templates/new.j2' } });
+    name.focus();
+    fireEvent.keyDown(name, { key: 's', ctrlKey: true });
+    await screen.findByText('Changes not saved (2)');
+    expect(sent('POST /projects/p1/files')).toHaveLength(0);
+    screen.getByLabelText('Message').focus();
+    fireEvent.keyDown(screen.getByLabelText('Message'), { key: 's', ctrlKey: true });
+    expect(await screen.findByText(/Saved 2 changes as aaaaaaaaaaaa on main/)).toBeTruthy();
+    expect(sent('POST /projects/p1/files')).toHaveLength(1);
+  });
+
   it('AFS-492: says once why runs are refused: the status line, or the files of another branch', async () => {
     const missingFiles = 'The server does not have the submodule roles/edge_base';
     routes['GET /workspaces/net/projects'] = () => ({ body: [{ ...project, missingFiles }] });
