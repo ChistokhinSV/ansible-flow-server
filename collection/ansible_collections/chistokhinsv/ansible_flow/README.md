@@ -28,6 +28,11 @@ collections:
     version: ">=2.0.0" # for Ansible Flow Server 2.0 or newer; use 1.3.1 with a 1.3 server
 ```
 
+**Upgrade the server and the collection together.** Against a 2.0 server, version 1.3.1 can only start and read
+runs (`run`, `run_info`): its other modules and the `runs` lookup end with `410 gone`. The names of 1.3 that
+changed (`launch_config` is `operation`) are still read; see
+[Upgrading from 1.3](https://github.com/ChistokhinSV/ansible-flow-server/blob/main/docs/guide/upgrading.md#the-ansible-collection).
+
 ## Connect to the server
 
 Every module takes the same connection options:

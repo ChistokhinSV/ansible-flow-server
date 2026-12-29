@@ -37,8 +37,8 @@ docker compose logs server | grep -i "setup code"
   `AFS_PORT=8443` explicitly, so the Compose container continues listening on plain HTTP port `8443`
   unless you change `AFS_PORT` / `AFS_PUBLISH_PORT` (see [HTTPS and the certificate](certificates.md)).
 - **Upgrade**: update `AFS_VERSION` **in `.env`**, then run `docker compose pull && docker compose up
-  -d` (see [Operations](operations.md), also for
-  [jobs of 1.x that may be refused](operations.md#from-1x-jobs-that-ran-before-and-may-be-refused)).
+  -d` (see [Upgrades and rollback](operations.md#upgrades-and-rollback)). **From 1.3**, follow
+  [Upgrading from 1.3](upgrading.md) first.
 
 ## Install as a Linux service
 
@@ -104,7 +104,7 @@ Next: [Edit flows](edit-flows.md), [Import playbooks](import-playbooks.md), and
 
 Ansible Flow Server embeds the packages (`@ansible-flow/*`) and canvas of
 [Ansible Flow Designer](https://github.com/ChistokhinSV/ansible-flow-designer). Major versions match
-(`1.x` server runs `1.x` designer flows), and clients inspect `GET /api/meta` for the API
+(a `2.x` server goes with the `2.x` designer), and clients inspect `GET /api/meta` for the API
 version, supported flow format versions (`designer.formats`), bundled canvas version and enabled
 `features`. Flows written in a newer format show _Upgrade the server_ and are not run.
 

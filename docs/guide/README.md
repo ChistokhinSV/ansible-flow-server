@@ -46,6 +46,7 @@ Start with the tasks you use every day:
 | [The audit log](audit.md)                          | Every change and refusal recorded, filtered by day and exported as CSV or JSON              |
 | [Configuration](configuration.md)                  | Reference table of every `AFS_*` environment and `.env` setting                             |
 | [Operations](operations.md)                        | Health checks, Prometheus metrics, online backup and restore, upgrades                      |
+| [Upgrading from 1.3](upgrading.md)                 | What to do before, during and after, what stops working, and security faults to look after  |
 | [Workers](workers.md)                              | The Workers pages: register workers, their tokens, drain, revoke, health and alerts         |
 
 ## API and automation
