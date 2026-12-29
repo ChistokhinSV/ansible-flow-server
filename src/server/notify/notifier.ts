@@ -19,18 +19,21 @@ import type { LaunchedThrough } from '../approvals/shapers';
 import { type AbsentHost, absentWords, type Gate, throughWords } from '../approvals/types';
 import type { Schema } from '../db/schema';
 import type { Logger } from '../log';
+import type { CommitsLost, LostWaits } from '../projects/lostTypes';
 import { type LostReason, type LostReport, lostWords, placeWords } from '../runs/contact';
 import { countsText, type OutcomeCount } from '../runs/counts';
 import { summaryPlain } from '../runs/summaries';
 import { STATE_WORDS } from '../runs/words';
 import type { CertificateInfo } from '../tls/certificates';
 import type { Channel, Message } from './channels';
+import { tellCommitsLost } from './commitsLost';
 import { saidWhy, tell, tellAdministrators, untoldWords } from './instead';
 import { type NotLaunched, tellNotLaunched } from './notLaunched';
 import {
   adminContacts,
   approverContacts,
   contactsOfNames,
+  eachOnce,
   launcherContacts,
   operatorContacts,
   placesOf,
@@ -126,6 +129,10 @@ const ENDED = new Set(['succeeded', 'failed', 'cancelled', 'lost']);
 const UNSUCCESSFUL = new Set(['failed', 'lost']);
 /** AFS-143: how a run ended, in the words the pages use. */
 const ENDED_WORDS = STATE_WORDS;
+
+/** The name people launch it by: the flow's own may say nothing to who decides. */
+const operationLine = (run: { configName?: string | null }) =>
+  run.configName ? [`Operation: ${run.configName}.`] : [];
 
 /** R3T6-4: the devices an approval's mail names as not there, the first 20. */
 const absentLines = (absent: readonly AbsentHost[]): string[] =>
@@ -495,7 +502,7 @@ export class Notifier {
       project: run.project.id,
       flowFile: run.flowFile,
     };
-    const names = approval.approvers ?? [];
+    const names = eachOnce(approval.approvers ?? []);
     const untold = await untoldNames(this.db, names, place);
     const missing = names.length
       ? untoldWords(
@@ -566,6 +573,7 @@ export class Notifier {
       const link = this.link(`/runs/${run.id}`);
       const lines = [
         `"${gate.title}" of ${this.where(run)} no longer waits for a decision: the run was stopped${by ? ` by ${by}` : ''}.`,
+        ...operationLine(run),
         'Nothing is left to decide.',
         ...(link ? [link] : []),
       ];
@@ -635,6 +643,7 @@ export class Notifier {
       );
       const lines = [
         `${this.where(run)} waits for a decision at "${gate.title}".`,
+        ...operationLine(run),
         ...(about ? ['', about, ''] : []),
         ...(found ? [...(about ? [] : ['']), found, ''] : []),
         ...(hosts.length
@@ -711,6 +720,7 @@ export class Notifier {
         gate.status === 'timed out'
           ? `"${gate.title}" of ${this.where(run)} timed out: nobody decided in time.`
           : `"${gate.title}" of ${this.where(run)} was ${gate.status} by ${decider ?? 'nobody'}.`,
+        ...operationLine(run),
         ...(gate.comment && gate.status !== 'timed out' ? [`Comment: ${gate.comment}`] : []),
         gate.status === 'approved'
           ? `The run goes on with the approved hosts${next ? `, to "${next}"` : ''}.`
@@ -780,7 +790,7 @@ export class Notifier {
         ...(isCheck(run) ? [CHECK_LINE] : []),
         // AFS-407: "Hosts: 5 hosts: 2 upgraded · 1 rolled back · 2 skipped".
         ...hostsLine(run),
-        ...(run.configName ? [`Operation: ${run.configName}.`] : []),
+        ...operationLine(run),
         `Launched by ${run.requestedName}.`,
         ...(run.error && run.state !== 'succeeded' ? [`Why: ${run.error}`] : []),
         ...lostLines(lost),
@@ -1007,6 +1017,20 @@ export class Notifier {
       tellNotLaunched(
         this.db,
         told,
+        (path) => this.link(path),
+        (kind, extra) => this.envelope(kind, extra),
+      ),
+    );
+  }
+
+  /** R6T7-3: a project's source no longer has commits it had. */
+  commitsLost(project: string, lost: CommitsLost, waits: LostWaits): void {
+    this.track('project.commits-lost', () =>
+      tellCommitsLost(
+        this.db,
+        project,
+        lost,
+        waits,
         (path) => this.link(path),
         (kind, extra) => this.envelope(kind, extra),
       ),

@@ -29,6 +29,7 @@ import {
 import type { FileDiff, InventoryView } from '../server/inventory/inventory';
 import type { Said } from '../server/inventory/reads';
 import { secretLooking } from '../server/inventory/secretNames';
+import type { StillNamed as Still } from '../server/inventory/stillNamedTypes';
 import type { Credential } from '../server/secrets/credentials';
 import { atLeast, useProjectAccess } from './access';
 import { ApiError, answerLost, api, apiCall, type User } from './api';
@@ -48,6 +49,7 @@ import {
 import { ProjectStatus } from './pages';
 import { Link, navigate, useSearch, useUnsaved } from './router';
 import { useSaveKey } from './saveKey';
+import { StillNamed } from './stillNamed';
 import {
   AdminNames,
   Breadcrumb,
@@ -98,6 +100,7 @@ interface Preview {
   lines: string[];
   files: FileDiff[];
   model: InventoryModel;
+  stillNamed?: Still[];
 }
 interface Saved {
   branch: string;
@@ -554,6 +557,7 @@ export function InventoryEditor({
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<{
     ok?: string;
+    still?: Still[];
     error?: string;
     files?: string[];
     restart?: boolean;
@@ -600,6 +604,7 @@ export function InventoryEditor({
   }, [source.base]);
   const save = async () => {
     setBusy(true);
+    const still = preview?.stillNamed;
     try {
       const ok = await src.current.save(set.ops, set.base, message.trim() || undefined);
       // Only what was sent goes: a change made meanwhile stays.
@@ -608,7 +613,7 @@ export function InventoryEditor({
       setSaving(false);
       setReview(false);
       setMessage('');
-      setSaid({ ok });
+      setSaid({ ok, ...(still ? { still } : {}) });
       toBar();
       src.current.onSaved();
     } catch (e) {
@@ -629,6 +634,7 @@ export function InventoryEditor({
           {said.ok}
         </p>
       )}
+      {said?.still && <StillNamed names={said.still} saved />}
       {said?.error && (
         <div className="notice error" role="alert">
           <p>{said.error}</p>
@@ -734,6 +740,7 @@ export function InventoryEditor({
             head="These lines do not stop Ansible, but are not what they look like:"
             problems={model.problems.filter((p: Said) => p.goesOn)}
           />
+          {set.ops.length > 0 && !refused && <StillNamed names={preview?.stillNamed} />}
           <div className="inv-main">
             <section className="panel inv-tree" aria-label="Groups and hosts">
               <Tree

@@ -7,17 +7,18 @@ the check would have taken them.
 
 The server sends notifications by **email** and **webhook** whenever action or attention is needed:
 
-| Event                                             | Recipients                                                                                  |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Run waiting at an [approval](approvals.md)        | Named approvers (or `approve` holders on the flow/workspace) + `notify` list                |
-| Approval decided or timed out                     | Run launcher + the approval's `notify` list                                                 |
-| Run ended                                         | Configured `notify` recipients on the [operation](runs.md#operations) (`failed` or `ended`) |
-| TLS certificate expiring (30/14/7/3/1 d)          | Administrators                                                                              |
-| [Event stream](event-streaming.md) stalled 15 min | Administrators                                                                              |
-| [Worker](workers.md) offline 10 min               | Administrators, once per outage                                                             |
-| Run out of contact with its worker                | Run launcher + the flow's operators, once per run                                           |
-| [Schedule](schedules.md) launched nothing         | Its owner + the operation's `notify` recipients, once for a reason (see below)              |
-| [Signed link](actions.md) launched nothing        | Who made it + the operation's `notify` recipients, once for a reason (see below)            |
+| Event                                             | Recipients                                                                                                                               |
+| ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Run waiting at an [approval](approvals.md)        | Named approvers (or `approve` holders on the flow/workspace) + `notify` list                                                             |
+| Approval decided or timed out                     | Run launcher + the approval's `notify` list                                                                                              |
+| Run ended                                         | Configured `notify` recipients on the [operation](runs.md#operations) (`failed` or `ended`)                                              |
+| TLS certificate expiring (30/14/7/3/1 d)          | Administrators                                                                                                                           |
+| [Event stream](event-streaming.md) stalled 15 min | Administrators                                                                                                                           |
+| [Worker](workers.md) offline 10 min               | Administrators, once per outage                                                                                                          |
+| Run out of contact with its worker                | Run launcher + the flow's operators, once per run                                                                                        |
+| [Schedule](schedules.md) launched nothing         | Its owner + the operation's `notify` recipients, once for a reason (see below)                                                           |
+| [Signed link](actions.md) launched nothing        | Who made it + the operation's `notify` recipients, once for a reason (see below)                                                         |
+| A project's source lost commits it had            | Those with `rw` on the workspace, once for each time (see [Projects](workspaces-and-projects.md#keeping-an-external-repository-in-sync)) |
 
 **When a schedule or a signed link launches nothing** (the flow has errors, the owner may no longer
 launch it, a device is gone from the inventory, a value is missing or wrong), nobody sits in front of it.

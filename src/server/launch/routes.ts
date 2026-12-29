@@ -43,6 +43,7 @@ import { viaMcp } from '../mcp/mark';
 import { untoldNames } from '../notify/recipients';
 import { smtpSettings } from '../notify/settings';
 import { GitError } from '../projects/git';
+import { isProgram } from '../projects/lost';
 import { getProject } from '../projects/store';
 import type { VarIndexes } from '../projects/vars';
 import { pointsOnSteps } from '../runs/pointSteps';
@@ -1182,7 +1183,10 @@ export function registerLaunch(
         if ('refused' in held) return reply.code(held.refused.status).send(held.refused.body);
         asked.inputs = held.inputs;
       }
-      const prepared = await prepareLaunch(deps, config, asked);
+      const prepared = await prepareLaunch(deps, config, {
+        ...asked,
+        ...((await isProgram(deps.db, me)) ? { automatic: true } : {}),
+      });
       if (!prepared.ok)
         return reply.code(refusedStatus(prepared)).send({
           error: refusedError(prepared),

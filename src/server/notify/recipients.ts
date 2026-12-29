@@ -193,6 +193,12 @@ export async function namesWithoutAccess(
   return out;
 }
 
+/** Each name once, as it is written first: a schedule's owner may be on the operation's list too. */
+export const eachOnce = (names: readonly string[]): string[] => {
+  const lower = names.map((n) => n.trim().toLowerCase());
+  return names.filter((_, i) => lower.indexOf(lower[i] as string) === i);
+};
+
 /**
  * R4T6-1: of these logins and group names, the ones nobody is told through now, and why: the same
  * rules as `contactsOfNames`, for the pages and for the message to who is told instead.
@@ -202,7 +208,7 @@ export async function untoldNames(db: Db, names: string[], place: FlowPlace): Pr
   const groups = names.length
     ? await db.selectFrom('user_group').select(['id', 'name', 'email', 'webhook_url']).execute()
     : [];
-  for (const name of names) {
+  for (const name of eachOnce(names)) {
     const lower = name.trim().toLowerCase();
     if (!lower || placesOf(await contactsOfNames(db, [lower], place)).length) continue;
     const user = await db
@@ -294,6 +300,38 @@ export async function adminContacts(db: Db): Promise<Contact[]> {
     .where('disabled', '=', 0)
     .execute();
   return rows.map((r) => ({ label: r.login, email: r.email, webhook_url: r.webhook_url }));
+}
+
+/** R6T7-3: who manages a workspace (the Manage grant, theirs or a group's). */
+export async function managerContacts(db: Db, workspace: string): Promise<Contact[]> {
+  const grants = await db
+    .selectFrom('access_grant')
+    .select(['principal_type', 'principal_id'])
+    .where('level', '=', 'manage')
+    .where('workspace_id', '=', workspace)
+    .execute();
+  const of = (type: string) =>
+    grants.filter((g) => g.principal_type === type).map((g) => g.principal_id);
+  return [...(await usersById(db, of('user'))), ...(await groupContacts(db, of('group')))];
+}
+
+/** R6T7-3: of these people (by login), who may read the workspace's projects. */
+export async function readerContacts(
+  db: Db,
+  logins: string[],
+  workspace: string,
+): Promise<Contact[]> {
+  if (!logins.length) return [];
+  const users = await db
+    .selectFrom('user_account')
+    .select(['id', 'is_admin'])
+    .where('login', 'in', logins)
+    .execute();
+  const ids: string[] = [];
+  for (const u of users)
+    if ((await Access.of(db, { id: u.id, admin: u.is_admin === 1 })).onWorkspace(workspace))
+      ids.push(u.id);
+  return usersById(db, ids);
 }
 
 /** Who launched a run, when they are still there. */

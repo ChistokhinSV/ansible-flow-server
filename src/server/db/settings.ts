@@ -12,6 +12,10 @@ export const INSTANCE = 'instance.id';
  */
 export const topNumberKey = (project: string) => `run.number.${project}`;
 
+/** R6T7-3: the commits a project's source lost (projects/lost.ts), by project. */
+export const LOST_COMMITS = 'project.lost-commits.';
+export const lostCommitsKey = (project: string) => `${LOST_COMMITS}${project}`;
+
 export async function getSetting(db: Kysely<Schema>, name: string): Promise<string | undefined> {
   const row = await db
     .selectFrom('setting')

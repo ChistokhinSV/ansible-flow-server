@@ -66,6 +66,7 @@ import { withinLimit } from '../launch/reach';
 import { stepDevicesWords } from '../launch/stepDevices';
 import { runsWhenEmpty, valueText } from '../launch/values';
 import type { NotLaunched } from '../notify/notLaunched';
+import { isProgram } from '../projects/lost';
 import { getProject, getWorkspace } from '../projects/store';
 import type { VarIndexes } from '../projects/vars';
 import type { RunHub } from '../runs/hub';
@@ -1010,6 +1011,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         ...(devices ? { devices } : {}),
         // AFS-422: a signed link has nobody to confirm the devices: a partial pick is refused.
         ...(signed ? { unattended: true } : {}),
+        ...(signed || (await isProgram(deps.db, user)) ? { automatic: true } : {}),
       });
       // The repository was looked at again just now: its newest commit may be another.
       if (prepared.form && (await moved(prepared.form))) return undefined;

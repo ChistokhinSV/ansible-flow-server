@@ -7,6 +7,7 @@ import type { Schema } from '../db/schema';
 import type { Logger } from '../log';
 import { bindFirst, elsewhereProblem } from '../secrets/gitBinding';
 import { type Git, type GitAuth, GitError, NotKnown, NotOurs, NotOwner, RepoClosed } from './git';
+import { LostCommits } from './lost';
 import {
   dueProjects,
   getProject,
@@ -64,6 +65,9 @@ export class ProjectSync {
    */
   onNewCommit?: (projectId: string, commit: string) => Promise<unknown>;
 
+  /** R6T7-3: tells of commits a source no longer has. */
+  readonly lost: LostCommits;
+
   constructor(
     private readonly db: Kysely<Schema>,
     private readonly git: Git,
@@ -75,7 +79,9 @@ export class ProjectSync {
     private readonly authFor: (
       project: Pick<Project, 'gitCredential'>,
     ) => Promise<GitAuth | undefined> = async () => undefined,
-  ) {}
+  ) {
+    this.lost = new LostCommits(db, git, log);
+  }
 
   /** What the project signs in to its source with; a GitError says why there is none to use. */
   async auth(
@@ -161,13 +167,20 @@ export class ProjectSync {
   }
 
   /** `ours`: false when another server has the work, and so nothing was written down. */
-  private async look(projectId: string): Promise<{ project?: Project; ours: boolean }> {
+  private async look(
+    projectId: string,
+    /** A push through the server moved it: who pushed knows what they took away. */
+    pushed = false,
+  ): Promise<{ project?: Project; ours: boolean }> {
     const project = await getProject(this.db, projectId);
     if (!project) return { ours: true };
     try {
       await this.git.ensure(project.id, project.gitRef);
       if (project.gitUrl) {
+        const before = await this.git.refs(project.id);
         await this.git.fetch(project.id, project.gitUrl, await this.auth(project));
+        await this.git.mayChange();
+        await this.lost.look(project, before, pushed ? undefined : project.commit);
         if (project.gitCredential) await bindFirst(this.db, project.gitCredential, project.gitUrl);
       }
       // A hosted project nobody has pushed to yet is not a failure: it has nothing to run.
@@ -192,7 +205,7 @@ export class ProjectSync {
       if (!ours) return { project, ours };
       // R5T4-1: a push the source took is in the server's copy, also when the source is silent now.
       if (project.gitUrl && e instanceof GitError)
-        await this.follow(project).catch((why) => {
+        await this.follow(project, pushed).catch((why) => {
           if (!(why instanceof RepoClosed)) throw why;
         });
       await recordSync(this.db, project.id, { error: e.message });
@@ -222,9 +235,11 @@ export class ProjectSync {
   }
 
   /** R5T4-1: writes down where the server's copy of a source is; the work must be this server's. */
-  private async follow(project: Project): Promise<void> {
+  private async follow(project: Project, pushed = false): Promise<void> {
     const commit = await this.ahead(project);
     if (!commit) return;
+    if (project.commit && !pushed)
+      await this.lost.look(project, new Map([[project.gitRef, project.commit]]));
     await recordCommit(this.db, project, commit);
     this.moved(project, commit);
   }
@@ -307,7 +322,7 @@ export class ProjectSync {
     let ours: boolean;
     try {
       // The commit first: the runs hang on it.
-      ({ ours } = await this.look(project.id));
+      ({ ours } = await this.look(project.id, true));
       if (ours) await recordPushes(this.db, project.id, by, [ref], kind);
     } catch (e) {
       this.doubt(project, e);
@@ -333,7 +348,7 @@ export class ProjectSync {
     by: { id: string; login: string },
   ): Promise<boolean> {
     try {
-      const { ours } = await this.look(project.id);
+      const { ours } = await this.look(project.id, true);
       if (ours) await recordPushes(this.db, project.id, by, refs);
       return ours;
     } catch (e) {

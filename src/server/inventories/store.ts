@@ -12,6 +12,7 @@ import type { InventoryChangeOp } from '@ansible-flow/core/inventory/plan';
 import type { Kysely } from 'kysely';
 import { isAlias, parseDocument, visit } from 'yaml';
 import type { Schema, WorkspaceInventoryTable } from '../db/schema';
+import { type Gone, goneNames } from '../inventory/goneNames';
 import {
   type FileDiff,
   INVENTORY_MAX_FILE_BYTES,
@@ -19,6 +20,7 @@ import {
   modelOfFs,
 } from '../inventory/inventory';
 import { NotRestored, restoreHidden, shownText } from '../inventory/mask';
+import type { StillNamed } from '../inventory/stillNamedTypes';
 import { planWithVaulted } from '../inventory/vaulted';
 import { type Revealed, reveal } from '../secrets/credentials';
 import type { MasterKey } from '../secrets/masterKey';
@@ -142,6 +144,9 @@ export interface InventoryPlanned {
   model: InventoryModel;
   /** The text after the change, masked. */
   text: string;
+  /** R6T7-7: the names the change takes away; what still uses them (the route finds it). */
+  gone?: Gone[];
+  stillNamed?: StillNamed[];
 }
 
 export { shownText } from '../inventory/mask';
@@ -629,9 +634,11 @@ export class WorkspaceInventories {
       lines = plan.lines;
     }
     const { model } = await modelOfText(next);
+    const gone = goneNames((await modelOfText(row.text)).model, model, change.ops);
     return {
       base: row.version,
       lines,
+      ...(gone.length ? { gone } : {}),
       files: [{ path: INVENTORY_FILE, lines: lineDiff(row.text, next, INVENTORY_FILE) }],
       model,
       text: shownText(next),
@@ -678,7 +685,12 @@ export class WorkspaceInventories {
     id: string,
     change: InventoryChange,
     by: string,
-  ): Promise<{ inventory: WorkspaceInventory; lines: string[]; unchanged?: boolean }> {
+  ): Promise<{
+    inventory: WorkspaceInventory;
+    lines: string[];
+    unchanged?: boolean;
+    gone?: Gone[];
+  }> {
     // AFS-487: one read of the row for the plan and for what the write guards on. Read again
     // after the plan, a save in between would be written over by text that does not have it.
     const row = await this.row(id);
@@ -687,7 +699,11 @@ export class WorkspaceInventories {
       return { inventory: await this.view(row), lines: planned.lines, unchanged: true };
     const note = change.note?.trim() || shortNote(planned.lines) || 'Edited.';
     await this.write(row, planned.next, note, by);
-    return { inventory: await this.get(id), lines: planned.lines };
+    return {
+      inventory: await this.get(id),
+      lines: planned.lines,
+      ...(planned.gone ? { gone: planned.gone } : {}),
+    };
   }
 
   /** A new version with an old version's text. */

@@ -13,10 +13,12 @@ import type {
   WorkspaceInventory,
 } from '../server/inventories/store';
 import type { FileDiff } from '../server/inventory/inventory';
+import type { StillNamed as Still } from '../server/inventory/stillNamedTypes';
 import { ApiError, api, apiCall, create } from './api';
 import { ask } from './confirm';
 import { type BindableCredential, Diff, InventoryEditor, vaultsOf } from './inventory';
 import { Link, navigate, useUnsaved } from './router';
+import { StillNamed } from './stillNamed';
 import {
   Breadcrumb,
   Field,
@@ -35,7 +37,12 @@ import {
 } from './ui';
 
 type Op = InventoryChangeOp;
-type Changed = { inventory: WorkspaceInventory; lines?: string[]; unchanged?: boolean };
+type Changed = {
+  inventory: WorkspaceInventory;
+  lines?: string[];
+  unchanged?: boolean;
+  stillNamed?: Still[];
+};
 const enc = encodeURIComponent;
 
 export const workspaceInventoryApi = {
@@ -455,9 +462,9 @@ function YamlText({
   const base = typed?.base ?? newest.version;
   const begun = typed?.begun ?? base;
   const [note, setNote] = useState('');
-  const [checked, setChecked] = useState<{ lines: string[]; files: FileDiff[] }>();
-  /** What the last save here changed. */
-  const [saved, setSaved] = useState<{ version: number; lines: string[] }>();
+  const [checked, setChecked] = useState<{ lines: string[]; files: FileDiff[]; still?: Still[] }>();
+  /** What the last save here changed, and what still uses a name it took away. */
+  const [saved, setSaved] = useState<{ version: number; lines: string[]; still?: Still[] }>();
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
   const land = useFocusLanding();
@@ -503,7 +510,11 @@ function YamlText({
             ? { text: now.text, base: version, of: draft, begun: version }
             : undefined,
         );
-        setSaved({ version, lines: done.lines ?? [] });
+        setSaved({
+          version,
+          lines: done.lines ?? [],
+          ...(done.stillNamed ? { still: done.stillNamed } : {}),
+        });
         setNote((now) => (now === note ? '' : now));
         setChecked(undefined);
         onSaved();
@@ -513,7 +524,11 @@ function YamlText({
           text: draft,
           ...(begun < base ? { begun } : {}),
         });
-        setChecked({ lines: p.lines, files: p.files });
+        setChecked({
+          lines: p.lines,
+          files: p.files,
+          ...(p.stillNamed ? { still: p.stillNamed } : {}),
+        });
       }
     } catch (e) {
       setChecked(undefined);
@@ -621,6 +636,7 @@ function YamlText({
           {problem}
         </p>
       )}
+      <StillNamed names={saved ? saved.still : checked?.still} saved={!!saved} />
       {checked && (
         <div className="notice" role="status">
           {checked.lines.length ? (

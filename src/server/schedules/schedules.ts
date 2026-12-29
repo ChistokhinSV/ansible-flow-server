@@ -1301,15 +1301,14 @@ export class Schedules {
         .executeTakeFirst();
       if (going) return ended('skipped', `Run ${going.number} has not ended`);
     }
-    const prepared = await prepareLaunch(
-      this.deps,
-      config,
-      requestOf({
+    const prepared = await prepareLaunch(this.deps, config, {
+      ...requestOf({
         mode: row.mode,
         inputs: JSON.parse(row.inputs_json) as Record<string, string>,
         commit: row.commit_id,
       }),
-    );
+      automatic: true,
+    });
     if (!prepared.ok) {
       const why = prepared.problems[0]?.message ?? 'The launch is not ready';
       // AFS-45: "Real runs need passing scenarios": refused, and its owner told why.

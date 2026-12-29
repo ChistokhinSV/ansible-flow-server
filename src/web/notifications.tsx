@@ -29,6 +29,7 @@ const EVENT_LABEL: Record<string, string> = {
   'run.out-of-contact': 'run out of contact',
   'schedule.refused': 'schedule did not run',
   'link.refused': 'signed link did not run',
+  'project.commits-lost': 'commits gone from the source',
   'certificate.expiring': 'certificate',
   'stream.failing': 'event stream failing',
   'worker.offline': 'worker offline',

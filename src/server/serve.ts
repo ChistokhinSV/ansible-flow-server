@@ -665,6 +665,7 @@ async function startHeld(
         await resolver.close();
       }
     });
+    projects.lost.onLost = (project, lost, waits) => notify.commitsLost(project, lost, waits);
     projects.onNewCommit = (project, commit) => scenarios.onNewCommit(project, commit);
     schedules = new Schedules({
       db,

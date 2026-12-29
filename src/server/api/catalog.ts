@@ -426,6 +426,22 @@ export const ROUTES: Record<string, RouteDoc> = {
     "Delete a branch (?name=, ?force=true for one with commits not on the project's branch)",
     json(ANSWERS.branchChanged),
   ),
+  'GET /api/v1/projects/:id/lost-commits': S(
+    'Projects',
+    'signed in',
+    P,
+  )(
+    "Commits the project's source no longer has (kept here for a while), the newest first",
+    json(ANSWERS.commitsLost),
+  ),
+  'POST /api/v1/projects/:id/lost-commits/:lost/seen': S(
+    'Projects',
+    'signed in',
+    P,
+  )(
+    'Says that somebody read it: real runs that nobody starts by hand go on',
+    json(ANSWERS.commitsLostOne),
+  ),
   'GET /api/v1/projects/:id/pushes': S(
     'Projects',
     'signed in',
@@ -601,7 +617,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     P,
   )(
-    "Change the inventory: the `inventory` tool's ops (add_host, remove_host, rename_host, move_host, add_group, remove_group, rename_group, move_group, set_var with `where`, remove_var; `file` on the last two: the file to change, for a variable written in several), all or none, at `base`, as one commit by you (`create` makes a new YAML inventory first). With `preview`: the diff per file (masked), the lines saying each change and the inventory as it would be; nothing is written. 409 when the branch changed the same files since `base`; 422 with the reason for an op that cannot be done (`choose`: the files a new group could go to)",
+    "Change the inventory: the `inventory` tool's ops (add_host, remove_host, rename_host, move_host, add_group, remove_group, rename_group, move_group, set_var with `where`, remove_var; `file` on the last two: the file to change, for a variable written in several), all or none, at `base`, as one commit by you (`create` makes a new YAML inventory first). With `preview`: the diff per file (masked), the lines saying each change and the inventory as it would be; nothing is written. 409 when the branch changed the same files since `base`; 422 with the reason for an op that cannot be done (`choose`: the files a new group could go to). `stillNamed`, in both answers: the operations, forms and schedules that still use a group or host the change renames or removes",
     { ...json(ANSWERS.inventoryChanged, 201), also: 200 },
   ),
   // AFS-202 (ADR-0040 §2): Save to Library.
@@ -2282,6 +2298,8 @@ const NEEDS: Record<string, Who> = {
   'GET /api/v1/projects/:id/branches': 'can see',
   // AFS-206: the pushes' messages and authors are the repository's: ro on it, as History.
   'GET /api/v1/projects/:id/pushes': 'ro',
+  'GET /api/v1/projects/:id/lost-commits': 'ro',
+  'POST /api/v1/projects/:id/lost-commits/:lost/seen': 'rw on the workspace',
   'GET /api/v1/projects/:id/flows': 'can see',
   'GET /api/v1/projects/:id/access': 'can see',
   'GET /api/v1/projects/:id/flows/view': 'ro',

@@ -86,6 +86,10 @@ const POINTER =
 /** Commits whose answer is remembered (a commit never changes). */
 const NOT_HELD_KEPT = 500;
 
+/** R6T7-3: commits a branch lost: counted up to this many, their changes compared up to this. */
+const GONE_MOST = 5000;
+const GONE_COMPARED = 1000;
+
 export class GitError extends Error {
   /**
    * As a file's error says it: the disk of the server is full. A route does not answer it as a
@@ -1121,18 +1125,23 @@ export class Git {
    * before the project is made). Rejects with a GitError that says why it cannot be read.
    */
   async remoteBranches(url: string, auth?: GitAuth): Promise<string[]> {
+    return [...(await this.remoteHeads(url, auth)).keys()].sort();
+  }
+
+  /** R6T7-3: as `remoteBranches`, with the commit each is at there. */
+  async remoteHeads(url: string, auth?: GitAuth): Promise<Map<string, string>> {
     const problem = gitUrlProblem(url, this.options.allowLocal);
     if (problem) throw new GitError(problem);
     const out = await this.withSource(url, auth, (env, at) =>
       this.run(['ls-remote', '--heads', '--', at], { timeoutMs: READ_TIMEOUT_MS, env }),
     );
-    return out
-      .toString('utf8')
-      .split(/\r?\n/)
-      .map((line) => line.split(/\s+/)[1])
-      .filter((ref): ref is string => !!ref?.startsWith('refs/heads/'))
-      .map((ref) => ref.slice('refs/heads/'.length))
-      .sort();
+    const heads = new Map<string, string>();
+    for (const line of out.toString('utf8').split(/\r?\n/)) {
+      const [commit, ref] = line.split(/\s+/);
+      if (commit && ref?.startsWith('refs/heads/'))
+        heads.set(ref.slice('refs/heads/'.length), commit);
+    }
+    return heads;
   }
 
   /** The branches the mirror has. */
@@ -1582,6 +1591,99 @@ export class Git {
       () => true,
       () => false,
     );
+  }
+
+  /**
+   * R6T7-3: the commits `old` has and none of `still` has, the newest first. Empty too when one of
+   * `like` has their changes in other commits: rebased, squashed into one, or written again with
+   * the same files. Merges are not counted where others are: they change nothing of their own.
+   */
+  async goneCommits(
+    projectId: string,
+    old: string,
+    still: readonly string[],
+    like: readonly string[] = [],
+  ): Promise<string[]> {
+    if (!COMMIT.test(old)) throw new GitError('Not a commit');
+    const cwd = this.mirror(projectId);
+    const lines = async (args: string[], input?: string) =>
+      (
+        await this.run(args, {
+          cwd,
+          timeoutMs: READ_TIMEOUT_MS,
+          ...(input !== undefined ? { input } : {}),
+        })
+      )
+        .toString('utf8')
+        .split('\n')
+        .filter((l) => COMMIT.test(l));
+    const has = async (commits: readonly string[]) => {
+      const out: string[] = [];
+      for (const c of new Set(commits)) if (await this.hasCommit(projectId, c)) out.push(c);
+      return out;
+    };
+    const tips = [old, ...(await has(still)).map((c) => `^${c}`)].join('\n');
+    const all = await lines(['rev-list', `--max-count=${GONE_MOST}`, '--stdin'], `${tips}\n`);
+    if (!all.length) return [];
+    let left = all;
+    for (const other of await has(like)) {
+      const trees = await lines(['rev-parse', `${old}^{tree}`, `${other}^{tree}`]);
+      if (trees.length === 2 && trees[0] === trees[1]) return [];
+      const [base] = await lines(['merge-base', other, old]).catch(() => []);
+      if (!base) continue;
+      // Each commit on both sides is read for its changes: not of a whole long history.
+      const [mine = 0, theirs = 0] = (
+        await this.run(['rev-list', '--count', '--left-right', `${old}...${other}`], {
+          cwd,
+          timeoutMs: READ_TIMEOUT_MS,
+        })
+      )
+        .toString('utf8')
+        .split(/\s+/)
+        .map(Number);
+      if (mine > GONE_COMPARED || theirs > GONE_COMPARED) continue;
+      const without = (tip: string) =>
+        lines(['rev-list', '--right-only', '--cherry-pick', '--no-merges', `${other}...${tip}`]);
+      const changes = new Set(await without(old));
+      left = left.filter((c) => changes.has(c));
+      if (!left.length) return [];
+      // All of them as one commit: how a merge with "squash" leaves them.
+      const one = (
+        await this.run(['commit-tree', `${old}^{tree}`, '-p', base, '-m', 'As one'], {
+          cwd,
+          timeoutMs: READ_TIMEOUT_MS,
+          env: {
+            GIT_AUTHOR_NAME: 'Ansible Flow Server',
+            GIT_AUTHOR_EMAIL: 'ansible-flow-server@localhost',
+            GIT_COMMITTER_NAME: 'Ansible Flow Server',
+            GIT_COMMITTER_EMAIL: 'ansible-flow-server@localhost',
+          },
+        })
+      )
+        .toString('utf8')
+        .trim();
+      if (!(await without(one)).length) return [];
+    }
+    return left;
+  }
+
+  /** R6T7-3: keeps commits a branch lost, under refs/afs/lost/<id>: on no branch, shown to nobody. */
+  async keepLost(projectId: string, id: string, commit: string): Promise<void> {
+    if (!/^[A-Za-z0-9-]{1,64}$/.test(id) || !COMMIT.test(commit))
+      throw new GitError('Not a commit');
+    await this.run(['update-ref', `refs/afs/lost/${id}`, commit], {
+      cwd: this.mirror(projectId),
+      timeoutMs: READ_TIMEOUT_MS,
+    });
+  }
+
+  /** Lets go of them (their objects stay until the repository is cleaned). */
+  async dropLost(projectId: string, id: string): Promise<void> {
+    if (!/^[A-Za-z0-9-]{1,64}$/.test(id)) return;
+    await this.run(['update-ref', '-d', `refs/afs/lost/${id}`], {
+      cwd: this.mirror(projectId),
+      timeoutMs: READ_TIMEOUT_MS,
+    }).catch(() => undefined);
   }
 
   /**

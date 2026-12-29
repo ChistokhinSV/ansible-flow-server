@@ -306,6 +306,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     // AFS-225: the project's inventory, read and changed with the designer's code.
     registerInventory(app, { db: deps.database.db, ...deps.projects });
     registerWorkspaceInventories(app, {
+      git: deps.projects.git,
       db: deps.database.db,
       inventories: new WorkspaceInventories(deps.database.db, deps.inventoryReads),
       ...(deps.inventoryReads ? { reads: deps.inventoryReads } : {}),

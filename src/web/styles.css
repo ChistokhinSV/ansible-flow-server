@@ -9157,3 +9157,14 @@ button[data-run-stop]:hover:not([aria-disabled="true"]),
     outline-offset: -2px;
   }
 }
+/* R6T7-3: commits the project's source no longer has. */
+.lost-commits {
+  overflow-wrap: anywhere;
+}
+.lost-commits + .lost-commits {
+  margin-top: 1rem;
+}
+.lost-commits p,
+.lost-commits ul {
+  margin: 0 0 0.5rem;
+}

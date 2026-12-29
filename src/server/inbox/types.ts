@@ -1,5 +1,7 @@
-// AFS-212: what `GET /api/v1/inbox` answers (inbox.ts). Kept apart, with no imports, so the
+// AFS-212: what `GET /api/v1/inbox` answers (inbox.ts). Kept apart, with no server code, so the
 // pages' build reads the types without the server's code.
+import type { CommitsLost } from '../projects/lostTypes';
+
 export type InboxKind =
   | 'approval'
   | 'paused'
@@ -15,7 +17,9 @@ export type InboxKind =
   // AFS-426: a dynamic workspace inventory whose newest read failed (to who may change it).
   | 'inventory'
   // R3T7-2: a schedule, or a signed link's caller, whose newest try launched nothing.
-  | 'not-launched';
+  | 'not-launched'
+  // R6T7-3: commits a project's source no longer has, until somebody has read it.
+  | 'commits-lost';
 export type InboxVerb =
   | 'review'
   | 'open'
@@ -103,6 +107,7 @@ export interface InboxItem {
     /** The schedule was turned off with it. */
     off?: true;
   };
+  commitsLost?: CommitsLost;
 }
 
 export interface InboxDay {

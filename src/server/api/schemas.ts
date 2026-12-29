@@ -152,6 +152,8 @@ const INBOX_KINDS = [
   'inventory',
   // R3T7-2: a schedule or a signed link that launched nothing.
   'not-launched',
+  // R6T7-3: commits a project's source no longer has.
+  'commits-lost',
 ];
 
 /** An object: the fields it always has, and those it may have. */
@@ -167,6 +169,32 @@ export function obj(
     properties: { ...always, ...maybe },
   };
 }
+const COMMITS_LOST = obj(
+  {
+    id: str,
+    branch: str,
+    at: time,
+    from: str,
+    count: int,
+    commits: listOf(obj({ commit: str, subject: str, author: str, at: time }, { savedBy: str })),
+  },
+  {
+    to: str,
+    readdressedBy: str,
+    runs: obj({}, { project: { const: true }, operations: strings }),
+    seen: obj({ by: str, at: time }),
+    waits: obj(
+      {},
+      {
+        runs: listOf(obj({ id: str, number: int, flow: str }, { waiting: { const: true } })),
+        drafts: strings,
+        pinned: strings,
+      },
+    ),
+  },
+  'Commits a branch had and its source no longer has: `from` is where the branch was (a branch made from it has them again), `to` where it is since (absent: the branch is gone), `waits` what still hangs on them',
+);
+
 /** A named resource with more fields (written out: a closed check needs them in one object). */
 function withFields(
   name: 'TokenInfo' | 'PublicationToken',
@@ -320,6 +348,22 @@ const LIBRARY_SAVED = obj(
   },
   { notLinked: str, adopt: obj({ design: str, source: open(obj({})) }) },
   'The subflow saved to the library',
+);
+/** R6T7-7: what still uses a name that a change of an inventory takes away. */
+const STILL_NAMED = listOf(
+  obj(
+    {
+      name: str,
+      kind: of('group', 'host'),
+      by: listOf(
+        obj(
+          { operation: obj({ id: str, name: str, project: str, workspace: str }), where: str },
+          { schedule: obj({ id: str, name: str }), form: bool, pinned: bool },
+        ),
+      ),
+    },
+    { now: str },
+  ),
 );
 const SAVED_FILES = {
   always: { branch: str, files: strings },
@@ -1006,6 +1050,7 @@ export const SCHEMAS = {
               },
               { off: { const: true } },
             ),
+            commitsLost: COMMITS_LOST,
           },
         ),
       ),
@@ -1220,6 +1265,8 @@ export const SCHEMAS = {
     },
     {
       ref: str,
+      // R6T7-3: the branch's source lost commits, and nobody has read that yet.
+      commitsLost: obj({ branch: str, count: int }),
       inventory: str,
       workspaceInventory: obj({ id: str, name: str, version: int }, { read: int }),
       eeImage: str,
@@ -2555,6 +2602,8 @@ export const ANSWERS = {
     "A project's branches (with their newest commits, for who may see the repository)",
   ),
   branchChanged: obj({ name: str, commit: str }, {}, 'The branch, and its commit'),
+  commitsLost: listOf(COMMITS_LOST),
+  commitsLostOne: COMMITS_LOST,
   flowChanges: obj(
     {
       from: str,
@@ -2674,12 +2723,12 @@ export const ANSWERS = {
             ),
           ),
         },
-        {},
+        { stillNamed: STILL_NAMED },
         'What the change would make (preview)',
       ),
       obj(
         { inventory: ref('WorkspaceInventory') },
-        { lines: strings, unchanged: bool },
+        { lines: strings, unchanged: bool, stillNamed: STILL_NAMED },
         'The version saved (201), or nothing to change (200)',
       ),
     ],
@@ -2706,10 +2755,14 @@ export const ANSWERS = {
             ),
           ),
         },
-        { model: open(obj({})), hostVarsLeftOut: bool },
+        { model: open(obj({})), hostVarsLeftOut: bool, stillNamed: STILL_NAMED },
         'What the change would write (preview)',
       ),
-      obj(SAVED_FILES.always, { ...SAVED_FILES.maybe, lines: strings }, 'The commit made'),
+      obj(
+        SAVED_FILES.always,
+        { ...SAVED_FILES.maybe, lines: strings, stillNamed: STILL_NAMED },
+        'The commit made',
+      ),
     ],
   },
   librarySaved: { anyOf: [LIBRARY_PLAN, LIBRARY_SAVED] },
