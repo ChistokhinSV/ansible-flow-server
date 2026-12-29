@@ -41,7 +41,9 @@ it is typed. Administrators rename a project or change its description under **S
 branch**.
 
 The project's status badge shows **up to date**, **not read yet**, **empty**, or **cannot be read**
-(runs continue using the last fetched commit until fixed on **Settings › Look at the source now**).
+(what was fetched last can still be read, but nothing launches from any branch, by hand, on a schedule
+or by a link, until the source can be read again: **Settings › Look at the source now** tries it. A
+commit named by its id that the server has still runs).
 
 ### Submodules and Git LFS
 

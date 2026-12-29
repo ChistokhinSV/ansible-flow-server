@@ -775,8 +775,24 @@ export function registerLaunch(
       (access?.admin === true ||
         atLeast(access?.onFlow(project.workspace, project.id, config.flowFile), 'rw'));
     if (full) return undefined;
-    const at = await prepareLaunch(deps, config, { ...asked, inputs: {} }, false);
-    if (!at.form) return undefined;
+    let at = await prepareLaunch(deps, config, { ...asked, inputs: {} }, false);
+    // Its source may be back since it was last read: looked at again, and never launched unheld.
+    if (!at.form) at = await prepareLaunch(deps, config, { ...asked, inputs: {} });
+    if (!at.form)
+      return {
+        action,
+        form: undefined,
+        held: {
+          refused: {
+            status: 422,
+            body: {
+              error: 'not_ready',
+              message: (at.ok ? undefined : at.problems[0]?.message) ?? 'The launch is not ready',
+              problems: at.ok ? [] : at.problems,
+            },
+          },
+        },
+      };
     return {
       action,
       form: at.form,
@@ -794,7 +810,7 @@ export function registerLaunch(
     form: LaunchForm,
     inputs: LaunchRequest['inputs'],
   ) => {
-    const was = hold?.form.workspaceInventory;
+    const was = hold?.form?.workspaceInventory;
     const now = form.workspaceInventory;
     if (!hold || (was?.id === now?.id && was?.version === now?.version && was?.read === now?.read))
       return undefined;

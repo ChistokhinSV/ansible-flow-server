@@ -914,7 +914,9 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       if (!got) return undefined;
       const { user, action, config } = got;
       const settled = atPin(config, action);
-      const at = await prepareLaunch(deps, settled, {}, false);
+      let at = await prepareLaunch(deps, settled, {}, false);
+      // Its source may be back since it was last read.
+      if (!at.form) at = await prepareLaunch(deps, settled, {});
       if (!at.form)
         return void reply.code(422).send({
           error: 'not_ready',

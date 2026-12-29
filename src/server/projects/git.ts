@@ -426,6 +426,9 @@ fi
 exit 0
 `;
 
+/** How a refusal of a branch that is not there begins (launch/prepare.ts tells it by this). */
+export const NO_BRANCH = 'The repository has no branch ';
+
 export class Git {
   private readonly emptyConfig: string;
   private readonly hooksDir: string;
@@ -900,7 +903,7 @@ export class Git {
       if (e instanceof RepoClosed) throw e;
       const branches = await this.branches(projectId).catch(unlessClosed([] as string[]));
       throw new GitError(
-        `The repository has no branch ${ref}${branches.length ? ` (it has ${branches.slice(0, 8).join(', ')})` : ''}`,
+        `${NO_BRANCH}${ref}${branches.length ? ` (it has ${branches.slice(0, 8).join(', ')})` : ''}`,
       );
     }
   }
