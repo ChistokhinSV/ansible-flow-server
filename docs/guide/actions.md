@@ -92,7 +92,7 @@ main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when i
   a variable some of the devices do not have. An address read outside the inventory
   (`lookup('file', ...)`, `pipe`, `env`, `url` and other lookups, or a file that is there or not) is
   refused as well; a password may come from one. The same holds for what chooses the way to
-  a device (`ansible_connection`, `ansible_port`, `ansible_network_os` and their like, also as
+  a device (`ansible_connection`, `ansible_port` and their like, but not `ansible_network_os`, also as
   `connection` or `port` of a step): a fixed value, or one the inventory has per host or group, is
   fine; one built from an input is refused, and the reason names the variable to give a fixed value.
   A name put together in a template (`lookup('vars', 'mgmt_' ~ site)`) is refused when it can be an
@@ -100,7 +100,9 @@ main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when i
   it imports, are held to the same rule as the inventory's. A `group_by` whose group an input names
   is refused when that group sets an address or the way to a device; the same holds for a group named by
   a step's result when an input goes into that step and the devices are not all in the group already
-  (a lookup by site whose groups hold time servers goes on). The variables of a dynamic inventory's
+  (a lookup by site whose groups hold time servers goes on, and so does a group by the system a device
+  names whose `ansible_connection` is `ssh`, `paramiko`, `network_cli`, `netconf` or `httpapi`, when the
+  inventory has no address, port or proxy for one of these alone). The variables of a dynamic inventory's
   groups cannot be read before the run, so there both are refused, unless the name has a text of its own
   that no known group has (`wave_{{ site }}`). One by the device's facts is
   fine, and so is one written out whose group has fixed ssh arguments that only say how to talk to a

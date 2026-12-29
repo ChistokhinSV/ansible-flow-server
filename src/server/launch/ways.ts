@@ -9,8 +9,8 @@ import { type OpenNames, opened } from './setters';
 
 /** The variables that choose the way to a device, besides its address (`ADDRESS` in wrapped.ts). */
 const WAYS = [
+  // Not `ansible_network_os` (R6T2-7): it says which driver talks to the device, not which that is.
   'ansible_connection',
-  'ansible_network_os',
   'ansible_(?:\\w+_)?(?:port|proxy)',
   'ansible_control_path(?:_dir)?',
   'ansible_(?:\\w+_)?(?:ssh_config|config_file)',

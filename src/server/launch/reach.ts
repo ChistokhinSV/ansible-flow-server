@@ -187,8 +187,29 @@ const HOW = new RegExp(
 
 const UNREAD = ", and the variables of a dynamic inventory's groups are known only when it runs";
 
-/** It says how to talk to the device that is reached, not which one that is. */
-const NOT_WHERE = /^ansible_network_os$/;
+/** Connections over the network to `ansible_host`. */
+const TALKS =
+  /^(['"]?)(ansible\.(builtin|netcommon)\.)?(ssh|smart|paramiko(_ssh)?|libssh|network_cli|netconf|httpapi)\1$/;
+
+/**
+ * R6T2-7: whether a device that gets this connection is reached at the same place: it goes to
+ * `ansible_host`, and nothing gives one connection an address, a port or a proxy of its own.
+ */
+function onlyTalks(kind: string | undefined, { defs, sets }: Turns): boolean {
+  // The port of httpapi has a name of its own: with `ansible_port` alone it is another one.
+  const port = !kind?.includes('httpapi');
+  return (
+    TALKS.test(kind ?? '') &&
+    Object.entries(defs).every(
+      ([name, own]) =>
+        !(ADDRESS.test(name) || WAY.test(name)) ||
+        /^ansible_(connection|host)$/.test(name) ||
+        (port && name === 'ansible_port') ||
+        own.every((d) => onlyHow(name, d.value)),
+    ) &&
+    ![...sets.keys()].some((name) => ADDRESS.test(name) || WAY.test(name))
+  );
+}
 
 /** R5T2-5: fixed ssh arguments that only say how to talk to a device; in doubt they are not. */
 function onlyHow(name: string, value: string | undefined): boolean {
@@ -308,9 +329,10 @@ function regrouped(
           if (kind !== 'group' || (group && (!groups.has(group) || inside(group)))) continue;
           got.add(name);
           const value = d.template ?? d.value;
-          const reach = (n: string) => (ADDRESS.test(n) || WAY.test(n)) && !NOT_WHERE.test(n);
+          const reach = (n: string) => ADDRESS.test(n) || WAY.test(n);
+          const same = name === 'ansible_connection' && onlyTalks(value, turns);
           const built =
-            reach(name) && !onlyHow(name, value)
+            reach(name) && !same && !onlyHow(name, value)
               ? ''
               : Object.keys(turns.defs).find(
                   (n) =>

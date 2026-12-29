@@ -433,6 +433,8 @@ describe('the devices the steps reach on their own', () => {
       { ansible_host: "{{ ['a'] | map('extract', hostvars, 'mgmt_ip') | first }}" },
       { ansible_host: "{{ mgmt_ip.split('/')[0] }}", mgmt_ip: '192.0.2.1/24' },
       { ansible_ssh_common_args: "{{ '-J hop' if 'hop' in hostvars else '' }}" },
+      // Which driver talks to a device says nothing of which device that is (R6T2-7).
+      { ansible_connection: 'network_cli', ansible_network_os: '{{ where }}' },
     ] as Record<string, string>[])
       expect(await why(HELLO, vars), JSON.stringify(vars)).toBe('');
 
@@ -440,7 +442,6 @@ describe('the devices the steps reach on their own', () => {
       { ansible_connection: "{{ where if where != '-' else 'ssh' }}" },
       { ansible_port: "{{ 22 if where == '-' else where }}" },
       { ansible_httpapi_port: '{{ p }}', p: '{{ where }}' },
-      { ansible_network_os: '{{ where }}' },
       { ansible_kubectl_context: '{{ where }}' },
       { ansible_host: "{{ lookup('vars', 'whe' ~ 're') }}" },
       { ansible_host: "{{ lookup('ansible.builtin.vars', 'whe' + 're', default='x') }}" },
@@ -455,13 +456,24 @@ describe('the devices the steps reach on their own', () => {
       expect(await why(HELLO, vars), JSON.stringify(vars)).toMatch(
         /the inventory builds ansible_\w+ from .*the input (where|devices).*: give ansible_\w+ a value of its own/,
       );
-    for (const name of ['ansible_connection', 'ansible_port', 'ansible_network_os'])
+    for (const name of ['ansible_connection', 'ansible_port'])
       expect(await why(HELLO, {}, { [name]: 'x' })).toMatch(/take the input out/);
+    expect(await why(HELLO, {}, { ansible_network_os: 'x' })).toBe('');
+    // Unless the inventory makes it say which.
+    const by = "{{ 'local' if ansible_network_os == 'x' else 'ssh' }}";
+    expect(await why(HELLO, { ansible_connection: by }, { ansible_network_os: 'x' })).toMatch(
+      /builds ansible_connection from the input ansible_network_os/,
+    );
 
     // A step, a role and a playbook: a fixed one is the flow's own choice.
     const step = (more: string) => flowWith(`    keywords:\n${more}`);
     expect(await why(step('      connection: local\n      port: 22\n'), {})).toBe('');
     expect(await why(step('      vars: {ansible_connection: local}\n'), {})).toBe('');
+    const os = '      vars: {ansible_network_os: "{{ where }}"}\n';
+    expect(await why(step(os), {})).toBe('');
+    expect(await why(step(os), { ansible_connection: by })).toMatch(
+      /from ansible_network_os, which the run sets|from the input where/,
+    );
     const from = /sets ansible_\w+ from the input where, .*give it a fixed value/;
     expect(await why(step("      connection: '{{ where }}'\n"), {})).toMatch(from);
     expect(await why(step("      vars: {ansible_port: '{{ where }}'}\n"), {})).toMatch(from);
@@ -501,7 +513,8 @@ describe('the devices the steps reach on their own', () => {
       },
     ];
     const DEFS = {
-      ansible_network_os: inGroup('ios', 'cisco.ios.ios'),
+      ansible_network_os: inGroup('eos', 'arista.eos.eos'),
+      ansible_connection: inGroup('ios', 'local'),
       ansible_host: inGroup('all', '{{ alt_ip | default(mgmt_ip) }}'),
       alt_ip: inGroup('spare-net', '192.0.2.9'),
       ansible_port: inGroup('console', '2022'),
@@ -544,6 +557,7 @@ describe('the devices the steps reach on their own', () => {
     for (const [params, where] of [
       ['{key: "os_{{ ansible_facts.distribution }}"}', 'ios'],
       ['{key: "{{ ansible_network_os }}"}', 'ios'],
+      ['{key: "{{ where }}"}', 'eos'],
       ['{key: ios}', 'x'],
       ['{key: console}', 'x'],
       ['{key: "{{ where }}"}', 'patched'],
@@ -562,7 +576,7 @@ describe('the devices the steps reach on their own', () => {
       [
         '{key: "{{ where }}"}',
         'ios',
-        /chosen by the input where, and the group ios sets ansible_n/,
+        /chosen by the input where, and the group ios sets ansible_c/,
       ],
       ['{key: "{{ where }}"}', 'console', /the group console sets ansible_port/],
       // In a group of a group, and as a parent.
@@ -1061,6 +1075,33 @@ describe('the devices the steps reach on their own', () => {
       ] as const)
         expect(await groups({ [name]: def(value, 'site_a') }), name).toMatch(
           new RegExp(`the group site_a sets ${name}, so it may connect`),
+        );
+      // Asked for its system, a device gets the connection for it: to the same address (R6T2-7).
+      const conn = (value: string, more: Record<string, string> = {}) =>
+        groups({
+          ansible_connection: def(value, 'site_a'),
+          ansible_network_os: def('cisco.ios.ios', 'site_a'),
+          ansible_host: def('192.0.2.1', 'all'),
+          ...Object.fromEntries(Object.entries(more).map(([n, v]) => [n, def(v, 'all')])),
+        });
+      const quiet = { ansible_ssh_common_args: '-o StrictHostKeyChecking=no' };
+      for (const [value, more] of [
+        ['ssh', {}],
+        ['network_cli', quiet],
+        ['ansible.netcommon.netconf', { ansible_port: '830' }],
+        ['httpapi', {}],
+      ] as const)
+        expect(await conn(value, more), value).toBe('');
+      for (const [value, more] of [
+        ['docker', {}],
+        ['{{ kind }}', {}],
+        ['network_cli', { ansible_ssh_host: '192.0.2.9' }],
+        ['network_cli', { ansible_ssh_common_args: '-J hop' }],
+        ['netconf', { ansible_netconf_port: '2022' }],
+        ['httpapi', { ansible_port: '2022' }],
+      ] as const)
+        expect(await conn(value, more), `${value} ${JSON.stringify(more)}`).toMatch(
+          /the group site_a sets ansible_connection/,
         );
       // The devices of the run are in that group already, all of them; or not all.
       const port = { ansible_port: def('2022', 'edge') };
