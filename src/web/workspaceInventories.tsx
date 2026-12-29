@@ -15,7 +15,7 @@ import type {
 import type { FileDiff } from '../server/inventory/inventory';
 import { ApiError, api, apiCall, create } from './api';
 import { ask } from './confirm';
-import { type BindableCredential, InventoryEditor, vaultsOf } from './inventory';
+import { type BindableCredential, Diff, InventoryEditor, vaultsOf } from './inventory';
 import { Link, navigate, useUnsaved } from './router';
 import {
   Breadcrumb,
@@ -69,13 +69,15 @@ export const workspaceInventoryApi = {
       outcome?: { ok: boolean; error?: string; changed?: boolean };
       reading?: boolean;
     }>('POST', `/inventories/${enc(id)}/read`),
-  preview: (id: string, body: { base: number; ops?: Op[]; text?: string }) =>
+  preview: (id: string, body: { base: number; ops?: Op[]; text?: string; begun?: number }) =>
     apiCall<InventoryPlanned>('POST', `/inventories/${enc(id)}/changes`, {
       ...body,
       preview: true,
     }),
-  save: (id: string, body: { base: number; ops?: Op[]; text?: string; note?: string }) =>
-    apiCall<Changed>('POST', `/inventories/${enc(id)}/changes`, body),
+  save: (
+    id: string,
+    body: { base: number; ops?: Op[]; text?: string; begun?: number; note?: string },
+  ) => apiCall<Changed>('POST', `/inventories/${enc(id)}/changes`, body),
   versions: (id: string) => apiCall<InventoryVersion[]>('GET', `/inventories/${enc(id)}/versions`),
   version: (id: string, version: number) =>
     apiCall<InventoryVersion & { text: string }>(
@@ -438,15 +440,24 @@ function YamlText({
    * What is typed, the version it was begun from and that version's text; undefined while nothing
    * is typed. A version somebody else saves meanwhile leaves it as it is, and is said.
    */
-  const [typed, setTyped] = useState<{ text: string; base: number; of: string }>();
+  const [typed, setTyped] = useState<{
+    text: string;
+    base: number;
+    of: string;
+    /** The version it was typed from first: it has nothing of the ones after. */
+    begun: number;
+  }>();
   /** The version saved here, shown until the page has read it. */
   const [own, setOwn] = useState<{ text: string; version: number }>();
   const newest =
     own && own.version > inventory.version ? own : { text, version: inventory.version };
   const draft = typed?.text ?? newest.text;
   const base = typed?.base ?? newest.version;
+  const begun = typed?.begun ?? base;
   const [note, setNote] = useState('');
   const [checked, setChecked] = useState<{ lines: string[]; files: FileDiff[] }>();
+  /** What the last save here changed. */
+  const [saved, setSaved] = useState<{ version: number; lines: string[] }>();
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
   const land = useFocusLanding();
@@ -458,19 +469,24 @@ function YamlText({
   const run = async (save: boolean) => {
     setBusy(true);
     setProblem(undefined);
+    setSaved(undefined);
     try {
       if (save) {
         const done = await workspaceInventoryApi.save(inventory.id, {
           base,
           text: draft,
+          ...(begun < base ? { begun } : {}),
           ...(note.trim() ? { note: note.trim() } : {}),
         });
         const version = done.inventory.version;
         setOwn({ text: draft, version });
         // What was typed while it was being saved is not in it: it goes on from the new version.
         setTyped((now) =>
-          now && now.text !== draft ? { text: now.text, base: version, of: draft } : undefined,
+          now && now.text !== draft
+            ? { text: now.text, base: version, of: draft, begun: version }
+            : undefined,
         );
+        setSaved({ version, lines: done.lines ?? [] });
         setNote((now) => (now === note ? '' : now));
         setChecked(undefined);
         onSaved();
@@ -478,6 +494,7 @@ function YamlText({
         const p = await workspaceInventoryApi.preview(inventory.id, {
           base,
           text: draft,
+          ...(begun < base ? { begun } : {}),
         });
         setChecked({ lines: p.lines, files: p.files });
       }
@@ -514,6 +531,7 @@ function YamlText({
                 text: value,
                 base: now?.base ?? newest.version,
                 of: now?.of ?? newest.text,
+                begun: now?.begun ?? newest.version,
               }));
               setChecked(undefined);
             }}
@@ -533,7 +551,7 @@ function YamlText({
               type="button"
               disabled={busy}
               onClick={() => {
-                setTyped({ text: draft, base: newest.version, of: newest.text });
+                setTyped({ text: draft, base: newest.version, of: newest.text, begun });
                 setChecked(undefined);
                 setProblem(undefined);
                 land(() => area.current);
@@ -601,6 +619,24 @@ function YamlText({
                 : 'Ansible reads it; nothing it finds changes.'}
             </p>
           )}
+          {checked.files.some((f) => f.lines.length > 0) && (
+            <details>
+              <summary>The changed lines</summary>
+              {checked.files.map((f) => (
+                <Diff key={f.path} diff={f} />
+              ))}
+            </details>
+          )}
+        </div>
+      )}
+      {saved && !checked && (
+        <div className="notice" role="status" data-saved-lines>
+          <p>Saved as version {saved.version}:</p>
+          <ul>
+            {saved.lines.map((l) => (
+              <li key={l}>{l}</li>
+            ))}
+          </ul>
         </div>
       )}
     </section>

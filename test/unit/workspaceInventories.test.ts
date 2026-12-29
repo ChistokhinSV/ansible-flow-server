@@ -176,6 +176,27 @@ describe('workspace inventories', () => {
     );
   });
 
+  it('R6T6-2: a text over a colleague’s version: Check and the note say what it undoes', async () => {
+    const lab = (address: string) => `all:\n  hosts:\n    fw-01: { ansible_host: ${address} }\n`;
+    const made = await call('POST', `/workspaces/${workspace}/inventories`, {
+      name: 'Undone',
+      text: lab('192.0.2.10'),
+    });
+    const at = `/inventories/${made.json.id}`;
+    const theirs = await call('POST', `${at}/changes`, { base: 1, text: lab('192.0.2.77') });
+    expect(theirs.json.lines).toEqual([
+      'Change ansible_host of fw-01 from 192.0.2.10 to 192.0.2.77.',
+    ]);
+    const mine = { base: 2, begun: 1, text: `${lab('192.0.2.10')}    fw-02: {}\n` };
+    const undoes =
+      'Change ansible_host of fw-01 from 192.0.2.77 to 192.0.2.10: this undoes what was saved after version 1.';
+    const checked = await call('POST', `${at}/changes`, { ...mine, preview: true });
+    expect(checked.json.lines).toEqual([undoes, 'Add host fw-02.']);
+    const saved = await call('POST', `${at}/changes`, mine);
+    expect(saved.json.lines).toEqual([undoes, 'Add host fw-02.']);
+    expect((await call('GET', `${at}/versions`)).json[0].note).toBe(`${undoes} Add host fw-02.`);
+  });
+
   it('saves text shown masked without losing the hidden value', async () => {
     const shown = (await call('GET', `/inventories/${inventory}`)).json.text as string;
     const edited = shown.replace('fw-01: {}', 'fw-01: {}\n        fw-02: {}');

@@ -198,7 +198,14 @@ export function registerWorkspaceInventories(
 
   app.post<
     P & {
-      Body: { base: number; ops?: unknown[]; text?: string; note?: string; preview?: boolean };
+      Body: {
+        base: number;
+        ops?: unknown[];
+        text?: string;
+        begun?: number;
+        note?: string;
+        preview?: boolean;
+      };
     }
   >(
     '/api/v1/inventories/:id/changes',
@@ -214,6 +221,7 @@ export function registerWorkspaceInventories(
             base: { type: 'integer', minimum: 1 },
             ops: { type: 'array', maxItems: INVENTORY_MAX_OPS, items: { type: 'object' } },
             text: text(1024 * 1024),
+            begun: { type: 'integer', minimum: 1 },
             note: text(2000),
             preview: { type: 'boolean' },
           },
@@ -234,6 +242,7 @@ export function registerWorkspaceInventories(
         base: body.base,
         ...(ops ? { ops } : {}),
         ...(body.text !== undefined ? { text: body.text } : {}),
+        ...(body.begun !== undefined ? { begun: body.begun } : {}),
         ...(body.note ? { note: body.note } : {}),
       };
       if (body.preview) {

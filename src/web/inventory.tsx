@@ -2365,7 +2365,7 @@ function AddVariable({
   );
 }
 
-function Diff({ diff }: { diff: FileDiff }) {
+export function Diff({ diff }: { diff: FileDiff }) {
   return (
     <div className="inv-diff">
       <h3>

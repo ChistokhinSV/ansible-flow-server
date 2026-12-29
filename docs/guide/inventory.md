@@ -209,8 +209,9 @@ An inventory's page has three tabs:
 - **Hosts and groups**: the same tree, details and change set as a project's Inventory tab. A
   workspace inventory is one YAML file, so every variable is written in it: there is no
   `host_vars/` or `group_vars/`, and **Add variable** does not ask where.
-- **YAML**: the whole inventory as text. **Check** says what the text changes (hosts and groups
-  added or removed) or why Ansible refuses it; **Save as a new version** saves it. Secrets show
+- **YAML**: the whole inventory as text. **Check** names every host, group and value the
+  text changes (a secret by its name only), first what it undoes of a colleague's newer version, or
+  says why Ansible refuses it; **Save as a new version** saves it. Secrets show
   as `(hidden: the name looks like a secret)`, `(vaulted)`, `(hidden: a value in it looks like a
   secret)` or, in a comment, `(hidden: comment 1)`. Leave them as they are and the values are kept:
   each goes back to the same host or group and the same name, wherever you move that host. Where

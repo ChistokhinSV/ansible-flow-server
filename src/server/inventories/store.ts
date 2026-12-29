@@ -32,6 +32,7 @@ import {
   checkBindings,
   hostCredentials,
 } from './credentials';
+import { textLines } from './said';
 import { READ_KINDS, sourceFile, sourceProblem } from './source';
 
 /** The name a workspace inventory has in a run's folder and in what the pages show. */
@@ -129,6 +130,8 @@ export interface InventoryChange {
   base: number;
   ops?: InventoryChangeOp[];
   text?: string;
+  /** R6T6-2: the version the text was typed from, when it goes over a newer one. */
+  begun?: number;
   note?: string;
 }
 
@@ -184,29 +187,6 @@ const countsOf = (text: string) =>
 /** The text as the designer's code reads it: a dynamic inventory's answer without its marks. */
 export const inventoryFs = (text: string) =>
   memoryFs({ [INVENTORY_FILE]: isAnswer(text) ? answerToRead(text) : text });
-
-/** What a text edit changes, in the words of the ops: the hosts and groups added and removed. */
-async function textLines(before: string, after: string): Promise<string[]> {
-  const [was, now] = [(await modelOfText(before)).model, (await modelOfText(after)).model];
-  const lines: string[] = [];
-  const diff = (kind: string, a: string[], b: string[]) => {
-    const added = b.filter((n) => !a.includes(n));
-    const gone = a.filter((n) => !b.includes(n));
-    if (added.length) lines.push(`Add ${kind} ${added.join(', ')}.`);
-    if (gone.length) lines.push(`Remove ${kind} ${gone.join(', ')}.`);
-  };
-  diff(
-    'host',
-    was.hosts.map((h) => h.name),
-    now.hosts.map((h) => h.name),
-  );
-  diff(
-    'group',
-    was.groups.map((g) => g.name),
-    now.groups.map((g) => g.name),
-  );
-  return lines.length ? lines : ['Edit the text: variables or layout.'];
-}
 
 /**
  * AFS-486: a text saved back from the page: each hidden value it still shows is the one of the same
@@ -596,7 +576,7 @@ export class WorkspaceInventories {
         throw new InventoryError('invalid', 'Send the changes or the text, not both');
       next = restoreMasked(change.text, row.text);
       await checkText(next, this.db, row.workspace_id);
-      lines = next === row.text ? [] : await textLines(row.text, next);
+      lines = next === row.text ? [] : await this.said(row, next, change.begun);
     } else {
       const ops = (change.ops ?? []).map((op) =>
         // One file: a variable is written in it, never in host_vars/ or group_vars/.
@@ -626,6 +606,23 @@ export class WorkspaceInventories {
     };
   }
 
+  /** What a text saved over this version changes, what it undoes of others' versions first. */
+  private async said(row: WorkspaceInventoryTable, next: string, begun?: number) {
+    const read = async (text: string) => ({ text, model: (await treeOf(text)).model });
+    const over = begun !== undefined && begun < row.version;
+    const old = over ? await this.textAt(row.id, begun) : undefined;
+    const lines = textLines(
+      await read(row.text),
+      await read(next),
+      old === undefined ? undefined : { ...(await read(old)), version: begun as number },
+    );
+    if (over && old === undefined)
+      lines.unshift(
+        `Version ${begun} is not kept any more: what this undoes of the versions after it cannot be told from the rest.`,
+      );
+    return lines;
+  }
+
   async save(
     id: string,
     change: InventoryChange,
@@ -637,7 +634,7 @@ export class WorkspaceInventories {
     const planned = await this.planOn(row, change);
     if (planned.next === row.text)
       return { inventory: await this.view(row), lines: planned.lines, unchanged: true };
-    const note = change.note?.trim() || planned.lines.join(' ') || 'Edited.';
+    const note = change.note?.trim() || shortNote(planned.lines) || 'Edited.';
     await this.write(row, planned.next, note, by);
     return { inventory: await this.get(id), lines: planned.lines };
   }
@@ -732,6 +729,16 @@ export class WorkspaceInventories {
     });
     return view;
   }
+}
+
+/** The lines of a change as its version's note: whole lines, as long as a typed one may be. */
+function shortNote(lines: string[]): string {
+  let note = '';
+  for (const [i, line] of lines.entries()) {
+    if (note.length + line.length > 1900) return `${note} And ${lines.length - i} more changes.`;
+    note = note ? `${note} ${line}` : line;
+  }
+  return note;
 }
 
 function checkName(raw: string): string {
