@@ -282,6 +282,37 @@ describe('a publication with a scope (AFS-437)', () => {
     expect(dana.scope).toEqual(SCOPE);
   });
 
+  it('is not saved when only the controller is in it; an old one still holds (R5T2-6)', async () => {
+    const put = (allow: string[]) =>
+      call('dana', 'PUT', `${op()}/publication`, {
+        title: 'Reload a firewall',
+        summary: 'Reloads one edge firewall.',
+        asked: [{ name: 'devices', label: 'Firewall' }],
+        mode: 'check',
+        scope: { allow, max: 2 },
+      });
+    for (const allow of [['localhost'], ['127.0.0.1', '::1']]) {
+      const reply = await put(allow);
+      expect(reply.statusCode, reply.body).toBe(400);
+      expect(reply.json()).toMatchObject({
+        field: 'scope',
+        message: expect.stringMatching(/is the controller, not a device/),
+      });
+    }
+    expect((await put(['edge', 'localhost'])).statusCode).toBe(200);
+    expect((await put(SCOPE.allow)).json().scope).toEqual(SCOPE);
+    const scope = (allow: string[]) =>
+      database.db
+        .updateTable('launch_config')
+        .set({ form_scope: JSON.stringify({ allow, max: 2 }) })
+        .where('id', '=', config)
+        .execute();
+    await scope(['localhost']);
+    const run = await call('omar', 'POST', `${published()}/run`, { inputs: { devices: 'fw-01' } });
+    expect(run.json(), run.body).toMatchObject({ error: 'outside_scope' });
+    await scope(SCOPE.allow);
+  });
+
   it('refuses a published run outside it before anything is queued, and runs one inside', async () => {
     const before = await database.db.selectFrom('run').select('id').execute();
     for (const devices of ['sw-edge-01', 'all', 'fw-*']) {

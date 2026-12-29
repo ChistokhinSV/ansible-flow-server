@@ -371,6 +371,14 @@ export function checkSettings(
 function checkedScope(given: unknown) {
   const read = readScope(given);
   if ('error' in read) throw invalid(read.error, read.field);
+  // R5T2-6: the controller is no device of a run, so nothing would ever be inside such a scope. One
+  // saved before stays what it is: read as none it would hold nothing.
+  const own = read.scope?.allow.find((a) => IMPLICIT.has(a));
+  if (own !== undefined && read.scope?.allow.every((a) => IMPLICIT.has(a)))
+    throw invalid(
+      `${own} is the controller, not a device: a scope of it alone would refuse every run. Name the groups or hosts it may run on, or leave the scope empty`,
+      'scope',
+    );
   return read.scope;
 }
 

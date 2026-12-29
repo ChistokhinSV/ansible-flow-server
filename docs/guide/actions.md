@@ -106,7 +106,7 @@ main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when i
   `host_vars`, a role or a task file that is over the size limit or not text) is refused
   too, and named. A link is followed inside the repository; one that leads out of it, nowhere or in
   a circle is refused. A `group_vars` or `host_vars` file encrypted as a whole with Ansible Vault is not
-  read and not refused: do not set addresses in one. The controller (`localhost`) is not a device. What a script or a shell command
+  read and not refused: do not set addresses in one. The controller (`localhost`) is not a device: a scope of it alone cannot be saved. What a script or a shell command
   connects to by itself cannot be seen. No confirmation gets past it. A schedule outside it cannot be saved, and a fire outside
   it (after the scope changed) is refused and says why. Someone who may change the operation can
   still run outside it on purpose from the API (`engineering: true` on a launch); the audit log
