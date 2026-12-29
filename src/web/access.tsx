@@ -14,6 +14,7 @@ import {
   type ProjectAccess,
   type WhoCan,
 } from './api';
+import { useUnsaved } from './router';
 import {
   InPlace,
   Loading,
@@ -440,6 +441,8 @@ export function WorkspaceAccess({
   const [level, setLevel] = useState<Level>('ro');
   // AFS-84: giving access is opened when wanted; who can do what is what the page is read for.
   const [giving, setGiving] = useState(false);
+  // R5T8-6: a choice made in the open form is asked about before the page is left.
+  useUnsaved(giving && !!(input.principal || input.project));
   const id = useId();
   const reload = () => {
     grants.reload();

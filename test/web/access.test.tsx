@@ -283,6 +283,21 @@ describe("a workspace's access", () => {
     expect(asked.some((a) => a.key === 'DELETE /grants/g2')).toBe(true);
   });
 
+  it('R5T8-6: a choice in the Give form is asked about before the page is left', async () => {
+    const questions: string[] = [];
+    window.confirm = (question) => {
+      questions.push(question ?? '');
+      return false;
+    };
+    const panel = await open();
+    fireEvent.click(await within(panel).findByRole('button', { name: 'Give access' }));
+    await within(panel).findByRole('option', { name: /Omar Haddad/ });
+    fireEvent.change(within(panel).getByLabelText('Who'), { target: { value: 'user:u2' } });
+    fireEvent.click(screen.getByRole('link', { name: /^Projects/ }));
+    await waitFor(() => expect(questions).toHaveLength(1));
+    expect(window.location.pathname).toBe('/w/network/-/access');
+  });
+
   it('AFS-363: the Give access form closes on Escape and on Close, back to its button', async () => {
     const panel = await open();
     await within(panel).findByRole('table', { name: /^Who can do what/ });

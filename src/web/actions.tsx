@@ -34,7 +34,7 @@ import { midnight, runAddress } from './home';
 import { type HostOutcomeLine, HostOutcomes } from './hostOutcomes';
 import { LiveStream } from './liveStream';
 import { formChangedWords } from './planWords';
-import { holdUnsaved, Link, navigate, useSearch } from './router';
+import { holdUnsaved, Link, navigate, useSearch, useUnsaved } from './router';
 import { statusWords } from './runReport';
 import { StateBadge, useMarkFailedRead } from './runs';
 import {
@@ -983,6 +983,8 @@ export function ActionFormView({
     f.fields.map((x) => [x.name, typed[x.name] ?? start?.[x.name] ?? x.text]),
   );
   const given = only ? f.fields.filter((x) => !only.includes(x.name)) : [];
+  // R5T8-6: what was typed or picked is asked about before the page is left, as on other forms.
+  const release = useUnsaved(f.fields.some((x) => values[x.name] !== (start?.[x.name] ?? x.text)));
 
   const showMoved = (now: ActionFormData) => {
     setError(formChangedWords(f, now));
@@ -1051,7 +1053,9 @@ export function ActionFormView({
           return;
         }
       }
-      navigate(await startAction(id, givenTexts(values, f.fields), from, f));
+      const progress = await startAction(id, givenTexts(values, f.fields), from, f);
+      release();
+      navigate(progress);
     } catch (e) {
       const now = movedForm(e);
       if (now) {
