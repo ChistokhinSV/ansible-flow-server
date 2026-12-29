@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   AfterCheck,
+  countOf,
   errorLineOf,
   type HostOutcomeLine,
   HostOutcomes,
@@ -123,6 +124,15 @@ describe('host outcome lines', () => {
     expect(screen.getByText(/failed at Apply config/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Show in the output' }));
     expect(onOutput).toHaveBeenCalledWith('sw-edge-04');
+  });
+
+  it('R4T7-5: a host whose rollback failed is in the count of failed recoveries', () => {
+    const line = { name: 'fw-03', outcome: 'failed', ok: false, rolledBack: true } as const;
+    expect(countOf({ ...line, recovery: 'failed' }).key).toBe('recovery failed');
+    expect(countOf({ ...line, recovery: 'verified' }).key).toBe('rolled back');
+    expect(countOf({ ...line, outcome: 'unreachable', recovery: 'failed' }).key).toBe(
+      'unreachable',
+    );
   });
 
   it('AFS-439: says the effect on the device apart from the change Ansible reported', () => {

@@ -479,7 +479,12 @@ export async function countEnded(deps: { git: Git; queue: RunQueue }, id: string
 /** AFS-407: the designer's counts, an end keyed by its key (its id says nothing to a reader). */
 export function countsOf(doc: FlowDocument, outcomes: readonly HostOutcome[]): OutcomeCount[] {
   const ends = new Map(doc.nodes.filter((n) => n.type === 'end').map((n) => [`end:${n.id}`, n]));
-  return outcomeCounts(doc, outcomes).map((c) => {
+  // R4T7-5: a designer before 2.0.0-rc.11 counts a host whose rollback failed as rolled back.
+  const lost = outcomes.filter(recoveryFailed);
+  const counted = outcomeCounts(
+    doc,
+    outcomes.filter((o) => !recoveryFailed(o)),
+  ).map((c) => {
     const end = ends.get(c.key);
     return {
       key: end ? `end:${end.key}` : c.key,
@@ -488,7 +493,22 @@ export function countsOf(doc: FlowDocument, outcomes: readonly HostOutcome[]): O
       ...(end?.outcome === 'failed' ? { failed: true as const } : {}),
     };
   });
+  if (lost.length) {
+    const at = counted.findIndex((c) => !c.key.startsWith('end:') && c.key !== 'rolled back');
+    counted.splice(at < 0 ? counted.length : at, 0, {
+      key: RECOVERY_FAILED,
+      label: RECOVERY_FAILED,
+      count: lost.length,
+    });
+  }
+  return counted;
 }
+
+const RECOVERY_FAILED = 'recovery failed';
+const NOWHERE = ['unreachable', 'stopped', 'not reached'];
+/** Its rollback failed, or it failed the check of its recovery: not where it was before. */
+const recoveryFailed = (o: { outcome: string; recovery?: string }) =>
+  o.recovery === 'failed' && !NOWHERE.includes(o.outcome);
 
 const sameCounts = (a: readonly OutcomeCount[] | undefined, b: readonly OutcomeCount[]) =>
   !!a && JSON.stringify(a) === JSON.stringify(b);
@@ -692,7 +712,8 @@ export function reportedWords(words: string): string {
  * pages have the same (hostOutcomes.tsx `countOf`).
  */
 export function countKeyOf(line: HostOutcomeLine): string {
-  if (['unreachable', 'stopped', 'not reached'].includes(line.outcome)) return line.outcome;
+  if (NOWHERE.includes(line.outcome)) return line.outcome;
+  if (recoveryFailed(line)) return RECOVERY_FAILED;
   if (line.rolledBack) return 'rolled back';
   if (line.notChecked && line.ok) return 'not checked';
   if (line.end) return `end:${line.end.key}`;

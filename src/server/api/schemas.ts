@@ -101,7 +101,7 @@ const RUN_CHANGER = obj({ id: str, login: str, what: of('schedule', 'operation')
 const OUTCOME_COUNT = obj(
   { key: str, label: str, count: int },
   { failed: { const: true } },
-  'How many hosts ended in one place: an end of the flow (end:<key>, by its result label or title), else rolled back, failed, unreachable, stopped, not reached or unknown',
+  'How many hosts ended in one place: an end of the flow (end:<key>, by its result label or title), else rolled back, recovery failed, failed, unreachable, stopped, not reached or unknown',
 );
 /** AFS-213: how one host of a run that ended went. */
 const HOST_OUTCOME = obj(
