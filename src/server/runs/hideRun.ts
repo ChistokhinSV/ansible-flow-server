@@ -5,7 +5,7 @@
 
 import { REDACTED } from '@ansible-flow/core/run/redact';
 import { isKept, shownNumbers } from '../launch/numbers';
-import { without } from './carry';
+import { wholeExact, without } from './carry';
 
 /** A text without the run's secrets (`hide` with the run's list). */
 export type Mask = (text: string) => string;
@@ -103,17 +103,18 @@ function leftOut(custom: Record<string, unknown>, mask: Mask): Record<string, un
     else if (k === 'afd_summaries' || k === 'afd_messages') out[k] = deep(v, mask, 1);
     else if (k === 'afd_carried' && v && typeof v === 'object')
       out[k] = Object.fromEntries(
-        Object.entries(v).map(([host, vars]) => [
-          host,
-          Object.fromEntries(
+        Object.entries(v).map(([host, vars]) => {
+          const kept: Record<string, unknown> = Object.fromEntries(
             Object.entries((vars ?? {}) as object).flatMap(([name, value]) => {
-              const kept = without(value, [host, name], held, secret);
-              if (kept !== undefined) return [[name, kept]];
+              const part = without(value, [host, name], held, secret);
+              if (part !== undefined) return [[name, part]];
               held.push([host, name]);
               return [];
             }),
-          ),
-        ]),
+          );
+          wholeExact(host, kept, (vars ?? {}) as Record<string, unknown>, held);
+          return [host, kept];
+        }),
       );
     else {
       const inside: string[][] = [];

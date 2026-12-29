@@ -52,6 +52,33 @@ describe('what a run keeps at an approval', () => {
     expect(resumedCarry(flow('hello'), 'start', old).stop).toContain('after the approval');
   });
 
+  it('stops for data of set_stats with number keys that a later step reads (R4T1-1)', () => {
+    const carried = { vlans: { 10: 'a' }, afd_held: { ...nothing, changed: ['vlans'] } };
+    expect(vetCarried(flow('{{ vlans[10] }}'), 'start', carried).stop).toMatch(
+      /"Apply the change".*reads vlans.*keys that are numbers/,
+    );
+    expect(vetCarried(flow('hello'), 'start', carried).stop).toBeUndefined();
+    expect(vetCarried(undefined, 'start', carried).stop).toContain('vlans');
+  });
+
+  it('a value kept as YAML too goes whole when a part of it is a secret (R4T1-1)', () => {
+    const vars = {
+      ports: { 443: 'https', 8443: 's3cret-word' },
+      vlans: { 10: 'users' },
+      afd_exact: { ports: '{443: https, 8443: s3cret-word}', vlans: '{10: users}' },
+    };
+    const line = JSON.stringify({
+      event: 'stats',
+      custom: { afd_carried: { 'fw-01': vars }, afd_held: nothing },
+    });
+    const { custom } = JSON.parse(maskEvents(line, (t) => t.replaceAll('s3cret-word', '********')));
+    expect(custom.afd_carried['fw-01']).toEqual({
+      vlans: { 10: 'users' },
+      afd_exact: { vlans: '{10: users}' },
+    });
+    expect(custom.afd_held.carried).toEqual([['fw-01', 'ports']]);
+  });
+
   it('stops for any masked value when the flow cannot be read', () => {
     expect(vetCarried(undefined, 'start', kept({ msg: '********' })).stop).toBeTruthy();
     expect(vetCarried(undefined, 'start', kept({ msg: 'ok' })).stop).toBeUndefined();
