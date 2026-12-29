@@ -730,7 +730,7 @@ export function RunsPage({ me }: { me: User }) {
           access on a workspace's Access tab.
         </p>
       )}
-      <div className="run-filters" hidden={nowhere}>
+      <div className="run-filters filter-grid" hidden={nowhere}>
         <label>
           Find
           <input
@@ -759,17 +759,6 @@ export function RunsPage({ me }: { me: User }) {
             })
           }
         />
-        <StateChoices value={state} onChange={(next) => choose({ state: next })} />
-        <div className="chips">
-          <label className={mine ? 'chip on' : 'chip'}>
-            <input
-              type="checkbox"
-              checked={mine}
-              onChange={(e) => choose({ mine: e.target.checked })}
-            />
-            Mine
-          </label>
-        </div>
         <label>
           Project
           <select
@@ -823,6 +812,19 @@ export function RunsPage({ me }: { me: User }) {
             </select>
           </label>
         )}
+        <div className="filter-chips">
+          <StateChoices value={state} onChange={(next) => choose({ state: next })} />
+          <div className="chips">
+            <label className={mine ? 'chip on' : 'chip'}>
+              <input
+                type="checkbox"
+                checked={mine}
+                onChange={(e) => choose({ mine: e.target.checked })}
+              />
+              Mine
+            </label>
+          </div>
+        </div>
       </div>
       {since && (
         <p className="muted runs-since" data-runs-since>

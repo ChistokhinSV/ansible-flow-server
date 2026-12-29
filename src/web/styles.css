@@ -5604,10 +5604,14 @@ button.rail-item:hover:not(:disabled) {
     --mode-real-fg: #ffffff;
   }
 }
+/* The words give the line, not the glyph: the words beside a state stand on the same one. */
 .state {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   gap: 0.35em;
+}
+.state > .state-glyph {
+  align-self: center;
 }
 .state[data-state="queued"] {
   color: var(--state-queued);
@@ -9167,4 +9171,109 @@ button[data-run-stop]:hover:not([aria-disabled="true"]),
 .lost-commits p,
 .lost-commits ul {
   margin: 0 0 0.5rem;
+}
+
+/* ------------------------------------------------------------------------------------------------
+   One set of distances. Between controls of one row, and between a control and the words about it:
+   8px. Between rows of a group: 12px. Between groups: 24px. A control never touches anything.
+   Where things go: a page's actions at the right end of its title; a form's main action first,
+   the ones like it beside it, what only tidies at the row's end, another way to do it on a line of
+   its own; filters as one row of fields with the quick choices under them.
+   --------------------------------------------------------------------------------------------- */
+:root {
+  --near: 8px;
+  --row: 12px;
+  --group: 24px;
+}
+/* The launch form's buttons: launch and look first, keep at the end, debugging under a line. */
+.launch-actions {
+  gap: var(--row) var(--near);
+  align-items: center;
+  margin-top: var(--near);
+}
+.launch-actions .launch-keep {
+  margin-left: auto;
+}
+.launch-actions .launch-debug {
+  flex: 1 0 100%;
+  gap: var(--near) var(--row);
+  padding-top: var(--row);
+  border-top: 1px solid var(--line);
+}
+/* Filters: fields of one height in one row, their names over them; the quick choices under. */
+.run-filters.filter-grid {
+  align-items: end;
+  gap: var(--row);
+  margin: 0 0 var(--group);
+}
+.filter-grid > :is(label, .workspace-filter) {
+  display: grid;
+  flex: 1 1 7rem;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.filter-grid > label:has(.run-find) {
+  flex: 2 1 12rem;
+}
+.filter-grid > label > :is(input, select):is(.run-find, .run-project, .run-worker, select) {
+  width: 100%;
+  max-width: none;
+  min-height: 2.5rem;
+  color: var(--fg);
+  font-size: 14px;
+}
+.filter-chips {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.filter-grid .chip {
+  min-height: 2rem;
+}
+/* "Mine" is another question than the state: apart from it, at the row's end. */
+.filter-chips > .chips + .chips {
+  margin-left: auto;
+}
+@media (max-width: 1200px) {
+  .filter-chips > .chips {
+    display: contents;
+  }
+}
+@media (max-width: 860px) {
+  .launch-actions .launch-keep {
+    margin-left: 0;
+  }
+}
+/* A flow's line of facts: what opens something reads as a link, in the size of the line. */
+.flow-line :is(a, summary).button {
+  min-height: 0;
+  padding: 0;
+  background: none;
+  color: var(--link);
+  font: inherit;
+}
+.flow-line :is(a, summary).button:hover {
+  background: none;
+  color: var(--link-hover);
+  text-decoration: underline;
+}
+.flow-line a:has(> .state) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.flow-line a:has(> .state):hover {
+  text-decoration: underline;
+}
+/* A link that begins with a state: one line under its words, not from the space before them. */
+.will-run a:has(> .state),
+dd > a:has(> .state) {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
 }

@@ -3120,7 +3120,7 @@ export function LaunchConfigPage({
                 {/* AFS-94: Launch is first and the only filled button. AFS-191: and the form's submit,
                   so Enter in a field launches (asking first as the button does); who may not launch
                   gets What would run. */}
-                <div className="actions">
+                <div className="actions launch-actions">
                   {mayLaunch && (
                     <button
                       type="submit"
@@ -3134,6 +3134,26 @@ export function LaunchConfigPage({
                       {busy === 'launch'
                         ? 'Launching…'
                         : launchWord(chosen === 'real', form.data?.dynamic ? undefined : hostCount)}
+                    </button>
+                  )}
+                  <button
+                    type={mayLaunch ? 'button' : 'submit'}
+                    ref={checkButton}
+                    onClick={mayLaunch ? () => void check() : undefined}
+                    disabled={!!busy || !form.data}
+                  >
+                    {busy === 'check' ? 'Looking…' : 'What would run'}
+                  </button>
+                  {mayManage && (
+                    // AFS-102: it changes the configuration: a button, not a link.
+                    <button
+                      type="button"
+                      className="quiet launch-keep"
+                      ref={keepButton}
+                      onClick={() => void keep()}
+                      disabled={!!busy || !form.data}
+                    >
+                      Keep as start values
                     </button>
                   )}
                   {/* AFS-179: Debug beside Launch: a debug run, for rw (or operator where the
@@ -3181,25 +3201,6 @@ export function LaunchConfigPage({
                         Pause before the first step
                       </label>
                     </span>
-                  )}
-                  <button
-                    type={mayLaunch ? 'button' : 'submit'}
-                    ref={checkButton}
-                    onClick={mayLaunch ? () => void check() : undefined}
-                    disabled={!!busy || !form.data}
-                  >
-                    {busy === 'check' ? 'Looking…' : 'What would run'}
-                  </button>
-                  {mayManage && (
-                    // AFS-102: it changes the configuration: a button, not a link.
-                    <button
-                      type="button"
-                      ref={keepButton}
-                      onClick={() => void keep()}
-                      disabled={!!busy || !form.data}
-                    >
-                      Keep as start values
-                    </button>
                   )}
                 </div>
                 {keeping.notice}
