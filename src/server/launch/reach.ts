@@ -10,6 +10,7 @@ import type { FlowDocument, FlowNode } from '@ansible-flow/core/flow/types';
 import { parse } from 'yaml';
 import { groupHosts, hostsOf, type InventoryNames } from '../actions/store';
 import { hostNames, patternWords } from './hostNames';
+import { fixedParts, textsIn } from './jinja';
 import type { InventoryReading } from './reading';
 import type { StepDevices } from './stepDevices';
 import {
@@ -26,7 +27,6 @@ import {
   resultTexts,
   type Turns,
   textOf,
-  textsIn,
   turnedBy,
   WAY,
   type WaySet,
@@ -262,8 +262,7 @@ function regrouped(
       !!dynamic &&
       names.some(
         ([name, filled]) =>
-          !/\w/.test(name.replace(/\{\{.*?\}\}|\{%.*?%\}/gs, '')) ||
-          [...known, ...dynamic].some(groupsNamed(filled)),
+          !/\w/.test(fixedParts(name).join('')) || [...known, ...dynamic].some(groupsNamed(filled)),
       );
     if (by && unread(direct)) say(` chosen by ${by}${UNREAD}`);
     if (through) {
@@ -375,8 +374,10 @@ async function readTemplates(results: Assigned, read: Reader, files: readonly st
     const at = name.replace(/^(\.\.?\/)+/, '');
     const found = files.filter((f) => f === at || f.endsWith(`/${at}`));
     const all = await Promise.all(found.map(read));
-    // One that was not read may hold anything.
-    return all.map((t) => (typeof t === 'string' ? t : '{{ vars }}'));
+    // One that was not read may hold anything, and one with signs of its own for `{{` too.
+    return all.map((t) =>
+      typeof t === 'string' && !/^#jinja2:.*_start_string/.test(t) ? t : '{{ vars }}',
+    );
   };
   for (const [name, values] of results) {
     const out: (string | undefined)[] = [];

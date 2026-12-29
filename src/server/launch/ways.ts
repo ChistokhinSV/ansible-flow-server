@@ -4,6 +4,7 @@
 // is the inventory's own choice and is nobody's business here; one built from an input, or from a
 // name put together only when it runs, is not known before the run.
 import type { InventoryNames } from '../actions/store';
+import { codes, dataOf, fixedParts, masked, piecesOf, textsIn } from './jinja';
 
 /** The variables that choose the way to a device, besides its address (`ADDRESS` in wrapped.ts). */
 const WAYS = [
@@ -59,8 +60,18 @@ export function groupNames(given: unknown): string[] {
 /** The groups a name or template can come to; signs Ansible may write as others count as the same. */
 export function groupsNamed(text: string): (group: string) => boolean {
   const plain = (s: string) => s.replace(/\W/g, '_');
-  const parts = text.trim().split(/\{\{.*?\}\}|\{%.*?%\}/s);
-  const name = new RegExp(`^${parts.map(plain).join('.*')}$`, 's');
+  const parts = fixedParts(text.trim());
+  const name = new RegExp(
+    `^${parts
+      .map((p, i) => {
+        if (p === undefined) return '.*';
+        // A template may take the blanks beside it away.
+        const from = i > 0 && parts[i - 1] === undefined ? p.trimStart() : p;
+        return plain(i < parts.length - 1 && parts[i + 1] === undefined ? from.trimEnd() : from);
+      })
+      .join('')}$`,
+    's',
+  );
   return (group) => name.test(plain(group));
 }
 
@@ -106,14 +117,6 @@ export function defaultsOf(given: unknown): [string, unknown][] | undefined {
 const BESIDE =
   /^(name|register|when|tags|until|changed_when|failed_when|notify|listen|no_log|block|rescue|always)$/;
 
-/** Every text of a value, its keys too. */
-export function textsIn(value: unknown): string[] {
-  if (typeof value === 'string') return [value];
-  if (!value || typeof value !== 'object') return [];
-  if (Array.isArray(value)) return value.flatMap(textsIn);
-  return Object.entries(value).flatMap(([k, v]) => [k, ...textsIn(v)]);
-}
-
 /**
  * What a task's result can be made of: every text it is given. A template it writes is given as the
  * lookup that reads the same file.
@@ -127,7 +130,10 @@ export function resultTexts(task: Record<string, unknown>): string[] {
       typeof args === 'string'
         ? /(?:^|\s)src=("[^"]*"|'[^']*'|\S+)/.exec(args)?.[1]?.replace(/['"]/g, '')
         : (args as { src?: unknown } | null)?.src;
-    if (typeof src === 'string') out.push(`{{ lookup('template', '${src.replace(/'/g, '')}') }}`);
+    if (typeof src === 'string')
+      out.push(`{{ lookup('template', '${src.replace(/['\\]/g, '')}') }}`);
+    // Its templates begin with other signs than `{{`: which names it reads is not known.
+    if (/(variable|block)_start_string/.test(textOf(args))) out.push('{{ vars }}');
   }
   return out;
 }
@@ -152,32 +158,6 @@ export function wayIn(name: string, value: unknown, whole = false): string | und
   return undefined;
 }
 
-/** The code of a text's templates. */
-function codes(given: string): { code: string; statement: boolean }[] {
-  // Of a map or a list this is its JSON: the quotes of its texts are written with a backslash.
-  const text = given.replaceAll('\\"', '"');
-  const out: { code: string; statement: boolean }[] = [];
-  for (let i = 0; i < text.length - 1; i++) {
-    const kind = text[i + 1] as string;
-    if (text[i] !== '{' || !'{%'.includes(kind)) continue;
-    const end = kind === '{' ? '}}' : '%}';
-    const mask = masked(text.slice(i + 2));
-    // As Jinja does: the braces of a map inside do not end it.
-    let depth = 0;
-    let at = 0;
-    for (; at < mask.length; at++) {
-      if (depth <= 0 && mask.startsWith(end, at)) break;
-      if (OPEN.includes(mask[at] as string)) depth++;
-      else if (CLOSE.includes(mask[at] as string)) depth--;
-    }
-    // Quotes or brackets that do not pair: up to the first end, wherever it is.
-    if (at >= mask.length) at = Math.max(text.indexOf(end, i + 2) - i - 2, 0) || mask.length;
-    out.push({ code: text.slice(i + 2, i + 2 + at), statement: kind === '%' });
-    i += 1 + at;
-  }
-  return out;
-}
-
 const ANY_NAME = /\b(host)?vars\b/;
 /** Names that are no variables: of a test, of a filter, of an argument (`x is version('2.9', strict=y)`). */
 const NOT_READ =
@@ -186,8 +166,9 @@ const NOT_READ =
 /** The names a template reads: an attribute or a text is one only behind `vars` and `hostvars`. */
 function variables(template: string): string[] {
   const any = ANY_NAME.test(template);
-  let text = any ? template : template.replace(/'[^']*'|"[^"]*"/g, (s) => ' '.repeat(s.length));
-  for (const m of masked(template).matchAll(NOT_READ))
+  const mask = masked(template);
+  let text = any ? template : mask;
+  for (const m of mask.matchAll(NOT_READ))
     text = text.slice(0, m.index) + ' '.repeat(m[0].length) + text.slice(m.index + m[0].length);
   return [...text.matchAll(any ? /[A-Za-z_]\w*/g : /(?<![\w.])[A-Za-z_]\w*/g)].map(([w]) => w);
 }
@@ -220,11 +201,9 @@ function loopOf(code: string): { names: Set<string>; over: string; inside: strin
 function namesRead(value: string): string[] {
   const all = codes(value);
   const flat = () => all.flatMap(({ code }) => variables(code));
-  if (!all.some((c) => c.statement) || /\{#|\braw\b/.test(value)) return flat();
-  try {
-    // Of a map or a list each text is a template of its own.
-    if (typeof JSON.parse(value) === 'object') return flat();
-  } catch {}
+  if (!all.some((c) => c.statement)) return flat();
+  // Of a map or a list each text is a template of its own.
+  if (dataOf(value) || piecesOf(value).some((p) => p.kind === 'raw')) return flat();
   const out: string[] = [];
   /** The loops and conditions it is in, with the names of each. */
   const open: { loop: boolean; names: ReadonlySet<string> }[] = [];
@@ -271,10 +250,6 @@ function factsRead(code: string): RegExp[] {
 const ANY = /^/;
 const OPEN = '([{';
 const CLOSE = ')]}';
-
-/** The code with its texts blanked out, each as long as it was. */
-const masked = (code: string) =>
-  code.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/gs, (s) => '\u0001'.repeat(s.length));
 
 /** The end of what the bracket at `from` opens; the code's end when it is not closed. */
 function closing(mask: string, from: number): number {

@@ -25,6 +25,7 @@ import {
 } from 'yaml';
 import { hostsOf, type InventoryNames } from '../actions/store';
 import { patternWords } from './hostNames';
+import { codes, masked, piecesOf, quotedIn, textsIn } from './jinja';
 import {
   type Assigned,
   assign,
@@ -36,7 +37,6 @@ import {
   keepsFacts,
   resultTexts,
   textOf,
-  textsIn,
   WAY,
   type WaySet,
   wayIn,
@@ -65,7 +65,7 @@ const NAMES_VARIABLE = new Set(['loop_var', 'index_var', 'register']);
 
 /** The address a text sets: in its templates, or anywhere in it (`whole`: a one-line `set_fact`). */
 export function addressIn(text: string, whole = false): string | undefined {
-  const parts = whole ? [text] : [...text.matchAll(/\{[{%](.*?)[%}]\}/gs)].map((m) => m[1] ?? '');
+  const parts = whole ? [text] : codes(text).map((c) => c.code);
   for (const part of parts) {
     const found = SETS_ADDRESS.exec(part)?.[1];
     if (found) return found;
@@ -200,10 +200,9 @@ const FILTERS =
 /** A template that reads only the facts of a host and the task's `own` names. */
 const ofFacts = (template: string, own: ReadonlySet<string>) =>
   !template.includes('{%') &&
-  [...template.matchAll(/\{\{(.*?)\}\}/gs)].every((m) =>
+  codes(template).every(({ code }) =>
     [
-      ...(m[1] ?? '')
-        .replace(/'[^']*'|"[^"]*"/g, '')
+      ...masked(code)
         // An argument's name (paths=) is no variable.
         .matchAll(/(?<![\w.])[A-Za-z_]\w*(?!\w*\s*=(?!=))/g),
     ].every(([w]) => FACT.test(w) || FILTERS.test(w) || own.has(w)),
@@ -721,13 +720,16 @@ function codeReader(
     }
     const varsFolder = (s: string) =>
       s.replace(/^\{\{\s*role_path\s*\}\}\//, '').replace(/^(\.\.?\/)?vars(\/|$)/, '');
-    const quoted = texts.flatMap((s) =>
-      [...s.matchAll(/'([^']*)'|"([^"]*)"/g)].map((m) => m[1] ?? m[2] ?? ''),
+    const quoted = texts.flatMap((s) => codes(s).flatMap(({ code }) => quotedIn(code)));
+    const rests = [...texts, ...quoted].map((s) =>
+      piecesOf(varsFolder(s))
+        .map((p) => (p.kind === 'text' ? p.text : '*'))
+        .join(''),
     );
-    const rests = [...texts, ...quoted].map((s) => varsFolder(s).replace(/\{\{.*?\}\}/gs, '*'));
     if (
       dir !== undefined ||
-      rests.some((s) => /\/|\.\./.test(s)) ||
+      // An escape in a text may stand for a slash.
+      rests.some((s) => /[/\\]|\.\./.test(s)) ||
       !texts.every((s) => ofFacts(s, own))
     ) {
       out.refused.push(`${where}: include_vars names its file only when it runs`);

@@ -71,6 +71,17 @@ describe('the variables of an inventory, for a device scope', () => {
     expect(defs.ansible_host?.map((d) => d.scope.host)).toEqual(['localhost', 'fw-01', '::1']);
   });
 
+  it('an INI value is read with its escapes too, as Ansible reads it (R6T2-2)', async () => {
+    const quoted = `alt="{{ '\\\\'' ~ ip ~ '\\\\'' }}"`;
+    const { project, commit, tree } = await commitOf({
+      'hosts.ini': `${INI}[edge:vars]\n${quoted}\nhex="\\x7b{ ip }}"\n`,
+    });
+    const from = { inventory: 'hosts.ini' };
+    const { defs } = await readInventoryVars(git, project, commit, tree, from, NAMES);
+    expect(defs.alt?.map((d) => d.template)).toContain(`"{{ '\\'' ~ ip ~ '\\'' }}"`);
+    expect(defs.hex?.map((d) => d.template)).toContain('"{{ ip }}"');
+  });
+
   it('ordinary files are read, whole, and nothing is refused', async () => {
     const { project, commit, tree } = await commitOf({
       'hosts.ini': `${INI}\n[edge:vars]\nansible_user=ops\n`,

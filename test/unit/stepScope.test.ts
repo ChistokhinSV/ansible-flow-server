@@ -743,6 +743,50 @@ describe('the devices the steps reach on their own', () => {
         );
     });
 
+    it('a name behind a quote in a text, a comment or a raw block is read (R6T2-2)', async () => {
+      const q = `'\\''`;
+      for (const value of [
+        `{{ (${q} ~ (where | default(mgmt_ip)) ~ ${q}) | replace(${q}, '') }}`,
+        `{{ "\\"" ~ where ~ "\\"" }}`,
+        `{{ '\\\\' ~ where ~ '\\\\' }}`,
+        "{# {{ ' #}{{ where }}{# ' }} #}",
+        "{% raw %}{{ ' {% endraw %}{{ where }}{% raw %} ' }}{% endraw %}",
+        '{% raw %}{{ where }}{% endraw %}',
+        "{{ '}}' ~ where }}",
+        '{{ {"a": {"b": where}}.a.b }}',
+        `["{{ 'x","' ~ where }}"]`,
+      ])
+        expect(await reach(HELLO, { ansible_host: value }), value).toMatch(/the input where/);
+      for (const value of [
+        `{{ ${q} ~ ' where ' ~ mgmt_ip }}`,
+        '{# {{ where }} #}{{ mgmt_ip }}',
+        "{{ 'a}} where' ~ mgmt_ip }}",
+      ])
+        expect(await reach(HELLO, { ansible_host: value }), value).toBe('');
+      // The name of a group, a file named by the host's facts, an address set in a template.
+      const by = (key: string) => step('ansible.builtin.group_by', JSON.stringify({ key }));
+      for (const key of [
+        `{{ "}}" ~ where }}t`,
+        '{% if where %}alt{% else %}none{% endif %}',
+        '{% raw %}al{% endraw %}{{ where }}',
+        'a {{- where }}',
+      ])
+        expect(await reach(by(key), host('alt_ip'), {}, {}, { where: 't' }), key).toMatch(
+          /group chosen by the input where|builds ansible_host from alt_ip/,
+        );
+      const vars = `{{ '\\'' ~ where ~ '\\'' }}.yml`;
+      expect(await roleReach(`- include_vars: ${JSON.stringify(vars)}\n`, {})).toMatch(
+        /include_vars names its file only when it runs/,
+      );
+      const nested = "{{ {'a': {'b': 1}} | combine({'ansible_host': where}) }}";
+      expect(
+        await reach(
+          step('debug', JSON.stringify({ msg: 'x' }), JSON.stringify({ vars: { x: nested } })),
+          {},
+        ),
+      ).toMatch(/the step sets ansible_host/);
+    });
+
     it('a group named by a result an input can change (reggroup)', async () => {
       const vars = host('alt_ip');
       const why =
@@ -775,6 +819,8 @@ describe('the devices the steps reach on their own', () => {
       const SENT = `- uri: {url: x, body: "{{ lookup('template', 'q.j2') }}"}\n  register: r\n${KEY}`;
       expect(await role(SENT, file('{"site": "{{ where }}"}'))).toMatch(why);
       expect(await role(SENT, file('{"name": "{{ inventory_hostname }}"}'))).toBe('');
+      const signs = "#jinja2:variable_start_string:'[%', variable_end_string:'%]'\n[% where %]";
+      expect(await role(SENT, file(signs))).toMatch(/a step's result, which is built from .*input/);
       const env = '- hosts: all\n  environment: {S: "{{ where }}"}\n  tasks:\n';
       const own = `    - {command: say, register: r}\n    ${KEY}`;
       expect(await playbook(env + own, vars)).toMatch(why);
