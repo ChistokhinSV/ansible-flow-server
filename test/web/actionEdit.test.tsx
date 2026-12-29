@@ -122,6 +122,46 @@ const section = () => {
 };
 
 describe("an action's launch form", () => {
+  it("R5T8-9: a person's full name, as the list shows it, gives it to their login", async () => {
+    const given: unknown[] = [];
+    const users = [
+      { id: 'u7', login: 'omar', name: 'Omar Haddad' },
+      { id: 'u8', login: 'ana', name: 'Ana Lind' },
+      { id: 'u9', login: 'ana2', name: 'Ana Lind' },
+    ];
+    routes = {
+      ...pageRoutes(true),
+      'GET /operations/published/c1/link': () => ({ body: linkAnswer('') }),
+      'GET /operations/c1/publication': () => ({
+        body: {
+          publication: action,
+          place,
+          mayManage: true,
+          grants: [],
+          tokens: [],
+          people: { users, groups: [] },
+        },
+      }),
+      'POST /operations/c1/publication/grants': (body) => {
+        given.push(body);
+        return {
+          status: 201,
+          body: { id: 'g1', principal: { type: 'user', name: 'Omar Haddad' } },
+        };
+      },
+    };
+    section();
+    const press = async (who: string) => {
+      fireEvent.change(await screen.findByLabelText('Login'), { target: { value: who } });
+      fireEvent.click(screen.getByRole('button', { name: 'Let them run it' }));
+    };
+    await press('Omar Haddad');
+    expect(await screen.findByText(/Omar Haddad may run/)).toBeTruthy();
+    // Two people of one name: never a guess, the server says it knows no such login.
+    await press('Ana Lind');
+    await waitFor(() => expect(given).toEqual([{ user: 'omar' }, { user: 'Ana Lind' }]));
+  });
+
   it('shows its settings, the values it runs with, the links and who may run it', async () => {
     routes = {
       ...pageRoutes(true),

@@ -14,7 +14,7 @@ import {
   type ProjectAccess,
   type WhoCan,
 } from './api';
-import { useUnsaved } from './router';
+import { Link, useUnsaved } from './router';
 import {
   InPlace,
   Loading,
@@ -919,6 +919,12 @@ export function WorkspaceAccess({
                   ))}
                 </optgroup>
               </select>
+              {users.data?.every((u) => u.admin) && groups.data?.length === 0 && (
+                <small className="muted">
+                  Nobody to choose yet: administrators may do everything already. Add a person or a
+                  group under <Link to="/admin/people">People</Link>.
+                </small>
+              )}
             </div>
             <fieldset className="choices">
               <legend>Level</legend>

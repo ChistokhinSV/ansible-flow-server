@@ -36,7 +36,7 @@ import { useRefused } from './refusedNotice';
 import { Link, navigate, useQueryChoices, useSearch } from './router';
 import { RunAgainMenu, relaunchWords } from './runAgain';
 import { useFrameFeed, useRunFeed } from './runFeed';
-import { DeviceTable, EndBlocks, StatusBlock } from './runReport';
+import { DeviceTable, EndBlocks, HostKeyHelp, StatusBlock } from './runReport';
 import { RunStepBar, waitedFor } from './stepBar';
 import { EndSummaries } from './summaryText';
 import { RunsTabs, RunWhereFacts } from './targets';
@@ -1278,6 +1278,7 @@ export function WhyList({
           )}
         </section>
       ))}
+      <HostKeyHelp texts={whys.flatMap((w) => [w.why?.msg, reasons?.get(w.host)])} />
     </div>
   );
 }

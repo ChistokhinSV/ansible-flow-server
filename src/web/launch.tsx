@@ -166,8 +166,13 @@ export function fillFrom(
   if (limit !== undefined) differs.push(limit ? `the limit ${limit}` : 'no limit');
   const short = run.commit.slice(0, 12);
   const commit = run.commit !== form.commit && mayPickCommit ? run.commit : undefined;
-  if (commit) differs.push(`commit ${short}`);
-  else if (run.commit !== form.commit)
+  if (commit) {
+    differs.push(`commit ${short}`);
+    // R5T8-9: who has just saved the fix would run the old files again.
+    notes.push(
+      `The operation now runs commit ${form.commit.slice(0, 12)}: clear “Or a commit” to run that one.`,
+    );
+  } else if (run.commit !== form.commit)
     notes.push(`It runs commit ${form.commit.slice(0, 12)}; run #${run.number} ran ${short}.`);
   const names = Object.keys(texts);
   if (names.length)

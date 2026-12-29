@@ -2141,7 +2141,8 @@ export function ConfigActionSection({
               <legend>Device scope</legend>
               <p className="hint">
                 Every run of this operation stays inside it: this form, links, the API, schedules,
-                Run again. A launch outside it is refused before it starts. Empty: no scope.
+                Run again. A launch outside it is refused before it starts. A scope needs both
+                fields; both empty: no scope.
               </p>
               <label>
                 Groups, hosts or patterns it may run on
@@ -2361,10 +2362,14 @@ function ActionGrants({
     setBusy(true);
     setNote(undefined);
     try {
-      const g = await api.grantAction(
-        config,
-        kind === 'user' ? { user: who.trim() } : { group: who.trim() },
-      );
+      // R5T8-9: a person's full name, as the list beside it shows, stands for their login when it
+      // is one person's.
+      const typed = who.trim();
+      const named = people?.users.some((u) => u.login === typed)
+        ? []
+        : (people?.users.filter((u) => u.name.toLowerCase() === typed.toLowerCase()) ?? []);
+      const login = named.length === 1 && named[0] ? named[0].login : typed;
+      const g = await api.grantAction(config, kind === 'user' ? { user: login } : { group: typed });
       setNote({
         ok: true,
         text: `${g.principal.type === 'group' ? `Group ${g.principal.name}` : g.principal.name} may run ${title} now.`,

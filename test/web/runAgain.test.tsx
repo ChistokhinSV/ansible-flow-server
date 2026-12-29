@@ -324,7 +324,7 @@ describe('Change and run', () => {
       mode: 'real',
       limit: '',
       commit: 'b'.repeat(40),
-      line: 'Filled in from run #41: unlike the operation, a real run; no limit; commit bbbbbbbbbbbb; the input devices. Secret inputs are not filled in (api_password): type them again.',
+      line: 'Filled in from run #41: unlike the operation, a real run; no limit; commit bbbbbbbbbbbb; the input devices. The operation now runs commit aaaaaaaaaaaa: clear “Or a commit” to run that one. Secret inputs are not filled in (api_password): type them again.',
     });
     // AFS-251: a step-by-step run fills Step by step; a run again of some hosts says so.
     expect(

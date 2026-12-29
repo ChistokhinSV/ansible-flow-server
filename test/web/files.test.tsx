@@ -185,6 +185,27 @@ describe('the files page', () => {
     expect(sent('POST /projects/p1/files')).toHaveLength(1);
   });
 
+  it('R5T8-9: a save with no answer says it is not known, keeps the changes and reads the list again', async () => {
+    window.history.replaceState(null, '', '/w/net/core/files?path=templates%2Fweb.conf.j2');
+    render(<App />);
+    await screen.findByText(/last changed by/);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await screen.findByText('Changes not saved (1)');
+    const read = sent('GET /projects/p1/files?branch=main').length;
+    routes['POST /projects/p1/files'] = () => {
+      throw new TypeError('Failed to fetch');
+    };
+    screen.getByLabelText('Message').focus();
+    fireEvent.keyDown(screen.getByLabelText('Message'), { key: 's', ctrlKey: true });
+    expect(
+      await screen.findByText(/not known whether the changes were saved to main/),
+    ).toBeTruthy();
+    expect(screen.getByText('Changes not saved (1)')).toBeTruthy();
+    await waitFor(() =>
+      expect(sent('GET /projects/p1/files?branch=main').length).toBeGreaterThan(read),
+    );
+  });
+
   it('AFS-492: says once why runs are refused: the status line, or the files of another branch', async () => {
     const missingFiles = 'The server does not have the submodule roles/edge_base';
     routes['GET /workspaces/net/projects'] = () => ({ body: [{ ...project, missingFiles }] });

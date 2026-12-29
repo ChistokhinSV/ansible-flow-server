@@ -2317,6 +2317,19 @@ describe('AFS-269: states and modes', () => {
     expect(shown).toEqual(['fw-01']);
   });
 
+  it('R5T8-9: a failed host key check links to where the guide says what to do', () => {
+    const why = (msg: string) => [
+      { host: 'fw-01', words: 'not reachable', tone: 'bad-text', why: { task: 'Facts', msg } },
+    ];
+    const link = (msg: string) =>
+      render(<WhyList whys={why(msg)} />).container.querySelector('[data-host-key-help] a');
+    expect(link('ssh: Host key verification failed.')?.getAttribute('href')).toBe(
+      '/help/guide/credentials.md#host-keys-of-the-hosts-a-run-manages',
+    );
+    cleanup();
+    expect(link('Connection timed out')).toBeNull();
+  });
+
   it('the status line says rejected as the header does (AFS-309)', () => {
     const rejected = {
       ...run,

@@ -136,7 +136,10 @@ export function RunWithFields({
           ))}
         </select>
         <small id={`${id}-cred-hint`} className="muted">
-          None is allowed: hosts that need a password or key will be unreachable.
+          None is allowed: hosts that need a password or key will be unreachable.{' '}
+          <Link to={`${base.split('/').slice(0, 3).join('/')}/-/credentials`}>
+            Add a credential
+          </Link>
         </small>
       </div>
       <div className="field">
