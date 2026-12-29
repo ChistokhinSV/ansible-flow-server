@@ -204,6 +204,8 @@ when it connects: let such runs end before you restore, when you can.
 
 ## Upgrades and rollback
 
+From 1.3, follow [Upgrading from 1.3](upgrading.md) instead: it has these steps and more.
+
 1. **Finish or cancel the work first**: let going runs end, cancel queued and waiting ones, and turn
    schedules off, above all one-time ones. A backup with work under way can run that work a second
    time after a rollback (step 4). Then take a backup and verify your master key copy is stored safely outside the container/folder.
@@ -214,9 +216,14 @@ when it connects: let such runs end before you restore, when you can.
    - **Linux service**: unpack the new release bundle and run `sudo ./install.sh`.
 3. Forward-only database migrations run automatically on startup (`changes=` in the startup log);
    check `/readyz`. They are made all together or not at all: when the start is interrupted (a
-   killed container, a power cut), start the server again and they begin anew.
+   killed container, a power cut), start the server again and they begin anew. Start one server only: of two
+   started at the same moment on one PostgreSQL database, one can end with an error; start it again.
+   **Remote workers** of another version finish the job they have and then take none: start them with
+   the image of the server's version too, on their own data.
 4. **Rollback**: because database migrations are forward-only, stop the server, restore your
-   pre-upgrade backup into a clean data folder/database, and start the previous version.
+   pre-upgrade backup into a clean data folder/database, and start the previous version. An older
+   version does not start on the upgraded database: it stops with "corrupted migrations: previously
+   executed migration … is missing", and nothing is changed.
 
    **Versions before 2.0.0-rc.6 go on with the work the backup had under way**: queued runs start,
    and schedules that have passed fire, also when the newer version ran them already, so a real
@@ -230,37 +237,9 @@ when it connects: let such runs end before you restore, when you can.
 
 ### From 1.x: jobs that ran before and may be refused
 
-Version 2 stops before Ansible starts where a run could reach another device than you meant, say it
-went well when it did not, or lose something without a word. A schedule or a signed link that is
-refused for this [tells its people](notifications.md). After the upgrade, open each operation once and
-press **Launch** as far as its check, or run it in check mode, to see which of these it meets:
-
-- **Flows that run a playbook** ([what the server holds them to](import-playbooks.md)): the playbook
-  works on the controller (`localhost`, `delegate_to: localhost`, `local_action`): turn on **Its playbooks
-  may work on the controller**. It delegates to another device, uses `add_host` or `refresh_inventory`,
-  or names an include or a role only when it runs: take that out, or draw those tasks as steps of the
-  flow. It asks for a value (`vars_prompt`) without a default: add an input of that name. The operation
-  picks its devices by a pattern, or by a group of a dynamic inventory: name the devices. A schedule or
-  a signed link picks a device that is not in the inventory or outside the limit: take it out of the pick.
-- **Limits and host lists**: a limit with blanks that can be read in two ways, or a host list with a
-  pattern in it: write the names with commas between them.
-- **Inventories**: a file in the inventory folder that Ansible cannot read to its end (move it out, or
-  give it an ending Ansible skips, such as `.bak`); a host name that YAML reads as a number, a date or
-  yes/no (put it in quotes); a host range Ansible cannot read.
-- **Repository files**: the commit names files of a submodule or of Git LFS, which the server does not
-  have: bring them into the repository, or mark those that no run needs `export-ignore` in
-  `.gitattributes`.
-- **Flows**: a step carries a keyword that is not run and whose loss changes the run (`when`, `loop`,
-  `delegate_to`, `check_mode`, `no_log`, `until` and the like), or a join that holds back healthy hosts.
-  Open the flow: **Problems** names the step and the way out. A recovery wired to a playbook step's
-  failure ports is a warning only: no host ever gets there, the run stops and fails.
-- **Credentials**: more than one vault credential on an operation, or one that was deleted or cannot be
-  read any more: choose one that is there.
-- **Workers**: the operation asks for a worker that nobody registered.
-- **The API**: a real run started with a token at `/api/v2` sends the fingerprint of its plan
-  ([API](api-and-mcp.md)). Scripts at `/api/v1` and signed links need no change for this.
-- **Settings**: `AFS_GALAXY_URL` that is no address or has a password in it, and `AFS_CA_FILE` without a
-  certificate, stop the server's start and say so.
+[Upgrading from 1.3](upgrading.md) has all the steps, the security faults to look after, what stops
+working and what looks different. The jobs that 2.0 refuses are
+[listed there](upgrading.md#jobs-that-may-be-refused).
 
 The [API reference](/docs/api) lists every operational and administrative endpoint and who may call
 it.

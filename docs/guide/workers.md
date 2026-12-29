@@ -39,11 +39,11 @@ Operations name the workers and tags their runs go to (see
 
 | Worker     | State                                                              | Tags     | Workspaces | Jobs   | Version | Last seen |
 | ---------- | ------------------------------------------------------------------ | -------- | ---------- | ------ | ------- | --------- |
-| server     | online                                                             | server   | all        | 1 of 4 | 1.4.1   | now       |
-| fw-01      | online                                                             | site-a   | Network    | 2 of 2 | 1.4.1   | 4 s ago   |
-| sw-edge-01 | offline, last seen 6 min ago                                       | site-a   | Network    | –      | 1.4.1   | 6 min ago |
-| dmz-1      | update needed: the server is 1.4.1. It takes no job until updated. | zone-dmz | all        | 0 of 2 | 1.4.0   | 9 s ago   |
-| lab-1      | draining: ends its 1 job, takes no new one.                        | lab      | Lab        | 1 of 3 | 1.4.1   | 2 s ago   |
+| server     | online                                                             | server   | all        | 1 of 4 | 2.0.1   | now       |
+| fw-01      | online                                                             | site-a   | Network    | 2 of 2 | 2.0.1   | 4 s ago   |
+| sw-edge-01 | offline, last seen 6 min ago                                       | site-a   | Network    | –      | 2.0.1   | 6 min ago |
+| dmz-1      | update needed: the server is 2.0.1. It takes no job until updated. | zone-dmz | all        | 0 of 2 | 2.0.0   | 9 s ago   |
+| lab-1      | draining: ends its 1 job, takes no new one.                        | lab      | Lab        | 1 of 3 | 2.0.1   | 2 s ago   |
 
 Each state is a word beside a mark, never a colour alone. A worker that is offline is also named in
 a note above the list. The page reads the list again every 15 seconds.
@@ -55,7 +55,7 @@ least one ticked) and its slots. **Register** then shows
 the command that starts it, for Docker or Podman, with the registration token inside it:
 
 ```sh
-docker run -d --name afs-worker --restart unless-stopped   -v /var/run/docker.sock:/var/run/docker.sock   -v afs-worker:/data   -e AFS_SERVER_URL=https://flows.example.com:8443   -e AFS_REGISTRATION_TOKEN=afsr_…   -e AFS_SERVER_FINGERPRINT=sha256:4F:9A:0C:…:21:7E   ghcr.io/chistokhinsv/ansible-flow-server:1.4.1 worker
+docker run -d --name afs-worker --restart unless-stopped   -v /var/run/docker.sock:/var/run/docker.sock   -v afs-worker:/data   -e AFS_SERVER_URL=https://flows.example.com:8443   -e AFS_REGISTRATION_TOKEN=afsr_…   -e AFS_SERVER_FINGERPRINT=sha256:4F:9A:0C:…:21:7E   ghcr.io/chistokhinsv/ansible-flow-server:2.0.1 worker
 ```
 
 - The server's address is its public address (`AFS_PUBLIC_URL`), so a worker on another machine

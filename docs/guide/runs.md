@@ -457,7 +457,7 @@ Each host of a run that ended gets one line:
   failure: the change did not land. **Choose hosts by reason…** lists it under **Rolled back**
   (or **Rolled back, recovery failed or not verified**), never ticked by itself.
 - **The end it reached** follows the line when it says more than the outcome (`changed ·
-  upgraded`). Flows made with a designer older than 1.4 have no result labels and no verifying
+  upgraded`). Flows made with a designer older than 2.0 have no result labels and no verifying
   steps: every end counts by its title, and every rollback reads "recovery not verified".
 - **Why**, in one line, follows a failed or unreachable host's line: what the failing task
   reported (secrets masked, at most 300 characters). Where Ansible said only that a command

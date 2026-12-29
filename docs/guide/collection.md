@@ -10,8 +10,10 @@ workspaces, projects, credentials, operations, schedules and grants as code.
 ansible-galaxy collection install chistokhinsv.ansible_flow
 ```
 
-The collection's version goes with the server's: 2.0 needs a server of 2.0 or newer, and stops before it
-changes anything on an older one. With a 1.3 server, install 1.3.1.
+The collection's version goes with the server's, so **upgrade both together**: 2.0 needs a server of 2.0
+or newer, and stops before it changes anything on an older one. With a 1.3 server, install 1.3.1. Against a
+2.0 server, 1.3.1 can only start and read runs (`run`, `run_info`); its other modules and its lookup end
+with `410 gone` ([Upgrading from 1.3](upgrading.md#the-ansible-collection)).
 
 ```yaml
 - hosts: localhost

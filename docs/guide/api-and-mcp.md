@@ -33,25 +33,28 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
   `GET /api/v2/runs?operation=<id>`. A run started through a published operation has its title in
   `published`, and `GET /api/v2/operations/<id>/publication` answers `publication` (`null` when
   the operation is not published). Search results have the kinds `operation` and
-  `published-operation`. The names from before 1.4 (`config`, `action`) are gone at `/api/v2`: a
+  `published-operation`. The names of 1.3 (`config`, `action`) are gone at `/api/v2`: a
   run list asked with `?config=` is refused (400) with the new name.
 - **Versions**: the API is `/api/v2`. `/api/v1` keeps only what 1.3 clients and older parts of
   the system still need, and is removed in 2.1:
-  - the 14 routes a 1.3 client uses, at their 1.3 addresses and in their 1.3 answers:
+  - 14 routes that start and follow runs, at their 1.3 addresses and in their 1.3 answers. A 1.3 script
+    that uses only these goes on; of the 1.3 collection only `run` and `run_info` do
+    ([Upgrading from 1.3](upgrading.md#scripts-that-call-the-api)):
     `GET /api/v1/runs` (with `?config=`), `/runs/<id>` with its `/view`, `/approvals`,
     `/output`, `/events` and `/hosts`, `/workspaces/<id>/projects`,
     `/projects/<id>/launch-configs`, `/launch-configs/<id>`, `POST /launch-configs/<id>/launch`,
     `POST /actions/<id>/run`, and `GET /actions/runs/<id>` with its `/events`. They run on the
     same rights, plans, scopes and approvals as `/api/v2`, and answer only the fields 1.3 knew:
     a run names its `config` and `action`, each host says `putBack` (true only when it rolled
-    back and its recovery was verified), and what is new since 1.4 is left out. An answer 1.3
+    back and its recovery was verified), and what is new in 2.0 is left out. An answer 1.3
     cannot say truthfully, such as a host whose failure the flow handled, is refused (409
     `unrepresentable`): ask `/api/v2` for it. A `?config=` the server does not know is refused
     (400), never read as every run;
   - the worker protocol, git push hooks, the sign-in methods and the identity provider's
     callback, and `GET /api/v1/meta`.
 
-  Every other `/api/v1` address answers 410 with `movedTo`, its `/api/v2` address; nothing runs.
+  Every other `/api/v1` address answers 410 with `movedTo`, its `/api/v2` address; nothing runs. That holds
+  for the new names too: `/api/v1/operations/…` is an address of `/api/v2` only.
   A page of the server left open over the upgrade is told to be reloaded.
   Every `/api/v1` answer carries `Deprecation: true`. **Govern › Settings › Upgrade report** lists
   who still calls `/api/v1`: each route and caller (a token by its name and owner), how often and

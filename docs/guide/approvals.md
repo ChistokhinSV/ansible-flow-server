@@ -55,7 +55,7 @@ Before you decide, each gate shows what happens next:
 
 - **Approve**: "The run continues now with Upgrade": the step the hosts go to next.
 - **Reject**: "The run takes its rejected path: Notify on-call › Open a ticket, then ends". Runs
-  that reached their approval before 1.4 name only the first step of that path.
+  that reached their approval on 1.3 name only the first step of that path.
 - **If nobody decides (`settings.timeout`)**: when an approval step configures `settings.timeout`
   and nobody decides in time, the gate times out and sends waiting hosts through its **`timeout`
   port, or through `rejected` when `timeout` is not wired**. A gate with no timeout says it has no
@@ -114,7 +114,7 @@ Before you decide, each gate shows what happens next:
   approval keeps the facts it was decided on, with their version and the check they compare with.
 - **Message**: the step's message, like the summary rendered by the run with its values and shown
   as Markdown and HTML (sanitised the same way, the run's secret values masked). Flows made with a
-  designer before 1.4.0-rc.9, and approvals the run had not reached, show the message as written.
+  designer before 2.0, and approvals the run had not reached, show the message as written.
   Emails, webhooks and the MCP tools give it as text.
 
 ### The summary a flow computes
