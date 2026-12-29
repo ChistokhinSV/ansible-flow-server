@@ -177,12 +177,18 @@ function CronPreview({ times }: { times?: string[] }) {
 const passed = (s: Schedule): boolean =>
   s.kind === 'once' && !!s.onceAt && Date.parse(s.onceAt) <= Date.now();
 
-/** What a schedule that is not on is: done (it fired), off (its time went by, or its flow did). */
+/** What a schedule that is not on is: done (it fired), off (its time went by without a run, or its flow did). */
 const offWord = (s: Schedule): 'done' | 'off' | 'paused' => {
   if (s.kind !== 'once') return 'paused';
   if (s.offWhy) return 'off';
   // Fired for the time it has: one fired before and given a new time since waits for that.
-  if (s.last && s.onceAt && Date.parse(s.last.at) >= Date.parse(s.onceAt)) return 'done';
+  if (
+    s.last &&
+    s.last.result !== 'skipped' &&
+    s.onceAt &&
+    Date.parse(s.last.at) >= Date.parse(s.onceAt)
+  )
+    return 'done';
   return passed(s) ? 'off' : 'paused';
 };
 

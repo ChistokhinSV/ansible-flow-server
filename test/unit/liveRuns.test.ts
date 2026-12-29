@@ -451,6 +451,19 @@ describe('keeping runs', () => {
     expect(await pruneRuns(db, { days: 90, perFlow: 2 }, outputFile, now)).toBe(0);
   });
 
+  it('gives no number twice, also when a clean-up left no run (R5T7-4)', async () => {
+    const who = { id: 'u', login: 'dana' };
+    const now = new Date(Date.now() + 100 * 24 * 60 * 60 * 1000);
+    const last = await queue.enqueue(launchOf('n.flow.yaml'), {}, who);
+    await queue.cancel(last.id, 'dana');
+    await database.db.deleteFrom('run').where('id', '!=', last.id).execute();
+    expect(await pruneRuns(database.db, { days: 90, perFlow: 2 }, outputFile, now)).toBe(1);
+    const next = await queue.enqueue(launchOf('n.flow.yaml'), {}, who);
+    expect(next.number).toBe(last.number + 1);
+    await queue.cancel(next.id, 'dana');
+    expect((await queue.relaunch(next.id, who))?.number).toBe(last.number + 2);
+  });
+
   it('keeps a run that waited long from its end, by days and by the count of its flow', async () => {
     const db = database.db;
     await db.deleteFrom('run').execute();

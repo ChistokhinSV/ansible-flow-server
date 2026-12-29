@@ -15,6 +15,9 @@ outcomes; editors (`rw` on the flow) add, edit, pause and delete schedules, and 
 - **Pausing**: **Pause** stops a schedule until **Resume**, a one-time one too while its time is ahead.
   A one-time schedule whose time went by while it was paused reads **off** and did not run. **Change**
   with a new time turns on one that is **done** or **off**; one that is **paused** stays paused.
+- **Its time has come, but its run is not made yet** (the server is still reading the project's
+  repository): until then the schedule can be paused, deleted or given another time, and nothing
+  runs; the schedule and the audit log then say who did it. Any other change is used by that very run.
 - **Deleting** a schedule asks first; afterwards the focus is on the **Schedules** heading and a
   screen reader hears which schedule was deleted. After **Add schedule**, **Save** or **Cancel** the
   focus goes back to the button that opened the form (**Add schedule**, or the schedule's
@@ -54,6 +57,10 @@ outcomes; editors (`rw` on the flow) add, edit, pause and delete schedules, and 
   missed too: it is started after the server is back (about a minute later when the server was
   killed), or skipped, as you chose. It is recorded as missed and not run when the schedule was
   changed meanwhile, or when the server stopped a second time in the middle of the same fire.
+- **A git source that does not answer** holds up only the schedules of its own project. A fire that
+  is started more than two minutes late counts as missed, whatever the reason, and a run always shows
+  the time it was really made. Times that pass while an earlier one of the same schedule is being
+  started, or while the server is down, are one catch-up run, not one each.
 - **The server's clock was ahead and is set right**: a repeating schedule that fired meanwhile goes
   on from its next time by the clock of now, and the server's log names it. A time that the clock
   jumped over is a missed one, and a skipped fire says that it was the clock.

@@ -30,7 +30,7 @@ import { changersJson, type LaunchedThrough } from '../approvals/shapers';
 import type { Gate, RunChanger } from '../approvals/types';
 import { recordAudit } from '../audit/store';
 import type { Schema } from '../db/schema';
-import { getSetting, setSetting } from '../db/settings';
+import { getSetting, setSetting, topNumberKey } from '../db/settings';
 import { inventoryProblem, inventoryTextAt } from '../inventories/store';
 import { DRAFT_PREFIX } from '../launch/dev';
 import type { RunPlan } from '../launch/plan';
@@ -663,6 +663,21 @@ const LOOK_GAP_MS = 2 * 60_000;
 const LOOK_WRITE_MS = 25_000;
 /** `worker_wait_from` of a run that waits for its project's place alone. */
 const HELD = 'held';
+/** R5T7-5: a queued run made this much after now was made while the clock was ahead. */
+const AHEAD_MS = 60_000;
+
+/** The number of a project's next run. AFS-343: scenario checks count down from -1. */
+async function nextNumber(trx: Db, project: string): Promise<number> {
+  const last = await trx
+    .selectFrom('run')
+    .select((eb) => eb.fn.max('number').as('n'))
+    .where('project_id', '=', project)
+    .where('number', '>', 0)
+    .executeTakeFirst();
+  return (
+    Math.max(Number(last?.n ?? 0), Number(await getSetting(trx, topNumberKey(project))) || 0) + 1
+  );
+}
 /** What choosing among the queued runs reads: not their inputs or what the canvas shows of them. */
 const QUEUED = [
   'id',
@@ -1277,19 +1292,12 @@ export class RunQueue {
     plan?: RunPlan,
   ): Promise<Run> {
     return this.locked(async (trx) => {
-      const last = await trx
-        .selectFrom('run')
-        .select((eb) => eb.fn.max('number').as('n'))
-        .where('project_id', '=', launch.project)
-        // AFS-343: scenario checks count down from -1; the first run is #1 after them too.
-        .where('number', '>', 0)
-        .executeTakeFirst();
       const id = randomUUID();
       const at = iso(now);
       const targets = await this.targetsFor(trx, launch.operation);
       const row: Row = {
         id,
-        number: Number(last?.n ?? 0) + 1,
+        number: await nextNumber(trx, launch.project),
         project_id: launch.project,
         config_id: launch.operation,
         config_name: configName ?? null,
@@ -2649,13 +2657,6 @@ export class RunQueue {
       if (!old) return undefined;
       // AFS-471: under the lock, so of several sent at once one starts.
       if (plan) await this.noRerunGoing(id, plan.limitHosts, trx);
-      const last = await trx
-        .selectFrom('run')
-        .select((eb) => eb.fn.max('number').as('n'))
-        .where('project_id', '=', old.project_id)
-        // AFS-343: as in enqueue: scenario checks' numbers are below zero.
-        .where('number', '>', 0)
-        .executeTakeFirst();
       const fresh = randomUUID();
       const at = iso(now);
       // AFS-330: a run again is a new launch: the targets its configuration gives now.
@@ -2676,7 +2677,7 @@ export class RunQueue {
       const row: Row = {
         ...old,
         id: fresh,
-        number: Number(last?.n ?? 0) + 1,
+        number: await nextNumber(trx, old.project_id),
         ...(plan
           ? {
               commit_id: plan.commit,
@@ -3084,6 +3085,51 @@ export class RunQueue {
   }
 
   /**
+   * R5T7-5: runs queued while the server's clock was ahead would wait behind every later one once
+   * the clock is right, on a busy server for as long as it was ahead. Their times move back
+   * together, so that the newest of them was made now.
+   */
+  private async clockSetBack(trx: Db, now: Date): Promise<void> {
+    const ahead = iso(new Date(now.getTime() + AHEAD_MS));
+    const rows = await trx
+      .selectFrom('run')
+      .select([
+        'id',
+        'created_at',
+        'queued_at',
+        'target_since',
+        'target_held_since',
+        'worker_wait_from',
+      ])
+      .where('state', '=', 'queued')
+      .where((eb) => eb.or([eb('created_at', '>', ahead), eb('queued_at', '>', ahead)]))
+      .execute();
+    if (!rows.length) return;
+    const newest = Math.max(
+      ...rows.flatMap((r) => [Date.parse(r.created_at), Date.parse(r.queued_at ?? '') || 0]),
+    );
+    const back = (at: string) =>
+      at > iso(now)
+        ? iso(new Date(Math.min(Date.parse(at) - newest + now.getTime(), now.getTime())))
+        : at;
+    for (const r of rows)
+      await trx
+        .updateTable('run')
+        .set({
+          created_at: back(r.created_at),
+          ...(r.queued_at ? { queued_at: back(r.queued_at) } : {}),
+          ...(r.target_since ? { target_since: back(r.target_since) } : {}),
+          ...(r.target_held_since ? { target_held_since: back(r.target_held_since) } : {}),
+          ...(r.worker_wait_from && r.worker_wait_from !== HELD
+            ? { worker_wait_from: back(r.worker_wait_from) }
+            : {}),
+        })
+        .where('id', '=', r.id)
+        .where('state', '=', 'queued')
+        .execute();
+  }
+
+  /**
    * AFS-330 (ADR-0041 §2): moves queued runs along their targets, and fails those no target took
    * within the queue wait. On the leases' ticker (serve.ts). A run moves one target at a time,
    * once the next target's condition held of the reached one for its wait without a break; each
@@ -3101,6 +3147,7 @@ export class RunQueue {
     const audits: { row: QueuedRow; move: Move; targets: RunTarget[] }[] = [];
     const failed: string[] = [];
     await this.locked(async (trx) => {
+      await this.clockSetBack(trx, now);
       const waitMinutes = this.settings().queueWaitMinutes;
       let state: { workers: WorkerSnap[]; places: Places };
       // Many runs change alike at once (a project gets a free place): written together.

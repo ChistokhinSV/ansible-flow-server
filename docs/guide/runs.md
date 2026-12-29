@@ -213,7 +213,8 @@ Queued runs execute up to `AFS_MAX_RUNS` (default `4`) on the server's built-in 
 **Runs › Queue** (`/runs/queue`) lists the queued runs you may see, oldest first: the run and its
 mode, the flow and operation with who launched it, **Where it may go** (its targets in order,
 the one it reached underlined, those not reached yet greyed), how long it **waits**, and **Why it
-waits** in one line. **Stop** is there for who may stop the run (operator on its flow); who may
+waits** in one line. Runs queued while the server's clock was ahead move back to their place, and to the
+time of now, once the clock is right. **Stop** is there for who may stop the run (operator on its flow); who may
 stop none of them gets no Stop column. A queued run's own page reads why it waits again every 15
 seconds, and its **Started** says **not yet**. Above the
 list, administrators see each worker with its free slots as boxes ("2 free", "full", "offline",

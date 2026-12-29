@@ -40,6 +40,8 @@ import { smtpForSending, webhookKey } from './notify/settings';
 import { Metrics } from './ops/metrics';
 import { settleRestored, unfinishedRestore } from './ops/restored';
 import { Git } from './projects/git';
+import { Packer } from './projects/pack';
+import { listProjects } from './projects/store';
 import { ProjectSync } from './projects/sync';
 import { lostReportOf } from './runs/contactRoutes';
 import { Executor, outputFileOf } from './runs/executor';
@@ -328,6 +330,7 @@ async function startHeld(
   let inventoryReads: InventoryReads | undefined;
   let metrics: Metrics | undefined;
   let retention: NodeJS.Timeout | undefined;
+  let packer: Packer | undefined;
   let stopPruning: () => Promise<unknown> = async () => undefined;
   const hub = new RunHub();
   let projects: ProjectSync | undefined;
@@ -985,7 +988,24 @@ async function startHeld(
       );
     };
     const prune = () => atLeisure(async () => pruneAll());
-    retention = setInterval(() => void prune(), 60 * 60 * 1000);
+    // R5T7-6: repositories grow by some small files a save.
+    packer = projects && new Packer(git, projects, log);
+    let packing: Promise<unknown> | undefined;
+    const pack = () => {
+      packing ??= listProjects(database.db)
+        .then((all) => packer?.tidy(all))
+        .catch((e) => log.error({ err: e }, 'Packing the repositories failed'))
+        .finally(() => {
+          packing = undefined;
+        });
+    };
+    retention = setInterval(
+      () => {
+        void prune();
+        pack();
+      },
+      60 * 60 * 1000,
+    );
     retention.unref();
 
     let reloadCertificate: (() => boolean) | undefined;
@@ -1089,6 +1109,7 @@ async function startHeld(
           clearInterval(sweep);
           clearInterval(leases);
           clearInterval(retention);
+          packer?.stop();
           redirect?.close();
           redirect?.closeAllConnections();
           await takingOver;
@@ -1117,6 +1138,7 @@ async function startHeld(
     clearInterval(sweep);
     clearInterval(leases);
     clearInterval(retention);
+    packer?.stop();
     redirect?.close();
     directories?.stop();
     await schedules?.stop().catch(() => undefined);

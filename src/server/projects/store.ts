@@ -2,6 +2,7 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { Kysely } from 'kysely';
 import type { Schema, SyncState } from '../db/schema';
+import { topNumberKey } from '../db/settings';
 import { open, seal } from '../secrets/crypto';
 import { elsewhereProblem } from '../secrets/gitBinding';
 import type { MasterKey } from '../secrets/masterKey';
@@ -529,6 +530,7 @@ export async function deleteProject(db: Db, id: string): Promise<void> {
       .where('run_id', 'in', (eb) => eb.selectFrom('run').select('id').where('project_id', '=', id))
       .execute();
     await trx.deleteFrom('run').where('project_id', '=', id).execute();
+    await trx.deleteFrom('setting').where('name', '=', topNumberKey(id)).execute();
     await trx.deleteFrom('scenario_check').where('project_id', '=', id).execute();
     // AFS-46: its AWX imports (what they made is in git and in its configurations).
     await trx.deleteFrom('awx_import').where('project_id', '=', id).execute();

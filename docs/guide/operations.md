@@ -128,6 +128,12 @@ so and removes what it had written. What a killed backup left (`.afs-backup-…`
 and the unfinished `.part` file beside the archive it was making) is removed by the next one, also
 when that has another name.
 
+**Repositories are packed by the server**: every save leaves a few small files in its project's
+repository (`repos` in the data folder), and one that has some thousands of them is packed within the
+hour, beside saves, pushes, backups and runs. Nothing is removed from the history. When the log says
+that a repository was not packed (it is very large), stop the server and run `git gc` on it as the
+account the server runs as.
+
 **A data folder copied by hand** must belong to the account the server runs as, with all that is in
 it (`chown -R`): git does not open repositories of another account. The pages then say so for each
 project; nothing is lost.

@@ -6,6 +6,12 @@ import type { Schema } from './schema';
 /** Where the installation's id is kept. */
 export const INSTANCE = 'instance.id';
 
+/**
+ * R5T7-4: the highest run number a project has had, kept when the runs that had it are cleaned up
+ * (runs/retention.ts): a number names one run for good, in the audit log too.
+ */
+export const topNumberKey = (project: string) => `run.number.${project}`;
+
 export async function getSetting(db: Kysely<Schema>, name: string): Promise<string | undefined> {
   const row = await db
     .selectFrom('setting')

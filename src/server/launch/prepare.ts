@@ -28,7 +28,7 @@ import {
   modelOfText,
 } from '../inventories/store';
 import { commentedSources, namesIndex } from '../inventory/ansibleNames';
-import { type Git, GitError, refProblem, type TreeEntry } from '../projects/git';
+import { type Git, GitError, NO_BRANCH, refProblem, type TreeEntry } from '../projects/git';
 import { followLinks } from '../projects/links';
 import { missingFiles } from '../projects/notHeld';
 import { getProject } from '../projects/store';
@@ -429,6 +429,14 @@ export async function prepareLaunch(
   if (request.ref && request.commit) return fail('Name a branch or a commit, not both', 'commit');
   const pinned = request.commit ?? (request.ref ? undefined : config.commit);
   const ref = request.ref ?? (request.commit ? undefined : config.gitRef);
+  // A source that could not be read just now is said, not hidden: the run would be of an older
+  // commit than the person thinks, on whichever branch. One that was read and lacks only the
+  // project's own branch has the others as they are; one hosted here is its own source.
+  const unread =
+    project.sync.state === 'error' &&
+    !(ref && (!project.gitUrl || project.sync.error?.startsWith(NO_BRANCH)))
+      ? `The project's repository cannot be read: ${project.sync.error ?? 'unknown'}`
+      : undefined;
   let commit: string;
   if (pinned) {
     const found = await fullCommit(deps.git, project.id, pinned);
@@ -437,6 +445,7 @@ export async function prepareLaunch(
   } else if (ref) {
     const problem = refProblem(ref);
     if (problem) return fail(problem, 'ref');
+    if (unread) return fail(unread);
     try {
       commit = await deps.git.resolve(project.id, ref);
     } catch (e) {
@@ -444,10 +453,8 @@ export async function prepareLaunch(
       return fail(e.message, 'ref');
     }
   } else {
-    // The project's own branch. A source that could not be read just now is said, not hidden:
-    // the run would be of an older commit than the person thinks.
-    if (project.sync.state === 'error')
-      return fail(`The project's repository cannot be read: ${project.sync.error ?? 'unknown'}`);
+    // The project's own branch.
+    if (unread) return fail(unread);
     if (!project.commit) return fail('The project has no commit yet: there is nothing to run');
     commit = project.commit;
   }
