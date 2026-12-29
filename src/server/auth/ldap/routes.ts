@@ -129,6 +129,8 @@ export function registerLdap(
         was,
         was && (await getDirectory(db, request.params.id)),
         Object.keys(DIRECTORY).map((k) => (k === 'bindPassword' ? 'hasBindPassword' : k)),
+        undefined,
+        change,
       );
       return updateDirectory(db, deps.key, request.params.id, change);
     }),

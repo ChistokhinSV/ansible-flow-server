@@ -1524,6 +1524,8 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       was,
       before,
       Object.keys(SETTINGS.properties).filter((k) => k !== 'was'),
+      undefined,
+      given,
     );
     // R1T6-2: what is not sent stays as it is, as the scope and the pin do: a client that did
     // not know of a switch turned an operation that was off on again.

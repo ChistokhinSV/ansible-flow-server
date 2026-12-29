@@ -666,11 +666,26 @@ export class Schedules {
   ): Promise<Schedule> {
     const before = await this.row(id);
     if (!before) throw new ScheduleError('not_found', 'No such schedule');
-    refuseChanged('The schedule', seen, of(before, new Date()), SETTINGS, (field, value) =>
-      // Handed on by id; the login and name are shown with it.
-      field === 'owner' && value && typeof value === 'object'
-        ? (value as { id?: unknown }).id
-        : value,
+    refuseChanged(
+      'The schedule',
+      seen,
+      of(before, new Date()),
+      SETTINGS,
+      (field, value) =>
+        // Handed on by id; the login and name are shown with it.
+        field === 'owner' && value && typeof value === 'object'
+          ? (value as { id?: unknown }).id
+          : value,
+      // The other kind's time goes with a change of kind.
+      {
+        ...change,
+        // As it is kept.
+        ...(change.onceAt && !Number.isNaN(Date.parse(change.onceAt))
+          ? { onceAt: iso(new Date(change.onceAt)) }
+          : {}),
+        ...(change.kind === 'once' ? { cron: null } : {}),
+        ...(change.kind === 'cron' ? { onceAt: null } : {}),
+      },
     );
     const config = await this.configs.get(before.config_id);
     if (!config) throw new ScheduleError('not_found', 'The schedule’s operation is gone');

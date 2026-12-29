@@ -18,6 +18,8 @@ let checked: { base: number; begun?: number }[];
 let questions: string[];
 let answer: boolean;
 let duringSave: (() => void) | undefined;
+/** The text as it is kept, a secret in it not hidden. */
+let stored: string | undefined;
 beforeEach(() => {
   version = 3;
   text = FIRST;
@@ -27,6 +29,7 @@ beforeEach(() => {
   questions = [];
   answer = false;
   duringSave = undefined;
+  stored = undefined;
   vi.stubGlobal('confirm', (question: string) => {
     questions.push(question);
     return answer;
@@ -54,6 +57,8 @@ beforeEach(() => {
       return reply(200, { inventory: inventory(), text, model: EMPTY, mayChange: true });
     if (key === 'POST /inventories/i1/changes') {
       const body = JSON.parse(String(init.body));
+      if (body.preview && body.base < version && body.text === stored)
+        return reply(200, { base: version, lines: [], files: [], model: EMPTY });
       if (body.base !== version)
         return reply(409, { error: 'changed', message: 'Somebody else saved it' });
       const begun = body.begun === undefined ? {} : { begun: body.begun };
@@ -139,6 +144,26 @@ describe('the YAML of a workspace inventory', () => {
     await lookedAt();
     expect(area().value).toBe(MINE);
     expect(document.querySelector('[data-newer-version]')).toBeTruthy();
+  });
+
+  it.each([
+    ['as typed', MINE, MINE],
+    [
+      'with a secret in it',
+      `${MINE}      token: fictional-one\n`,
+      `${MINE}      token: (hidden)\n`,
+    ],
+  ])('R6T6-3: %s, saved with its answer lost: it says it is saved', async (_n, mine, shown) => {
+    await open();
+    fireEvent.change(area(), { target: { value: mine } });
+    version = 4;
+    text = shown;
+    stored = mine;
+    await lookedAt();
+    await waitFor(() => expect(area().value).toBe(shown));
+    expect(document.querySelector('[data-newer-version]')).toBeNull();
+    expect(button('Save as a new version').disabled).toBe(true);
+    expect(await mayLeave()).toBe(true);
   });
 
   it('take back shows the newest version', async () => {

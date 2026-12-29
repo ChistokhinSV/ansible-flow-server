@@ -238,6 +238,7 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
             field === 'workspaces' && Array.isArray(value)
               ? value.map((w) => (w && typeof w === 'object' ? (w as { id?: unknown }).id : w))
               : value,
+          change,
         );
       const { before, after } = await registry.change(request.params.id, change);
       // Old and new, of what really changed (not every field the form sent).

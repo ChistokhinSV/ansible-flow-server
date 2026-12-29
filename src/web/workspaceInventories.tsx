@@ -5,7 +5,7 @@
 // the configuration.
 
 import type { InventoryChangeOp } from '@ansible-flow/core/inventory/plan';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type {
   InventoryPlanned,
   InventoryRead,
@@ -462,10 +462,27 @@ function YamlText({
   const [busy, setBusy] = useState(false);
   const land = useFocusLanding();
   const area = useRef<HTMLTextAreaElement>(null);
-  const changed = !!typed && typed.text !== typed.of;
+  // R6T6-3: what is typed is what is saved: a save whose answer was lost, most often.
+  const changed = !!typed && typed.text !== typed.of && typed.text !== newest.text;
   const moved = changed && base < newest.version;
   useUnsaved(changed || !!note.trim());
   const dynamic = !!inventory.dynamic;
+  // The newest version may be this very text, a secret typed in it hidden there: the server knows.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once for each version that comes
+  useEffect(() => {
+    if (!moved || !typed) return;
+    const { text: asked, base: from } = typed;
+    workspaceInventoryApi.preview(inventory.id, { base: from, text: asked }).then(
+      (p) => {
+        if (p.lines.length || p.base <= from) return;
+        setTyped((now) => (now?.text === asked && now.base === from ? undefined : now));
+        setSaved({ version: p.base, lines: [] });
+        setProblem(undefined);
+      },
+      // Another text is stored, or it is not known: the notice stays.
+      () => undefined,
+    );
+  }, [moved, newest.version]);
   const run = async (save: boolean) => {
     setBusy(true);
     setProblem(undefined);
@@ -631,12 +648,18 @@ function YamlText({
       )}
       {saved && !checked && (
         <div className="notice" role="status" data-saved-lines>
-          <p>Saved as version {saved.version}:</p>
-          <ul>
-            {saved.lines.map((l) => (
-              <li key={l}>{l}</li>
-            ))}
-          </ul>
+          {saved.lines.length ? (
+            <>
+              <p>Saved as version {saved.version}:</p>
+              <ul>
+                {saved.lines.map((l) => (
+                  <li key={l}>{l}</li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <p>Version {saved.version} is what you typed: it is saved.</p>
+          )}
         </div>
       )}
     </section>

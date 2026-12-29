@@ -264,6 +264,8 @@ export function registerOidc(
         was,
         was && (await getProvider(db, request.params.id)),
         Object.keys(PROVIDER).map((k) => (k === 'clientSecret' ? 'hasSecret' : k)),
+        undefined,
+        change,
       );
       return withRedirect(request)(await updateProvider(db, deps.key, request.params.id, change));
     }),
