@@ -104,7 +104,7 @@ export async function tellNotLaunched(
     db,
     { kind, message, dedupe: `${kind}:${by.id}:${by.changed}:${told.off ? 'off:' : ''}${cause}` },
     to,
-    { place: flow, missing, named: true },
+    { place: flow, missing, named: true, unasked: true },
   );
 }
 

@@ -366,6 +366,8 @@ for (const [name, config] of databases) {
         token[login] = (await createToken(db(), ids[login] as string, { name: 't' })).token;
       const managers = await createGroup(db(), { name: 'managers' });
       await setMembers(db(), managers.id, [ids.gail as string]);
+      const board = await createGroup(db(), { name: 'change-board' });
+      await setMembers(db(), board.id, [ids.approver as string]);
       const give = (login: string, level: 'ro' | 'operator' | 'rw' | 'approve') =>
         createGrant(db(), net.id, { user: login, level }, 'dana');
       await give('wanda', 'rw');

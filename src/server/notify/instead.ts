@@ -65,13 +65,21 @@ export async function tell(
   db: Db,
   event: Event,
   to: Outgoing[],
-  or: { place: FlowPlace; owner?: string; missing: string; named: boolean },
+  or: {
+    place: FlowPlace;
+    owner?: string;
+    missing: string;
+    named: boolean;
+    /** Nobody chose to hear of it: with no mail set, "told to nobody" is nothing to keep. */
+    unasked?: true;
+  },
 ): Promise<void> {
   if (to.length) {
     await enqueue(db, event, to);
     return;
   }
-  const quiet = !or.named && !(await smtpSettings(db));
+  const mail = !!(await smtpSettings(db));
+  const quiet = !or.named && !mail;
   const found = await insteadOf(db, or.place, or.owner);
   const instead = quiet ? found.to.filter((p) => p.channel !== 'email') : found.to;
   if (instead.length)
@@ -86,7 +94,7 @@ export async function tell(
       },
       instead,
     );
-  else if (!quiet)
+  else if (!quiet && (mail || !or.unasked))
     await enqueue(
       db,
       {
