@@ -62,6 +62,19 @@ describe('1.3.1 shapes', () => {
     }
   });
 
+  it('R6T5-3: a host a rollback took to a good end is failed and ok, as 1.3.1 said it', () => {
+    const cases = fixture<{ handled: { given: object; v1: object }[] }>('outcomes.json').handled;
+    for (const c of cases)
+      for (const shape of ['runHosts', 'ActionProgress'] as const) {
+        const said = answer131(shape, {
+          hosts: [{ name: 'fw-01', outcome: 'failed', ok: false, ...c.given }],
+        }) as { hosts: object[] };
+        expect(said.hosts, JSON.stringify(c.given)).toEqual([
+          { name: 'fw-01', outcome: 'failed', ...c.v1 },
+        ]);
+      }
+  });
+
   it('what 1.3.1 cannot say is refused, never answered wrongly', () => {
     const cases = fixture<{ unrepresentable: { given: object }[] }>(
       'outcomes.json',

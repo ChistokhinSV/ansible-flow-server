@@ -44,9 +44,10 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
     `POST /actions/<id>/run`, and `GET /actions/runs/<id>` with its `/events`. They run on the
     same rights, plans, scopes and approvals as `/api/v2`, and answer only the fields 1.3 knew:
     a run names its `config` and `action`, each host says `putBack` (true only when it rolled
-    back and its recovery was verified), and what is new since 1.4 is left out. An answer 1.3
-    cannot say truthfully, such as a host whose failure the flow handled, is refused (409
-    `unrepresentable`): ask `/api/v2` for it. A `?config=` the server does not know is refused
+    back and its recovery was verified), and what is new since 1.4 is left out. A host that failed
+    and that a rollback took to a good end is `failed` with `ok: true`, as before; `ok` is false when
+    its recovery failed. A value 1.3 had no word for is refused (409 `unrepresentable`): ask
+    `/api/v2` for it. A `?config=` the server does not know is refused
     (400), never read as every run;
   - the worker protocol, git push hooks, the sign-in methods and the identity provider's
     callback, and `GET /api/v1/meta`.
