@@ -19,7 +19,9 @@ import {
   Pair,
   parseDocument,
   Scalar,
+  visit,
   YAMLMap,
+  YAMLSeq,
 } from 'yaml';
 import { hostsOf, type InventoryNames } from '../actions/store';
 import { patternWords } from './hostNames';
@@ -238,6 +240,49 @@ export async function readPlaybook(
   return out;
 }
 
+/** Whether something else in the file may stand for a part of this one. */
+function anchored(n: unknown): boolean {
+  if (isMap(n)) return !!n.anchor || n.items.some((p) => anchored(p.key) || anchored(p.value));
+  if (isSeq(n)) return !!n.anchor || n.items.some(anchored);
+  return isScalar(n) && !!n.anchor;
+}
+
+/**
+ * R5T2-4: a file as Ansible reads it: of a key written twice the last one counts (it only warns),
+ * and every merge (`<<`) does, the last one first.
+ */
+function asAnsible(text: string, lineCounter?: LineCounter): Document {
+  const of = parseDocument(text, {
+    ...(lineCounter ? { lineCounter } : {}),
+    uniqueKeys: false,
+    logLevel: 'silent',
+  });
+  visit(of, {
+    Map(_, map) {
+      const last = new Map<unknown, Pair>();
+      for (const p of map.items) if (isScalar(p.key)) last.set(p.key.value, p as Pair);
+      const count = map.items.filter((p) => isScalar(p.key)).length;
+      if (last.size === count) return undefined;
+      const merges = map.items.filter((p) => isScalar(p.key) && p.key.value === '<<');
+      const merge = last.get('<<');
+      if (merge && merges.length > 1) {
+        const all = new YAMLSeq();
+        all.items = merges.map((p) => p.value).reverse();
+        merge.value = all;
+      }
+      map.items = map.items.filter((p, i) => {
+        if (!isScalar(p.key) || last.get(p.key.value) === p) return true;
+        if (p.key.value === '<<' || !anchored(p.value)) return false;
+        // Its anchors are read elsewhere: it stays, under a name that nothing reads.
+        p.key = new Scalar(`(written again) ${i}`);
+        return true;
+      });
+      return undefined;
+    },
+  });
+  return of;
+}
+
 /**
  * Follows playbooks, roles and task files into `out`. With `code` (a step's own role or tasks),
  * a delegation is noted for the caller to work out; without, it is refused.
@@ -316,7 +361,7 @@ function codeReader(
       return undefined;
     }
     const lines = new LineCounter();
-    const of = parseDocument(text, { lineCounter: lines });
+    const of = asAnsible(text, lines);
     if (of.errors.length) {
       out.refused.push(`${file} is not YAML that can be read`);
       return undefined;
@@ -463,7 +508,7 @@ function codeReader(
   const looseFile = async (file: string, why: string) => {
     if (seen.has(file) || seen.has(`loose ${file}`)) return;
     seen.add(`loose ${file}`);
-    const of = parseDocument((await read(file)) ?? '');
+    const of = asAnsible((await read(file)) ?? '');
     if (isMap(of.contents))
       for (const p of of.contents.items) {
         const name = text(p.key) ?? '';
