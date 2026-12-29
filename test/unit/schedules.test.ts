@@ -590,6 +590,222 @@ for (const [name, config] of databases) {
       });
     });
 
+    describe('R5T7: a git host that does not answer', () => {
+      const add = async (name: string, more: object = {}, config = configId) => {
+        const id = (
+          await call('rita', 'POST', `/operations/${config}/schedules`, {
+            name,
+            kind: 'once',
+            onceAt: new Date(Date.now() + 3_600_000).toISOString(),
+            mode: 'real',
+            overlap: 'queue',
+            ...more,
+          })
+        ).json().id as string;
+        made.push(id);
+        return id;
+      };
+      const row = (id: string) =>
+        db().selectFrom('schedule').selectAll().where('id', '=', id).executeTakeFirstOrThrow();
+      const fires = async (id: string) =>
+        (await listAudit(db(), { action: 'schedule.fire' })).entries.filter(
+          (e) => e.object?.id === id,
+        );
+      /** A server that waits for the source of one project until `answer`. */
+      const silent = () => {
+        let asked: () => void = () => undefined;
+        let answer: () => void = () => undefined;
+        const reached = new Promise<void>((r) => {
+          asked = r;
+        });
+        const wait = new Promise<void>((r) => {
+          answer = r;
+        });
+        const server = new Schedules({
+          db: db(),
+          git,
+          queue,
+          log,
+          sync: {
+            sync: async (id: string) => {
+              if (id === project) {
+                asked();
+                await wait;
+              }
+              return sync.sync(id);
+            },
+          } as never,
+        });
+        return { server, reached, answer };
+      };
+      let other: string;
+      beforeAll(async () => {
+        const second = await createProject(
+          db(),
+          workspace,
+          { key: 'core', name: 'Core', gitUrl: source.dir, pollSeconds: 0 },
+          true,
+        );
+        await sync.sync(second.id);
+        other = (
+          await new LaunchConfigs(db(), git).create(second.id, {
+            name: 'Hello core',
+            flowFile: 'flows/hello.flow.yaml',
+            inventory: 'inventory/hosts.yaml',
+            inputs: { devices: ['fw-edge-01'] },
+          })
+        ).id;
+      });
+      afterAll(async () => {
+        vi.useRealTimers();
+        await db().deleteFrom('schedule').where('id', 'in', made).execute();
+      });
+      const made: string[] = [];
+      /** As `due`, with the time a one-time schedule was given. */
+      const come = async (id: string, minutes = 0) => {
+        await due(id, minutes);
+        await db()
+          .updateTable('schedule')
+          .set((eb) => ({ once_at: eb.ref('next_at') }))
+          .where('id', '=', id)
+          .where('kind', '=', 'once')
+          .execute();
+      };
+
+      it('delays the schedules of its own project only, again and again (R5T7-1)', async () => {
+        const mine = await add('Behind a silent host');
+        const theirs = await add('Elsewhere', { kind: 'cron', cron: '0 3 * * *' }, other);
+        // The silent one first, as the database may give them.
+        await come(mine, 1);
+        await come(theirs);
+        const { server, reached, answer } = silent();
+        server.start(50);
+        try {
+          await reached;
+          await expect.poll(async () => (await runsOf(theirs)).length, { timeout: 5000 }).toBe(1);
+          await come(theirs);
+          await expect.poll(async () => (await runsOf(theirs)).length, { timeout: 5000 }).toBe(2);
+          expect(await runsOf(mine)).toHaveLength(0);
+        } finally {
+          answer();
+          await expect.poll(async () => (await runsOf(mine)).length, { timeout: 5000 }).toBe(1);
+          await server.stop();
+        }
+        await call('rita', 'DELETE', `/operations/${other}/schedules/${theirs}`);
+      });
+
+      it('is late when it is started late: skipped, or run with the time it is made (R5T7-1)', async () => {
+        const once = await add('Late, once');
+        const skip = await add('Late, skip', { missed: 'skip' });
+        const behind = await add('Late, behind it', { missed: 'skip' });
+        await come(skip, 0.3);
+        await come(once, 0.2);
+        await come(behind, 0.1);
+        const { server, reached, answer } = silent();
+        // It ran before they were due.
+        let steady = 0;
+        server.clock = () => steady;
+        await server.tick(new Date(Date.now() - 60_000));
+        steady = 60_000;
+        const ticking = server.tick();
+        await reached;
+        vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 5 * 60_000 });
+        const from = new Date().toISOString();
+        answer();
+        await ticking;
+        vi.useRealTimers();
+        for (const id of [skip, behind]) {
+          expect(await runsOf(id)).toHaveLength(0);
+          expect(await row(id)).toMatchObject({
+            last_result: 'skipped',
+            last_detail: expect.stringContaining('could not start it in time'),
+          });
+        }
+        const [run] = await runsOf(once);
+        expect(String(run?.created_at) >= from).toBe(true);
+      });
+
+      it('one due and not started is turned off, deleted or changed (R5T7-1)', async () => {
+        const off = await add('Turned off');
+        const waits = await add('Turned off as it waits');
+        const gone = await add('Deleted');
+        const moved = await add('Given another time');
+        const nightly = await add('Nightly', { kind: 'cron', cron: '0 3 * * *' });
+        const tamed = await add('Made a check');
+        const ids = [off, gone, moved, nightly, tamed];
+        // Each is taken by a server of its own, and waits for the source.
+        const servers: ReturnType<typeof silent>[] = [];
+        const ticks: Promise<unknown>[] = [];
+        for (const id of ids) {
+          await come(id);
+          const s = silent();
+          servers.push(s);
+          ticks.push(s.server.tick());
+          await s.reached;
+        }
+        await come(waits);
+        const shown = (await call('rita', 'GET', at())).json();
+        for (const id of [off, waits])
+          expect(shown.find((s: { id: string }) => s.id === id)).toMatchObject({
+            enabled: true,
+            next: expect.any(String),
+          });
+        for (const id of [off, waits, nightly]) {
+          const r = await call('rita', 'PATCH', at(`/${id}`), { enabled: false });
+          expect(r.statusCode, r.body).toBe(200);
+          expect(r.json()).toMatchObject({
+            enabled: false,
+            last: { result: 'skipped', detail: expect.stringMatching(/rita turned it off before/) },
+          });
+        }
+        expect((await call('rita', 'DELETE', at(`/${gone}`))).statusCode).toBe(204);
+        const onceAt = new Date(Date.now() + 86_400_000).toISOString();
+        expect((await call('rita', 'PATCH', at(`/${moved}`), { onceAt })).statusCode).toBe(200);
+        expect((await call('rita', 'PATCH', at(`/${tamed}`), { mode: 'check' })).statusCode).toBe(
+          200,
+        );
+        for (const s of servers) s.answer();
+        await Promise.all(ticks);
+        await schedules.tick();
+        for (const id of [off, waits, gone, moved, nightly])
+          expect(await runsOf(id)).toHaveLength(0);
+        for (const id of [off, waits, moved, nightly]) expect(await fires(id)).toHaveLength(1);
+        expect(await row(moved)).toMatchObject({ enabled: 1, next_at: onceAt, firing_json: null });
+        // Saved before it started: it runs as it was saved.
+        const runs = await runsOf(tamed);
+        expect(runs.map((r) => r.mode)).toEqual(['check']);
+        // One whose time has passed is not turned on again without another time.
+        expect(
+          (await call('rita', 'PATCH', at(`/${off}`), { enabled: true })).json(),
+        ).toMatchObject({ field: 'onceAt' });
+        for (const id of [moved, nightly]) await call('rita', 'DELETE', at(`/${id}`));
+      });
+
+      it('saving one that is due and not taken yet keeps that fire (R5T7-3)', async () => {
+        const nightly = await add('Backup', { kind: 'cron', cron: '0 3 * * *' });
+        const once = await add('Change window');
+        const other = await add('Weekly', { kind: 'cron', cron: '0 3 * * 0' });
+        for (const id of [nightly, once, other]) await come(id);
+        for (const id of [nightly, once]) {
+          const r = await call('rita', 'PATCH', at(`/${id}`), {
+            name: `Renamed ${id.slice(0, 6)}`,
+          });
+          expect(r.statusCode, r.body).toBe(200);
+        }
+        await call('rita', 'PATCH', at(`/${other}`), { cron: '0 4 * * 0' });
+        await schedules.tick();
+        for (const id of [nightly, once]) expect(await runsOf(id)).toHaveLength(1);
+        // Its rule is another one: that time does not run, and this is said.
+        expect(await runsOf(other)).toHaveLength(0);
+        expect(await row(other)).toMatchObject({
+          last_result: 'skipped',
+          last_detail: expect.stringContaining('rita gave it another time'),
+        });
+        expect(await fires(other)).toHaveLength(1);
+        for (const id of [nightly, other]) await call('rita', 'DELETE', at(`/${id}`));
+      });
+    });
+
     it('fires at its time, not at the next half-minute look (AFS-139)', async () => {
       const soon = (
         await call('rita', 'POST', at(), {
