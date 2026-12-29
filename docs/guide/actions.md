@@ -95,7 +95,9 @@ main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when i
   it imports, are held to the same rule as the inventory's. A `group_by` whose group an input names
   is refused when that group sets an address or the way to a device; the same holds for a group named by
   a step's result when an input goes into that step and the devices are not all in the group already
-  (a lookup by site whose groups hold time servers goes on). One by the device's facts is
+  (a lookup by site whose groups hold time servers goes on). The variables of a dynamic inventory's
+  groups cannot be read before the run, so there both are refused, unless the name has a text of its own
+  that no known group has (`wave_{{ site }}`). One by the device's facts is
   fine, and so is one written out whose group has fixed ssh arguments that only say how to talk to a
   device (key algorithms, timeouts, host key checks). What `module_defaults` gives a task counts as
   written on it, and what a run keeps of a step (`<step>_result`, `afd_<step>__<output>`, a cached

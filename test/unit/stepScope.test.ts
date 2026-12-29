@@ -847,6 +847,46 @@ describe('the devices the steps reach on their own', () => {
       expect(await role(clean, {}, { inventory })).toBe('');
     });
 
+    it('a group of a dynamic inventory named by an input cannot be read (reggroup)', async () => {
+      const more = {
+        inventory: async () => ({ ...INVENTORY, dynamic: true }),
+        reading: async () => ({ unread: [], defs: {}, parents: {} }),
+      };
+      const by = (key: string, inventory = more) =>
+        reach(step('ansible.builtin.group_by', `{key: "${key}"}`), {}, {}, inventory);
+      const why =
+        /chosen by the input where, and the variables of a dynamic inventory's groups are known only/;
+      // The last can be `core`, a group it has.
+      for (const key of ['{{ where }}', '{{ where | lower }}', 'co{{ where | lower }}'])
+        expect(await by(key), key).toMatch(why);
+      for (const key of ['wave_{{ where }}', 'wave_{{ where | lower }}', 'core', '{{ os }}'])
+        expect(await by(key), key).toBe('');
+      expect(
+        await by('{{ where }}', {
+          ...more,
+          inventory: async () => ({ ...INVENTORY, dynamic: false }),
+        }),
+      ).toBe('');
+      // By a step's result the same: a name of its own goes on.
+      const role = (key: string) =>
+        reach(
+          ROLE,
+          {},
+          {
+            'roles/backup/tasks/main.yml': `- {command: "x {{ where }}", register: r}\n- group_by: {key: "${key}"}\n`,
+          },
+          more,
+        );
+      expect(await role('{{ r.stdout }}')).toMatch(
+        /result, .*where, and the variables of a dynamic/,
+      );
+      expect(await role('wave_{{ r.stdout }}')).toBe('');
+      // Without a device scope none of this is asked.
+      const doc = parse(step('ansible.builtin.group_by', '{key: "{{ where }}"}')) as FlowDocument;
+      const { inventory } = more;
+      expect(await stepDevicesOf({ doc, inputs: { where: 'core' }, inventory })).toEqual([]);
+    });
+
     it('a fixed choice and a word that is no variable stay (R5T2-5)', async () => {
       const old = step('ansible.builtin.group_by', '{key: old}');
       expect(await reach(old, {})).toBe('');
