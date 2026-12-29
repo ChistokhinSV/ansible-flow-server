@@ -12,8 +12,14 @@ import { hostsOf, type InventoryNames } from '../actions/store';
 import { hostNames, patternWords } from '../launch/hostNames';
 import { CONTROLLERS, type Run } from './queue';
 
-/** The file of a run's folder with the names it was started for (the designer's name for it). */
-export const WANTED_FILE = 'wanted.json';
+/**
+ * The file of a run's folder with the names it was started for. R6T5-1: never the designer's name
+ * for it (wanted.json) nor its AFD_WANTED: its runner writes the run's targets there as they are,
+ * and a pattern (`edge:!sw-edge-01`) then counted as a device the inventory does not have.
+ */
+export const WANTED_FILE = 'afs-wanted.json';
+/** What the server's own check says is an event of its own: the designer's says less of the names. */
+const NAMES_EVENT = 'afs_inventory';
 /** CR-S7: and the one with the counts its inputs are held to (AtMost). */
 export const AT_MOST_FILE = 'at-most.json';
 
@@ -26,7 +32,7 @@ and ends with success. ANSIBLE_INVENTORY_ANY_UNPARSED_IS_FAILED is no way out: i
 inventory folder for a README or a requirements.yml in it.
 
 What it says goes to the run's output and, as one event, to the run's events: unread (the files,
-each with the reason) or missing (names of AFD_WANTED, a JSON list in a file, that are neither a
+each with the reason) or missing (names of AFS_WANTED, a JSON list in a file, that are neither a
 host, a group nor a pattern that takes a host). missing is said also when it is empty: then every
 name is there, and nobody has to ask another way. With it, empty: the names that are groups without
 a host. Both are said again at the end: a name the run itself added (add_host, group_by) is no
@@ -243,7 +249,8 @@ class CallbackModule(CallbackBase):
         scrub = getattr(self._display, "_afd_scrub", None)
         if callable(scrub) and "unread" in event:
             event["unread"] = [{**u, "reason": scrub(u["reason"])} for u in event["unread"]]
-        line = json.dumps({"event": "inventory", **event, "ts": round(time.time(), 3)})
+        kind = "inventory" if "unread" in event else "afs_inventory"
+        line = json.dumps({"event": kind, **event, "ts": round(time.time(), 3)})
         try:
             with open(path, "a", encoding="utf-8") as f:
                 f.write(line + "\n")
@@ -252,7 +259,7 @@ class CallbackModule(CallbackBase):
 
     def _wanted(self) -> list[str]:
         try:
-            with open(os.environ["AFD_WANTED"], encoding="utf-8") as f:
+            with open(os.environ["AFS_WANTED"], encoding="utf-8") as f:
                 names = json.load(f)
         except (KeyError, OSError, ValueError):
             return []
@@ -397,10 +404,10 @@ export function missingSaid(events: string): NamesSaid {
       : [];
   const ever = new Set<string>();
   for (const line of events.split('\n')) {
-    if (!/"event": ?"inventory"/.test(line)) continue;
+    if (!line.includes(NAMES_EVENT)) continue;
     try {
       const e = JSON.parse(line) as { event?: string; missing?: unknown; empty?: unknown };
-      if (e.event === 'inventory' && Array.isArray(e.missing)) {
+      if (e.event === NAMES_EVENT && Array.isArray(e.missing)) {
         checked = true;
         out = names(e.missing);
         empty = names(e.empty);

@@ -242,8 +242,10 @@ press **Launch** as far as its check, or run it in check mode, to see which of t
   flow. It asks for a value (`vars_prompt`) without a default: add an input of that name. The operation
   picks its devices by a pattern, or by a group of a dynamic inventory: name the devices. A schedule or
   a signed link picks a device that is not in the inventory or outside the limit: take it out of the pick.
-- **Limits and host lists**: a limit with blanks that can be read in two ways, or a host list with a
-  pattern in it: write the names with commas between them.
+- **Limits and host lists**: a limit or a host list with blanks that can be read in two ways: write the
+  names with commas between them. A host list that is a pattern (`edge:!sw-edge-01`) runs as Ansible
+  reads it; it is refused only where the operation takes a set number of hosts or runs a playbook: name
+  the devices there.
 - **Inventories**: a file in the inventory folder that Ansible cannot read to its end (move it out, or
   give it an ending Ansible skips, such as `.bak`); a host name that YAML reads as a number, a date or
   yes/no (put it in quotes); a host range Ansible cannot read.

@@ -1551,9 +1551,9 @@ describe('AFS-472: a refused report, a lost answer, a full disk', () => {
         const dir = join(runsDir(request.storage, request.doc.flow.id), request.id as string);
         mkdirSync(dir, { recursive: true });
         await (await hooks.execute?.({ ...spec, env: {} } as never, {}, () => true))?.exit;
-        const asked = JSON.parse(readFileSync(join(dir, 'wanted.json'), 'utf8'));
+        const asked = JSON.parse(readFileSync(join(dir, 'afs-wanted.json'), 'utf8'));
         expect(asked).toEqual(['fw-01', 'README', 'sw-edge-01']);
-        const said = { event: 'inventory', missing: ['README'] };
+        const said = { event: 'afs_inventory', missing: ['README'] };
         writeFileSync(join(dir, 'events.jsonl'), `${JSON.stringify(said)}\n`);
         return { rc: 0 };
       },

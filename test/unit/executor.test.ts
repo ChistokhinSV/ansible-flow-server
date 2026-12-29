@@ -905,25 +905,33 @@ describe('a run', () => {
       seen.push(readFileSync(ex.outputFile(run.id), 'utf8'));
       return { run: await queue.get(run.id), view: await queue.view(run.id) };
     };
-    const well = await go({ event: 'inventory', missing: [], empty: ['spare'] }, ['fw-edge-01']);
+    const well = await go({ event: 'afs_inventory', missing: [], empty: ['spare'] }, [
+      'fw-edge-01',
+    ]);
     expect(well.run?.state, well.run?.error).toBe('succeeded');
     expect(well.view).not.toHaveProperty('skippedTargets');
     expect(well.view).not.toHaveProperty('neverReached');
     expect(seen[0]).toContain('No hosts in the group spare, so nothing ran there');
     // A name that is not there is no success, whatever the other reading says.
-    const gone = await go({ event: 'inventory', missing: ['spare'] }, ['fw-edge-01']);
+    const gone = await go({ event: 'afs_inventory', missing: ['spare'] }, ['fw-edge-01']);
     expect(gone.run).toMatchObject({
       state: 'failed',
       error: 'Not in the inventory Ansible read, so nothing ran there: spare',
     });
     // Nor is a run in which no host ran.
-    const none = await go({ event: 'inventory', missing: [], empty: ['fw-edge-01', 'spare'] }, []);
+    const none = await go(
+      { event: 'afs_inventory', missing: [], empty: ['fw-edge-01', 'spare'] },
+      [],
+    );
     expect(none.run).toMatchObject({
       state: 'failed',
       error: 'No host ran: fw-edge-01, spare have no hosts in the inventory',
     });
     // R4T2-6: said once, and the two halves agree.
-    const both = await go({ event: 'inventory', missing: ['fw-edge-01'], empty: ['spare'] }, []);
+    const both = await go(
+      { event: 'afs_inventory', missing: ['fw-edge-01'], empty: ['spare'] },
+      [],
+    );
     expect(both.run?.error).toBe(
       'No host ran: fw-edge-01 is not in the inventory, and spare has no hosts there',
     );
@@ -943,7 +951,7 @@ describe('a run', () => {
         };
         const execution = await hooks.execute?.({ ...spec, env: {} } as never, {}, () => true);
         await execution?.exit;
-        names = JSON.parse(readFileSync(join(dir, 'wanted.json'), 'utf8'));
+        names = JSON.parse(readFileSync(join(dir, 'afs-wanted.json'), 'utf8'));
         return { rc: 4, error: 'The run produced no events' };
       },
       {
@@ -969,10 +977,75 @@ describe('a run', () => {
     await ex.stop();
     delete queue.wantedOf;
     expect(names).toEqual(['fw-edge-01', 'sw-edge-01']);
-    expect(env?.AFD_WANTED).toBe('/afd-run/wanted.json');
+    expect(env?.AFS_WANTED).toBe('/afd-run/afs-wanted.json');
     expect(await queue.get(run.id)).toMatchObject({
       state: 'failed',
       error: 'Not started: Ansible could not read the inventory inventory/hosts.yaml to its end',
+    });
+  });
+
+  it('R6T5-1: a pattern is no device, whatever file and check of its own the designer has', async () => {
+    const go = async (devices: string, itsMissing: string[], ourMissing: string[]) => {
+      let asked: unknown;
+      const { ex } = executor(
+        async (request, hooks) => {
+          // As the designer's runner from 2.0.0 does: its own list, unless it is given one.
+          const its = (request as { wanted?: string[] }).wanted ?? [devices];
+          const dir = join(runsDir(request.storage, request.doc.flow.id), request.id as string);
+          mkdirSync(dir, { recursive: true });
+          writeFileSync(join(dir, 'wanted.json'), JSON.stringify(its));
+          const args = ['run', 'image', 'sh', '-c', 'ansible-playbook x'];
+          const spec = { command: 'docker', args, env: {} };
+          await (await hooks.execute?.(spec as never, {}, () => true))?.exit;
+          expect(JSON.parse(readFileSync(join(dir, 'wanted.json'), 'utf8'))).toEqual([]);
+          const ours = join(dir, 'afs-wanted.json');
+          asked = existsSync(ours) ? JSON.parse(readFileSync(ours, 'utf8')) : [];
+          const events = [
+            { event: 'afs_inventory', missing: ourMissing, empty: [] },
+            { event: 'inventory', missing: itsMissing },
+            { event: 'play', name: 'Start' },
+          ];
+          writeFileSync(
+            join(dir, 'events.jsonl'),
+            events.map((e) => `${JSON.stringify({ ts: 1, ...e })}\n`).join(''),
+          );
+          return {
+            summary: {
+              nodes: {},
+              outcome: {},
+              failures: [],
+              unreachable: [],
+              hosts: ['fw-edge-01'],
+              stoppedEarly: false,
+            },
+          };
+        },
+        {
+          engine: {
+            follow: (() => ({
+              terminate: () => {},
+              exit: Promise.resolve(0),
+              left: false,
+              notStarted: false,
+            })) as never,
+          },
+        },
+      );
+      const run = await launch({ inputs: { devices } });
+      await ex.start();
+      await ended(run.id);
+      await ex.stop();
+      return { asked, run: await queue.get(run.id), view: await queue.view(run.id) };
+    };
+    const well = await go('all:!sw-edge-01', ['all:!sw-edge-01'], []);
+    expect(well.run?.state, well.run?.error).toBe('succeeded');
+    expect(well.view).not.toHaveProperty('neverReached');
+    // A name of the pattern the inventory does not have is still no success.
+    const gone = await go('fw-edge-01:ghost', ['fw-edge-01:ghost'], ['ghost']);
+    expect(gone.asked).toContain('ghost');
+    expect(gone.run).toMatchObject({
+      state: 'failed',
+      error: 'Not in the inventory Ansible read, so nothing ran there: ghost',
     });
   });
 

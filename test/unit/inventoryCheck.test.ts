@@ -88,7 +88,7 @@ describe('the names a run is started for', () => {
 
 it('a name the run added itself is not missing at its end', () => {
   const said = (missing: string[], empty: string[] = []) =>
-    JSON.stringify({ event: 'inventory', missing, empty });
+    JSON.stringify({ event: 'afs_inventory', missing, empty });
   const more = { empty: [], checked: true };
   const lines = [said(['new-vm', 'ghost'])];
   expect(missingSaid(lines.join('\n'))).toEqual({
@@ -98,10 +98,13 @@ it('a name the run added itself is not missing at its end', () => {
   });
   lines.push(said(['ghost']));
   expect(missingSaid(lines.join('\n'))).toEqual({ missing: ['ghost'], added: ['new-vm'], ...more });
+  // R6T5-1: what a designer's own check says is about the targets as they are, patterns too.
+  const other = JSON.stringify({ event: 'inventory', missing: ['edge:!fw-01'] });
+  expect(missingSaid([...lines, other].join('\n')).missing).toEqual(['ghost']);
   // R4T2-1: nothing missing is an answer too; a line cut short is none.
   const none = { missing: [], added: [] };
   expect(missingSaid(said([], ['spare']))).toEqual({ ...none, empty: ['spare'], checked: true });
-  expect(missingSaid('{"event":"inventory","missi')).toEqual({
+  expect(missingSaid('{"event":"afs_inventory","missi')).toEqual({
     ...none,
     empty: [],
     checked: false,

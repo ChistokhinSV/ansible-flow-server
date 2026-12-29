@@ -1742,7 +1742,7 @@ export class Executor implements Stepper {
         wantedNames(r, job.limitHosts);
       // Beside the run's events: the check in the server's probe reads it there.
       const asksFor = [...wanted.names, ...wanted.read];
-      if (asksFor.length) serverEnv.AFD_WANTED = `${CONTAINER.run}/${WANTED_FILE}`;
+      if (asksFor.length) serverEnv.AFS_WANTED = `${CONTAINER.run}/${WANTED_FILE}`;
       if (job.atMost?.length) serverEnv.AFS_AT_MOST = `${CONTAINER.run}/${AT_MOST_FILE}`;
 
       const engine = this.engine as Engine;
@@ -1884,6 +1884,9 @@ export class Executor implements Stepper {
                 }
               : {}),
             signal: controller.signal,
+            // R6T5-1: the server's own check asks for the names. A designer that has one too would
+            // ask for the targets as they are, patterns among them.
+            ...({ wanted: [] } as object),
           },
           {
             report: (v) => {
