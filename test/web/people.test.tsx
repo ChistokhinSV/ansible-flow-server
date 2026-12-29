@@ -356,6 +356,24 @@ describe('People and groups', () => {
     expect(questions[1]).not.toContain('Signed links');
   });
 
+  it('R6T6-4: Disable whose answer is lost shows what the server says of them after', async () => {
+    let disabled = false;
+    routes = {
+      'GET /session': () => ({ body: dana }),
+      'GET /users/u2': () => ({ body: { ...omar, disabled } }),
+      'GET /workspaces': () => ({ body: [] }),
+      'PATCH /users/u2': () => {
+        disabled = true;
+        throw new TypeError('Failed to fetch');
+      },
+    };
+    open('/admin/people/u2');
+    fireEvent.click(await screen.findByRole('button', { name: 'Disable' }));
+    expect(await screen.findByText(/^Disabled: cannot sign in/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Enable' })).toBeTruthy();
+    expect(sent('PATCH /users/u2')).toHaveLength(1);
+  });
+
   it('a service account gets its tokens here, shown once; it has no password', async () => {
     routes = {
       'GET /session': () => ({ body: dana }),

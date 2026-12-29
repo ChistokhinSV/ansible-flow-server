@@ -6,7 +6,7 @@ import { type ReactNode, useState } from 'react';
 import type { Mapping, Provider, ProviderInput, SignInMethods } from '../server/auth/oidc/types';
 import type { Group } from '../server/auth/users';
 import { AGAIN_HINT, sameServer } from '../server/secrets/sameServer';
-import { api } from './api';
+import { answerLost, api } from './api';
 import { useChangedSince, wasOf } from './changedSince';
 import { ask } from './confirm';
 import { DirectoriesSection } from './directories';
@@ -544,6 +544,7 @@ export function SignInPage() {
                       local.reload();
                     } catch (e) {
                       setPasswordsSaid(messageOf(e));
+                      if (answerLost(e)) local.reload();
                     }
                   }}
                 />{' '}

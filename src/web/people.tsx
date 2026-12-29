@@ -10,9 +10,10 @@ import type { Leaving } from '../server/access/types';
 import { actionEditAddress } from '../server/actions/types';
 import { PASSWORD_RULES, passwordProblem } from '../server/auth/passwordRules';
 import { flowTitle, LEVEL_NAME, throughWords, useFlowTitles } from './access';
-import { api, type Group, type User, type UserReach } from './api';
+import { answerLost, api, type Group, type User, type UserReach } from './api';
 import { useChangedSince, wasOf } from './changedSince';
 import { ask } from './confirm';
+import { useReadAgain } from './lostAnswer';
 import { Link, navigate, noteHere } from './router';
 import { TokensPanel } from './tokens';
 import {
@@ -548,6 +549,7 @@ const readLeaving = (user: string): Promise<string> =>
 /** Disable or enable, and delete; the reasons the server refuses are shown as it words them. */
 function Standing({ user, me, onChanged }: { user: User; me: User; onChanged(u: User): void }) {
   const [error, setError] = useState<string>();
+  const readAgain = useReadAgain();
   const self = user.id === me.id;
   const act = async (what: () => Promise<void>) => {
     setError(undefined);
@@ -555,6 +557,11 @@ function Standing({ user, me, onChanged }: { user: User; me: User; onChanged(u: 
       await what();
     } catch (e) {
       setError(messageOf(e));
+      if (!answerLost(e)) return;
+      const now = await readAgain(() => api.user(user.id));
+      if (!now) return;
+      setError(undefined);
+      onChanged(now);
     }
   };
   return (

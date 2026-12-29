@@ -598,6 +598,8 @@ export function SchedulesSection({
       list.reload();
     } catch (e) {
       setError(messageOf(e));
+      // R6T6-4: done or not, the list says it once it is read.
+      if (answerLost(e)) list.reload();
     }
   };
   return (

@@ -40,7 +40,9 @@ let asked: { key: string; body?: unknown }[];
 let grants: object[];
 let people: object[];
 let patched: () => { status?: number; body?: unknown };
+let space: () => { status?: number; body?: unknown };
 beforeEach(() => {
+  space = () => ({ body: network });
   patched = () => ({ body: network });
   asked = [];
   grants = [grant];
@@ -52,7 +54,7 @@ beforeEach(() => {
   };
   const routes: Record<string, (body?: unknown) => { status?: number; body?: unknown }> = {
     'GET /session': () => ({ body: dana }),
-    'GET /workspaces/network': () => ({ body: network }),
+    'GET /workspaces/network': () => space(),
     'PATCH /workspaces/network': () => patched(),
     'GET /workspaces/network/projects': () => ({ body: [edge] }),
     'GET /workspaces/network/grants': () => ({ body: grants }),
@@ -119,6 +121,33 @@ describe("a workspace's access", () => {
   /** A matrix row's cells, as their words say them (what a screen reader hears). */
   const rowWords = (row: HTMLElement) =>
     [...row.querySelectorAll('td')].map((td) => td.textContent?.trim());
+
+  it.each([
+    [true, /^Saved: who launched a run may decide its approvals on\./],
+    [false, /^Not saved: who launched a run may decide its approvals is still off\./],
+  ])(
+    'R6T6-4: a switch whose answer is lost is not known until read again (saved: %s)',
+    async (saved, says) => {
+      const panel = await open();
+      const box = () =>
+        within(panel).getByLabelText(
+          'Who launched a run may decide its approvals',
+        ) as HTMLInputElement;
+      const lost = () => {
+        throw new TypeError('Failed to fetch');
+      };
+      patched = lost;
+      space = lost;
+      fireEvent.click(box());
+      const said = () => document.querySelector('[data-switch-said]')?.textContent ?? '';
+      await waitFor(() => expect(said()).toMatch(/^Not known whether it was saved/));
+      expect(box().disabled).toBe(true);
+      space = () => ({ body: { ...network, ...(saved ? { selfApprove: true } : {}) } });
+      await waitFor(() => expect(said()).toMatch(says), { timeout: 6_000 });
+      expect([box().checked, box().disabled]).toEqual([saved, false]);
+    },
+    12_000,
+  );
 
   it('says who can do what as a matrix: given here, through a group, or with a higher level', async () => {
     const panel = await open();

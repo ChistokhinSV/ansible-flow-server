@@ -6,6 +6,7 @@ import { type FormEvent, Fragment, useEffect, useId, useRef, useState } from 're
 import { LEVEL_NAME, LEVELS } from '../server/access/types';
 import { WorkspaceActions } from './actions';
 import {
+  answerLost,
   api,
   type Grant,
   type GrantLevel,
@@ -14,6 +15,7 @@ import {
   type ProjectAccess,
   type WhoCan,
 } from './api';
+import { useReadAgain } from './lostAnswer';
 import { Link, useUnsaved } from './router';
 import {
   InPlace,
@@ -306,11 +308,15 @@ export function WorkspaceAccess({
   // AFS-356 (R1E1-1): a workspace switch saves at once: it says so, and a refusal is said beside
   // the switches (the page's other error shows only inside the Give form).
   const [switched, setSwitched] = useState<{ ok: boolean; text: string }>();
+  // R6T6-4: a switch whose answer was lost: which way it is is not known until it is read again.
+  const [unknown, setUnknown] = useState(false);
+  const readAgain = useReadAgain();
   const flip = async (
     on: boolean,
     show: (on: boolean) => void,
     save: (on: boolean) => Promise<unknown>,
     what: string,
+    of: 'selfApprove' | 'operatorsDebug' | 'requireScenarios',
   ) => {
     show(on);
     setSwitched(undefined);
@@ -319,6 +325,25 @@ export function WorkspaceAccess({
       setSwitched({ ok: true, text: `Saved: ${what} ${on ? 'on' : 'off'}.` });
       onSwitched?.();
     } catch (err) {
+      if (answerLost(err)) {
+        setUnknown(true);
+        setSwitched({
+          ok: false,
+          text: `Not known whether it was saved (${what}): the server did not answer. It is read again as soon as it does.`,
+        });
+        const now = await readAgain(() => api.workspace(workspace));
+        if (!now) return;
+        setUnknown(false);
+        const is = !!now[of];
+        show(is);
+        setSwitched(
+          is === on
+            ? { ok: true, text: `Saved: ${what} ${on ? 'on' : 'off'}.` }
+            : { ok: false, text: `Not saved: ${what} is still ${is ? 'on' : 'off'}.` },
+        );
+        onSwitched?.();
+        return;
+      }
       show(!on);
       setSwitched({ ok: false, text: `Not saved (${what}): ${messageOf(err)}` });
     }
@@ -1037,12 +1062,14 @@ export function WorkspaceAccess({
         <input
           type="checkbox"
           checked={self}
+          disabled={unknown}
           onChange={(e) =>
             void flip(
               e.target.checked,
               setSelf,
               (on) => api.setSelfApprove(workspace, on),
               'who launched a run may decide its approvals',
+              'selfApprove',
             )
           }
         />
@@ -1054,6 +1081,7 @@ export function WorkspaceAccess({
         <input
           type="checkbox"
           checked={debugging}
+          disabled={unknown}
           data-operators-debug
           onChange={(e) =>
             void flip(
@@ -1061,6 +1089,7 @@ export function WorkspaceAccess({
               setDebugging,
               (on) => api.setOperatorsDebug(workspace, on),
               'operators may debug',
+              'operatorsDebug',
             )
           }
         />
@@ -1072,6 +1101,7 @@ export function WorkspaceAccess({
         <input
           type="checkbox"
           checked={requiring}
+          disabled={unknown}
           data-require-scenarios
           onChange={(e) =>
             void flip(
@@ -1079,6 +1109,7 @@ export function WorkspaceAccess({
               setRequiring,
               (on) => api.setRequireScenarios(workspace, on),
               'new operations need passing scenarios',
+              'requireScenarios',
             )
           }
         />

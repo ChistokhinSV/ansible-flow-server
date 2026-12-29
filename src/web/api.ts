@@ -249,7 +249,14 @@ export async function call<T>(
   try {
     reply = await request(method, path, body, extra);
   } catch {
-    throw new ApiError(0, 'unreachable', 'The server does not answer. Check your connection.');
+    throw new ApiError(
+      0,
+      'unreachable',
+      // R6T6-4: a change may have been made all the same. A POST may only ask: it says its own.
+      /^(PATCH|PUT|DELETE)$/.test(method)
+        ? 'The server did not answer: it is not known whether this was done. Check your connection, and look before you do it again.'
+        : 'The server does not answer. Check your connection.',
+    );
   }
   if (reply.status === 204) return undefined as T;
   const data = await reply.json().catch(() => undefined);

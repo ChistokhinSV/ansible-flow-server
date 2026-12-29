@@ -24,6 +24,7 @@ import {
   type ActionProgress,
   type ActionSettings,
   ApiError,
+  answerLost,
   api,
   type LaunchRequest,
 } from './api';
@@ -349,8 +350,10 @@ export function ActionsPage({ home }: { home?: boolean }) {
     try {
       await api.star(card.id, on);
     } catch (e) {
-      setStars((s) => ({ ...s, [card.id]: !on }));
+      // R6T6-4: refused, or not known: the server's list says which it is.
+      setStars(({ [card.id]: _asked, ...others }) => others);
       setProblem(messageOf(e));
+      if (answerLost(e)) actions.reload();
     }
   };
   const list = (items: readonly ActionCard[]) => (

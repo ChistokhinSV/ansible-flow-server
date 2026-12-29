@@ -1409,7 +1409,10 @@ export function App() {
       : reached.data;
   const chooseHome = (home: HomeChoice) => {
     setHomeChosen(home);
-    api.setHome(home).catch(() => setHomeChosen(undefined));
+    api.setHome(home).catch(() => {
+      setHomeChosen(undefined);
+      reached.reload();
+    });
   };
 
   const signedIn = (user: User) => {
