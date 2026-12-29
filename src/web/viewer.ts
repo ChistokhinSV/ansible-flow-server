@@ -19,6 +19,7 @@
 // Run opens the designer's launch dialog over an operation (AFS-67, viewerLaunch.ts).
 // When someone changes the flow on the branch, a bar says so (AFS-75, viewerChanges.ts).
 import '@ansible-flow/designer/index.css';
+import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import type { HostMessage, WebviewMessage } from '@ansible-flow/core/protocol';
 import {
   type FailureFilters,
@@ -47,8 +48,10 @@ import { watchRefused } from './viewerRefused';
 import {
   followRunPoints,
   going,
+  notDrawnWords,
   pastRunOf,
   type RunRecord,
+  runFits,
   runnerOf,
   runToShow,
   stepAsk,
@@ -456,9 +459,51 @@ async function start(): Promise<void> {
   let feeding:
     | { id: string; on: (kind: 'run' | 'view' | 'end', data: unknown) => void }
     | undefined;
+  /** R6T6-6: the flow as the canvas shows it, which a run must have run to be drawn on it. */
+  let here = { commit: flow.data.commit as string, doc: flow.data.snapshot.doc as FlowDocument };
+  const fitsHere = runFits(async (at) => {
+    const reply = await get(
+      `/api/v2/projects/${encodeURIComponent(project)}/flows/view?path=${encodeURIComponent(path)}&commit=${encodeURIComponent(at)}`,
+    );
+    return reply.ok ? (reply.data?.snapshot?.doc as FlowDocument | undefined) : undefined;
+  });
+  /** A run's own page has the flow at the run's commit. */
+  const drawable = async (record: RunRecord | undefined) => (runId ? true : fitsHere(record, here));
+  const runBar = document.createElement('div');
+  runBar.className = 'viewer-bar viewer-run-bar';
+  runBar.setAttribute('role', 'status');
+  runBar.hidden = true;
+  document.body.prepend(runBar);
+  /** The run said not to be drawn: once for each time it is picked. */
+  let notDrawnRun: string | undefined;
+  const notDrawn = (id: string, record: RunRecord | undefined, known: boolean) => {
+    if (notDrawnRun === id) return;
+    notDrawnRun = id;
+    send({ type: 'run', run: null });
+    const words = document.createElement('span');
+    words.textContent = notDrawnWords(record, known);
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.textContent = 'Open the run';
+    open.addEventListener('click', () => go(`/runs/${encodeURIComponent(id)}`));
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'viewer-bar-close';
+    close.textContent = '×';
+    close.setAttribute('aria-label', 'Dismiss');
+    close.title = 'Dismiss';
+    close.addEventListener('click', () => {
+      runBar.hidden = true;
+    });
+    runBar.replaceChildren(words, open, close);
+    runBar.hidden = false;
+  };
+
   /** Shows a run on the canvas: live while it goes, from its record once it ended. */
   const showRun = (id: string, past: boolean) => {
     shown = id;
+    notDrawnRun = undefined;
+    runBar.hidden = true;
     pausedShown = undefined;
     stream?.close();
     stream = undefined;
@@ -481,7 +526,8 @@ async function start(): Promise<void> {
     const followPoints = async (step: RunViewSeen['step']) => {
       const me = runId ? undefined : await meAsked;
       const drives = runId ? stepping : !!me && record?.requestedBy?.login === me.login;
-      if (shown !== id || ended) return;
+      // Points of steps this flow does not have are not shown on it.
+      if (!(await drawable(record)) || shown !== id || ended) return;
       const now = runPointsNow.next(
         record,
         step?.points
@@ -518,7 +564,16 @@ async function start(): Promise<void> {
             : whoGoesOn(record)
           : undefined;
       const view = who ? { ...seen, step: { ...seen.step, who } } : seen;
-      void decidable(id, view).then((approvals) => {
+      void Promise.all([decidable(id, view), drawable(record)]).then(([approvals, fits]) => {
+        // R6T6-6: another version of the flow: it would say of these steps what others did.
+        if (!fits) {
+          if (shown === id) notDrawn(id, record, fits === false);
+          return;
+        }
+        if (shown === id) {
+          notDrawnRun = undefined;
+          runBar.hidden = true;
+        }
         if (shown === id) pausedShown = seen?.step?.paused?.id;
         // Named by the server's run id, as the run list names it, so the canvas knows it there.
         send({
@@ -941,7 +996,14 @@ async function start(): Promise<void> {
     send,
     bar,
     live: !commit,
-    onCommit: (c) => vars.at(c),
+    onCommit: (c, doc) => {
+      vars.at(c);
+      const other = doc !== here.doc;
+      here = { commit: c, doc };
+      // The run drawn was of the version before: it is looked at again.
+      if (other && shown && !runId)
+        showRun(shown, !going(known.find((r) => r.id === shown)?.state));
+    },
   });
 
   /**

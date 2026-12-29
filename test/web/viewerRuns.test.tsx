@@ -5,8 +5,10 @@ import {
   canvasStopQuestion,
   followRunPoints,
   going,
+  notDrawnWords,
   pastRunOf,
   type RunRecord,
+  runFits,
   runnerOf,
   stepAsk,
   watchedLine,
@@ -27,6 +29,57 @@ const run = (over: Partial<RunRecord>): RunRecord => ({
   ...over,
 });
 
+describe('R6T6-6: a run of another version of the flow', () => {
+  const step = (over: object = {}) => ({
+    id: '01J00000000000000000000001',
+    key: 'banner',
+    type: 'action',
+    title: 'Set the banner',
+    impl: { module: 'cisco.ios.ios_banner', args: { text: 'a' } },
+    ...over,
+  });
+  const flow = (nodes: object[], layout = {}) =>
+    ({ format: 2, flow: { name: 'banner', version: 1 }, nodes, edges: [], layout }) as never;
+  const here = { commit: 'b'.repeat(40), doc: flow([step()]) };
+  const asked: string[] = [];
+  const fits = (doc: unknown) =>
+    runFits(async (at) => {
+      asked.push(at);
+      return doc as never;
+    });
+
+  it('is drawn only when it ran the very steps shown', async () => {
+    const at = { commit: 'a'.repeat(40) };
+    // Another step, other arguments, an approval more: the flow's number is 1 in all of them.
+    expect(await fits(flow([step({ impl: { module: 'cisco.ios.ios_facts' } })]))(at, here)).toBe(
+      false,
+    );
+    expect(
+      await fits(flow([step(), step({ id: '01J00000000000000000000002', key: 'ok' })]))(at, here),
+    ).toBe(false);
+    // A place or a title moved: the same steps.
+    expect(await fits(flow([step({ title: 'Banner' })], { x: { x: 1, y: 2 } }))(at, here)).toBe(
+      true,
+    );
+    // Not readable: not known, and asked again.
+    const none = fits(undefined);
+    asked.length = 0;
+    expect([await none(at, here), await none(at, here)]).toEqual([undefined, undefined]);
+    expect(asked).toHaveLength(2);
+    // The commit shown needs no reading.
+    expect(await none(here, here)).toBe(true);
+  });
+
+  it('is said with its branch and commit', () => {
+    const lab = run({ number: 23, ref: 'lab', commit: '9'.repeat(40) });
+    expect(runnerOf(lab)).toMatchObject({ environment: 'branch lab, commit 999999999999' });
+    expect(notDrawnWords(lab, true)).toBe(
+      'Run #23 is not drawn here: it ran another version of this flow (branch lab, commit 999999999999), whose steps are not the ones shown.',
+    );
+    expect(notDrawnWords(lab, false)).toMatch(/could not be read, so it is not known/);
+  });
+});
+
 describe('the runs of a flow on the canvas', () => {
   it('a finished skeleton run is listed with its hosts, as finished', () => {
     expect(pastRunOf(run({}))).toEqual({
@@ -37,6 +90,7 @@ describe('the runs of a flow on the canvas', () => {
       hosts: 4,
       failed: 0,
       flowVersion: 3,
+      place: 'commit aaaaaaaaaaaa',
     });
     // Hosts failed: the run itself still finished.
     expect(pastRunOf(run({ state: 'failed', hosts: { total: 4, failed: 1 } })).ok).toBe(true);
@@ -61,6 +115,7 @@ describe('the runs of a flow on the canvas', () => {
   it('a run of the server says so, with its number and configuration', () => {
     expect(runnerOf(run({}))).toEqual({
       source: 'runner',
+      environment: 'commit aaaaaaaaaaaa',
       runner: {
         runId: 'r5',
         number: 5,

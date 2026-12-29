@@ -21,6 +21,10 @@ for you. Who may not make one goes to the full form of a new operation, or sees 
 playbook or a script on the **Files** tab can become an operation too: see
 [Import playbooks](import-playbooks.md#an-operation-of-a-playbook-or-a-script-without-the-canvas).
 
+The flow's canvas draws a run only when the run had the same steps as the flow shown, and the run
+panel names its branch and commit. A run of another version (on a branch, or before a change) is named
+over the canvas, with **Open the run**: its own page shows it on the flow it ran.
+
 **A flow with no operation yet** offers **Check it…** on its page, to people with `rw` on
 the workspace. It asks for the inventory, credentials and image, makes the operation
 "<flow name> (check)" in Check mode and starts a check run. When the flow asks for inputs, its
