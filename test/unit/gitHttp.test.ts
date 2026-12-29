@@ -48,7 +48,7 @@ let database: Database;
 let app: FastifyInstance;
 let git: Git;
 /** Why the server may change no repository; undefined: it may. */
-let notChanging: string | undefined;
+let notChanging: string | { unknown: string } | undefined;
 let sync: ProjectSync;
 let base: string;
 let lines: string[];
@@ -248,6 +248,51 @@ describe('a project the server hosts', () => {
     notChanging = undefined;
     await must(dir, 'push', '--quiet', 'origin', 'main');
     expect(await git.branches(project.id)).toEqual(['main']);
+  });
+
+  it('R5T4-3: the work goes while a push is on its way: refused before a branch moves', async () => {
+    const project = await hosted();
+    const dir = await clone(project, admin, 'late');
+    await must(dir, 'checkout', '--quiet', '-B', 'main');
+    await commit(dir, { 'site.flow.yaml': 'flow: {}\n' }, 'First flow');
+    // After the server's first question, as the push begins.
+    const refs = git.refs.bind(git);
+    vi.spyOn(git, 'refs').mockImplementationOnce(async (id) => {
+      notChanging = 'Nothing was changed: another server works on the database of this one';
+      return refs(id);
+    });
+    const refused = await client(dir, 'push', '--quiet', 'origin', 'main');
+    expect(refused.ok).toBe(false);
+    expect(refused.err).toContain('another server works on the database');
+    expect(await git.branches(project.id)).toEqual([]);
+    expect(await listPushes(database.db, project.id)).toEqual([]);
+  });
+
+  it('R5T4-3: the work goes in the moment a push moves the branch: git is not told that it went well', async () => {
+    const project = await hosted();
+    const dir = await clone(project, admin, 'moment');
+    await must(dir, 'checkout', '--quiet', '-B', 'main');
+    await commit(dir, { 'site.flow.yaml': 'flow: {}\n' }, 'First flow');
+    vi.spyOn(sync, 'pushed').mockResolvedValueOnce(false);
+    expect((await client(dir, 'push', '--quiet', 'origin', 'main')).ok).toBe(false);
+    expect((await listAudit(database.db, { action: 'git.push' })).entries).toEqual([]);
+  });
+
+  it('R5T4-1: the database is silent as a push ends: the runs follow the branch by themselves', async () => {
+    const project = await hosted();
+    const dir = await clone(project, admin, 'silent');
+    await must(dir, 'checkout', '--quiet', '-B', 'main');
+    const first = await commit(dir, { 'site.flow.yaml': 'flow: {}\n' }, 'First flow');
+    const pushed = sync.pushed.bind(sync);
+    vi.spyOn(sync, 'pushed').mockImplementationOnce(async (...args) => {
+      notChanging = { unknown: 'Nothing was changed: the database does not answer' };
+      return pushed(...args);
+    });
+    await must(dir, 'push', '--quiet', 'origin', 'main');
+    expect((await getProject(database.db, project.id))?.commit).toBeUndefined();
+    notChanging = undefined;
+    await sync.tick();
+    expect((await getProject(database.db, project.id))?.commit).toBe(first);
   });
 
   it('R5T4-2: a push given up while it waits for its turn holds nobody up', async () => {

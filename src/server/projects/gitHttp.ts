@@ -16,7 +16,7 @@ import { recordAudit } from '../audit/store';
 import type { SessionUser } from '../auth/sessions';
 import { type GitService, MAX_PUSH_BYTES, scrub } from './git';
 import type { ProjectDeps } from './routes';
-import { getWorkspace, listProjects, type Project, type PushedRef, recordPushes } from './store';
+import { getWorkspace, listProjects, type Project, type PushedRef } from './store';
 
 /** A clone or fetch asks the source first when the last look is older than this. */
 export const FRESH_MS = 10_000;
@@ -163,17 +163,28 @@ export function registerGit(app: FastifyInstance, deps: ProjectDeps): void {
             ? await git.pushTarget(project.gitUrl, auth)
             : { upstream: project.gitUrl };
         if (gone) return;
-        const child = git.serve(project.id, toGit(service), {
-          protocol: push ? undefined : protocolOf(request),
-          protectedRef: project.gitRef,
-          ...target,
-          auth,
-        });
+        const guard = push ? git.pushGuard() : undefined;
+        const start = () =>
+          git.serve(project.id, toGit(service), {
+            protocol: push ? undefined : protocolOf(request),
+            protectedRef: project.gitRef,
+            ...target,
+            auth,
+            ...(guard ? { ask: guard.dir } : {}),
+          });
+        let child: ReturnType<typeof start>;
+        try {
+          child = start();
+        } catch (e) {
+          guard?.end();
+          throw e;
+        }
         // The answer ends only when the server's own bookkeeping is done: a client that reads
         // the project right after its push sees the pushed commit.
         const out = new PassThrough();
         child.stdout.pipe(out, { end: false });
         const stop = () => {
+          guard?.refuse();
           if (child.exitCode === null) child.kill();
         };
         const timer = setTimeout(stop, RPC_TIMEOUT_MS);
@@ -209,6 +220,7 @@ export function registerGit(app: FastifyInstance, deps: ProjectDeps): void {
           child.on('close', resolve);
         });
         clearTimeout(timer);
+        guard?.end();
         try {
           if (code !== 0)
             request.log.warn(
@@ -222,7 +234,17 @@ export function registerGit(app: FastifyInstance, deps: ProjectDeps): void {
             if (before.get(ref) !== after.get(ref))
               pushed.push({ ref, from: before.get(ref), to: after.get(ref) });
           if (!pushed.length) return;
-          await recordPushes(db, project.id, user, pushed);
+          // For a project with a source this asks the source again: it is the truth.
+          if (!(await sync.pushed(project, pushed, user)) && !project.gitUrl) {
+            // R5T4-3: the work went in the moment between the hook's question and the branch.
+            request.log.error(
+              { by: user.login, project: project.key },
+              'A push came as another server took the work of the database: it is in the repository of this server only',
+            );
+            // The answer is cut off: a push that is missing there does not end as a success.
+            out.destroy(new Error('Another server has the work of the database'));
+            return;
+          }
           await recordAudit(db, {
             actor: { id: user.id, login: user.login },
             ...(user.token ? { token: user.token.id } : {}),
@@ -253,8 +275,6 @@ export function registerGit(app: FastifyInstance, deps: ProjectDeps): void {
             },
             'Push',
           );
-          // For a project with a source this asks the source again: it is the truth.
-          await sync.refresh(project.id);
         } catch (e) {
           request.log.error({ err: e, project: project.key }, 'Recording a push failed');
         } finally {

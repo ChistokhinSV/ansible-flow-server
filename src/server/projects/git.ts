@@ -10,6 +10,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -191,6 +192,9 @@ export class RepoClosed extends Error {
 /** R4T3-1: the work of the database is another server's: no repository is changed here. */
 export class NotOurs extends RepoClosed {}
 
+/** R5T4-1: whose the work is cannot be known now (the database does not answer). */
+export class NotKnown extends RepoClosed {}
+
 /** R4T3-3: git takes no repository of another account than the one it runs as. */
 export class NotOwner extends RepoClosed {
   constructor() {
@@ -227,7 +231,7 @@ export interface GitOptions {
   /** AFS-60: told when the server trusts an SSH host it had not seen (trust on first use). */
   onTrusted?: (host: string, fingerprints: string[]) => void;
   /** R4T3-1: why no repository may be changed now (another server has the work); undefined: it may. */
-  notChanging?: () => Promise<string | undefined>;
+  notChanging?: () => Promise<string | { unknown: string } | undefined>;
 }
 
 /**
@@ -383,6 +387,8 @@ export interface ServeOptions {
   auth?: GitAuth;
   /** R4T4-1: why the push cannot be passed on (`pushTarget`): it is refused with these words. */
   refused?: string;
+  /** R5T4-3: where the hook asks before the branches move (`pushGuard`). */
+  ask?: string;
 }
 
 /**
@@ -392,6 +398,8 @@ export interface ServeOptions {
  * - the branch that runs is not deleted and its history is not rewritten
  * - for a project with an external source the push is passed on first, with the old commits as
  *   the condition: what the source refuses, the mirror never holds
+ * - R5T4-3: the server is asked last whether the work of the database is still its own; without
+ *   an answer in some 30 seconds nothing moves
  */
 const PRE_RECEIVE = `#!/bin/sh
 # Written by Ansible Flow Server at every start. Do not edit: changes are lost.
@@ -416,6 +424,18 @@ while read old new ref; do
   else leases="$leases --force-with-lease=$ref:$old"; fi
 done
 if [ -n "$AFS_REFUSED" ]; then printf 'afs: %s\\n' "$AFS_REFUSED" >&2; exit 1; fi
+if [ -n "$AFS_ASK" ]; then
+  : > "$AFS_ASK/ask"
+  n=0
+  while [ ! -e "$AFS_ASK/yes" ]; do
+    if [ -e "$AFS_ASK/no" ]; then printf 'afs: %s\\n' "$(cat "$AFS_ASK/no")" >&2; exit 1; fi
+    n=$((n + 1))
+    if [ "$n" -gt 300 ] || [ ! -d "$AFS_ASK" ]; then
+      echo "afs: Nothing was changed: the server did not say that it may take this push" >&2; exit 1
+    fi
+    sleep 0.1 || sleep 1
+  done
+fi
 if [ -n "$AFS_UPSTREAM" ] && [ -n "$specs" ]; then
   # The new commits are readable here (git keeps them apart until the push is accepted), but
   # the mark that says so must not travel to a source on this machine: it would refuse.
@@ -470,7 +490,61 @@ export class Git {
   /** R4T3-1: refuses a change while the work of the database is another server's. */
   async mayChange(): Promise<void> {
     const why = await this.options.notChanging?.();
+    if (typeof why === 'object') throw new NotKnown(why.unknown);
     if (why) throw new NotOurs(why);
+  }
+
+  /**
+   * R5T4-3: lets the hook of a push ask, right before the branches move, whether this server may
+   * still change them: files in a folder of the push's own, as a hook has no other way back that
+   * works on every system. Undefined when no other server can have the work.
+   */
+  pushGuard(): { dir: string; refuse: () => void; end: () => void } | undefined {
+    if (!this.options.notChanging) return undefined;
+    const dir = mkdtempSync(join(tmpdir(), 'afs-push-'));
+    let asked = false;
+    const answer = (why?: string) => {
+      asked = true;
+      try {
+        writeFileSync(join(dir, 'answer'), why ? `${why}\n` : '');
+        // Whole before it is seen.
+        renameSync(join(dir, 'answer'), join(dir, why ? 'no' : 'yes'));
+      } catch {
+        // The folder is gone, or the disk is full: the hook refuses by itself.
+      }
+    };
+    const timer = setInterval(() => {
+      if (asked || !existsSync(join(dir, 'ask'))) return;
+      asked = true;
+      this.mayChange().then(
+        () => answer(),
+        (e: Error) => answer(e.message),
+      );
+    }, 50);
+    return {
+      dir,
+      refuse: () => answer('The push was given up'),
+      end: () => {
+        clearInterval(timer);
+        rmSync(dir, { recursive: true, force: true });
+      },
+    };
+  }
+
+  /** R5T4-1: puts a branch back that moved here after the work had gone to another server. */
+  async takeBack(
+    projectId: string,
+    branch: string,
+    moved: { from?: string; to?: string },
+  ): Promise<void> {
+    const ref = `refs/heads/${branch}`;
+    const { from, to } = moved;
+    await this.run(
+      from
+        ? ['update-ref', ref, from, to ?? '0'.repeat(40)]
+        : ['update-ref', '-d', ref, to as string],
+      { cwd: this.mirror(projectId), timeoutMs: READ_TIMEOUT_MS },
+    );
   }
 
   /** Where a project's mirror is. */
@@ -1885,6 +1959,7 @@ export class Git {
         .toString('utf8')
         .trim();
       if (!COMMIT.test(commit)) throw new GitError('Git made no commit');
+      await this.mayChange();
       // The zero commit as the old value: only if the branch is still not there.
       await this.run(['update-ref', `refs/heads/${branch}`, commit, '0'.repeat(40)], {
         cwd,
@@ -1973,6 +2048,7 @@ export class Git {
                 AFS_PROTECTED: options.protectedRef ?? '',
                 AFS_UPSTREAM: options.upstream ?? '',
                 AFS_REFUSED: options.refused ?? '',
+                AFS_ASK: (options.ask ?? '').replaceAll('\\', '/'),
               }
             : {}),
           ...sign.env,
