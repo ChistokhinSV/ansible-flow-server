@@ -498,8 +498,10 @@ Once a run has ended, operators can open **Run again ▾** in its header:
   inventory or the launch names `localhost`, it is not a device of the run: not counted, not listed
   and not offered here. When its step fails, the run's error names it.
   So does a real run of a flow with approvals, which passes the hosts on from one part of the run
-  to the next on `localhost`; a limit typed in the form gets `localhost` added too, unless it has
-  `&` or `!` parts. Before Ansible starts, the run asks its inventory whether that `localhost` is
+  to the next on `localhost`; a limit typed in the form gets `localhost` added too, one that leaves
+  devices out (`edge:!sw-edge-01`) as well. A limit with `&` (`edge:&core`) would leave `localhost`
+  out again, and no approval could be asked: the launch is refused and names the limit, or, where
+  only Ansible can tell, the run is **not started**. Before Ansible starts, the run asks its inventory whether that `localhost` is
   only the controller. When the inventory has a host named `localhost`, `127.0.0.1` or `::1`, or a
   group named `localhost`, that a step would then reach outside the limit, the run is **not
   started** and says which host: add it to the limit, or take it out of the group the run takes

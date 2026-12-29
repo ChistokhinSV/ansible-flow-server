@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { Kysely, SqliteDialect, sql } from 'kysely';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Config } from '../../src/server/config';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import {
@@ -156,6 +156,18 @@ describe('the changes on SQLite (AFS-475)', () => {
     }
   });
 
+  it('a database of a newer version is said to be one, and is left as it is (R6T5-5)', async () => {
+    const { db, close } = openDatabase({ kind: 'sqlite', file: join(dir, 'newer.db') });
+    await migrate(db as never);
+    await sql`insert into kysely_migration (name, timestamp) values ('9999_later', '2027-01-01T00:00:00.000Z')`.execute(
+      db,
+    );
+    await expect(migrate(db as never)).rejects.toThrow(
+      /of a newer version of the server: it has the change 9999_later.*restore the backup/,
+    );
+    await close();
+  });
+
   it('of two servers started at once on an old database one makes them, the other finds them made', async () => {
     const file = join(dir, 'two.db');
     const had = await old(file);
@@ -163,6 +175,66 @@ describe('the changes on SQLite (AFS-475)', () => {
     const made = await Promise.all(servers.map((s) => migrate(s.db as never)));
     expect(made.map((m) => m.length).sort()).toEqual([0, migrationNames().length - had.length]);
     for (const s of servers) await s.close();
+  });
+});
+
+describe.skipIf(!postgres)('the changes on PostgreSQL (R6T5-5)', { timeout: 60_000 }, () => {
+  const name = 'afs_test_starts';
+  const url = new URL(postgres ?? 'postgres://none');
+  url.pathname = `/${name}`;
+  const open = () => openDatabase({ kind: 'postgres', url: url.href });
+  // As 1.3 left it: the next changes rename and drop tables.
+  const older = migrationNames().filter((n) => n < '0046');
+  let admin: Database;
+  let servers: Database[] = [];
+  beforeAll(() => {
+    admin = openDatabase({ kind: 'postgres', url: postgres as string });
+  });
+  beforeEach(async () => {
+    await sql`drop database if exists ${sql.id(name)}`.execute(admin.db);
+    await sql`create database ${sql.id(name)}`.execute(admin.db);
+    servers = [1, 2, 3, 4].map(open);
+    await migrateTo(servers[0]?.db as never, older.at(-1) as string);
+  });
+  afterEach(async () => {
+    for (const s of servers) await s.close();
+    await sql`drop database if exists ${sql.id(name)}`.execute(admin.db);
+  });
+  afterAll(() => admin?.close());
+
+  it('a server that starts while another renames a table waits, and does not ask after that table', async () => {
+    const [one, two] = servers as [Database, Database];
+    let waits = false;
+    let second: Promise<string[]> | undefined;
+    await one.db.connection().execute(async (upgrading) => {
+      // What an upgrade under way holds: Kysely's lock, and a table it renames.
+      await sql`select pg_advisory_lock(3853314791062309107)`.execute(upgrading);
+      await upgrading.transaction().execute(async (trx) => {
+        await sql`alter table launch_action rename to going_action`.execute(trx);
+        second = migrate(two.db as never, { waiting: () => (waits = true) });
+        second.catch(() => undefined);
+        await new Promise((r) => setTimeout(r, 1500));
+      });
+      await new Promise((r) => setTimeout(r, 500));
+      await sql`alter table going_action rename to launch_action`.execute(upgrading);
+      await sql`select pg_advisory_unlock(3853314791062309107)`.execute(upgrading);
+    });
+    expect(await second).toHaveLength(migrationNames().length - older.length);
+    expect(waits).toBe(true);
+  });
+
+  it('of several started at once on an old database one makes the changes, the others wait', async () => {
+    let waited = 0;
+    const made = await Promise.all(
+      servers.map((s) => migrate(s.db as never, { waiting: () => waited++ })),
+    );
+    expect(made.map((m) => m.length).sort((x, y) => x - y)).toEqual([
+      0,
+      0,
+      0,
+      migrationNames().length - older.length,
+    ]);
+    expect(waited).toBeGreaterThan(0);
   });
 });
 

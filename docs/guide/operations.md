@@ -216,14 +216,15 @@ From 1.3, follow [Upgrading from 1.3](upgrading.md) instead: it has these steps 
    - **Linux service**: unpack the new release bundle and run `sudo ./install.sh`.
 3. Forward-only database migrations run automatically on startup (`changes=` in the startup log);
    check `/readyz`. They are made all together or not at all: when the start is interrupted (a
-   killed container, a power cut), start the server again and they begin anew. Start one server only: of two
-   started at the same moment on one PostgreSQL database, one can end with an error; start it again.
+   killed container, a power cut), start the server again and they begin anew. A second server
+   started meanwhile waits until they are made.
    **Remote workers** of another version finish the job they have and then take none: start them with
    the image of the server's version too, on their own data.
 4. **Rollback**: because database migrations are forward-only, stop the server, restore your
    pre-upgrade backup into a clean data folder/database, and start the previous version. An older
-   version does not start on the upgraded database: it stops with "corrupted migrations: previously
-   executed migration … is missing", and nothing is changed.
+   version does not start on a database a newer one has upgraded, and changes nothing there.
+   Versions before 2.0 say it as `corrupted migrations: previously executed migration … is
+   missing`: the database is not damaged, it is of the newer version.
 
    **Versions before 2.0.0-rc.6 go on with the work the backup had under way**: queued runs start,
    and schedules that have passed fire, also when the newer version ran them already, so a real

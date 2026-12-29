@@ -340,34 +340,62 @@ describe('a run of a flow with an approval', () => {
     expect(await gatesOf(database.db, run.id)).toEqual([]);
   });
 
-  it('AFS-466: asks before Ansible starts whether the localhost it adds is a device, and says why it did not start', async () => {
-    const why =
-      'Not started: part of this run works on the controller, and the inventory has localhost as a host this run would reach';
-    let command = '';
-    let facts: Record<string, unknown> = {};
-    const ex = executor(join(root, 'data-guard'), (spec, _env, log) => {
-      command = spec.args.at(-1) ?? '';
-      const [dir] = readdirSync(join(root, 'data-guard'), { recursive: true })
-        .map(String)
-        .filter((f) => f.endsWith('limit_guard.json'));
-      facts = JSON.parse(readFileSync(join(root, 'data-guard', dir as string), 'utf8'));
-      log(why);
-      return {
-        exit: Promise.resolve(5),
-        terminate() {},
-        leave() {},
-        left: false,
-        notStarted: false,
-      };
+  it.each([
+    ['data-guard', 'fw-01', 'fw-01,localhost', undefined],
+    // R6T5-4: a limit that leaves a device out keeps localhost in, and Ansible is asked whether it did.
+    ['data-guard-not', 'all:!sw-01', "'all,!sw-01,localhost'", 'all,!sw-01,localhost'],
+  ])(
+    'AFS-466: asks before Ansible starts whether the localhost it adds is a device, and says why it did not start (%s)',
+    async (folder, limit, given, keep) => {
+      const why =
+        'Not started: part of this run works on the controller, and the inventory has localhost as a host this run would reach';
+      let command = '';
+      let facts: Record<string, unknown> = {};
+      const ex = executor(join(root, folder), (spec, _env, log) => {
+        command = spec.args.at(-1) ?? '';
+        const [dir] = readdirSync(join(root, folder), { recursive: true })
+          .map(String)
+          .filter((f) => f.endsWith('limit_guard.json'));
+        facts = JSON.parse(readFileSync(join(root, folder, dir as string), 'utf8'));
+        log(why);
+        return {
+          exit: Promise.resolve(5),
+          terminate() {},
+          leave() {},
+          left: false,
+          notStarted: false,
+        };
+      });
+      const run = await launch(config, 'dana', { limit });
+      await ex.start();
+      await stateIs(run.id, 'failed');
+      await ex.stop();
+      expect(command).toMatch(/limit_guard\.py && ansible-playbook 'x' --limit /);
+      expect(command.split(' --limit ')[1]).toBe(given);
+      // The limit as it was given: what localhost lets in beyond it is what the check looks for.
+      expect(facts).toMatchObject({ limit, hosts: expect.arrayContaining(run.targets) });
+      expect(facts.keep).toBe(keep);
+      expect((await queue.get(run.id))?.error).toBe(why);
+    },
+  );
+  it('R6T5-4: is refused at the check with a limit that cannot keep the controller in', async () => {
+    const c = (await new LaunchConfigs(database.db, git).get(config)) as NonNullable<
+      Awaited<ReturnType<LaunchConfigs['get']>>
+    >;
+    const check = (request: Parameters<typeof prepareLaunch>[2]) =>
+      prepareLaunch({ db: database.db, git, sync }, c, { mode: 'real', ...request });
+    const limit = 'all,!localhost';
+    expect(await check({ limit })).toMatchObject({
+      ok: false,
+      problems: [{ field: 'limit', message: expect.stringContaining('all,!localhost leaves out') }],
     });
-    const run = await launch(config, 'dana', { limit: 'fw-01' });
-    await ex.start();
-    await stateIs(run.id, 'failed');
-    await ex.stop();
-    expect(command).toMatch(/limit_guard\.py && ansible-playbook 'x' --limit fw-01,localhost$/);
-    // The limit as it was given: what localhost lets in beyond it is what the check looks for.
-    expect(facts).toMatchObject({ limit: 'fw-01', hosts: expect.arrayContaining(run.targets) });
-    expect((await queue.get(run.id))?.error).toBe(why);
+    // A check asks for no approval, and chosen hosts of a run again take the limit's place.
+    for (const request of [
+      { limit, mode: 'check' },
+      { limit, heldToHosts: true },
+      { limit: 'all,!sw-01' },
+    ])
+      expect((await check(request as never)).ok, JSON.stringify(request)).toBe(true);
   });
 
   it('says which hosts did not get to it, where they fell out and why (R3T6-4)', async () => {

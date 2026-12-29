@@ -15,6 +15,7 @@ import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import { CONTAINER } from '@ansible-flow/core/run/command';
 import { itemPattern } from '../launch/hostNames';
 import { playbookSteps } from '../launch/wrapped';
+import { LIMIT_WAY } from './limit';
 
 export const GUARD_FILE = 'limit_guard.py';
 export const GUARD_FACTS = 'limit_guard.json';
@@ -27,6 +28,8 @@ export interface GuardFacts {
   inventory?: string;
   /** The limit before localhost was added; absent when it is a list of names without it. */
   limit?: string;
+  /** R6T5-4: the whole limit the run gets, when it may leave localhost out again. */
+  keep?: string;
   /** What the run's plays name as their hosts. */
   hosts: string[];
   /** A play may name localhost itself, or hosts nobody knows before it runs. */
@@ -105,6 +108,10 @@ known = set(hostvars)
 for name, group in listing.items():
     if name != "_meta" and isinstance(group, dict):
         known.update(group.get("hosts") or [])
+
+if facts.get("keep") and not matched("localhost", facts["keep"]):
+    refuse("the limit " + (facts.get("limit") or facts["keep"]) + " leaves out localhost, where this run passes "
+           + "its devices on to its approval: ${LIMIT_WAY}")
 
 # Ansible's own localhost is in no listing: with none of the names there, only it comes in.
 if any(n in known for n in NAMES) or "localhost" in listing:

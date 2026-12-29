@@ -523,6 +523,8 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     // A run held to fewer devices than its operation's runs again on those, never on the rest.
     const was = row?.plan_json ? (JSON.parse(row.plan_json) as RunPlan) : undefined;
     const held = was?.narrowed && was.devices?.length ? { devices: was.devices } : {};
+    // Its chosen hosts take the place of the run's limit.
+    const ofHosts = body.reasons || (body.hosts ?? 'all') !== 'all' ? { heldToHosts: true } : {};
     // The launch's checks, with the run's inputs, at its commit or the newest.
     const inputs = (await queue.inputsOf(id)) ?? {};
     const typed = Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, valueText(v)]));
@@ -553,6 +555,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
               values: inputs,
               limit: old.limit ?? '',
               ...held,
+              ...ofHosts,
               ...(old.typedHosts ? { typedHosts: old.typedHosts } : {}),
             },
             false,
@@ -567,6 +570,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
               values: inputs,
               limit: old.limit ?? '',
               ...held,
+              ...ofHosts,
               ...(old.typedHosts ? { typedHosts: old.typedHosts } : {}),
             },
             true,

@@ -154,9 +154,9 @@ GET  /api/v1/actions/runs/<id>       and its /events
 ```
 
 `GET /api/v1/meta`, the push hooks (`/api/v1/hooks/projects/<id>/push`) and the sign-in addresses of
-identity providers stay too. What `/api/v1` cannot say in the words of 1.3 is refused with 409
-`unrepresentable`: `/hosts` and the progress of an action's run answer so when a device failed and the flow
-handled it. Ask `/api/v2` for such a run.
+identity providers stay too. A device that failed and that the flow took to a good end is still `failed` with
+`ok: true`; two answers are stricter now: `putBack` is true only when the rollback was checked, and `ok` is
+false when the recovery failed.
 
 **Every other `/api/v1` address answers 410** with the new address in `movedTo`, and does nothing. To move
 a script:
@@ -223,8 +223,10 @@ well when it did not, or lose something without a word:
   value (`vars_prompt`) without a default: add an input of that name. The operation picks its devices by a
   pattern, or by a group of a dynamic inventory: name the devices. A schedule or a signed link picks a device
   that is not in the inventory or outside the limit: take it out of the pick.
-- **Limits**: names with blanks between them, which can be read in two ways: put commas between them. A limit
-  that takes its hosts from a file (`@hosts.txt`): name the hosts or groups.
+- **Limits and host lists**: names with blanks between them, which can be read in two ways: put commas between
+  them. A limit that takes its hosts from a file (`@hosts.txt`): name the hosts or groups. A limit with `&`
+  (`edge:&core`) on a flow that asks for an approval: name the devices. A host list that is a pattern
+  (`edge:!sw-edge-01`) is refused only where the operation takes a set number of hosts.
 - **Inventories**: a file in the inventory folder that Ansible cannot read to its end (move it out, or give it
   an ending Ansible skips, such as `.bak`); a host name that YAML reads as a number, a date or yes/no (put it
   in quotes); a host range Ansible cannot read.
