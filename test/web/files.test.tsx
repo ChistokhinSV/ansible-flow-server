@@ -46,6 +46,8 @@ beforeEach(() => {
   const empty = () => ({ length: 0, item: () => null, [Symbol.iterator]: [][Symbol.iterator] });
   Range.prototype.getClientRects = empty as never;
   Range.prototype.getBoundingClientRect = () => new DOMRect();
+  // jsdom reads as Safari, where a focused CodeMirror asks for the selection through execCommand.
+  document.execCommand = () => false;
   try {
     window.localStorage.clear();
   } catch {}
