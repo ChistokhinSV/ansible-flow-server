@@ -3,8 +3,9 @@
 // Ansible's own (`expand_hostname_range`), the same on 2.19 to 2.21.
 //
 // The designer has them from 2.0.0 (`rangeProblem`); a line it names already is not named twice.
-import { isAlias, isMap, isScalar, parseDocument } from 'yaml';
+import { isAlias, isMap, isScalar, type Pair, parseDocument, type YAMLMap } from 'yaml';
 import { hostWord } from './hostName';
+import { lineFinder } from './lines';
 
 const LETTERS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
 /** An IPv6 address with a port: its brackets are no range. */
@@ -61,6 +62,16 @@ interface Found {
   message: string;
 }
 
+/**
+ * A mapping's pairs as Ansible has them: of a name written twice, the last. The parser's own check
+ * for such names compares each with every other: minutes for a large inventory.
+ */
+function lastPairs(map: YAMLMap): Pair[] {
+  const by = new Map<unknown, Pair>();
+  for (const pair of map.items) by.set(isScalar(pair.key) ? pair.key.value : pair, pair);
+  return [...by.values()];
+}
+
 /** The host names written in an inventory's file, each with the character or line it is at. */
 function namesIn({ path, text, kind }: Text): { name: string; line: number }[] {
   if (!text.includes('[') && !/^\s*\S*:(\s|$)/m.test(text)) return [];
@@ -80,21 +91,24 @@ function namesIn({ path, text, kind }: Text): { name: string; line: number }[] {
     });
   }
   const out: { name: string; line: number }[] = [];
-  const doc = parseDocument(text, { logLevel: 'silent' });
+  const doc = parseDocument(text, { uniqueKeys: false, logLevel: 'silent' });
   if (doc.errors.length) return [];
-  const lineAt = (offset: number) => text.slice(0, offset).split('\n').length - 1;
+  const lineAt = lineFinder(text);
   const groups = (node: unknown, depth: number) => {
     const map = isAlias(node) ? node.resolve(doc) : node;
     if (!isMap(map) || depth > 30) return;
-    for (const pair of map.items) {
+    for (const pair of lastPairs(map)) {
       const group = isAlias(pair.value) ? pair.value.resolve(doc) : pair.value;
       if (!isMap(group)) continue;
-      const hosts = group.get('hosts', true);
+      const parts = lastPairs(group);
+      const part = (name: string) =>
+        parts.find((p) => isScalar(p.key) && p.key.value === name)?.value;
+      const hosts = part('hosts');
       if (isMap(hosts))
-        for (const host of hosts.items)
+        for (const host of lastPairs(hosts))
           if (isScalar(host.key) && typeof host.key.value === 'string')
             out.push({ name: host.key.value, line: lineAt(host.key.range?.[0] ?? 0) });
-      groups(group.get('children', true), depth + 1);
+      groups(part('children'), depth + 1);
     }
   };
   groups(doc.contents, 0);

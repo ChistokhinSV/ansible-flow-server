@@ -4,7 +4,7 @@
 // No secret-looking value leaves here: the model masks values, the text is masked as it reads
 // (inventory/mask.ts), and a text saved back gets the hidden values it still shows from the version
 // it was read from.
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { memoryFs } from '@ansible-flow/core/inventory/memoryFs';
 import type { InventoryModel } from '@ansible-flow/core/inventory/model';
 import { newInventoryText } from '@ansible-flow/core/inventory/origins';
@@ -145,6 +145,41 @@ export { shownText } from '../inventory/mask';
 
 export const modelOfText = (text: string, host?: string) =>
   modelOfFs(inventoryFs(text), INVENTORY_FILE, host);
+
+/** Texts whose tree, and whose number of hosts and groups, are kept (the least recent goes). */
+const TREES_KEPT = 16;
+const COUNTS_KEPT = 1000;
+const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
+type Tree = Pick<InventoryRead, 'model' | 'hostVarsLeftOut'>;
+const trees = new Map<string, Promise<Tree>>();
+const counts = new Map<string, Promise<{ hosts: number; groups: number }>>();
+
+function kept<T>(of: Map<string, Promise<T>>, max: number, key: string, make: () => Promise<T>) {
+  const value = of.get(key) ?? make();
+  of.delete(key);
+  of.set(key, value);
+  value.catch(() => of.delete(key));
+  while (of.size > max) of.delete(of.keys().next().value as string);
+  return value;
+}
+
+/**
+ * CR-S10: a text's tree to be shown, read once: a list reads every inventory of the workspace, and
+ * thousands of hosts take a second each time. Kept by the text itself, so never an old one, and
+ * masked: no value it hides stays in memory for this. Not to be changed by who gets it.
+ */
+const treeOf = (text: string, host?: string): Promise<Tree> =>
+  kept(trees, TREES_KEPT, `${sha256(text)} ${host ?? ''}`, async () => {
+    const { model, hostVarsLeftOut } = await modelOfText(text, host);
+    return { model, hostVarsLeftOut };
+  });
+
+const countsOf = (text: string) =>
+  kept(counts, COUNTS_KEPT, sha256(text), async () => {
+    const { model } = await treeOf(text);
+    const groups = model.groups.filter((g) => g.name !== 'all' && g.name !== 'ungrouped').length;
+    return { hosts: model.hosts.length, groups };
+  });
 
 /** The text as the designer's code reads it: a dynamic inventory's answer without its marks. */
 export const inventoryFs = (text: string) =>
@@ -316,9 +351,7 @@ export class WorkspaceInventories {
         ...(this.reads?.isReading(row.id) ? { reading: true } : {}),
       };
     } else {
-      const { model } = await modelOfText(row.text);
-      hosts = model.hosts.length;
-      groups = model.groups.filter((g) => g.name !== 'all' && g.name !== 'ungrouped').length;
+      ({ hosts, groups } = await countsOf(row.text));
     }
     return {
       id: row.id,
@@ -375,7 +408,7 @@ export class WorkspaceInventories {
       row.kind === 'dynamic'
         ? answerToShow((await this.answer(row))?.text ?? 'all: {}\n')
         : row.text;
-    const { model, hostVarsLeftOut } = await modelOfText(tree, host);
+    const { model, hostVarsLeftOut } = await treeOf(tree, host);
     return {
       inventory: await this.view(row),
       text: shownText(row.text),

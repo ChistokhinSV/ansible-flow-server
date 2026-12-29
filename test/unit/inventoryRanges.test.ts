@@ -2,6 +2,7 @@
 // where it refuses the file.
 import { describe, expect, it } from 'vitest';
 import { modelOfText } from '../../src/server/inventories/store';
+import { lineFinder } from '../../src/server/inventory/lines';
 import { rangeProblem, rangeProblems } from '../../src/server/inventory/ranges';
 
 const ANSIBLE: Record<string, string[] | null> = {
@@ -82,4 +83,39 @@ describe('host ranges', () => {
       rangeProblems([{ path: 'hosts', text: ini }], [{ file: 'hosts', line: 2, message: 'x' }]),
     ).toEqual([]);
   });
+
+  it('CR-S10: of a name written twice the last counts, as for Ansible', () => {
+    const problems = (text: string) => rangeProblems([{ path: 'a.yml', text }]).map((p) => p.line);
+    // Only the first `hosts` has the range Ansible refuses, and it does not read that one.
+    expect(
+      problems('all:\n  hosts:\n    sw-[01-04]:\n  hosts:\n    sw-edge-01:\n    sw-edge-01:\n'),
+    ).toEqual([]);
+    // Before, a name written twice kept the problem from being said.
+    expect(problems('all:\n  hosts:\n    sw-edge-01:\n    sw-edge-01:\n    sw-[01-04]:\n')).toEqual(
+      [4],
+    );
+  });
+
+  it('CR-S10: takes time by the hosts, not by their square', () => {
+    const text = (n: number) =>
+      `all:\n  hosts:\n${Array.from({ length: n }, (_, i) => `    sw-${i}:\n      site: a\n`).join('')}    sw-[1-2]:\n`;
+    const time = (n: number) => {
+      const from = performance.now();
+      expect(rangeProblems([{ path: 'a.yml', text: text(n) }])[0]?.line).toBe(2 * n + 2);
+      return performance.now() - from;
+    };
+    time(1000);
+    const small = Math.min(time(1500), time(1500), time(1500));
+    // Eight times the hosts: 64 times the time before.
+    const large = Math.min(time(12_000), time(12_000));
+    expect(large / small).toBeLessThan(28);
+  });
+});
+
+it('CR-S10: finds the line of an offset', () => {
+  const text = 'a\n\nbc\n';
+  const lineOf = lineFinder(text);
+  for (let i = 0; i <= text.length; i++)
+    expect(lineOf(i)).toBe(text.slice(0, i).split('\n').length - 1);
+  expect(lineFinder('')(0)).toBe(0);
 });

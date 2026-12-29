@@ -14,7 +14,11 @@ import { createToken } from '../../src/server/auth/tokens';
 import { createUser } from '../../src/server/auth/users';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
-import { restoreMasked, WorkspaceInventories } from '../../src/server/inventories/store';
+import {
+  modelOfText,
+  restoreMasked,
+  WorkspaceInventories,
+} from '../../src/server/inventories/store';
 import { LaunchConfigs } from '../../src/server/launch/configs';
 import { createLogger } from '../../src/server/log';
 import { Git } from '../../src/server/projects/git';
@@ -261,6 +265,26 @@ describe('workspace inventories', () => {
     said.push(JSON.stringify(audit));
     expect(said.filter((t) => t.includes('leak'))).toEqual([]);
     expect((await call('DELETE', `/inventories/${id}`)).status).toBe(200);
+  });
+
+  it('CR-S10: a large inventory is read once per version, not for each request', async () => {
+    const text = (n: number) =>
+      `all:\n  hosts:\n${Array.from({ length: n }, (_, i) => `    sw-${i}:\n      site: a\n`).join('')}`;
+    const store = new WorkspaceInventories(db());
+    const made = await store.create(workspace, { name: 'Large', text: text(3000) }, 'dana');
+    const time = async () => {
+      const from = performance.now();
+      const read = await store.read(made.id);
+      return { ms: performance.now() - from, hosts: read.model.hosts.length, of: read.inventory };
+    };
+    const reads = [await time(), await time(), await time()];
+    expect(reads.map((r) => [r.hosts, r.of.hosts])).toEqual(Array(3).fill([3000, 3000]));
+    const from = performance.now();
+    await modelOfText(text(3000));
+    expect(Math.min(...reads.map((r) => r.ms))).toBeLessThan((performance.now() - from) / 2);
+    await store.save(made.id, { base: 1, text: text(5) }, 'dana');
+    expect((await time()).hosts).toBe(5);
+    await store.delete(made.id);
   });
 
   it('shows a script only to who may change it', async () => {

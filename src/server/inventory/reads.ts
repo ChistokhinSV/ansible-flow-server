@@ -9,6 +9,7 @@ import {
   readSource,
 } from '@ansible-flow/core/inventory/origins';
 import { isScalar, type Pair, parseDocument, visit } from 'yaml';
+import { lineFinder } from './lines';
 
 /** `goesOn`: Ansible reads the file all the same, though not as it is written. */
 export type Said = InventoryProblem & { goesOn?: true };
@@ -49,7 +50,7 @@ function lastOnly(text: string): Readable | undefined {
   if (doc.errors.length) return undefined;
   const twice: Readable['twice'] = [];
   const out: [number, number][] = [];
-  const lineAt = (offset: number) => text.slice(0, offset).split('\n').length - 1;
+  const lineAt = lineFinder(text);
   let whole = true;
   visit(doc, {
     Map: (_, map) => {
@@ -59,7 +60,9 @@ function lastOnly(text: string): Readable | undefined {
         if (!isScalar(key) || !key.range) return;
         if (key.value === '<<' && key.source === '<<') continue;
         const id = `${typeof key.value}:${key.value}`;
-        seen.set(id, [...(seen.get(id) ?? []), pair]);
+        const had = seen.get(id);
+        if (had) had.push(pair);
+        else seen.set(id, [pair]);
       }
       for (const pairs of seen.values()) {
         if (pairs.length < 2) continue;

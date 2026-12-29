@@ -17,6 +17,7 @@ import {
   type YAMLMap,
   type YAMLSeq,
 } from 'yaml';
+import { lineFinder } from './lines';
 import {
   NAME_MASK,
   namedSecret,
@@ -367,7 +368,7 @@ export function hiddenByAnchor(files: Iterable<{ path: string; text: string }>):
     if (!/&\S/.test(text) || !/\*\S/.test(text)) continue;
     try {
       const s = secretsOf(unix(text), VARS_PATH.test(path));
-      const lineOf = (offset: number) => s.text.slice(0, offset).split('\n').length - 1;
+      const lineOf = lineFinder(s.text);
       const own = new Set<string>();
       for (const p of s.places)
         if (p.path.length === 1 && s.hidden.some((h) => h.start < p.end && h.end > p.start))
