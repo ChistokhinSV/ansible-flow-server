@@ -1539,6 +1539,9 @@ export function LaunchConfigPage({
         : undefined,
     [id, mode, at.ref, at.commit, !!config.data],
   );
+  /** R6T6: the form last read: a mistyped branch or commit does not take the fields away. */
+  const lastForm = useRef<LaunchForm>(undefined);
+  if (form.data) lastForm.current = form.data;
   const [texts, setTexts] = useState<Record<string, string>>({});
   // AFS-401: every input shown beside the launch form's; host lists typed as a pattern.
   const [allInputs, setAllInputs] = useState(false);
@@ -1902,7 +1905,9 @@ export function LaunchConfigPage({
       </>
     );
 
-  const fields = form.data?.fields ?? [];
+  /** What the fields are drawn from; nothing is launched while the form itself cannot be read. */
+  const drawn = form.data ?? (form.error ? lastForm.current : undefined);
+  const fields = drawn?.fields ?? [];
   const level = me.admin ? 'rw' : flowLevel(access, c.flowFile);
   const mayLaunch = atLeast(level, 'operator');
   const mayManage = atLeast(level, 'rw');
@@ -1910,7 +1915,7 @@ export function LaunchConfigPage({
   const mayDebug = mayManage || (atLeast(level, 'operator') && !!access?.operatorsDebug);
   // AFS-401 (ADR-0042 §5): the launch form's fields first; the rest behind "All inputs", for
   // who may change the flow. Who may not is held to the form (the server checks it too).
-  const launchForm = form.data?.launchForm;
+  const launchForm = drawn?.launchForm;
   const asked = launchForm?.fields ?? [];
   const rest = fields.filter((f) => !asked.some((a) => a.name === f.name));
   const request = () => ({
@@ -2161,8 +2166,14 @@ export function LaunchConfigPage({
             ? ' It pauses at your pause points until you say Step or Continue.'
             : ' It pauses before each step until you say Step or Continue.'
           : '';
+      // R6T6: a branch or commit typed here is not where this operation runs every day.
+      const typedCommit = commit.trim();
+      const typedRef = typedCommit ? '' : ref.trim();
+      const goesAt = shown?.plan.commit ?? typedCommit;
       const commitNow =
-        !readAt && shown?.plan.commit ? ` at commit ${String(shown.plan.commit).slice(0, 7)}` : '';
+        typedCommit || typedRef || !readAt
+          ? `${goesAt ? ` at commit ${String(goesAt).slice(0, 7)}` : ''}${typedRef ? ` of branch ${typedRef}` : ''}`
+          : '';
       // AFS-463: and the devices its steps reach besides those.
       const stepsToo = (shown?.plan?.stepDevices ?? [])
         .map((s) => ` Also: ${stepDevicesWords(s)}.`)
@@ -2543,6 +2554,12 @@ export function LaunchConfigPage({
                   />
                 ) : c.flowGone ? null : (
                   <Loading state={form} />
+                )}
+                {!form.data && drawn && (
+                  <p className="muted small" role="note" data-form-kept>
+                    The fields below are of commit {drawn.commit.slice(0, 7)}, with what you typed.
+                    Correct the branch or commit to run.
+                  </p>
                 )}
                 {fields.length === 0 && form.data && (
                   <p className="muted">The flow takes no inputs.</p>

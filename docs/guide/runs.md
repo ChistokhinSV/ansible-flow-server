@@ -183,13 +183,14 @@ Open an operation's **Launch** tab (or click **Run** directly on a flow's canvas
 - Press the launch button (`Ctrl+Enter` / `Cmd+Enter` from any field). It says what it does:
   **Check 4 devices** or **Run on 4 devices** (**Check the devices** while the count is not
   known). It is off, with the reason under it, while a required input is empty or no device would
-  run. The real-run question names the devices.
+  run. The real-run question names the devices, and a branch or commit typed on the form.
   Every question before a real run (here, **Run again ▾**, a published operation's **Run**) starts on **Cancel**,
   so a stray Enter does not start a real change. The launch runs what the page showed when you
   pressed it: the answer of **What would run** when you asked for it, else what the form shows. If
   the commit, the devices, the inventory, the image or the credentials changed since, nothing
   runs: the page says what changed (_commit 9f2c1e7 → 4b81c07_), shows it as it is now, and the
-  next press asks about that. **Run** on the canvas does the same in its dialog. When what would
+  next press asks about that. A launch refused for its inputs or its scenarios reads the form again
+  too, and says which commit it is of now and which inputs left the flow. **Run** on the canvas does the same in its dialog. When what would
   run cannot be read, nothing starts. When the server's answer to a launch is lost, the page asks
   for it again for a few seconds; with no answer it says that it does not know whether the run
   started, and the next press shows a run that did start before it offers another. Leaving the
@@ -346,7 +347,8 @@ runs that wait longest and says how many more there are; the API says it as `mor
   at every width; on a phone (860 px wide or less) it is the red square icon in that bar. A real
   run asks first; once pressed, it reads "Stopping" until the run ends. A Stop that ends the run at
   once (a run waiting at an approval, a check or debug run) takes its button away: the keyboard's
-  focus goes to the status line under the canvas, which says how the run ended.
+  focus goes to the status line under the canvas, which says how the run ended. When the answer to Stop
+  is lost, the page reads the run again and says whether it is being stopped.
 
 ### Where the hosts ended
 

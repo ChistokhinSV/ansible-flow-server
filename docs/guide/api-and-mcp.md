@@ -66,6 +66,9 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
   stopped after it made the run and before it answered. The same key with another
   body answers 409, and while the first is still being answered, 409 too. A script or system that
   signs in with a token or a signed link must send the header at `/api/v2` (else 428).
+- **Who the page shows**: the server's own pages name the person they show in an `X-AFS-Person`
+  header, and a request is refused (409 `other_person`) when somebody else has signed in meanwhile.
+  A client need not send it: without it, nothing changes.
 
   ```sh
   curl -X POST -H "Authorization: Bearer $AFS_TOKEN" -H "Idempotency-Key: nightly-2026-12-23" \

@@ -41,6 +41,7 @@ function DecideForm({
   run,
   of,
   onDecide,
+  onUnsent,
 }: {
   gate: Gate;
   /** The run it lets go on, as the question names it: "Firewalls #12 (a real run)". */
@@ -48,6 +49,8 @@ function DecideForm({
   /** AFS-312: the run it is of ("Firewalls #12"), in the controls' names for a screen reader. */
   of?: string | undefined;
   onDecide(decision: 'approved' | 'rejected', comment: string): Promise<void>;
+  /** The form went (somebody else decided, the time ran out) with a comment not sent. */
+  onUnsent(comment: string): void;
 }) {
   const id = useId();
   const land = useFocusLanding();
@@ -58,6 +61,17 @@ function DecideForm({
   const [comment, setComment] = useState('');
   // R5T8-6: a comment begun is asked about before the page is left (the run's link on this card).
   useUnsaved(!!comment.trim());
+  const unsent = useRef<{ comment: string; tell: (comment: string) => void }>(undefined);
+  /** What was sent is on the record, not lost. */
+  const sent = useRef(false);
+  unsent.current = { comment: comment.trim(), tell: onUnsent };
+  useEffect(
+    () => () => {
+      const at = unsent.current;
+      if (at?.comment && !sent.current) at.tell(at.comment);
+    },
+    [],
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   // Decided elsewhere, or the page left, while it asks: the question goes with the card.
@@ -100,10 +114,12 @@ function DecideForm({
     );
     if (!yes) return;
     setBusy(true);
+    sent.current = true;
     try {
       await onDecide(decision, said);
       window.dispatchEvent(new Event(APPROVALS_CHANGED));
     } catch (e) {
+      sent.current = false;
       setError(messageOf(e));
       setBusy(false);
       land(() => (decision === 'rejected' ? rejectButton : approveButton).current);
@@ -346,6 +362,7 @@ function GateCard({
   run,
   of,
   onDecide,
+  onUnsent,
 }: {
   gate: Gate;
   mayDecide: boolean;
@@ -355,7 +372,10 @@ function GateCard({
   /** AFS-312: the run it is of, where a page lists several runs' approvals. */
   of?: string;
   onDecide(decision: 'approved' | 'rejected', comment: string): Promise<void>;
+  /** A page whose card goes with the decision says it itself. */
+  onUnsent?(comment: string): void;
 }) {
+  const [unsent, setUnsent] = useState<string>();
   return (
     <div className="gate" data-gate={gate.node.key}>
       <p>
@@ -423,13 +443,30 @@ function GateCard({
       {gate.status !== 'waiting' && gate.evidence && <EarlierCheck evidence={gate.evidence} />}
       {gate.status === 'waiting' &&
         (mayDecide ? (
-          <DecideForm gate={gate} run={run} of={of} onDecide={onDecide} />
+          <DecideForm
+            gate={gate}
+            run={run}
+            of={of}
+            onDecide={onDecide}
+            onUnsent={onUnsent ?? setUnsent}
+          />
         ) : (
           // AFS-193: why not (Who decides is already in the line above).
           <p className="muted" data-gate-why>
             {why ? `${why}.` : gate.nobodyDecides ? '' : `${decidersText(gate)} decides it.`}
           </p>
         ))}
+      {unsent && !(gate.status === 'waiting' && mayDecide) && <Unsent comment={unsent} />}
+    </div>
+  );
+}
+
+/** R6T6: what an approver was writing when it stopped waiting for them: not sent, and not lost. */
+function Unsent({ comment, of }: { comment: string; of?: string }) {
+  return (
+    <div className="notice warn" role="status" data-unsent>
+      {of ? `${of} no longer waits` : 'This no longer waits'} for your decision: your comment was
+      not sent. You had written: <q className="comment">{comment}</q>
     </div>
   );
 }
@@ -523,6 +560,13 @@ export function ApprovalsPage() {
   }, [stale]);
   // AFS-133: what was just decided here, said until the next decision.
   const [decided, setDecided] = useState<{ text: string; run: string }>();
+  // R6T6: a comment begun on one somebody else decided first: its card is gone from the list.
+  const [unsent, setUnsent] = useState<{
+    gate: string;
+    of: string;
+    comment: string;
+    list: string | undefined;
+  }>();
   // AFS-312: the decided item leaves the list: the focus goes to what was said of it.
   const land = useFocusLanding();
   const decidedNote = useRef<HTMLParagraphElement>(null);
@@ -585,6 +629,14 @@ export function ApprovalsPage() {
         {...(a.why ? { why: a.why } : {})}
         run={runSaid(a.run)}
         of={`${a.run.flow.name} #${a.run.number}`}
+        onUnsent={(comment) =>
+          setUnsent({
+            gate: a.gate.id,
+            of: `"${a.gate.node.title}" of ${a.run.flow.name} #${a.run.number}`,
+            comment,
+            list: chosen,
+          })
+        }
         onDecide={async (decision, comment) => {
           await api
             .decide(a.run.id, a.gate.node.id, decision, comment, a.gate.evidence?.version)
@@ -624,6 +676,10 @@ export function ApprovalsPage() {
         <p className="notice ok" role="status" ref={decidedNote} tabIndex={-1}>
           {decided.text} <Link to={`/runs/${decided.run}`}>Open the run</Link>
         </p>
+      )}
+      {/* Not when the person themselves went to another workspace's list. */}
+      {unsent && unsent.list === chosen && !mine.some((a) => a.gate.id === unsent.gate) && (
+        <Unsent comment={unsent.comment} of={unsent.of} />
       )}
       {!stale && <Loading state={list} />}
       {mine.length > 0 && (

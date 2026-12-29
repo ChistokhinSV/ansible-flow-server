@@ -1615,6 +1615,47 @@ describe('AFS-208: launching says what it is about', () => {
     );
   });
 
+  it('R6T6: a mistyped branch keeps the fields; a real run elsewhere is asked about by branch and commit', async () => {
+    const LAB = 'b'.repeat(40);
+    const lab = { ...form, mode: 'real', commit: LAB, ref: 'lab' };
+    const questions: string[] = [];
+    vi.stubGlobal('confirm', (text: string) => {
+      questions.push(text);
+      return false;
+    });
+    routes = {
+      ...common(dana),
+      'GET /operations/c1/form?mode=real&ref=lab': () => ({ body: lab }),
+      'GET /operations/c1/form?mode=real&ref=lba': () => ({
+        status: 422,
+        body: { error: 'invalid', message: 'The project has no branch lba' },
+      }),
+      'POST /operations/c1/check': () => checkOf(lab),
+    };
+    window.history.replaceState(null, '', '/w/net/core/launch/c1');
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText(/^api_password/), {
+      target: { value: 'fictional' },
+    });
+    fireEvent.click(screen.getByRole('radio', { name: /^real run/i }));
+    const branch = screen.getByLabelText(/^Branch/);
+    fireEvent.change(branch, { target: { value: 'lba' } });
+    fireEvent.blur(branch);
+    expect(await screen.findByText(/has no branch lba/)).toBeTruthy();
+    // The fields stay, with what was typed, and nothing can run.
+    expect((screen.getByLabelText(/^api_password/) as HTMLInputElement).value).toBe('fictional');
+    expect(document.querySelector('[data-form-kept]')?.textContent).toContain('commit 9f2c1e7');
+    const go = () => document.querySelector('[data-launch]') as HTMLButtonElement;
+    expect(go().disabled).toBe(true);
+    fireEvent.change(branch, { target: { value: 'lab' } });
+    fireEvent.blur(branch);
+    await waitFor(() => expect(go().disabled).toBe(false));
+    expect(document.querySelector('[data-form-kept]')).toBeNull();
+    fireEvent.click(go());
+    await waitFor(() => expect(questions).toHaveLength(1));
+    expect(questions[0]).toMatch(/^Run Firewall upgrade for real at commit bbbbbbb of branch lab/);
+  });
+
   it('settings saved read the inventory again on the Launch tab', async () => {
     let now = config;
     routes = {

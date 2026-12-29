@@ -678,6 +678,32 @@ describe('approvals', () => {
     );
   });
 
+  it('R6T6: a comment begun on one somebody else decides first is said not sent, and kept to copy', async () => {
+    let list = [waiting('r1', true), waiting('r2', true)];
+    routes = {
+      'GET /session': () => ({ body: omar }),
+      'GET /approvals': () => ({ body: list }),
+      'GET /approvals?decided=1': () => ({ body: [] }),
+      'POST /runs/r1/approvals/N1': () => {
+        list = list.slice(1);
+        return { status: 409, body: { error: 'conflict', message: 'Dana approved it already' } };
+      },
+    };
+    window.history.replaceState(null, '', '/approvals');
+    render(<App />);
+    const [comment] = await screen.findAllByLabelText(/^Comment/);
+    fireEvent.change(comment as HTMLElement, { target: { value: 'Ticket 41 is still open' } });
+    fireEvent.click(screen.getAllByRole('button', { name: /^Approve…/ })[0] as HTMLElement);
+    const said = await waitFor(() => {
+      const at = document.querySelector('[data-unsent]');
+      if (!at) throw new Error('not said yet');
+      return at.textContent;
+    });
+    expect(said).toBe(
+      '"Approve the change" of Firewall upgrade #7 no longer waits for your decision: your comment was not sent. You had written: Ticket 41 is still open',
+    );
+  });
+
   it("a run's page shows its approvals: decided ones with who and why", async () => {
     const run = {
       id: 'r1',

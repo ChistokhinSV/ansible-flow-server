@@ -231,6 +231,9 @@ export class ApiError extends Error {
 }
 
 /** Called when the server says the session is gone, so the app can show sign-in. */
+/** Nothing came back: what was asked may have been done. */
+export const NO_ANSWER = 'The server does not answer. Check your connection.';
+
 let onSignedOut: () => void = () => undefined;
 export const setSignedOutHandler = (handler: () => void) => {
   onSignedOut = handler;
@@ -255,7 +258,7 @@ export async function call<T>(
       // R6T6-4: a change may have been made all the same. A POST may only ask: it says its own.
       /^(PATCH|PUT|DELETE)$/.test(method)
         ? 'The server did not answer: it is not known whether this was done. Check your connection, and look before you do it again.'
-        : 'The server does not answer. Check your connection.',
+        : NO_ANSWER,
     );
   }
   if (reply.status === 204) return undefined as T;
