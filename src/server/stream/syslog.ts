@@ -245,6 +245,8 @@ export function dial(s: SyslogSettings, timeoutMs = 10_000, signal?: AbortSignal
             minVersion: 'TLSv1.2',
           })
         : net.connect({ host: s.host, port: s.port });
+    // R4T8-1: a connection may still fail after it was given up or before its reader listens.
+    socket.on('error', () => undefined);
     // AFS-262: a destination changed while it waits for an address that does not answer gives
     // up now, not when the 10 s run out.
     const abort = () => fail(new Error('the destination was changed'));
@@ -369,11 +371,18 @@ export class SyslogLink {
 /** UDP: one datagram per message; nothing says whether it arrived. */
 export async function sendUdp(s: SyslogSettings, messages: string[]): Promise<void> {
   const socket = dgram.createSocket(net.isIPv6(s.host) ? 'udp6' : 'udp4');
+  // R4T8-1: no socket for the address (a machine without IPv6) is an error of the socket, and the
+  // callback of `send` is never called.
+  const failed = new Promise<never>((_, reject) => socket.on('error', reject));
+  failed.catch(() => undefined);
   try {
     for (const m of messages)
-      await new Promise<void>((resolve, reject) =>
-        socket.send(Buffer.from(m, 'utf8'), s.port, s.host, (e) => (e ? reject(e) : resolve())),
-      );
+      await Promise.race([
+        failed,
+        new Promise<void>((resolve, reject) =>
+          socket.send(Buffer.from(m, 'utf8'), s.port, s.host, (e) => (e ? reject(e) : resolve())),
+        ),
+      ]);
   } finally {
     socket.close();
   }

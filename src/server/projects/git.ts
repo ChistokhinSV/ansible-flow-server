@@ -17,6 +17,7 @@ import {
 import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import {
   type Commit,
   commitMatches,
@@ -1052,19 +1053,30 @@ export class Git {
       [...this.base(), '--git-dir', this.mirror(projectId), 'archive', '--format=tar.gz', commit],
       { windowsHide: true, env: this.env() },
     );
+    // R4T8-1: git's own output has ended by the time git says that it failed: what is handed out
+    // ends only after that, or an archive cut short passes for a whole one.
+    const out = new PassThrough();
     const timer = setTimeout(() => child.kill(), FETCH_TIMEOUT_MS);
+    const failed = (why: string) => {
+      clearTimeout(timer);
+      out.destroy(new GitError(why));
+    };
+    // Whoever reads it hears of it; before anybody does, it must not end the server.
+    out.on('error', () => undefined);
+    out.on('close', () => child.kill());
+    child.on('error', (e) => failed(`Git could not be started: ${e.message}`));
     let said = '';
-    child.stderr.on('data', (chunk: Buffer) => {
+    child.stderr?.on('data', (chunk: Buffer) => {
       if (said.length < 4000) said += chunk.toString('utf8');
     });
     child.on('close', (code) => {
-      clearTimeout(timer);
       if (code !== 0)
-        child.stdout.destroy(
-          new GitError(scrub(said).split(/\r?\n/).filter(Boolean).at(-1) ?? 'Git failed'),
-        );
+        return failed(scrub(said).split(/\r?\n/).filter(Boolean).at(-1) ?? 'Git failed');
+      clearTimeout(timer);
+      out.end();
     });
-    return child.stdout;
+    child.stdout?.pipe(out, { end: false });
+    return out;
   }
 
   /** AFS-510: folders this process reads a commit in now: a sweep leaves them. */

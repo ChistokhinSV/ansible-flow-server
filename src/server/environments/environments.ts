@@ -121,26 +121,28 @@ export type Runner = (
 const spawnRunner: Runner = (command, args, { log, timeoutMs, input }) =>
   new Promise((resolve) => {
     const child = spawn(command, args, { windowsHide: true });
-    if (input !== undefined) {
-      child.stdin.on('error', () => undefined);
-      child.stdin.end(input);
-    }
-    let stdout = '';
-    const timer = setTimeout(() => {
-      log?.(`\nStopped after ${minutesOf(timeoutMs)}.\n`);
-      child.kill('SIGKILL');
-    }, timeoutMs);
-    child.stdout.on('data', (b: Buffer) => {
-      const text = b.toString('utf8');
-      if (stdout.length < LOG_MAX) stdout += text;
-      log?.(text);
-    });
-    child.stderr.on('data', (b: Buffer) => log?.(b.toString('utf8')));
+    // R4T8-1: first of all: without a free file handle the process has no pipes, and what follows
+    // throws before a later line would listen; an error nobody listens to ends the server.
     child.on('error', (e) => {
       clearTimeout(timer);
       log?.(`\n${e.message}\n`);
       resolve({ code: 127, stdout });
     });
+    let stdout = '';
+    const timer = setTimeout(() => {
+      log?.(`\nStopped after ${minutesOf(timeoutMs)}.\n`);
+      child.kill('SIGKILL');
+    }, timeoutMs);
+    if (input !== undefined) {
+      child.stdin?.on('error', () => undefined);
+      child.stdin?.end(input);
+    }
+    child.stdout?.on('data', (b: Buffer) => {
+      const text = b.toString('utf8');
+      if (stdout.length < LOG_MAX) stdout += text;
+      log?.(text);
+    });
+    child.stderr?.on('data', (b: Buffer) => log?.(b.toString('utf8')));
     child.on('close', (code) => {
       clearTimeout(timer);
       resolve({ code: code ?? 137, stdout });

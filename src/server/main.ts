@@ -12,6 +12,7 @@ import { type Config, ConfigError, loadConfig } from './config';
 import { openDatabase } from './db/database';
 import { migrate } from './db/migrations';
 import { summarizeFlow } from './flows';
+import { lastGuard } from './lastGuard';
 import { createLogger } from './log';
 import { serverMeta } from './meta';
 import { opsCommand } from './ops/cli';
@@ -72,7 +73,8 @@ async function serve(config: Config): Promise<void> {
   process.on('unhandledRejection', (e) =>
     log.error({ err: e }, 'Something went wrong in the background: the server goes on'),
   );
-  let server: RunningServer;
+  let server: RunningServer | undefined;
+  lastGuard(process, log, 'server', () => server?.stop('an unexpected error'), SHUTDOWN_MS);
   try {
     server = await startServer(config, log, { env: process.env });
   } catch (e) {
@@ -87,7 +89,7 @@ async function serve(config: Config): Promise<void> {
       process.exit(1);
     }, SHUTDOWN_MS);
     timer.unref();
-    server.stop(signal).catch((e) => {
+    server?.stop(signal).catch((e) => {
       log.error({ err: e }, 'Shutdown did not finish cleanly');
       process.exitCode = 1;
     });
@@ -163,6 +165,7 @@ async function worker(): Promise<void> {
     log.error({ err: e }, 'Something went wrong in the background: the worker goes on'),
   );
   const agent = new WorkerAgent(config, log);
+  lastGuard(process, log, 'worker', () => agent.stop(), SHUTDOWN_MS);
   try {
     await agent.start();
   } catch (e) {
