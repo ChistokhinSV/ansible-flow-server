@@ -7,7 +7,12 @@ import { createIdFactory } from '@ansible-flow/core/flow/ids';
 import type { FlowNode } from '@ansible-flow/core/flow/types';
 import { describe, expect, it } from 'vitest';
 import { parse, stringify } from 'yaml';
-import { wiresLeftOut } from '../../src/server/drafts/mergeCheck';
+import {
+  newErrors,
+  newLostNames,
+  testedAsMerged,
+  wiresLeftOut,
+} from '../../src/server/drafts/mergeCheck';
 
 const BASE = readFileSync(join(__dirname, '../fixtures/hello.flow.yaml'), 'utf8');
 const PING = '01M6GPM979RJPCDJ0XFF22GBSV';
@@ -26,6 +31,50 @@ const inserted = run(BASE, {
   insertOn: AFTER_PING,
 });
 const wait = nodesOf(inserted).find((n) => n.title === 'Wait a moment') as FlowNode;
+
+describe('what two sides make together', () => {
+  const step = (text: string, id: string) => nodesOf(text).find((n) => n.id === id);
+  const tested = run(BASE, { kind: 'markTested', id: HELLO, reason: 'Ran in the lab' });
+
+  it('a step tested on one side and changed on the other is implemented again (CR-D7)', () => {
+    // As a merge field by field leaves it.
+    const both = run(BASE, { kind: 'updateNode', id: HELLO, patch: { settings: { retries: 2 } } });
+    const merged = tested.replace(
+      /^( +)msg: Hello from.*$/m,
+      '$1msg: Hi from {{ inventory_hostname }}',
+    );
+    expect(step(merged, HELLO)?.status).toBe('tested');
+    const out = step(testedAsMerged([tested, both], merged), HELLO);
+    expect(out?.status).toBe('implemented');
+    expect(out?.tested).toBeUndefined();
+    // What ran is what is there: another step changed, or the step itself before it was tested.
+    const other = tested.replace('title: Check the host answers', 'title: Ping');
+    expect(testedAsMerged([tested, BASE], other)).toBe(other);
+    expect(testedAsMerged([BASE, merged], `${merged}# end\n`)).toBe(`${merged}# end\n`);
+  });
+
+  it('a name one side reads and the other renamed is new, one that was gone is not (CR-D8)', () => {
+    const read = (from: string) =>
+      run(BASE, {
+        kind: 'setContractField',
+        target: HELLO,
+        side: 'inputs',
+        name: 'word',
+        field: { type: 'string', from },
+      });
+    const reads = read('facts.answer');
+    const giving = run(reads, {
+      kind: 'setContractField',
+      target: FACTS,
+      side: 'outputs',
+      name: 'answer',
+      field: { type: 'string' },
+    });
+    expect(newErrors(giving, BASE, reads).join()).toContain('facts.answer');
+    expect(newLostNames(giving, BASE, reads)).toHaveLength(1);
+    expect(newErrors(reads, BASE, reads)).toEqual([]);
+  });
+});
 
 describe('wiresLeftOut (R4T5-1)', () => {
   it('a wire that leaves by the port of a new subflow is still there', () => {
