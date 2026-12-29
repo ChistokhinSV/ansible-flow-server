@@ -4,6 +4,7 @@
 // saved as one commit by the person, through the Files save (the same conflict rule, the source
 // first, recorded like a push). With `preview`, nothing is written: the diff per file, masked, and
 // the inventory as it would be.
+import { defaultInventory } from '@ansible-flow/core/inventory/origins';
 import type { FastifyInstance } from 'fastify';
 import type { Kysely } from 'kysely';
 import { accessOf } from '../access/grants';
@@ -15,7 +16,9 @@ import { type Git, GitError } from '../projects/git';
 import { getProject } from '../projects/store';
 import type { ProjectSync } from '../projects/sync';
 import { usedInventories } from './found';
+import { goneNames, takesNames } from './goneNames';
 import {
+  CFG_CHOICE,
   checkedOps,
   INVENTORY_MAX_OPS,
   Inventories,
@@ -25,7 +28,10 @@ import {
   opNames,
   planAt,
   planDiffs,
+  settingOf,
 } from './inventory';
+import { cfgText } from './repoFs';
+import { stillNamed } from './stillNamed';
 
 export interface InventoryRouteDeps {
   db: Kysely<Schema>;
@@ -37,6 +43,8 @@ export interface InventoryRouteDeps {
 const text = (max: number, min = 0) => ({ type: 'string', minLength: min, maxLength: max });
 const ID = { params: { type: 'object', properties: { id: text(64, 1) }, required: ['id'] } };
 const COMMIT = { type: 'string', pattern: '^[0-9a-f]{40}$' };
+const samePath = (a: string, b: string) =>
+  a.replace(/^\.\//, '').replace(/\/+$/, '') === b.replace(/^\.\//, '').replace(/\/+$/, '');
 const NO_PROJECT = { error: 'not_found', message: 'No such project' };
 const STATUS = {
   invalid: 422,
@@ -166,16 +174,44 @@ export function registerInventory(app: FastifyInstance, deps: InventoryRouteDeps
           body.create === true,
         );
         const inventory = planned.created ?? body.inventory.replace(/\\/g, '/');
-        if (body.preview) {
+        const modelAfter = async () => {
           const after = await inventories.overlay(project.id, base);
           after.apply(planned.plan);
-          const { model, hostVarsLeftOut } = await modelOf(after, inventory);
+          return modelOf(after, inventory);
+        };
+        // R6T7-7: what still uses a name this change takes away. Never a reason to fail.
+        const names = async (after: () => ReturnType<typeof modelAfter>) => {
+          if (planned.created || !takesNames(ops)) return {};
+          try {
+            const before = await modelOf(planned.overlay, inventory);
+            const named = defaultInventory(
+              cfgText((await planned.overlay.text('ansible.cfg')) ?? ''),
+            );
+            const still = await stillNamed(
+              deps,
+              {
+                project,
+                path: settingOf(inventory),
+                named: inventory === CFG_CHOICE || named.some((n) => samePath(n, inventory)),
+              },
+              goneNames(before.model, (await after()).model, ops),
+            );
+            return still.length ? { stillNamed: still } : {};
+          } catch (e) {
+            request.log.warn({ err: e, project: project.key }, 'What uses a name was not read');
+            return {};
+          }
+        };
+        if (body.preview) {
+          const read = await modelAfter();
+          const { model, hostVarsLeftOut } = read;
           return {
             base,
             lines: planned.plan.lines,
             files: await planDiffs(planned.overlay, planned.plan),
             model,
             ...(hostVarsLeftOut ? { hostVarsLeftOut: true } : {}),
+            ...(await names(async () => read)),
           };
         }
         const changes: FileChange[] = [
@@ -220,9 +256,11 @@ export function registerInventory(app: FastifyInstance, deps: InventoryRouteDeps
           },
           'Inventory changed',
         );
-        return reply
-          .code(saved.unchanged ? 200 : 201)
-          .send({ ...saved, lines: planned.plan.lines });
+        return reply.code(saved.unchanged ? 200 : 201).send({
+          ...saved,
+          lines: planned.plan.lines,
+          ...(saved.unchanged ? {} : await names(modelAfter)),
+        });
       } catch (e) {
         if (e instanceof InventoryRefused)
           return reply.code(STATUS[e.code]).send({

@@ -250,6 +250,51 @@ describe('the inventory tab', () => {
     await waitFor(() => expect(screen.queryByText('2 changes')).toBeNull());
   });
 
+  it('names what still uses a group it renames, before the save and after it (R6T7-7)', async () => {
+    const before = routes['POST /projects/p1/inventory/changes'];
+    const operation = { id: 'c1', name: 'Monthly rules', project: 'edge', workspace: 'net' };
+    routes['POST /projects/p1/inventory/changes'] = (body) => {
+      const answer = before?.(body) as { body: object };
+      return {
+        ...answer,
+        body: {
+          ...answer.body,
+          stillNamed: [
+            {
+              name: 'edge',
+              kind: 'group',
+              now: 'core',
+              by: [
+                { operation, where: 'its limit' },
+                {
+                  operation,
+                  schedule: { id: 's1', name: 'Nightly' },
+                  where: 'its value of devices',
+                },
+              ],
+            },
+          ],
+        },
+      };
+    };
+    window.history.replaceState(null, '', '/w/net/edge/inventory');
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: /^edge/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
+    fireEvent.change(screen.getByLabelText('New name'), { target: { value: 'core' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Rename' }).at(-1) as HTMLElement);
+    await screen.findByText(/Their runs will not find it/);
+    expect(screen.getByRole('link', { name: 'Monthly rules' }).getAttribute('href')).toBe(
+      '/w/net/edge/launch/c1/settings',
+    );
+    expect(screen.getByRole('link', { name: 'Nightly' }).getAttribute('href')).toBe(
+      '/w/net/edge/launch/c1/schedules',
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Save…' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save to main' }));
+    await screen.findByText(/Their runs do not find it/);
+  });
+
   it('keeps a change made while a save is under way, on the commit of that save (AFS-506)', async () => {
     window.history.replaceState(null, '', '/w/net/edge/inventory');
     render(<App />);

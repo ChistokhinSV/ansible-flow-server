@@ -71,6 +71,8 @@ interface Held {
   mode: string;
   size: number;
   text?: string;
+  /** R6T7-7: where the commit has it: a file a plan renames is read from its old place. */
+  at: string;
 }
 
 /** The repository at a commit, with a plan's renames and writes over it (a preview's "after"). */
@@ -86,7 +88,7 @@ export class Overlay {
     private readonly commit: string,
     tree: TreeEntry[],
   ) {
-    this.files = new Map(tree.map((e) => [e.path, { mode: e.mode, size: e.size }]));
+    this.files = new Map(tree.map((e) => [e.path, { mode: e.mode, size: e.size, at: e.path }]));
   }
 
   has(path: string): boolean {
@@ -110,6 +112,7 @@ export class Overlay {
         mode: this.files.get(w.path)?.mode ?? '100644',
         size: Buffer.byteLength(w.text),
         text: w.text,
+        at: w.path,
       });
   }
 
@@ -123,7 +126,8 @@ export class Overlay {
   }
 
   private async target(link: string): Promise<string | undefined> {
-    const bytes = await this.git.read(this.project, this.commit, link).catch(() => undefined);
+    const at = this.files.get(link)?.at ?? link;
+    const bytes = await this.git.read(this.project, this.commit, at).catch(() => undefined);
     return bytes?.toString('utf8');
   }
 
@@ -133,7 +137,7 @@ export class Overlay {
     if (!held || held.mode === LINK || held.size > INVENTORY_MAX_FILE_BYTES) return undefined;
     if (held.text !== undefined) return held.text;
     if (++this.reads > INVENTORY_MAX_FILES) return undefined;
-    const bytes = await this.git.read(this.project, this.commit, path).catch(() => undefined);
+    const bytes = await this.git.read(this.project, this.commit, held.at).catch(() => undefined);
     held.text = bytes?.toString('utf8');
     if (bytes && !isUtf8(bytes)) this.lossy.add(held);
     return held.text;

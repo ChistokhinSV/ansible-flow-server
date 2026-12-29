@@ -128,6 +128,10 @@ With `rw` on the workspace:
   and **Remove** (its hosts stay in their other groups; the question names those that are in no
   other group and so leave the inventory). Renaming a host or group that has a `host_vars/` or
   `group_vars/` file renames that file too.
+- **What still uses a name**: before you save a change that renames or removes a group or host, and
+  after it, the tab lists the operations (limit, start values, allowed devices), forms and schedules
+  that still use the old name, each a link to where you change it. Playbooks and flow steps that
+  write the name are not looked through.
 - Change a value in place: type in its box and press Enter. Values are typed as in YAML: `120` is a
   number, `true` a yes or no, `[a, b]` a list, `{k: v}` a map, anything else text. A value that is
   text stays text whatever you type over it: `0600` changed to `0644`, or to `120`. To make it a

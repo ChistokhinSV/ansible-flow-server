@@ -13,10 +13,12 @@ import type {
   WorkspaceInventory,
 } from '../server/inventories/store';
 import type { FileDiff } from '../server/inventory/inventory';
+import type { StillNamed as Still } from '../server/inventory/stillNamedTypes';
 import { ApiError, api, apiCall, create } from './api';
 import { ask } from './confirm';
 import { type BindableCredential, InventoryEditor, vaultsOf } from './inventory';
 import { Link, navigate, useUnsaved } from './router';
+import { StillNamed } from './stillNamed';
 import {
   Breadcrumb,
   Field,
@@ -35,7 +37,12 @@ import {
 } from './ui';
 
 type Op = InventoryChangeOp;
-type Changed = { inventory: WorkspaceInventory; lines?: string[]; unchanged?: boolean };
+type Changed = {
+  inventory: WorkspaceInventory;
+  lines?: string[];
+  unchanged?: boolean;
+  stillNamed?: Still[];
+};
 const enc = encodeURIComponent;
 
 export const workspaceInventoryApi = {
@@ -446,7 +453,9 @@ function YamlText({
   const draft = typed?.text ?? newest.text;
   const base = typed?.base ?? newest.version;
   const [note, setNote] = useState('');
-  const [checked, setChecked] = useState<{ lines: string[]; files: FileDiff[] }>();
+  const [checked, setChecked] = useState<{ lines: string[]; files: FileDiff[]; still?: Still[] }>();
+  /** What still uses a name the version saved here took away. */
+  const [saved, setSaved] = useState<Still[]>();
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
   const land = useFocusLanding();
@@ -457,6 +466,7 @@ function YamlText({
   const dynamic = !!inventory.dynamic;
   const run = async (save: boolean) => {
     setBusy(true);
+    setSaved(undefined);
     setProblem(undefined);
     try {
       if (save) {
@@ -467,6 +477,7 @@ function YamlText({
         });
         const version = done.inventory.version;
         setOwn({ text: draft, version });
+        setSaved(done.stillNamed);
         // What was typed while it was being saved is not in it: it goes on from the new version.
         setTyped((now) =>
           now && now.text !== draft ? { text: now.text, base: version, of: draft } : undefined,
@@ -479,7 +490,11 @@ function YamlText({
           base,
           text: draft,
         });
-        setChecked({ lines: p.lines, files: p.files });
+        setChecked({
+          lines: p.lines,
+          files: p.files,
+          ...(p.stillNamed ? { still: p.stillNamed } : {}),
+        });
       }
     } catch (e) {
       setChecked(undefined);
@@ -586,6 +601,7 @@ function YamlText({
           {problem}
         </p>
       )}
+      <StillNamed names={saved ?? checked?.still} saved={!!saved} />
       {checked && (
         <div className="notice" role="status">
           {checked.lines.length ? (

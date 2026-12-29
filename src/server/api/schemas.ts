@@ -349,6 +349,22 @@ const LIBRARY_SAVED = obj(
   { notLinked: str, adopt: obj({ design: str, source: open(obj({})) }) },
   'The subflow saved to the library',
 );
+/** R6T7-7: what still uses a name that a change of an inventory takes away. */
+const STILL_NAMED = listOf(
+  obj(
+    {
+      name: str,
+      kind: of('group', 'host'),
+      by: listOf(
+        obj(
+          { operation: obj({ id: str, name: str, project: str, workspace: str }), where: str },
+          { schedule: obj({ id: str, name: str }), form: bool, pinned: bool },
+        ),
+      ),
+    },
+    { now: str },
+  ),
+);
 const SAVED_FILES = {
   always: { branch: str, files: strings },
   maybe: { commit: str, unchanged: { const: true } },
@@ -2707,12 +2723,12 @@ export const ANSWERS = {
             ),
           ),
         },
-        {},
+        { stillNamed: STILL_NAMED },
         'What the change would make (preview)',
       ),
       obj(
         { inventory: ref('WorkspaceInventory') },
-        { lines: strings, unchanged: bool },
+        { lines: strings, unchanged: bool, stillNamed: STILL_NAMED },
         'The version saved (201), or nothing to change (200)',
       ),
     ],
@@ -2739,10 +2755,14 @@ export const ANSWERS = {
             ),
           ),
         },
-        { model: open(obj({})), hostVarsLeftOut: bool },
+        { model: open(obj({})), hostVarsLeftOut: bool, stillNamed: STILL_NAMED },
         'What the change would write (preview)',
       ),
-      obj(SAVED_FILES.always, { ...SAVED_FILES.maybe, lines: strings }, 'The commit made'),
+      obj(
+        SAVED_FILES.always,
+        { ...SAVED_FILES.maybe, lines: strings, stillNamed: STILL_NAMED },
+        'The commit made',
+      ),
     ],
   },
   librarySaved: { anyOf: [LIBRARY_PLAN, LIBRARY_SAVED] },
