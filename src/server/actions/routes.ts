@@ -36,7 +36,7 @@ import {
 } from '../approvals/gates';
 import { changersOf, type LaunchedThrough, throughOf } from '../approvals/shapers';
 import { NOBODY_DECIDES } from '../approvals/types';
-import { changedKeys } from '../audit/changes';
+import { changedKeys, sameSetting } from '../audit/changes';
 import { administrator, inSession, signedIn } from '../auth/guards';
 import { FailureLimiter } from '../auth/limiter';
 import { preferencesOf } from '../auth/preferences';
@@ -1559,6 +1559,23 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       ...(before?.reply ? { reply: before.reply } : {}),
       ...given,
     };
+    // R7W-1: only turned off, it is what it was: neither its flow nor its inventory has a say.
+    const asIt = (k: string) =>
+      sameSetting(
+        (given as Record<string, unknown>)[k],
+        (before as unknown as Record<string, unknown>)?.[k],
+      );
+    if (
+      before?.enabled &&
+      given.enabled === false &&
+      (given.follow === undefined || given.follow === !before.commit) &&
+      Object.keys(given).every((k) => k === 'enabled' || k === 'follow' || asIt(k))
+    ) {
+      const { title, summary, asked, mode, confirm, reply } = before;
+      const off = { title, summary, asked, mode, confirm, reply: reply ?? null, enabled: false };
+      request.auditDetail = { title, asked: asked.map((a) => a.name), mode, changed: ['enabled'] };
+      return setAction(db, config.id, off, me, undefined, before);
+    }
     const prepared = await prepareLaunch(
       deps,
       atPin(config, { mode: sent.mode, commit: before?.commit }),

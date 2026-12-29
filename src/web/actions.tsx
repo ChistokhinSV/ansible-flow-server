@@ -1677,7 +1677,10 @@ export function ConfigActionSection({
     whole: true,
     send: (b) => {
       // Unpublished meanwhile: published again as it stands here, not half of it.
-      const all = b.title ? b : { ...body(), was: b.was };
+      const all: Record<string, unknown> = b.title ? b : { ...body(), was: b.was };
+      // R7W-1: only turned off, it keeps what it asks, also what the flow no longer has.
+      if (all.enabled === false && JSON.stringify(all.asked) === JSON.stringify(base.opened.asked))
+        all.asked = action?.asked ?? all.asked;
       return api.setConfigAction(config, all as unknown as ActionSettings);
     },
     done: (now) => {

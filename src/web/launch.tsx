@@ -2662,6 +2662,20 @@ export function LaunchConfigPage({
                     }}
                   />
                 )}
+                {!!form.data?.schedulesUnused?.length && (
+                  <p className="notice warn" role="status" data-schedules-unused>
+                    {form.data.schedulesUnused.length === 1 ? 'Its schedule' : 'Its schedules'}{' '}
+                    {form.data.schedulesUnused
+                      .map((s) => `${s.name} (${s.inputs.join(', ')})`)
+                      .join(', ')}{' '}
+                    {form.data.schedulesUnused.length === 1 ? 'keeps' : 'keep'} a value for an input
+                    the flow does not take, and will launch nothing until that is settled on the{' '}
+                    <Link to={`${base(workspace, key)}/launch/${c.id}/schedules`}>
+                      Schedules tab
+                    </Link>
+                    .
+                  </p>
+                )}
                 {fields.length === 0 && form.data && (
                   <p className="muted">The flow takes no inputs.</p>
                 )}

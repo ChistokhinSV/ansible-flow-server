@@ -67,7 +67,7 @@ for (const [name, config] of databases) {
     const db = () => database.db;
     const call = (
       who: string,
-      method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+      method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE',
       url: string,
       body?: object,
     ) =>
@@ -1188,6 +1188,88 @@ for (const [name, config] of databases) {
       expect(after.last).toMatchObject({ result: 'failed' });
       expect(after.last.detail).toMatch(/There is no flow flows\/hello\.flow\.yaml .*turned off/);
       expect(await runsOf(s.id)).toEqual([]);
+    });
+
+    it('one with a value for an input the flow lost is said, and always turned off (R7W-1)', async () => {
+      const withSite = (input: string) =>
+        HELLO.replace(
+          '      targets: true\n',
+          `      targets: true\n    ${input}:\n      type: string\n      default: lab\n`,
+        );
+      source.commit({ 'flows/hello.flow.yaml': withSite('site') }, 'An input');
+      await sync.sync(project);
+      const made = await call('rita', 'POST', at(), {
+        name: 'Every site',
+        kind: 'cron',
+        cron: '15 * * * *',
+        timezone: 'UTC',
+        mode: 'check',
+        inputs: { site: 'production' },
+      });
+      expect(made.statusCode, made.body).toBe(201);
+      const { id } = made.json();
+      const listed = async () =>
+        (await call('rita', 'GET', at())).json().find((s: { id: string }) => s.id === id);
+      const form = async () => (await call('rita', 'GET', `/operations/${configId}/form`)).json();
+      expect(await listed()).not.toHaveProperty('unused');
+      expect(await form()).not.toHaveProperty('schedulesUnused');
+      source.commit({ 'flows/hello.flow.yaml': withSite('location') }, 'Renamed');
+      await sync.sync(project);
+      expect(await listed()).toMatchObject({ unused: [{ name: 'site', why: 'gone' }] });
+      expect((await form()).schedulesUnused).toEqual([
+        { id, name: 'Every site', inputs: ['site'] },
+      ]);
+      const paused = await call('rita', 'PATCH', at(`/${id}`), { enabled: false });
+      expect(paused.statusCode, paused.body).toBe(200);
+      expect(paused.json()).toMatchObject({ enabled: false, inputs: { site: 'production' } });
+      expect(await form()).not.toHaveProperty('schedulesUnused');
+      // On again it would launch nothing; its value moved, it does.
+      expect((await call('rita', 'PATCH', at(`/${id}`), { enabled: true })).statusCode).toBe(400);
+      const moved = { inputs: { location: 'production' }, enabled: true };
+      const on = await call('rita', 'PATCH', at(`/${id}`), moved);
+      expect(on.statusCode, on.body).toBe(200);
+      expect(await listed()).not.toHaveProperty('unused');
+
+      // Nor does the flow keep the operation's own switches on.
+      const lc = `/operations/${configId}`;
+      expect((await call('rita', 'PATCH', lc, { controllerPlays: true })).statusCode).toBe(200);
+      const publication = {
+        title: 'Say hello',
+        summary: 'Says hello to a site.',
+        asked: [{ name: 'location', label: 'Site' }],
+        mode: 'check',
+      };
+      const put = (body: object) => call('dana', 'PUT', `${lc}/publication`, body);
+      const published = await put(publication);
+      expect(published.statusCode, published.body).toBe(200);
+      source.commit({ 'flows/hello.flow.yaml': 'nodes: [' }, 'Broken');
+      await sync.sync(project);
+      await db()
+        .updateTable('launch_config')
+        .set({ git_ref: 'a-branch-that-is-gone' })
+        .where('id', '=', configId)
+        .execute();
+      expect((await put({ ...publication, title: 'Other', enabled: false })).statusCode).toBe(400);
+      const off = await put({ ...publication, enabled: false });
+      expect(off.statusCode, off.body).toBe(200);
+      expect(off.json()).toMatchObject({ enabled: false, asked: publication.asked });
+      expect((await put({ ...publication, enabled: true })).statusCode).toBe(400);
+      expect(
+        (await call('rita', 'PATCH', lc, { controllerPlays: true, limit: 'x' })).statusCode,
+      ).toBe(400);
+      const none = await call('rita', 'PATCH', lc, { controllerPlays: false });
+      expect(none.statusCode, none.body).toBe(200);
+      expect(none.json().controllerPlays ?? false).toBe(false);
+
+      expect((await call('dana', 'DELETE', `${lc}/publication`)).statusCode).toBe(204);
+      expect((await call('rita', 'DELETE', at(`/${id}`))).statusCode).toBe(204);
+      await db()
+        .updateTable('launch_config')
+        .set({ git_ref: null })
+        .where('id', '=', configId)
+        .execute();
+      source.commit({ 'flows/hello.flow.yaml': HELLO }, 'As it was');
+      await sync.sync(project);
     });
 
     it('AFS-187: a flow with errors, or gone, does not stop pausing or changing a schedule', async () => {
