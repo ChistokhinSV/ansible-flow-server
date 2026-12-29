@@ -264,6 +264,32 @@ describe('the syslog connection', () => {
     wire.destroy();
     await expect(writing).rejects.toThrow('closed');
   });
+
+  it('CR-S3: closes a receiver that takes nothing, and not a slow one', async () => {
+    const wires = [new FakeWire(), new FakeWire()];
+    let at = 0;
+    const link = new SyslogLink(async () => wires[at++] as FakeWire, 60);
+    const lost: (string | undefined)[] = [];
+    link.onLost = (_, error) => lost.push(error);
+    const [first, second] = wires as [FakeWire, FakeWire];
+    first.full = true;
+    await expect(link.write([frame('a'), frame('b')])).rejects.toThrow(/took nothing/);
+    expect(first.destroyed).toBe(true);
+    // A message that fits the buffer: no write waits, and it is found by looking.
+    await link.write([frame('c')]);
+    for (let left = 500; left > 300; left -= 50) {
+      second.writableLength = left;
+      link.closeIfStuck();
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    expect(second.destroyed).toBe(false);
+    for (let i = 0; i < 4; i++) {
+      link.closeIfStuck();
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    expect(second.destroyed).toBe(true);
+    expect(lost).toEqual([expect.stringMatching(/took nothing/), expect.stringMatching(/nothing/)]);
+  });
 });
 
 const SUMMARY = {
@@ -1331,6 +1357,84 @@ for (const [name, config] of databases) {
         fixed.close();
       }
     });
+
+    it('CR-S3: a receiver that stops reading holds back no other, and its own rows wait, said', async () => {
+      await clear();
+      const rx = await receiver();
+      const stuck = new FakeWire();
+      stuck.full = true;
+      const settings = { host: '127.0.0.1', port: rx.port, transport: 'tcp' as const };
+      const streamer = new Streamer({
+        db: db(),
+        key,
+        log,
+        version: '1.2.0',
+        hostname: 'flows-01',
+        everyMs: 60_000,
+        takesNothingMs: 1_500,
+        dial: (s, signal) =>
+          s.host === '192.0.2.55' ? Promise.resolve(stuck) : dial(s, 2_000, signal),
+      });
+      try {
+        const bad = await createSink(db(), key, {
+          name: 'A stuck one',
+          type: 'syslog',
+          syslog: { ...settings, host: '192.0.2.55', windowSeconds: 0 },
+        });
+        await createSink(db(), key, {
+          name: 'Lab',
+          type: 'syslog',
+          syslog: { ...settings, windowSeconds: 0 },
+        });
+        const first = await audit();
+        const hanging = streamer.round();
+        await until(() => rx.got().some((m) => m.includes(first.id)));
+        const second = await audit();
+        void streamer.round();
+        // The other destination's next pass does not wait for the one that hangs either.
+        await until(() => rx.got().some((m) => m.includes(second.id)), 1_000);
+        expect(stuck.destroyed).toBe(false);
+        await hanging;
+        expect((await getSink(db(), bad.id))?.status).toMatchObject({
+          backlog: 2,
+          lastError: expect.stringMatching(/took nothing/),
+          failingSince: expect.any(String),
+          nextTryAt: expect.any(String),
+        });
+      } finally {
+        await streamer.stop();
+        rx.close();
+      }
+    });
+
+    it('CR-S3: a stop does not wait for a receiver that takes nothing: its rows stay due', async () => {
+      await clear();
+      const stuck = new FakeWire();
+      stuck.full = true;
+      const streamer = new Streamer({
+        db: db(),
+        key,
+        log,
+        version: '1.2.0',
+        everyMs: 60_000,
+        dial: () => Promise.resolve(stuck),
+      });
+      const s = await createSink(db(), key, {
+        name: 'A stuck one',
+        type: 'syslog',
+        syslog: { host: '192.0.2.55', port: 514, transport: 'tcp', windowSeconds: 0 },
+      });
+      await audit();
+      void streamer.round();
+      await until(() => stuck.written.length === 1);
+      const at = Date.now();
+      await streamer.stop();
+      expect(Date.now() - at).toBeLessThan(12_000);
+      expect((await getSink(db(), s.id))?.status).toMatchObject({ backlog: 1 });
+      expect((await db().selectFrom('stream_delivery').select('status').execute())[0]?.status).toBe(
+        'pending',
+      );
+    }, 20_000);
 
     it('sends what waits at once after a change away from an address that does not answer', async () => {
       await clear();

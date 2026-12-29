@@ -13,6 +13,7 @@
 // AFS-248: a destination that cannot take anything waits as a whole (5 s doubling to a minute),
 // its rows stay due: when it works again, or an administrator changes it or a test reaches it,
 // what waits goes at once, oldest first, in batches of 500.
+// CR-S3: each destination has a lane of its own: one that hangs holds back no other.
 import { hostname } from 'node:os';
 import type { Kysely } from 'kysely';
 import { auditEntries, recordAudit } from '../audit/store';
@@ -110,7 +111,18 @@ export interface StreamerOptions {
   /** Opens a syslog connection (a test gives its own); `signal` aborts it. */
   dial?: (s: SyslogSettings, signal?: AbortSignal) => Promise<Wire>;
   hostname?: string;
+  /** How long a syslog receiver may take nothing (tests: shorter). */
+  takesNothingMs?: number;
 }
+
+/** A destination's passes: the one going on, and the one asked for meanwhile. */
+interface Lane {
+  now: Promise<void>;
+  next?: Promise<void>;
+}
+
+/** How long a stop waits for what is being sent before it cuts it off. */
+const STOP_MS = 5_000;
 
 interface Batch {
   keys: Key[];
@@ -131,7 +143,8 @@ interface SyslogState {
 export class Streamer {
   private timer: NodeJS.Timeout | undefined;
   private soon: NodeJS.Timeout | undefined;
-  private going: Promise<void> = Promise.resolve();
+  private going: Promise<unknown> = Promise.resolve();
+  private readonly lanes = new Map<string, Lane>();
   private stopped = false;
   private readonly links = new Map<string, SyslogState>();
   private readonly boundsAt = new Map<string, number>();
@@ -161,6 +174,21 @@ export class Streamer {
     clearInterval(this.timer);
     clearTimeout(this.soon);
     await this.going;
+    const sent = Promise.all([...this.lanes.values()].map((l) => l.next ?? l.now));
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(true), STOP_MS);
+    });
+    // A receiver that takes nothing must not hold the server's end: its rows wait, due.
+    if (await Promise.race([sent.then(() => false), late])) {
+      for (const a of this.sending.values()) a.abort();
+      for (const { link } of this.links.values()) {
+        link.onLost = undefined;
+        link.close();
+      }
+      await sent;
+    }
+    clearTimeout(timer);
     // AFS-248: rows written and not yet counted sent are given back, to go first after a restart
     // (a receiver may get them twice and removes the repeats by audit id), not minutes later.
     for (const [id, state] of this.links) {
@@ -228,12 +256,51 @@ export class Streamer {
     );
   }
 
-  /** One round over the destinations, after the one going on now (for tests: resolves when done). */
-  round(): Promise<void> {
-    this.going = this.going
-      .then(() => this.sendAll())
-      .catch((e) => this.o.log.error({ err: e }, 'Event streaming failed'));
-    return this.going;
+  /**
+   * One pass of each destination, after the one going on there now (for tests: resolves when all
+   * are done). Asked for again while it waits, it is the same pass.
+   */
+  async round(): Promise<void> {
+    const started = this.going.then(() => this.startAll());
+    this.going = started.catch(() => undefined);
+    await started.then(
+      (passes) => Promise.all(passes),
+      (e) => this.o.log.error({ err: e }, 'Event streaming failed'),
+    );
+  }
+
+  /** Starts a destination's pass, or asks for one more after the one going on. */
+  private pass(sink: SinkForSending, read: number): Promise<void> {
+    const lane = this.lanes.get(sink.id);
+    if (lane) {
+      // What was read of it is old by then: how the pass before it ended is in it.
+      const once = async () => {
+        const at = Date.now();
+        const again = this.stopped
+          ? undefined
+          : (await sinksForSending(this.o.db, this.o.key)).find((s) => s.id === sink.id);
+        if (again) await this.sendOne(again, at);
+      };
+      lane.next ??= lane.now.then(once).catch(this.couldNot(sink.id));
+      return lane.next;
+    }
+    return this.follow(sink.id, this.sendOne(sink, read));
+  }
+
+  private couldNot(sink: string) {
+    return (e: unknown) => this.o.log.error({ err: e, sink }, 'An event stream could not send');
+  }
+
+  /** Keeps a pass as the destination's lane until it and the one asked for meanwhile ended. */
+  private follow(id: string, pass: Promise<void>): Promise<void> {
+    const now = pass.catch(this.couldNot(id));
+    const lane: Lane = { now };
+    this.lanes.set(id, lane);
+    void now.then(() => {
+      if (lane.next) this.follow(id, lane.next);
+      else this.lanes.delete(id);
+    });
+    return now;
   }
 
   /** Removes rows sent or dropped more than a day ago. */
@@ -241,8 +308,9 @@ export class Streamer {
     return pruneStreamDeliveries(this.o.db, 1);
   }
 
-  private async sendAll(): Promise<void> {
-    if (this.stopped) return;
+  /** Starts a pass of every destination; the passes are not waited for. */
+  private async startAll(): Promise<Promise<void>[]> {
+    if (this.stopped) return [];
     const read = Date.now();
     const sinks = await sinksForSending(this.o.db, this.o.key);
     // Destinations removed or turned off: their connections close.
@@ -251,43 +319,44 @@ export class Streamer {
         state.link.close();
         this.links.delete(id);
       }
+    return sinks.map((sink) => this.pass(sink, read));
+  }
+
+  private async sendOne(sink: SinkForSending, read: number): Promise<void> {
+    // Changed since it was read: the next round has its new settings.
+    if (this.stopped || (this.changedAt.get(sink.id) ?? 0) >= read) return;
     let more = false;
-    for (const sink of sinks) {
-      if (this.stopped) return;
-      // Changed since it was read: the next round has its new settings.
-      if ((this.changedAt.get(sink.id) ?? 0) >= read) continue;
-      const aborting = new AbortController();
-      this.sending.set(sink.id, aborting);
-      try {
-        await this.bounds(sink);
-        // A failing destination waits as a whole until its next try.
-        const waiting = !!sink.status.nextTryAt && Date.parse(sink.status.nextTryAt) > Date.now();
-        if (!waiting) {
-          const signal = aborting.signal;
-          if (sink.syslog) more = (await this.sendSyslog(sink, sink.syslog, signal)) || more;
-          else if (sink.otlp) more = (await this.sendOtlp(sink, signal)) || more;
-        }
-        if (aborting.signal.aborted) continue;
-        const since = await claimFailingNotice(this.o.db, sink.id, FAILING_AFTER_MS);
-        if (since) {
-          const row = await this.o.db
-            .selectFrom('stream_sink')
-            .select('last_error')
-            .where('id', '=', sink.id)
-            .executeTakeFirst();
-          this.o.log.warn({ sink: sink.id, since }, 'An event stream has failed for 15 minutes');
-          this.o.failing?.({
-            id: sink.id,
-            name: sink.name,
-            since,
-            ...(row?.last_error ? { error: row.last_error } : {}),
-          });
-        }
-      } catch (e) {
-        this.o.log.error({ err: e, sink: sink.id }, 'An event stream could not send');
-      } finally {
-        if (this.sending.get(sink.id) === aborting) this.sending.delete(sink.id);
+    const aborting = new AbortController();
+    this.sending.set(sink.id, aborting);
+    try {
+      await this.bounds(sink);
+      // A failing destination waits as a whole until its next try.
+      const waiting = !!sink.status.nextTryAt && Date.parse(sink.status.nextTryAt) > Date.now();
+      if (!waiting) {
+        const signal = aborting.signal;
+        if (sink.syslog) more = (await this.sendSyslog(sink, sink.syslog, signal)) || more;
+        else if (sink.otlp) more = (await this.sendOtlp(sink, signal)) || more;
       }
+      if (aborting.signal.aborted) return;
+      const since = await claimFailingNotice(this.o.db, sink.id, FAILING_AFTER_MS);
+      if (since) {
+        const row = await this.o.db
+          .selectFrom('stream_sink')
+          .select('last_error')
+          .where('id', '=', sink.id)
+          .executeTakeFirst();
+        this.o.log.warn({ sink: sink.id, since }, 'An event stream has failed for 15 minutes');
+        this.o.failing?.({
+          id: sink.id,
+          name: sink.name,
+          since,
+          ...(row?.last_error ? { error: row.last_error } : {}),
+        });
+      }
+    } catch (e) {
+      this.couldNot(sink.id)(e);
+    } finally {
+      if (this.sending.get(sink.id) === aborting) this.sending.delete(sink.id);
     }
     // A backlog bigger than a round: the next round now, not in 2 s.
     if (more) this.wake();
@@ -323,8 +392,9 @@ export class Streamer {
     const had = this.links.get(sink.id);
     if (had && had.settings === settings) return had;
     had?.link.close();
-    const link = new SyslogLink((signal) =>
-      this.o.dial ? this.o.dial(s, signal) : dial(s, undefined, signal),
+    const link = new SyslogLink(
+      (signal) => (this.o.dial ? this.o.dial(s, signal) : dial(s, undefined, signal)),
+      this.o.takesNothingMs,
     );
     const state: SyslogState = { link, settings, inflight: [], givingBack: Promise.resolve() };
     link.onLost = (generation, error) => {
@@ -352,6 +422,7 @@ export class Streamer {
     const now = Date.now();
     const keep: Batch[] = [];
     const sent: Key[] = [];
+    state.link.closeIfStuck();
     for (const b of state.inflight) {
       if (now - b.at >= windowMs && state.link.settled(b.generation)) sent.push(...b.keys);
       else keep.push(b);
