@@ -9,6 +9,7 @@
 // value people see.
 import { createHash } from 'node:crypto';
 import type { Kysely } from 'kysely';
+import type { AtMost } from '../actions/types';
 import type { Schema } from '../db/schema';
 import { shownNumbers } from './numbers';
 import type { LaunchForm, PreparedLaunch } from './prepare';
@@ -35,6 +36,8 @@ export interface RunPlan {
    * delegates to, or why that is known only when it runs. Absent: no step does.
    */
   stepDevices?: StepDevices[];
+  /** CR-S7: the counts of its form that the run checks on its inventory before its first step. */
+  atMost?: AtMost[];
   /** Some steps run on the controller, which is none of its devices (runs/controller.ts). */
   controllerSteps?: true;
   limit?: string;
@@ -101,6 +104,7 @@ export function planOf(launch: PreparedLaunch, form: LaunchForm): RunPlan {
     ...(launch.narrowed ? { narrowed: true as const } : {}),
     ...(launch.controllerSteps ? { controllerSteps: true as const } : {}),
     ...(stepDevices.length ? { stepDevices } : {}),
+    ...(launch.atMost?.length ? { atMost: launch.atMost } : {}),
     ...(launch.limit ? { limit: launch.limit } : {}),
     ...(launch.typedHosts ? { typedHosts: launch.typedHosts } : {}),
     ...(own

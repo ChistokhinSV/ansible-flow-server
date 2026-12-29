@@ -7,7 +7,7 @@ import type { Schema } from '../db/schema';
 import { INVENTORY_FILE, inventoryFs, inventoryTextAt } from '../inventories/store';
 import { namesIndex } from '../inventory/ansibleNames';
 import type { LaunchConfig } from '../launch/configs';
-import { readHostList } from '../launch/hostNames';
+import { hostNames, readHostList } from '../launch/hostNames';
 import type { LaunchForm } from '../launch/prepare';
 import { valueText } from '../launch/values';
 import type { VarIndexes } from '../projects/vars';
@@ -20,7 +20,7 @@ import {
   type InventoryNames,
   outsideGroup,
 } from './store';
-import type { Action, ActionField, ActionHosts } from './types';
+import type { Action, ActionField, ActionHosts, AtMost } from './types';
 
 interface FormDeps {
   db?: Kysely<Schema>;
@@ -91,6 +91,25 @@ export function problemsOf(
 }
 
 /**
+ * CR-S7: the counts of these values nobody can check here: a name that is not a host of an
+ * inventory only the run reads whole may be a group. Its run checks them before its first step.
+ */
+export function atMostOf(
+  fields: readonly ActionField[],
+  values: Record<string, string>,
+  inventory: InventoryNames | undefined,
+): AtMost[] | undefined {
+  if (!inventory?.dynamic && !inventory?.cut) return undefined;
+  const out = fields.flatMap((f) => {
+    if (f.type !== 'host_list' || !f.max) return [];
+    const names = hostNames(values[f.name] ?? '');
+    const open = names.some((n) => !inventory.hosts.includes(n));
+    return open ? [{ label: f.label, names, max: f.max }] : [];
+  });
+  return out.length ? out : undefined;
+}
+
+/**
  * The inventory's hosts and groups by name, for the host lists of a launch. `narrowOnly`: for
  * someone held to the form: when every host list it asks is narrowed to a group, the rest of the
  * inventory is not theirs to read (AFS-207).
@@ -146,7 +165,7 @@ function whyNone(index: InventoryNames, groups: string[]): { why?: string } {
 }
 
 export type Held =
-  | { inputs: Record<string, string> }
+  | { inputs: Record<string, string>; atMost?: AtMost[] }
   | { refused: { status: number; body: Record<string, unknown> } };
 
 /**
@@ -210,6 +229,7 @@ export async function heldToForm(
         },
       },
     };
+  let atMost: AtMost[] | undefined;
   if (fields.some((f) => f.type === 'host_list')) {
     const inventory = await inventoryOf(deps, config, form);
     if (!inventory && fields.some((f) => f.group || f.max))
@@ -227,6 +247,7 @@ export async function heldToForm(
     );
     if (wrong[0])
       return { refused: { status: 400, body: { error: 'invalid', ...wrong[0], problems: wrong } } };
+    atMost = atMostOf(fields, filled.texts, inventory);
   }
-  return { inputs: { ...others, ...filled.texts } };
+  return { inputs: { ...others, ...filled.texts }, ...(atMost ? { atMost } : {}) };
 }

@@ -17,6 +17,7 @@ import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import type { RunView } from '@ansible-flow/core/protocol';
 import type { StepControl } from '@ansible-flow/core/run/step';
 import { type ExpressionBuilder, type Kysely, sql, type Transaction } from 'kysely';
+import type { AtMost } from '../actions/types';
 import {
   approvalsOf,
   closeGates,
@@ -32,6 +33,7 @@ import type { Schema } from '../db/schema';
 import { getSetting, setSetting } from '../db/settings';
 import { inventoryProblem, inventoryTextAt } from '../inventories/store';
 import { DRAFT_PREFIX } from '../launch/dev';
+import type { RunPlan } from '../launch/plan';
 import type { PreparedLaunch, StepAsked } from '../launch/prepare';
 import { keepStoredInputs, openStoredInputs } from '../launch/storedInputs';
 import type { TypedHosts } from '../launch/typedHosts';
@@ -383,6 +385,8 @@ export interface Job {
   wanted?: string[];
   /** R3T2-1: and the devices the server read of the inventory for those names (`Wanted.read`). */
   alsoRead?: string[];
+  /** CR-S7: the counts it holds its inputs to, on the inventory Ansible has read. */
+  atMost?: AtMost[];
   /** AFS-424: the text of its workspace inventory, at the version it was launched with. */
   inventoryText?: string;
   /** AFS-489: why it has none though it names an inventory, and what to do. */
@@ -1269,6 +1273,8 @@ export class RunQueue {
     now = new Date(),
     /** AFS-467: the request's Idempotency-Key row, tied to the run as it is made. */
     key?: string,
+    /** Its plan: with the run from the start, as a worker takes a run at once (CR-S7). */
+    plan?: RunPlan,
   ): Promise<Run> {
     return this.locked(async (trx) => {
       const last = await trx
@@ -1300,7 +1306,7 @@ export class RunQueue {
         inventory_version: launch.workspaceInventory?.version ?? null,
         inventory_read: launch.workspaceInventory?.read ?? null,
         typed_hosts: launch.typedHosts ? JSON.stringify(launch.typedHosts) : null,
-        plan_json: null,
+        plan_json: plan ? JSON.stringify(plan) : null,
         ee_image: launch.eeImage ?? null,
         ee_default: launch.eeImage ? 0 : null,
         run_limit: launch.limit ?? null,
@@ -1847,6 +1853,7 @@ export class RunQueue {
               read: row.inventory_read,
             })
           : undefined;
+      const atMost = row.plan_json ? (JSON.parse(row.plan_json) as RunPlan).atMost : undefined;
       return {
         run: this.of(row),
         token,
@@ -1858,6 +1865,7 @@ export class RunQueue {
         ...(row.limit_hosts_json
           ? { limitHosts: JSON.parse(row.limit_hosts_json) as string[] }
           : {}),
+        ...(atMost?.length ? { atMost } : {}),
         ...(inventoryText !== undefined ? { inventoryText } : {}),
         ...(why ? { inventoryProblem: why } : {}),
       };

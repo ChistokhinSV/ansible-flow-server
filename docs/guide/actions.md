@@ -155,7 +155,8 @@ becomes a chip with **×** to take it out, and a counter says how many it takes 
   host"); a second pick takes the place of the first.
 - Names must be in the inventory. When the inventory has a dynamic source, or a part of it could not be
   read here (the form says why), a name it does not list can be added: it is checked when the run
-  starts. A device scope and an input narrowed to a group refuse what cannot be checked.
+  starts. So is how many hosts the names come to: a group with more hosts than the input takes starts
+  nothing, and the run says why. A device scope and an input narrowed to a group refuse what cannot be checked.
 - A link that gives a group for a one-host input is not right: the form opens with that field empty
   and the reason under it ("Switch takes one host; edge is a group of 12").
 - The confirmation names the hosts: "Switch on 1 host: sw-edge-02".

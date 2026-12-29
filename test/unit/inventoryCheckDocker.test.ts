@@ -11,7 +11,7 @@ import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
 import { wrappedFlowText } from '../../src/server/firstCheck/wrap';
 import { LaunchConfigs } from '../../src/server/launch/configs';
-import { keepPlan, planOf } from '../../src/server/launch/plan';
+import { planOf } from '../../src/server/launch/plan';
 import { prepareLaunch, withoutSecrets } from '../../src/server/launch/prepare';
 import { createLogger } from '../../src/server/log';
 import { Git } from '../../src/server/projects/git';
@@ -93,6 +93,10 @@ describe.skipIf(!image)('the inventory of a run in the engine (R2T6-1)', () => {
       'pb/all.yml':
         '- hosts: all\n  gather_facts: false\n  tasks:\n    - ansible.builtin.debug: {msg: hi}\n',
       'ign/hosts.yml': hosts('sw-edge-01'),
+      // CR-S7: groups only Ansible finds.
+      'grown/hosts.yml': hosts('sw-edge-01', 'sw-edge-02', 'sw-edge-03'),
+      'grown/more.yml':
+        'plugin: ansible.builtin.constructed\ngroups:\n  found: "true"\n  lone: inventory_hostname == "sw-edge-02"\n',
       'ign/broken.yml': 'all: [unclosed\n',
     });
     for (const program of ['tool/cmdb.py', 'half/refresh.tool'])
@@ -140,6 +144,7 @@ describe.skipIf(!image)('the inventory of a run in the engine (R2T6-1)', () => {
     devices: string,
     limit?: string,
     flowFile = 'flows/hello.flow.yaml',
+    max?: number,
   ) => {
     const c = await new LaunchConfigs(database.db, git).create(project.id, {
       name: `${inventory} ${devices} ${limit ?? ''} ${flowFile} ${++count}`,
@@ -150,13 +155,16 @@ describe.skipIf(!image)('the inventory of a run in the engine (R2T6-1)', () => {
     });
     const prepared = await prepareLaunch({ db: database.db, git, sync }, c, { mode: 'check' });
     if (!prepared.ok) throw new Error(JSON.stringify(prepared.problems));
+    if (max) prepared.launch.atMost = [{ label: 'Switch', names: devices.split(/, */), max }];
     const queued = await queue.enqueue(
       prepared.launch,
       withoutSecrets(prepared.launch, prepared.form.fields).inputs,
       { id: 'u1', login: 'mia' },
       'Edge',
+      new Date(),
+      undefined,
+      planOf(prepared.launch, prepared.form),
     );
-    await keepPlan(database.db, queued.id, planOf(prepared.launch, prepared.form));
     await ex.fill();
     const end = Date.now() + 240_000;
     while (Date.now() < end) {
@@ -198,6 +206,30 @@ describe.skipIf(!image)('the inventory of a run in the engine (R2T6-1)', () => {
     expect([...(all.summary?.hosts ?? [])].sort()).toEqual(['sw-01', 'sw-02', 'sw-edge-01']);
     const one = await run('lab', 'access', 'sw-01');
     expect(one.run.state, one.run.error ?? '').toBe('succeeded');
+  }, 300_000);
+
+  it('counts the hosts of an input that takes a number of them, and starts nothing (CR-S7)', async () => {
+    const counted = (devices: string, max: number) =>
+      run('grown', devices, undefined, undefined, max);
+    for (const [devices, max, why] of [
+      ['found', 1, 'Switch takes one host, and found is a group of 3'],
+      ['lone', 1, 'Switch takes one host, and lone is a group of 1'],
+      ['found', 2, 'Switch takes at most 2 hosts, and this is 3'],
+      ['sw-edge-01, sw-edge-03, lone', 2, 'Switch takes at most 2 hosts, and this is 3'],
+    ] as const) {
+      const { run: r, summary } = await counted(devices, max);
+      expect(r.error, devices).toBe(`Not started: ${why}`);
+      expect(summary?.hosts ?? []).toEqual([]);
+    }
+    for (const [devices, max, hosts] of [
+      ['found', 3, 3],
+      ['lone, sw-edge-02', 2, 1],
+      ['sw-edge-01', 1, 1],
+    ] as const) {
+      const { run: r, summary } = await counted(devices, max);
+      expect(r.state, `${devices}: ${r.error}`).toBe('succeeded');
+      expect(summary?.hosts).toHaveLength(hosts);
+    }
   }, 300_000);
 
   it('is no success when a device it was for is not there, and names it', async () => {

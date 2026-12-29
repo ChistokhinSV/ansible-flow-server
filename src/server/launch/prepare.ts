@@ -14,7 +14,7 @@ import {
 import type { FailureFilters, PointSpec } from '@ansible-flow/core/run/step';
 import type { Kysely } from 'kysely';
 import { hostsOf, type InventoryNames, limitedHosts } from '../actions/store';
-import type { ActionField } from '../actions/types';
+import type { ActionField, AtMost } from '../actions/types';
 import type { LaunchedThrough } from '../approvals/shapers';
 import type { NobodyDecides } from '../approvals/types';
 import type { Schema } from '../db/schema';
@@ -201,6 +201,8 @@ export interface PreparedLaunch {
   stepDevices?: StepDevices[];
   /** AFS-463: the hosts the limit names, when it is names and groups: it narrows `stepDevices`. */
   limitedTo?: string[];
+  /** CR-S7: the counts of its form that only the run can check. */
+  atMost?: AtMost[];
 }
 
 /** AFS-177: what a launch asks for: `{every: true}` pauses before each step, `points` at those. */

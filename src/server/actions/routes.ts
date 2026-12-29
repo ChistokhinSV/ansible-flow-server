@@ -48,7 +48,6 @@ import { INPUT_VALUE, listInputs } from '../launch/listInputs';
 import {
   factsFingerprint,
   fingerprintOf,
-  keepPlan,
   planOf,
   planRefusal,
   type RunPlan,
@@ -71,7 +70,7 @@ import type { VarIndexes } from '../projects/vars';
 import type { RunHub } from '../runs/hub';
 import { runResults } from '../runs/outcomes';
 import { ACTIVE, type Run, type RunQueue, type RunState } from '../runs/queue';
-import { inventoryOf as formInventory, hostsAnswer, problemsOf } from './form';
+import { atMostOf, inventoryOf as formInventory, hostsAnswer, problemsOf } from './form';
 import { flowSteps, progressOf, runLine } from './progress';
 import { scopedHosts, scopeRefusal } from './scope';
 import {
@@ -119,6 +118,7 @@ import {
   type ActionLink,
   type ActionPlaceWords,
   type ActionSettings,
+  type AtMost,
   actionEditAddress,
   EMPTY_PARAM,
   REPLY_PARAM,
@@ -951,6 +951,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         });
       // AFS-176: a host list narrowed to a group takes only that group's hosts. AFS-207: and
       // only names of the inventory, as many hosts as the action takes.
+      let atMost: AtMost[] | undefined;
       if (fields.some((f) => f.type === 'host_list')) {
         const inventory = await inventoryOf(config, at.form);
         if (!inventory && fields.some((f) => f.group || f.max))
@@ -963,6 +964,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         );
         if (wrong[0])
           return void reply.code(400).send({ error: 'invalid', ...wrong[0], problems: wrong });
+        atMost = atMostOf(fields, filled.texts, inventory);
       }
       const system = action.reply?.system;
       const replyTo = request.body?.reply?.trim();
@@ -998,6 +1000,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       // runner, no confirmation and no link reaches past it.
       const outside = await scopeRefusal(deps, settled, prepared);
       if (outside) return void reply.code(outside.status).send(outside.body);
+      if (atMost) prepared.launch.atMost = atMost;
       return { user, action, config, prepared, signed, replyTo, system };
     };
     const runSchema = {
@@ -1138,8 +1141,8 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
           config.name,
           new Date(),
           request.idempotency,
+          plan,
         );
-        await keepPlan(db, run.id, plan);
         if (replyTo && system)
           await noteReply(db, { run: run.id, config: config.id, system, object: replyTo });
         request.auditDetail = {

@@ -1951,6 +1951,11 @@ export const ANSWERS = {
         description:
           'Devices the server read of the inventory for those names: one Ansible does not have is said, and is no failure',
       },
+      atMost: {
+        ...listOf(obj({ label: str, names: listOf(str), max: int })),
+        description:
+          'How many hosts these names of an input may come to on the inventory Ansible reads: more of them, and nothing runs',
+      },
       inventoryText: { ...str, description: "AFS-424: the run's workspace inventory (YAML)" },
       inventoryProblem: { ...str, description: 'AFS-489: why the run cannot have its inventory' },
       gate: open(obj({})),

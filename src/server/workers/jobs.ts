@@ -52,7 +52,7 @@ import {
 } from '../runs/hostSets';
 import type { RunHub } from '../runs/hub';
 import { type GateSpec, type LastGate, VIEW_KEPT_MS } from '../runs/jobLink';
-import type { Outcome, Run, RunQueue, StepRecord } from '../runs/queue';
+import type { Job, Outcome, Run, RunQueue, StepRecord } from '../runs/queue';
 import { ranInOf } from '../runs/queue';
 import type { Revealed } from '../secrets/credentials';
 import type { MasterKey } from '../secrets/masterKey';
@@ -106,6 +106,8 @@ export interface WorkerJob {
   /** R2T6-1: the names it is started for. An older worker does not look for them. */
   wanted?: string[];
   alsoRead?: string[];
+  /** CR-S7: the counts it holds its inputs to. */
+  atMost?: Job['atMost'];
   /** AFS-424: its workspace inventory's text, at the version it was launched with. */
   inventoryText?: string;
   /** AFS-489: why it has none though the run names one. An older worker says it in its own words. */
@@ -274,6 +276,7 @@ export class WorkerJobs {
         inputs,
         ...(job.limitHosts ? { limitHosts: job.limitHosts } : {}),
         ...(wanted ? { wanted: wanted.names, alsoRead: wanted.read } : {}),
+        ...(job.atMost ? { atMost: job.atMost } : {}),
         ...(job.inventoryText !== undefined ? { inventoryText: job.inventoryText } : {}),
         ...(job.inventoryProblem ? { inventoryProblem: job.inventoryProblem } : {}),
         timeoutMinutes: this.deps.timeoutMinutes(),
