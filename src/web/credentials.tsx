@@ -33,7 +33,7 @@ import { sameServer, secretAgain } from '../server/secrets/sameServer';
 import { api, type Credential } from './api';
 import { useChangedSince, wasOf } from './changedSince';
 import { ask } from './confirm';
-import { Link } from './router';
+import { closeForm, Link } from './router';
 import {
   AdminNames,
   Field,
@@ -797,7 +797,7 @@ export function WorkspaceCredentials({
       <div className="panel-head">
         <h2 id="credentials">Credentials</h2>
         {admin && open !== 'new' && (
-          <button type="button" onClick={() => setOpen('new')}>
+          <button type="button" onClick={() => closeForm(open, () => setOpen('new'))}>
             Add credential
           </button>
         )}
@@ -870,7 +870,9 @@ export function WorkspaceCredentials({
                               ? 'It reads from a secret provider: an administrator changes it'
                               : undefined
                           }
-                          onClick={() => setOpen(open === c.id ? undefined : c.id)}
+                          onClick={() =>
+                            closeForm(open, () => setOpen(open === c.id ? undefined : c.id))
+                          }
                         >
                           Change
                         </button>

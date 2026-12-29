@@ -506,6 +506,11 @@ export function InventoryEditor({
   }, [picked]);
   const [filter, setFilter] = useState('');
   const [form, setForm] = useState<Form>();
+  /** Another host or group: a form open on the one before is not the next one's. */
+  const pick = (p: Picked) => {
+    setPicked(p);
+    setForm((f) => (f?.kind === 'add-host' || f?.kind === 'add-group' ? f : undefined));
+  };
   const [review, setReview] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
@@ -692,12 +697,7 @@ export function InventoryEditor({
                 picked={picked}
                 touched={touched}
                 {...(added ? { added } : {})}
-                onPick={(p) => {
-                  setPicked(p);
-                  setForm((f) =>
-                    f?.kind === 'add-host' || f?.kind === 'add-group' ? f : undefined,
-                  );
-                }}
+                onPick={pick}
               />
               {model.sources
                 .filter((s) => !s.changeable)
@@ -710,6 +710,7 @@ export function InventoryEditor({
             <section className="panel inv-detail" aria-label="Details" tabIndex={-1}>
               {picked ? (
                 <Detail
+                  key={`${picked.kind}:${picked.name}`}
                   hostOf={(name) => src.current.hostOf(name)}
                   ini={source.ini}
                   vaults={source.vaults}
@@ -723,7 +724,7 @@ export function InventoryEditor({
                   form={form}
                   setForm={setForm}
                   touched={touched}
-                  onPick={setPicked}
+                  onPick={pick}
                   onOps={(ops, next) => {
                     add(...ops);
                     setForm(undefined);

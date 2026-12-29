@@ -11,6 +11,7 @@ import { useChangedSince, wasOf } from './changedSince';
 import { ask } from './confirm';
 import { DirectoriesSection } from './directories';
 import { followKey } from './flowFiles';
+import { closeForm } from './router';
 import {
   Copyable,
   Field,
@@ -392,6 +393,7 @@ export function SignInPage() {
         </div>
         {editing && (
           <ProviderForm
+            key={editing.id ?? 'new'}
             draft={editing}
             groups={groups.data ?? []}
             onCancel={() => {
@@ -447,7 +449,9 @@ export function SignInPage() {
                 type="button"
                 data-opens={p.id}
                 aria-label={`Change ${p.name}`}
-                onClick={() => setEditing(draftOf(p))}
+                onClick={() => {
+                  if (editing?.id !== p.id) closeForm(editing, () => setEditing(draftOf(p)));
+                }}
               >
                 Change
               </button>

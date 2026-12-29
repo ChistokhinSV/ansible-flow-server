@@ -22,6 +22,7 @@ import { api } from './api';
 import { settingWords, useChangedSince, wasOf } from './changedSince';
 import { ask } from './confirm';
 import { followKey } from './flowFiles';
+import { closeForm } from './router';
 import {
   Field,
   Form,
@@ -464,6 +465,7 @@ export function SecretProvidersPage() {
       )}
       {editing && (
         <ProviderForm
+          key={editing.id ?? 'new'}
           draft={editing}
           workspaces={workspaces.data ?? []}
           onCancel={() => {
@@ -534,7 +536,9 @@ export function SecretProvidersPage() {
               type="button"
               data-opens={p.id}
               aria-label={`Change ${p.name}`}
-              onClick={() => setEditing(draftOf(p))}
+              onClick={() => {
+                if (editing?.id !== p.id) closeForm(editing, () => setEditing(draftOf(p)));
+              }}
             >
               Change
             </button>

@@ -17,7 +17,7 @@ import {
 import { useChangedSince, wasOf } from './changedSince';
 import { ask } from './confirm';
 import { FlowErrorsNote } from './launch';
-import { Link } from './router';
+import { closeForm, Link } from './router';
 import { ACTIVE, RunWords } from './runs';
 import {
   browserZone,
@@ -593,7 +593,11 @@ export function SchedulesSection({
           Schedules
         </h2>
         {mayManage && open !== 'new' && (
-          <button type="button" data-opens="new" onClick={() => setOpen('new')}>
+          <button
+            type="button"
+            data-opens="new"
+            onClick={() => closeForm(open, () => setOpen('new'))}
+          >
             Add schedule
           </button>
         )}
@@ -748,10 +752,12 @@ export function SchedulesSection({
                 type="button"
                 aria-label={`Change ${s.name}`}
                 data-opens={s.id}
-                onClick={() => {
-                  setError(undefined);
-                  setOpen(s.id);
-                }}
+                onClick={() =>
+                  closeForm(open, () => {
+                    setError(undefined);
+                    setOpen(s.id);
+                  })
+                }
               >
                 Change
               </button>

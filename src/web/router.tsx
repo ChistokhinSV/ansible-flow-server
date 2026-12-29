@@ -60,6 +60,25 @@ export async function mayLeave(to?: string): Promise<boolean> {
 }
 
 /**
+ * `then` closes the form that is open on this page (`open`: what it is of), or opens another of its
+ * kind in its place (Change on the next row): at once when nothing is typed, else once the person
+ * lets the typing go.
+ */
+export function closeForm(open: unknown, then: () => void): void {
+  if (!open || unsaved.size === 0) {
+    then();
+    return;
+  }
+  void ask('Close the open form? What you typed in it is not saved.', {
+    yes: 'Close it',
+    no: 'Stay',
+    danger: true,
+  }).then((close) => {
+    if (close) then();
+  });
+}
+
+/**
  * Marks a form (any object standing for it) as holding unsaved typing, or not; `within`: a path
  * under which the typing stays; `settle`: sends the typing, before the person is asked.
  */
