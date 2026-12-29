@@ -658,8 +658,8 @@ describe('the devices the steps reach on their own', () => {
         async () => [],
       );
       if (got.refused.length) return got.refused.join('; ');
-      const { sets, ways, groupBys, loopTexts } = got;
-      return reach(HELLO, vars, {}, { sets, ways, groupBys, loopTexts });
+      const { sets, ways, groupBys, loopTexts, results } = got;
+      return reach(HELLO, vars, {}, { sets, ways, groupBys, loopTexts, results });
     };
 
     it('what the run keeps of a step, under the name its code gives it (R5T2-1, R5T2-3)', async () => {
@@ -741,6 +741,110 @@ describe('the devices the steps reach on their own', () => {
         expect(await playbook(play(`  module_defaults: ${given}\n`, '    - ping:\n'), vars)).toBe(
           '',
         );
+    });
+
+    it('a group named by a result an input can change (reggroup)', async () => {
+      const vars = host('alt_ip');
+      const why =
+        /a group chosen by a step's result, which is built from .*where, and the group alt sets alt_ip, which ansible_host is built from/;
+      const by = (key: string) => `- group_by: {key: "${key}"}\n`;
+      const SAY = '- command: echo {{ where }}\n  register: r\n';
+      const KEY = by('{{ r.stdout }}');
+      const file = (texts: string) => ({ 'roles/backup/templates/q.j2': texts });
+      const role = (tasks: string, files = {}, more = {}, of: Record<string, string> = vars) =>
+        reach(ROLE, of, { 'roles/backup/tasks/main.yml': tasks, ...files }, more);
+      for (const tasks of [
+        SAY + KEY,
+        // Its script, environment, variables, loop, and a file it reads through a template.
+        `- shell: echo $S\n  environment: {S: "{{ where }}"}\n  register: r\n${KEY}`,
+        `- shell: echo {{ s }}\n  vars: {s: "{{ where }}"}\n  register: r\n${KEY}`,
+        `- script: say.sh {{ where }}\n  register: r\n${KEY}`,
+        `- command: echo {{ item }}\n  loop: ["{{ where }}"]\n  register: r\n${by('{{ r.results[0].stdout }}')}`,
+        `- block: [{command: say, register: r}]\n  environment: {S: "{{ where }}"}\n${KEY}`,
+        // Through other results, a fact, a loop and a rescue.
+        `${SAY}- command: echo {{ r.stdout }}\n  register: q\n${by('{{ q.stdout }}')}`,
+        `${SAY}- set_fact: {g: "{{ r.stdout }}"}\n${by('{{ g }}')}`,
+        `${SAY}- group_by: {key: "{{ item }}"}\n  loop: "{{ r.stdout_lines }}"\n`,
+        `- block: [{command: "no {{ where }}"}]\n  rescue: [{group_by: {key: "{{ ansible_failed_result.cmd[1] }}"}}]\n`,
+        `${SAY}${by("{{ hostvars[inventory_hostname]['r'].stdout }}")}`,
+      ]) {
+        expect(await role(tasks), tasks).toMatch(why);
+        const text = `- hosts: all\n  tasks:\n${tasks.replace(/^(?=.)/gm, '    ')}`;
+        expect(await playbook(text, vars), tasks).toMatch(why);
+      }
+      const SENT = `- uri: {url: x, body: "{{ lookup('template', 'q.j2') }}"}\n  register: r\n${KEY}`;
+      expect(await role(SENT, file('{"site": "{{ where }}"}'))).toMatch(why);
+      expect(await role(SENT, file('{"name": "{{ inventory_hostname }}"}'))).toBe('');
+      const env = '- hosts: all\n  environment: {S: "{{ where }}"}\n  tasks:\n';
+      const own = `    - {command: say, register: r}\n    ${KEY}`;
+      expect(await playbook(env + own, vars)).toMatch(why);
+      expect(await playbook(env.replace('where', 'os') + own, vars)).toBe('');
+
+      // Steps of the flow: the tester's own flow.
+      const both = (say: string, more = '') => {
+        const doc = parse(step('ansible.builtin.shell', `{cmd: "${say}"}`, more)) as FlowDocument;
+        const ping = doc.nodes.find((n) => n.key === 'ping') as FlowDocument['nodes'][number];
+        const impl = {
+          kind: 'module',
+          ref: 'group_by',
+          params: { key: '{{ ping_result.stdout }}' },
+        };
+        const id = '01M6GPM979RJPCDJ0XFF22GBSW';
+        doc.nodes.push({ ...ping, id, key: 'sort', title: 'Sort', impl } as typeof ping);
+        return JSON.stringify(doc);
+      };
+      expect(await reach(both('echo {{ where }}'), vars)).toMatch(why);
+      expect(await reach(both('echo $S', '{environment: {S: "{{ where }}"}}'), vars)).toMatch(why);
+      expect(await reach(both('cat /etc/site'), vars)).toBe('');
+      // The output of a step, read by another under a name of its own.
+      const passed = (say: string) =>
+        both(say)
+          .replace('{{ ping_result.stdout }}', '{{ g }}')
+          .replace(
+            '"key":"sort"',
+            '"key":"sort","inputs":{"g":{"type":"string","from":"ping.addr"}}',
+          )
+          .replace('"key":"ping"', '"key":"ping","outputs":{"addr":{"type":"string"}}');
+      expect(await reach(passed('echo {{ where }}'), vars)).toMatch(why);
+      expect(await reach(passed('cat /etc/site'), vars)).toBe('');
+
+      // A step without an input, whatever the groups; what only decides whether it runs is none.
+      for (const say of ['command: show version', 'command: x {{ inventory_hostname }}'])
+        for (const when of ['', '  when: where != "x"\n'])
+          expect(await role(`- ${say}\n  register: r\n${when}${KEY}`), say).toBe('');
+      // A look-up by site: groups with nothing of the kind, and with fixed ssh options.
+      const ntp = { ntp_server: '192.0.2.5' };
+      expect(await role(SAY + KEY, {}, {}, ntp)).toBe('');
+      const groups = (defs: Record<string, Def[]>, more = {}) =>
+        role(SAY + KEY, {}, { reading: async () => ({ unread: [], defs, parents: {} }), ...more });
+      expect(await groups({ ntp_server: def('192.0.2.5', 'site_a') })).toBe('');
+      expect(await groups({ ansible_network_os: def('eos', 'eos') })).toBe('');
+      for (const [name, value] of [
+        ['ansible_host', '192.0.2.9'],
+        ['ansible_port', '2022'],
+        ['ansible_connection', 'local'],
+        ['ansible_ssh_common_args', '-J hop'],
+      ] as const)
+        expect(await groups({ [name]: def(value, 'site_a') }), name).toMatch(
+          new RegExp(`the group site_a sets ${name}, so it may connect`),
+        );
+      // The devices of the run are in that group already, all of them; or not all.
+      const port = { ansible_port: def('2022', 'edge') };
+      expect(await groups(port, { devices: ['fw-01'] })).toBe('');
+      expect(await groups(port, { devices: ['{{ devices }}'] })).toBe('');
+      expect(await groups(port, { devices: ['fw-01', 'sw-core-01'] })).toMatch(/the group edge/);
+      expect(await groups(port)).toMatch(/the group edge sets ansible_port/);
+      // Only the groups the name can be.
+      const site = `${SAY}${by('site_{{ r.stdout }}')}`;
+      const reading = async () => ({ unread: [], defs: port, parents: {} });
+      expect(await role(site, {}, { reading })).toBe('');
+      // Groups of a dynamic inventory cannot be read.
+      const inventory = async () => ({ ...INVENTORY, dynamic: true });
+      expect(await groups({}, { inventory })).toMatch(
+        /the variables of a dynamic inventory's groups are known only when it runs/,
+      );
+      const clean = `- {command: show version, register: r}\n${KEY}`;
+      expect(await role(clean, {}, { inventory })).toBe('');
     });
 
     it('a fixed choice and a word that is no variable stay (R5T2-5)', async () => {
@@ -1054,6 +1158,40 @@ describe('a scope holds for every step (R1T2-4)', () => {
     }
     await save(HELLO, site);
     expect((await run()).statusCode).toBe(201);
+  });
+
+  it('a playbook that puts devices into a group named by an answer to an input (reggroup)', async () => {
+    const wrapped = HELLO.replace(
+      `    kind: module\n${PING}`,
+      '    kind: playbook\n    ref: pb/site.yml\n',
+    );
+    const files = (say: string) => ({
+      'pb/site.yml': `- hosts: all\n  tasks:\n    - command: ${say}\n      register: r\n    - group_by: {key: "{{ r.stdout }}"}\n`,
+      'group_vars/console.yml': 'ansible_port: 2022\n',
+    });
+    let n = 0;
+    const run = () =>
+      call('omar', 'POST', `${published()}/run`, {
+        inputs: { devices: 'fw-01', where: `s${++n}` },
+      });
+    await save(wrapped, files('site {{ where }}'));
+    const reply = await run();
+    expect(reply.statusCode, reply.body).toBe(409);
+    expect(reply.json().message).toMatch(
+      /the input where, and the group console sets ansible_port/,
+    );
+    // Its own group is nothing new to it; and a step that reads no input.
+    await save(wrapped, {
+      ...files('site {{ where }}'),
+      'group_vars/console.yml': 'ntp: 192.0.2.5\n',
+      'group_vars/edge.yml': 'ansible_port: 2022\n',
+    });
+    const own = await run();
+    expect(own.statusCode, own.body).toBe(201);
+    await save(wrapped, { ...files('show version'), 'group_vars/edge.yml': 'ntp: 192.0.2.5\n' });
+    const fine = await run();
+    expect(fine.statusCode, fine.body).toBe(201);
+    await save(HELLO, { 'group_vars/console.yml': 'ntp: 192.0.2.5\n' });
   });
 
   it('a schedule and Run again are held to it, once the flow has such a step', async () => {

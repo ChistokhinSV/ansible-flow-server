@@ -102,6 +102,39 @@ export function defaultsOf(given: unknown): [string, unknown][] | undefined {
   return Object.entries(given).map(([k, v]) => [k.replace(/^ansible\.(builtin|legacy)\./, ''), v]);
 }
 
+/** Keywords of a task that say nothing of what it answers. */
+const BESIDE =
+  /^(name|register|when|tags|until|changed_when|failed_when|notify|listen|no_log|block|rescue|always)$/;
+
+/** Every text of a value, its keys too. */
+export function textsIn(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  if (!value || typeof value !== 'object') return [];
+  if (Array.isArray(value)) return value.flatMap(textsIn);
+  return Object.entries(value).flatMap(([k, v]) => [k, ...textsIn(v)]);
+}
+
+/**
+ * What a task's result can be made of: every text it is given. A template it writes is given as the
+ * lookup that reads the same file.
+ */
+export function resultTexts(task: Record<string, unknown>): string[] {
+  const given = Object.fromEntries(Object.entries(task).filter(([k]) => !BESIDE.test(k)));
+  const out = textsIn(given);
+  for (const [module, args] of Object.entries(given)) {
+    if (!/^(ansible\.(builtin|legacy)\.)?template$/.test(module)) continue;
+    const src =
+      typeof args === 'string'
+        ? /(?:^|\s)src=("[^"]*"|'[^']*'|\S+)/.exec(args)?.[1]?.replace(/['"]/g, '')
+        : (args as { src?: unknown } | null)?.src;
+    if (typeof src === 'string') out.push(`{{ lookup('template', '${src.replace(/'/g, '')}') }}`);
+  }
+  return out;
+}
+
+/** The variables Ansible itself gives the tasks of a `rescue` of the task that failed. */
+export const FAILED = ['ansible_failed_result', 'ansible_failed_task'];
+
 export function mergeAssigned(to: Assigned, from: Assigned | undefined): void {
   for (const [name, values] of from ?? []) to.set(name, [...(to.get(name) ?? []), ...values]);
 }
@@ -364,6 +397,8 @@ export function turnedBy(
     fixed = false,
     /** Only an input counts: what a task registers is the device's own, as a fact is. */
     onlyInputs = false,
+    /** With `onlyInputs`: what the results are made of, by their names: an input there counts too. */
+    results = undefined as Assigned | undefined,
     seen = new Set<string>(),
   } = {},
 ): string | undefined {
@@ -378,6 +413,7 @@ export function turnedBy(
     for (const d of Object.hasOwn(defs, name) ? (defs[name] ?? []) : [])
       pending.push(d.template ?? d.value ?? '');
     if (fixed || onlyInputs) for (const v of sets.get(name) ?? []) pending.push(v ?? '');
+    for (const v of results?.get(name) ?? []) pending.push(v ?? '');
   };
   /** The facts the run keeps itself; what a device says of itself is none of them. */
   const kept = [...sets.keys()].filter((n) => n.startsWith(KEPT));
@@ -401,7 +437,11 @@ export function turnedBy(
         if (input !== undefined) return `${put} the input ${input}`;
         const set = [...sets.keys()].find((n) => name.test(n) && !kept.includes(n) && !known(n));
         if (set !== undefined) return `${put} ${set}, which the run sets`;
-        for (const n of [...Object.keys(defs), ...(fixed || onlyInputs ? sets.keys() : [])])
+        for (const n of [
+          ...Object.keys(defs),
+          ...(fixed || onlyInputs ? sets.keys() : []),
+          ...(results?.keys() ?? []),
+        ])
           if (name.test(n)) read(n);
       }
     }

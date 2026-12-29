@@ -725,6 +725,7 @@ export async function prepareLaunch(
   const dirs = new Set<string>();
   const groupBys: GroupBy[] = [];
   const loopTexts: Assigned = new Map();
+  const results: Assigned = new Map();
   const playbooks = playbookSteps(flow.doc);
   if (playbooks.length) {
     const readings = await Promise.all(
@@ -739,6 +740,7 @@ export async function prepareLaunch(
       for (const dir of r.dirs ?? []) dirs.add(dir);
       groupBys.push(...(r.groupBys ?? []));
       mergeAssigned(loopTexts, r.loopTexts);
+      mergeAssigned(results, r.results);
     }
     // Ansible gives a prompt nobody answers no value: a template wrote the word "None" on a device.
     // Only an extra variable answers it, and those are the flow's inputs: not a step's own variables.
@@ -820,6 +822,8 @@ export async function prepareLaunch(
           stats,
           groupBys,
           loopTexts,
+          results,
+          devices: targets,
           reading: async () => {
             const cfg = kept || inventory ? undefined : await readText('ansible.cfg');
             const said = typeof cfg === 'string' ? commentedSources(cfg) : undefined;

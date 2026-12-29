@@ -29,11 +29,14 @@ import {
   type Assigned,
   assign,
   defaultsOf,
+  FAILED,
   factName,
   type GroupBy,
   groupNames,
   keepsFacts,
+  resultTexts,
   textOf,
+  textsIn,
   WAY,
   type WaySet,
   wayIn,
@@ -113,6 +116,8 @@ export interface PlaybookReading {
   /** R4T2-2: where it puts devices into groups, and what its loops go over, by their variable. */
   groupBys?: GroupBy[];
   loopTexts?: Assigned;
+  /** What the results of its tasks can be made of, by the names they are kept under. */
+  results?: Assigned;
 }
 
 /** AFS-463: the code a flow's own steps pull in (roles, task files), as read before the run. */
@@ -133,6 +138,7 @@ export interface CodeReading {
   stats: Set<string>;
   groupBys: GroupBy[];
   loopTexts: Assigned;
+  results: Assigned;
 }
 
 /**
@@ -154,6 +160,7 @@ export async function readCode(
     stats: new Set(),
     groupBys: [],
     loopTexts: new Map(),
+    results: new Map(),
   };
   const files = codeReader(read, code.why, { ...out, plays: [] }, out, listed);
   if (code.role) await files.role(code.role.name, code.why, code.role);
@@ -231,6 +238,7 @@ export async function readPlaybook(
           stats: new Set<string>(),
           groupBys: [],
           loopTexts: new Map(),
+          results: new Map(),
         }
       : {}),
   };
@@ -542,7 +550,31 @@ function codeReader(
         else loose.push([name, value]);
       }
   };
+  /** The environment and the defaults of a play, a block or a role: for any task under them. */
+  const around: string[] = [];
+  const surround = (item: YAMLMap) => {
+    const given = data(item);
+    if (files) around.push(...textsIn([given.environment, given.module_defaults]));
+  };
+  /** A task as data, with what its aliases stand for; one that cannot be known may be anything. */
+  const data = (item: YAMLMap): Record<string, unknown> => {
+    try {
+      if (doc) return item.toJS(doc) ?? {};
+    } catch {}
+    return { unread: '{{ vars }}' };
+  };
+  /** What the result of a task is made of, for the tasks that read it. */
+  const answers = (item: YAMLMap) => {
+    if (!files) return;
+    const { results } = code ?? out;
+    const kept = text(item.get('register', true));
+    for (const given of resultTexts(data(item)))
+      for (const name of [...FAILED, ...(kept ? [kept] : [])]) assign(results, name, given);
+  };
   const end = () => {
+    const { results } = code ?? out;
+    for (const name of results?.keys() ?? [])
+      for (const given of around) assign(results, name, given);
     if (keepsAll)
       for (const [name, value] of loose) assign((code ?? out).sets, factName(name), value);
   };
@@ -787,6 +819,7 @@ function codeReader(
                 keywordWays(d, at);
                 delegation(d, at);
                 await defaults(d, f, at);
+                surround(d);
               }
               if (n) await role(n, at);
             }
@@ -811,6 +844,8 @@ function codeReader(
       }
       delegation(item, where);
       await changes(item, file, where, at);
+      if (item.has('block')) surround(item);
+      else answers(item);
       for (const name of ['include_tasks', 'include_role', 'args']) {
         const n = key(item, name);
         const apply = isMap(n) ? n.get('apply', true) : undefined;
@@ -818,6 +853,7 @@ function codeReader(
           delegation(merged(apply), where);
           keywordWays(merged(apply), where);
           await defaults(merged(apply), file, where);
+          surround(merged(apply));
         } else if (apply !== undefined) out.refused.push(`${where}: apply that cannot be read`);
       }
       if (code) for (const name of loopsOf(item)) code.loops.add(name);
@@ -895,6 +931,7 @@ function codeReader(
       if (files) addresses(item, at);
       keywordWays(item, where);
       await defaults(item, file, where);
+      surround(item);
       const imported = key(item, 'import_playbook');
       if (imported !== undefined) {
         const p = fileOf(imported, where, 'import_playbook');
@@ -942,6 +979,7 @@ function codeReader(
             delegation(r, at(r as Node));
             keywordWays(r, at(r as Node));
             await defaults(r, file, at(r as Node));
+            surround(r);
           }
           if (n) await role(n, at(r as Node));
         }

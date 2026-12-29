@@ -8,7 +8,7 @@ import { disabledBy } from '@ansible-flow/core/flow/disabled';
 import { modelOf } from '@ansible-flow/core/flow/model';
 import type { FlowDocument, FlowNode } from '@ansible-flow/core/flow/types';
 import { parse } from 'yaml';
-import { hostsOf, type InventoryNames } from '../actions/store';
+import { groupHosts, hostsOf, type InventoryNames } from '../actions/store';
 import { hostNames, patternWords } from './hostNames';
 import type { InventoryReading } from './reading';
 import type { StepDevices } from './stepDevices';
@@ -16,14 +16,17 @@ import {
   type Assigned,
   assign,
   defaultsOf,
+  FAILED,
   factName,
   type GroupBy,
   groupNames,
   groupsNamed,
   keepsFacts,
   mergeAssigned,
+  resultTexts,
   type Turns,
   textOf,
+  textsIn,
   turnedBy,
   WAY,
   type WaySet,
@@ -122,21 +125,23 @@ function delegated(
     : { hosts: [], unknown: `${short(host)} is not a host of the inventory` };
 }
 
+/** What the inventory builds an address, or the way to one, from. */
+const builtFrom = (name: string, turns: Turns) =>
+  turnedBy(
+    (turns.defs[name] ?? []).map((d) => d.template ?? d.value ?? ''),
+    turns,
+    { fixed: !ADDRESS.test(name), seen: new Set([name]) },
+  );
+
 /**
  * What in the inventory's own variables leads elsewhere than its names say: an address, or the way
  * to it, built, also through other variables, from an input of the run or from what its code sets,
  * and a localhost that is another machine.
  */
 function redirected(turns: Turns): string | undefined {
-  const { defs } = turns;
-  for (const [name, own] of Object.entries(defs)) {
-    const address = ADDRESS.test(name);
-    if (!address && !WAY.test(name)) continue;
-    const by = turnedBy(
-      own.map((d) => d.template ?? d.value ?? ''),
-      turns,
-      { fixed: !address, seen: new Set([name]) },
-    );
+  for (const [name, own] of Object.entries(turns.defs)) {
+    if (!ADDRESS.test(name) && !WAY.test(name)) continue;
+    const by = builtFrom(name, turns);
     if (by) return `the inventory builds ${name} from ${by}: ${FIX(name)}`;
     for (const d of own) {
       const host = d.scope.kind === 'host' ? d.scope.host : undefined;
@@ -167,6 +172,9 @@ const HOW = new RegExp(
   'i',
 );
 
+/** It says how to talk to the device that is reached, not which one that is. */
+const NOT_WHERE = /^ansible_network_os$/;
+
 /** R5T2-5: fixed ssh arguments that only say how to talk to a device; in doubt they are not. */
 function onlyHow(name: string, value: string | undefined): boolean {
   if (!/^ansible_(ssh|scp|sftp)_(common_|extra_)?args$/.test(name)) return false;
@@ -190,7 +198,9 @@ function onlyHow(name: string, value: string | undefined): boolean {
  * R4T2-2: a `group_by` gives a device the variables of a group it was not in. Where an input chooses
  * the group, one that sets an address or the way to a device is refused, and what the others set is
  * known only when it runs. A group named by fixed text is the flow's own choice of the way, and of
- * ssh arguments that name no other device, never of the address; one named by what the device says of itself is the inventory's.
+ * ssh arguments that name no other device, never of the address; one named by what the device says of
+ * itself is the inventory's. A step's result is that too, unless an input can change it: then it is
+ * refused where a group it can name changes which device is reached.
  */
 function regrouped(
   given: readonly (GroupBy & { step?: string })[],
@@ -200,6 +210,11 @@ function regrouped(
   fill: (name: string) => string,
   /** Gets what the variables of those groups may become. */
   sets: Assigned,
+  /** What the results of the steps are made of. */
+  results: Assigned,
+  /** Whether every device of the run is in this group already: it gets nothing new there. */
+  inside: (group: string) => boolean,
+  dynamic: boolean,
 ): { why: string; step?: string }[] {
   const out: { why: string; step?: string }[] = [];
   const known = new Set(Object.entries(parents).flat(2));
@@ -207,19 +222,71 @@ function regrouped(
     for (const d of own) if (d.scope.group) known.add(d.scope.group);
   for (const { names, at, step } of given) {
     const chosen: string[] = [];
+    /** Those a step's result names, where an input can change that result; and which. */
+    const answered: string[] = [];
     let by: string | undefined;
+    let through: string | undefined;
     for (const name of names) {
       const from = turnedBy([name], turns, { onlyInputs: true });
       if (from) by ??= from;
       if (from || !TEMPLATE.test(name)) chosen.push(from ? fill(name) : name);
+      const made = from ? undefined : turnedBy([name], turns, { onlyInputs: true, results });
+      if (made) {
+        through ??= made;
+        answered.push(name);
+      }
+    }
+    const say = (why: string) => {
+      const all = `${at || 'the step'} puts devices into a group${why}`;
+      if (!out.some((o) => o.why === all)) out.push({ why: all, ...(step ? { step } : {}) });
+    };
+    const groupsOf = (texts: readonly string[]) => {
+      const tests = texts.map(groupsNamed);
+      // Every host is in `all`, and one outside a group in `ungrouped`: nothing new.
+      const groups = new Set(
+        [...known].filter((g) => g !== 'all' && g !== 'ungrouped' && tests.some((t) => t(g))),
+      );
+      for (const g of groups) for (const p of parents[g] ?? []) if (p !== 'all') groups.add(p);
+      return groups;
+    };
+    if (through) {
+      const from = ` chosen by a step's result, which is built from ${through}`;
+      if (dynamic)
+        say(
+          `${from}, and the variables of a dynamic inventory's groups are known only when it runs`,
+        );
+      const groups = groupsOf(answered);
+      const got = new Set<string>();
+      for (const [name, own] of Object.entries(turns.defs))
+        for (const d of own) {
+          const { kind, group } = d.scope;
+          if (kind !== 'group' || (group && (!groups.has(group) || inside(group)))) continue;
+          got.add(name);
+          const value = d.template ?? d.value;
+          const reach = (n: string) => (ADDRESS.test(n) || WAY.test(n)) && !NOT_WHERE.test(n);
+          const built =
+            reach(name) && !onlyHow(name, value)
+              ? ''
+              : Object.keys(turns.defs).find(
+                  (n) =>
+                    n !== name &&
+                    reach(n) &&
+                    builtFrom(n, {
+                      defs: turns.defs,
+                      inputs: new Set(),
+                      sets: new Map([[name, [undefined]]]),
+                    }),
+                );
+          if (built === undefined) continue;
+          say(
+            `${from}, and the group ${group ?? 'there'} sets ${name}${built && `, which ${built} is built from`}, so it may connect to another device`,
+          );
+        }
+      for (const name of got) assign(sets, name);
+      for (const name of ['group_names', 'groups']) assign(sets, name);
     }
     if (!chosen.length) continue;
-    const tests = chosen.map(groupsNamed);
-    // Every host is in `all`, and one outside a group in `ungrouped`: nothing new.
-    const groups = new Set(
-      [...known].filter((g) => g !== 'all' && g !== 'ungrouped' && tests.some((t) => t(g))),
-    );
-    for (const g of groups) for (const p of parents[g] ?? []) if (p !== 'all') groups.add(p);
+    const groups = groupsOf(chosen);
     const gained: [string, string | undefined][] = [];
     for (const [name, own] of Object.entries(turns.defs))
       for (const d of own) {
@@ -228,8 +295,9 @@ function regrouped(
         gained.push([name, by ? undefined : value]);
         if (!by && onlyHow(name, value)) continue;
         if (!ADDRESS.test(name) && !(by && WAY.test(name))) continue;
-        const why = `${at || 'the step'} puts devices into a group${by ? ` chosen by ${by}` : ''}, and the group ${d.scope.group ?? 'there'} sets ${name}, so it may connect to another device`;
-        if (!out.some((o) => o.why === why)) out.push({ why, ...(step ? { step } : {}) });
+        say(
+          `${by ? ` chosen by ${by}` : ''}, and the group ${d.scope.group ?? 'there'} sets ${name}, so it may connect to another device`,
+        );
       }
     for (const [name, value] of gained) assign(sets, name, value);
     if (by) for (const name of ['group_names', 'groups']) assign(sets, name);
@@ -250,21 +318,32 @@ const OWN_NAMES = new Set(['flow_node_id', 'afd_repo_root']);
  * R5T2-1, -3: the names the generated playbook gives a value to, with it: what it keeps of a step is
  * under names nobody wrote in the flow (`<step>_result`, `afd_<step>__<output>`).
  */
-function generatedNames(doc: FlowDocument): Assigned {
+function generatedNames(doc: FlowDocument): { sets: Assigned; results: Assigned } {
   const out: Assigned = new Map();
+  const results: Assigned = new Map();
   const set = (name: string, value?: unknown) => {
     if (!OWN_NAMES.has(name)) assign(out, name, value);
   };
-  const walk = (at: unknown): void => {
-    if (Array.isArray(at)) for (const v of at) walk(v);
-    else if (at && typeof at === 'object')
+  const walk = (at: unknown, around: readonly string[] = []): void => {
+    if (Array.isArray(at)) for (const v of at) walk(v, around);
+    else if (at && typeof at === 'object') {
+      const task = at as Record<string, unknown>;
+      const inner = [...around, ...textsIn([task.environment, task.module_defaults])];
+      if (!('block' in task || 'hosts' in task) && 'name' in task)
+        for (const text of [...resultTexts(task), ...around])
+          for (const name of [
+            ...FAILED,
+            ...(typeof task.register === 'string' ? [task.register] : []),
+          ])
+            assign(results, name, text);
       for (const [key, v] of Object.entries(at)) {
         const named = key === 'vars' || moduleOf(key) === 'set_fact';
         if (named && v && typeof v === 'object')
           for (const [name, value] of Object.entries(v)) set(name, value);
         if (key === 'register' && typeof v === 'string') set(v);
-        walk(v);
+        walk(v, inner);
       }
+    }
   };
   try {
     const code = engineFor(doc).generate(doc, { source: 'flow.yaml' });
@@ -272,7 +351,37 @@ function generatedNames(doc: FlowDocument): Assigned {
   } catch {
     // Code that cannot be generated never runs: the run says so itself.
   }
-  return out;
+  return { sets: out, results };
+}
+
+/** Puts in the place of a `lookup('template', ...)` the text of the files of the commit it can be. */
+async function readTemplates(results: Assigned, read: Reader, files: readonly string[]) {
+  const texts = new Map<string, Promise<string[]>>();
+  const textsOf = async (name: string) => {
+    const at = name.replace(/^(\.\.?\/)+/, '');
+    const found = files.filter((f) => f === at || f.endsWith(`/${at}`));
+    const all = await Promise.all(found.map(read));
+    // One that was not read may hold anything.
+    return all.map((t) => (typeof t === 'string' ? t : '{{ vars }}'));
+  };
+  for (const [name, values] of results) {
+    const out: (string | undefined)[] = [];
+    for (const value of new Set(values)) {
+      const more: string[] = [];
+      let text = value ?? '';
+      for (const [call, , file = ''] of text.matchAll(
+        /\blookup\(\s*(['"])(?:ansible\.builtin\.)?template\1\s*,\s*['"]([^'"{}]+)['"]\s*(?=[,)])/g,
+      )) {
+        if (!texts.has(file)) texts.set(file, textsOf(file));
+        const got = (await texts.get(file)) ?? [];
+        if (!got.length) continue;
+        text = text.replace(call, () => "lookup('file', ''");
+        more.push(...got);
+      }
+      out.push(text, ...more);
+    }
+    results.set(name, out);
+  }
 }
 
 export interface ReachOf {
@@ -299,6 +408,10 @@ export interface ReachOf {
   /** Where those playbooks put devices into groups, and what their loops go over. */
   groupBys?: readonly GroupBy[];
   loopTexts?: Assigned;
+  /** What the results of their tasks are made of. */
+  results?: Assigned;
+  /** The devices the run is for, as names and groups. */
+  devices?: readonly string[];
   /** The inventory's variables read whole; absent: the short ones its names came with. */
   reading?: () => Promise<InventoryReading>;
 }
@@ -338,6 +451,9 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
   const groupBys: (GroupBy & { step?: string })[] = [...(opts.groupBys ?? [])];
   const loopTexts: Assigned = new Map();
   mergeAssigned(loopTexts, opts.loopTexts);
+  /** What the results of the steps are made of, by the names they are read by. */
+  const results: Assigned = new Map();
+  mergeAssigned(results, opts.results);
   /** What a step's inputs are read from, as templates. */
   const links: Assigned = new Map();
   /** What the part of the run after an approval gets over its inputs (`set_stats`). */
@@ -348,6 +464,11 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
     if (disabledBy(model, id)) continue;
     const target = targets.get(id);
     if (target) add(node, 'target', target);
+    for (const [name, v] of Object.entries(node.outputs ?? {})) {
+      const from = (v as { from?: unknown } | null)?.from;
+      const last = typeof from === 'string' ? /([A-Za-z_]\w*)$/.exec(from)?.[1] : undefined;
+      if (last && last !== name) assign(results, name, `{{ ${last} }}`);
+    }
     const impl = node.impl;
     if (!impl) continue;
     const keywords = impl.keywords ?? {};
@@ -411,6 +532,16 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
       const last = typeof from === 'string' ? /([A-Za-z_]\w*)$/.exec(from)?.[1] : undefined;
       if (last && last !== name) assign(links, name, `{{ ${last} }}`);
     }
+    const answers = [
+      ...resultTexts({ ...keywords, params: impl.params, inputs: node.inputs }),
+      ...(ref === 'template' ? resultTexts({ template: impl.params }) : []),
+    ];
+    for (const name of [
+      ...Object.keys(node.outputs ?? {}),
+      ...[impl.register, keywords.register].filter((n) => typeof n === 'string'),
+    ])
+      for (const text of [...answers, ...textsIn(node.outputs?.[name])])
+        assign(results, name, text);
     for (const args of byDefault('group_by'))
       groupBys.push({
         names: typeof args === 'string' ? [args] : groupNames(args),
@@ -529,6 +660,10 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
     // A loop's variable has a value per turn.
     for (const name of got.loops) assign(assigned, name);
     mergeAssigned(loopTexts, got.loopTexts);
+    mergeAssigned(results, got.results);
+    for (const name of got.results.keys())
+      for (const text of textsIn([keywords.environment, keywords.module_defaults]))
+        assign(results, name, text);
     groupBys.push(...got.groupBys.map((g) => ({ ...g, step: node.title?.trim() || node.key })));
     for (const name of got.stats) carried.add(name);
     for (const why of got.refused) add(node, 'delegate', String(file ?? role), { unknown: why });
@@ -557,9 +692,12 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
       shadowed: new Set(),
       unknown: `the input ${own} sends every step to that address`,
     });
-  if (opts.read)
-    for (const [name, values] of generatedNames(opts.doc))
+  if (opts.read) {
+    const made = generatedNames(opts.doc);
+    for (const [name, values] of made.sets)
       if (!assigned.has(name)) mergeAssigned(assigned, new Map([[name, values]]));
+    mergeAssigned(results, made.results);
+  }
   if (!uses.size && !opts.read) return [];
   const inventory = await opts.inventory();
   const reading = opts.read ? await opts.reading?.() : undefined;
@@ -580,12 +718,28 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
         const to = Object.hasOwn(inputs, n) || over.has(n) ? undefined : links.get(n);
         return (to?.length === 1 ? to[0] : undefined) ?? all;
       });
+    if (opts.files) await readTemplates(results, opts.read, await opts.files());
+    /** The devices the steps run on; undefined: not all of them are known. */
+    const on = [
+      opts.devices?.join(','),
+      ...[...uses.values()].filter((u) => u.by === 'target').map((u) => u.to),
+    ].map((text) => {
+      const to = text && filledIn(text, inputs, over);
+      const got = to ? named(to, inventory) : undefined;
+      return !got || got.unknown ? undefined : got.hosts;
+    });
     const found = regrouped(
       groupBys,
       { ...turns, sets: from },
       reading?.parents ?? {},
       (name) => filled(link(name), inputs, over),
       assigned,
+      results,
+      (group) => {
+        const has = new Set(groupHosts(inventory?.groups ?? {}, group));
+        return on.every((hosts) => hosts?.every((h) => has.has(h)));
+      },
+      !!inventory?.dynamic,
     );
     for (const { why, step } of found)
       uses.set(why, {
