@@ -14,6 +14,8 @@ import { CONTROLLERS, type Run } from './queue';
 
 /** The file of a run's folder with the names it was started for (the designer's name for it). */
 export const WANTED_FILE = 'wanted.json';
+/** CR-S7: and the one with the counts its inputs are held to (AtMost). */
+export const AT_MOST_FILE = 'at-most.json';
 
 /** Python of the image's Ansible. It needs no enabling: it works beside the project's callbacks. */
 const PLUGIN = String.raw`"""Ansible Flow Server: stops a run whose inventory Ansible could not read to its end, before its first play, and says
@@ -29,6 +31,9 @@ host, a group nor a pattern that takes a host). missing is said also when it is 
 name is there, and nobody has to ask another way. With it, empty: the names that are groups without
 a host. Both are said again at the end: a name the run itself added (add_host, group_by) is no
 longer missing.
+
+It also counts the hosts of the inputs that take a number of them (AFS_AT_MOST, a JSON list in a
+file), where the server could not: a name may be a group only this inventory has.
 """
 
 from __future__ import annotations
@@ -276,6 +281,40 @@ class CallbackModule(CallbackBase):
             out.append(name)
         return out
 
+    def _too_many(self, manager) -> str:
+        """Why an input has more hosts than it takes; nothing when all have not. In doubt it has."""
+        path = os.environ.get("AFS_AT_MOST")
+        if not path:
+            return ""
+        try:
+            with open(path, encoding="utf-8") as f:
+                counts = json.load(f)
+            for c in counts:
+                most, hosts = int(c["max"]), set()
+                for name in c["names"]:
+                    # A name of both a host and a group is the group to Ansible.
+                    if name == "all" or name in manager.groups:
+                        of = manager.get_hosts(name + ",", ignore_limits=True, ignore_restrictions=True)
+                        if most == 1 and [h.name for h in of] != [name]:
+                            return f"{c['label']} takes one host, and {name} is a group of {len(of)}"
+                        hosts.update(h.name for h in of)
+                    elif name in manager.hosts:
+                        hosts.add(name)
+                    else:
+                        of = manager.get_hosts(name + ",", ignore_limits=True, ignore_restrictions=True)
+                        hosts.update([h.name for h in of] or [name])
+                if len(hosts) > most:
+                    return f"{c['label']} takes at most {most} hosts, and this is {len(hosts)}"
+        except Exception:  # noqa: BLE001 - a limit nobody could check is not kept
+            return "how many hosts the inputs name could not be counted on this inventory"
+        return ""
+
+    def _refuse(self, why: str) -> None:
+        sys.stdout.flush()
+        self._display.display(f"{REFUSED}{why}")
+        sys.stdout.flush()
+        raise SystemExit(EXIT_CODE)
+
     def _names(self, manager) -> dict[str, list[str]]:
         return {
             "missing": self._missing(manager),
@@ -295,8 +334,13 @@ class CallbackModule(CallbackBase):
             unread = unread_sources(manager, playbook._loader)
         except (AttributeError, IndexError):
             # Another Ansible than these names are of: it goes on as it would without this check.
+            if os.environ.get("AFS_AT_MOST"):
+                self._refuse("how many hosts the inputs name could not be counted")
             return
         if not unread:
+            many = self._too_many(manager)
+            if many:
+                self._refuse(many)
             names = self._names(manager)
             if names["missing"]:
                 self._manager = manager
@@ -309,7 +353,7 @@ class CallbackModule(CallbackBase):
         more = f" ({len(unread) - 1} more could not be read)" if len(unread) > 1 else ""
         first = found[0]
         line = (
-            f"{REFUSED}Ansible could not read the inventory {first['file']} to its end, so hosts "
+            f"Ansible could not read the inventory {first['file']} to its end, so hosts "
             f"may be missing from it{more}: {first['reason']}"
         )
         if unread[0] not in [unfrackpath(str(s), follow=False) for s in manager._sources]:
@@ -317,10 +361,7 @@ class CallbackModule(CallbackBase):
                 ". If that file is no inventory, move it out of the folder, or name it in "
                 "inventory_ignore_patterns of ansible.cfg"
             )
-        sys.stdout.flush()
-        self._display.display(line)
-        sys.stdout.flush()
-        raise SystemExit(EXIT_CODE)
+        self._refuse(line)
 
     def v2_playbook_on_stats(self, stats) -> None:
         if self._manager is not None:

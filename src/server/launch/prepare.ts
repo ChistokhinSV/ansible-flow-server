@@ -13,8 +13,8 @@ import {
 } from '@ansible-flow/core/run/launch';
 import type { FailureFilters, PointSpec } from '@ansible-flow/core/run/step';
 import type { Kysely } from 'kysely';
-import { hostsOf, type InventoryNames } from '../actions/store';
-import type { ActionField } from '../actions/types';
+import { hostsOf, type InventoryNames, limitedHosts } from '../actions/store';
+import type { ActionField, AtMost } from '../actions/types';
 import type { LaunchedThrough } from '../approvals/shapers';
 import type { NobodyDecides } from '../approvals/types';
 import type { Schema } from '../db/schema';
@@ -39,7 +39,7 @@ import type { ScenarioChecks } from '../scenarios/checks';
 import { approvalProblem } from './approvalPlaces';
 import { type ConfigTarget, flowAt, fullCommit, type LaunchConfig, type RunMode } from './configs';
 import { type Happens, happensOf } from './happens';
-import { readHostList, wholeLimit } from './hostNames';
+import { patternWords, readHostList, wholeLimit } from './hostNames';
 import { insideSteps } from './insideSteps';
 import { askedDevices, narrowed, notAmong } from './narrowed';
 import { readExact, shownNumbers } from './numbers';
@@ -201,6 +201,8 @@ export interface PreparedLaunch {
   stepDevices?: StepDevices[];
   /** AFS-463: the hosts the limit names, when it is names and groups: it narrows `stepDevices`. */
   limitedTo?: string[];
+  /** CR-S7: the counts of its form that only the run can check. */
+  atMost?: AtMost[];
 }
 
 /** AFS-177: what a launch asks for: `{every: true}` pauses before each step, `points` at those. */
@@ -456,6 +458,12 @@ export async function prepareLaunch(
   let limit = request.limit !== undefined ? request.limit.trim() || undefined : config.limit;
   if (limit && (limit.length > 500 || /[\n\r\0]/.test(limit)))
     return fail('A limit is one line of at most 500 characters', 'limit');
+  // Ansible reads each line of the file as a pattern: nobody would know here what it runs on.
+  if (limit && patternWords(limit).some((w) => w.startsWith('@')))
+    return fail(
+      'A limit cannot take its hosts from a file (@): name the hosts or groups in the limit',
+      'limit',
+    );
 
   // AFS-32: the environment's image now; the configuration's own image when it names none.
   let eeImage = config.eeImage;
@@ -717,6 +725,7 @@ export async function prepareLaunch(
   const dirs = new Set<string>();
   const groupBys: GroupBy[] = [];
   const loopTexts: Assigned = new Map();
+  const results: Assigned = new Map();
   const playbooks = playbookSteps(flow.doc);
   if (playbooks.length) {
     const readings = await Promise.all(
@@ -731,6 +740,7 @@ export async function prepareLaunch(
       for (const dir of r.dirs ?? []) dirs.add(dir);
       groupBys.push(...(r.groupBys ?? []));
       mergeAssigned(loopTexts, r.loopTexts);
+      mergeAssigned(results, r.results);
     }
     // Ansible gives a prompt nobody answers no value: a template wrote the word "None" on a device.
     // Only an extra variable answers it, and those are the flow's inputs: not a step's own variables.
@@ -812,6 +822,8 @@ export async function prepareLaunch(
           stats,
           groupBys,
           loopTexts,
+          results,
+          devices: targets,
           reading: async () => {
             const cfg = kept || inventory ? undefined : await readText('ansible.cfg');
             const said = typeof cfg === 'string' ? commentedSources(cfg) : undefined;
@@ -867,12 +879,9 @@ export async function prepareLaunch(
       isController,
     );
   const limitNames = stepDevices.length && limit ? await namesOf() : undefined;
-  const limited = limit && limitNames ? hostsOf(limit, limitNames) : undefined;
   const limitedTo =
     wrapped?.devices ??
-    (limited && !limited.patterns.length && !limitNames?.dynamic && !limitNames?.cut
-      ? [...limited.hosts, ...limited.unknown]
-      : undefined);
+    (limit && limitNames ? limitedHosts(limit, limitNames, typedHosts?.hosts) : undefined);
 
   const saved = await savedAt(deps.db, {
     operation: config.id,

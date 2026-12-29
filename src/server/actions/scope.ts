@@ -8,7 +8,7 @@ import type { LaunchConfig } from '../launch/configs';
 import { type LaunchForm, type PrepareDeps, type PreparedLaunch, varsFor } from '../launch/prepare';
 import { stepDevicesWords } from '../launch/stepDevices';
 import { inventoryOf } from './form';
-import { groupHosts, hostsOf, type InventoryNames } from './store';
+import { groupHosts, hostsOf, type InventoryNames, limitedHosts } from './store';
 import { type ActionHosts, type PublicationScope, scopeOfText } from './types';
 
 export type { PublicationScope } from './types';
@@ -130,16 +130,10 @@ export function scopeProblem(
   if (!launch.devices)
     for (const u of own) if (u.by === 'target') for (const h of u.hosts) devices.add(h);
   if (launch.limit) {
-    const limit = hostsOf(launch.limit, inventory);
-    // A pattern in the limit narrows by rules only Ansible applies: the devices stay as picked.
-    // Nor does a group whose hosts are found only when it runs: it may keep more than is known.
-    const open =
-      (inventory.dynamic || inventory.cut) &&
-      launch.limit.split(',').some((n) => !inventory.hosts.includes(n.trim()));
-    if (!limit.patterns.length && !open) {
-      const keep = new Set([...limit.hosts, ...limit.unknown]);
-      for (const h of [...devices]) if (!keep.has(h) && !typed.has(h)) devices.delete(h);
-    }
+    // A limit that is not known for sure narrows nothing: the devices stay as picked.
+    const limit = limitedHosts(launch.limit, inventory, [...typed]);
+    const keep = limit && new Set(limit);
+    if (keep) for (const h of [...devices]) if (!keep.has(h) && !typed.has(h)) devices.delete(h);
   }
   // A limit never holds a delegation back.
   for (const u of own) if (u.by === 'delegate') for (const h of u.hosts) devices.add(h);

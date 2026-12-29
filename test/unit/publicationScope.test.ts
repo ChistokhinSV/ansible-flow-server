@@ -79,6 +79,25 @@ describe('a scope held against what a launch resolves to', () => {
     ).toBeUndefined();
   });
 
+  it('a limit with a part nobody can read here narrows nothing (CR-C1)', () => {
+    const more = (limit: string) => problem(launch(['all'], { limit }))?.hosts;
+    expect(more('fw-01')).toBeUndefined();
+    expect(problem(launch(['all'], { limit: 'fw-01,' }))).toBeUndefined();
+    expect(problem(launch(['fw-01'], { limit: 'all', typed: ['fw-02'] }))).toBeUndefined();
+    // Ansible adds what the file names, and who is ungrouped; the last text is a class of letters.
+    for (const limit of [
+      'fw-01,@hosts.ini',
+      'fw-01:@hosts.ini',
+      'fw-01 @hosts.ini',
+      '@hosts.ini',
+      'fw-01,ungrouped',
+      'fw-01,fw-*',
+      '["fw-01"]',
+    ])
+      expect(more(limit), limit).toEqual(['sw-core-01', 'sw-edge-01']);
+    expect(more('edge:fw-02')).toBeUndefined();
+  });
+
   it('holds names with blanks, slashes and any letters, and IPv6 hosts (R3T2-6)', () => {
     const groups = ['Zabbix servers', 'Lab/F5 BIG-IP', 'Köln (alt)'];
     const inventory: InventoryNames = {
@@ -138,6 +157,7 @@ let app: FastifyInstance;
 const cookies: Record<string, string> = {};
 let config: string;
 let schedules: Schedules;
+let queue: RunQueue;
 
 function call(who: string, method: 'GET' | 'POST' | 'PUT', url: string, body?: unknown) {
   return app.inject({
@@ -157,7 +177,7 @@ beforeAll(async () => {
   const log = createLogger({ level: 'error', format: 'json', write: () => undefined });
   const git = new Git({ reposDir: join(root, 'repos'), allowLocal: true });
   const sync = new ProjectSync(database.db, git, log);
-  const queue = new RunQueue(database.db, database.kind, key, { maxRuns: 50, perProject: 50 });
+  queue = new RunQueue(database.db, database.kind, key, { maxRuns: 50, perProject: 50 });
   schedules = new Schedules({ db: database.db, git, sync, queue, log });
   app = buildApp({
     log,
@@ -195,6 +215,12 @@ beforeAll(async () => {
     changes: [
       { op: 'write', path: FILE, text: FLOW },
       { op: 'write', path: 'scope.ini', text: INI },
+      { op: 'write', path: 'grown/hosts.ini', text: INI },
+      {
+        op: 'write',
+        path: 'grown/more.yml',
+        text: 'plugin: ansible.builtin.constructed\ngroups: {found: "true"}\n',
+      },
     ],
   });
   expect(saved.statusCode, saved.body).toBe(201);
@@ -256,6 +282,37 @@ describe('a publication with a scope (AFS-437)', () => {
     expect(dana.scope).toEqual(SCOPE);
   });
 
+  it('is not saved when only the controller is in it; an old one still holds (R5T2-6)', async () => {
+    const put = (allow: string[]) =>
+      call('dana', 'PUT', `${op()}/publication`, {
+        title: 'Reload a firewall',
+        summary: 'Reloads one edge firewall.',
+        asked: [{ name: 'devices', label: 'Firewall' }],
+        mode: 'check',
+        scope: { allow, max: 2 },
+      });
+    for (const allow of [['localhost'], ['127.0.0.1', '::1']]) {
+      const reply = await put(allow);
+      expect(reply.statusCode, reply.body).toBe(400);
+      expect(reply.json()).toMatchObject({
+        field: 'scope',
+        message: expect.stringMatching(/is the controller, not a device/),
+      });
+    }
+    expect((await put(['edge', 'localhost'])).statusCode).toBe(200);
+    expect((await put(SCOPE.allow)).json().scope).toEqual(SCOPE);
+    const scope = (allow: string[]) =>
+      database.db
+        .updateTable('launch_config')
+        .set({ form_scope: JSON.stringify({ allow, max: 2 }) })
+        .where('id', '=', config)
+        .execute();
+    await scope(['localhost']);
+    const run = await call('omar', 'POST', `${published()}/run`, { inputs: { devices: 'fw-01' } });
+    expect(run.json(), run.body).toMatchObject({ error: 'outside_scope' });
+    await scope(SCOPE.allow);
+  });
+
   it('refuses a published run outside it before anything is queued, and runs one inside', async () => {
     const before = await database.db.selectFrom('run').select('id').execute();
     for (const devices of ['sw-edge-01', 'all', 'fw-*']) {
@@ -297,6 +354,23 @@ describe('a publication with a scope (AFS-437)', () => {
       .orderBy('at', 'desc')
       .executeTakeFirstOrThrow();
     expect(JSON.parse(entry.detail_json ?? '{}')).toMatchObject({ engineering: true });
+  });
+
+  it('a limit does not hide the devices of a launch that starts nothing (CR-C1)', async () => {
+    const runs = async () => (await database.db.selectFrom('run').select('id').execute()).length;
+    const before = await runs();
+    for (const limit of ['fw-01,@scope.ini', 'fw-01:@scope.ini', '@scope.ini', 'fw-01,ungrouped'])
+      for (const way of ['launch', 'check']) {
+        const got = await call('lina', 'POST', `${op()}/${way}`, {
+          inputs: { devices: 'all' },
+          limit,
+        });
+        expect(await runs(), `${way} ${limit}`).toBe(before);
+        expect(got.statusCode, got.body).toBe(/@/.test(limit) ? 422 : 409);
+      }
+    const held = { inputs: { devices: 'all' }, limit: 'fw-01' };
+    const run = await call('lina', 'POST', `${op()}/launch`, held);
+    expect(run.statusCode, run.body).toBe(201);
   });
 
   it('runs a run again only inside the scope it has now', async () => {
@@ -437,5 +511,55 @@ describe('a publication with a scope (AFS-437)', () => {
     expect(after.unscoped).toEqual([
       expect.objectContaining({ operation: config, title: 'Reload a firewall', owner: 'dana' }),
     ]);
+  });
+
+  it('a count the server cannot check goes with the run, however it starts (CR-S7)', async () => {
+    const project = (await call('dana', 'GET', op())).json().project;
+    const made = await call('dana', 'POST', `/api/v2/projects/${project}/operations`, {
+      name: 'Counted',
+      flowFile: FILE,
+      mode: 'check',
+      inventory: 'grown',
+      inputs: { devices: ['fw-01'] },
+    });
+    expect(made.statusCode, made.body).toBe(201);
+    const at = made.json().id;
+    const put = await call('dana', 'PUT', `/api/v2/operations/${at}/publication`, {
+      title: 'Reload one firewall',
+      summary: 'Reloads one firewall.',
+      asked: [{ name: 'devices', label: 'Firewall', max: 1 }],
+      mode: 'check',
+    });
+    expect(put.statusCode, put.body).toBe(200);
+    await call('dana', 'POST', `/api/v2/operations/${at}/publication/grants`, { user: 'omar' });
+    /** What a worker gets: every other queued run is taken first. */
+    const jobOf = async (id: string) => {
+      for (;;) {
+        const job = await queue.claim('w');
+        if (!job || job.run.id === id) return job;
+      }
+    };
+    const ways: [string, string, string][] = [
+      ['omar', `/api/v2/operations/published/${at}`, 'run'],
+      ['lina', `/api/v2/operations/${at}`, 'launch'],
+    ];
+    const counted = [{ label: 'Firewall', names: ['found'], max: 1 }];
+    let last = '';
+    for (const [who, url, way] of ways) {
+      const check = await call(who, 'POST', `${url}/check`, { inputs: { devices: 'found' } });
+      expect(check.json().plan.atMost, way).toEqual(counted);
+      const run = await call(who, 'POST', `${url}/${way}`, {
+        inputs: { devices: 'found' },
+        expect: check.json().expect,
+      });
+      expect(run.statusCode, run.body).toBe(201);
+      last = run.json().id;
+      const job = await jobOf(last);
+      expect(job?.atMost, way).toEqual(counted);
+      await queue.finish(last, job?.token as string, 'failed', 'Stopped');
+    }
+    const again = await call('dana', 'POST', `/api/v2/runs/${last}/relaunch`, {});
+    expect(again.statusCode, again.body).toBe(201);
+    expect((await jobOf(again.json().id))?.atMost).toEqual(counted);
   });
 });

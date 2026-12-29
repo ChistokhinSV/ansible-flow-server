@@ -873,6 +873,7 @@ export class WorkerAgent {
       ...(job.limitHosts ? { limitHosts: job.limitHosts } : {}),
       ...(job.wanted ? { wanted: job.wanted } : {}),
       ...(job.alsoRead ? { alsoRead: job.alsoRead } : {}),
+      ...(job.atMost ? { atMost: job.atMost } : {}),
       ...(job.inventoryText !== undefined ? { inventoryText: job.inventoryText } : {}),
       ...(job.inventoryProblem ? { inventoryProblem: job.inventoryProblem } : {}),
     };

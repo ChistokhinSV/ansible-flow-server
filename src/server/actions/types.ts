@@ -84,6 +84,17 @@ export interface PublicationScope {
   max: number;
 }
 
+/**
+ * CR-S7: a count of devices only the run can check: its inventory is a dynamic one (or was not read
+ * whole), so a name given may be a group. It is counted on the inventory Ansible has read.
+ */
+export interface AtMost {
+  /** The input, as its form calls it. */
+  label: string;
+  names: string[];
+  max: number;
+}
+
 export const SCOPE_ENTRIES_MAX = 20;
 export const SCOPE_COUNT_MAX = 1000;
 /**

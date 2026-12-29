@@ -577,6 +577,9 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
 
   /** The server's own API, as the caller (their token), marked as MCP's. */
   const api = async (authorization: string, method: string, url: string, body?: unknown) => {
+    // An argument of `..` in the path would lead to another route.
+    if (/\/(\.|%2e){1,2}(\/|$)/i.test(url.split('?')[0] ?? ''))
+      return { status: 404, json: { message: 'There is no such object' }, text: '' };
     const res = await app.inject({
       method: method as 'GET',
       url,
@@ -609,10 +612,12 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
     };
     const get = async (url: string) => api(authorization, 'GET', url);
 
+    /** An id goes into the path of a route: nothing but an id is taken for one (CR-S5). */
+    const plainId = (text: string) => (/^[\w-]{1,100}$/.test(text) ? text : undefined);
     /** A project named <workspace>/<project>, or its id. */
     const projectId = async (name: string): Promise<string | undefined> => {
       const [ws, key] = name.split('/');
-      if (!key) return name;
+      if (!key) return plainId(name);
       const r = await get(`/api/v1/workspaces/${encodeURIComponent(ws as string)}/projects`);
       return (r.json as { id: string; key: string }[] | undefined)?.find?.((p) => p.key === key)
         ?.id;
@@ -620,7 +625,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
     /** An operation named <workspace>/<project>/<name>, or its id. */
     const configId = async (name: string): Promise<string | undefined> => {
       const parts = name.split('/');
-      if (parts.length < 3) return name;
+      if (parts.length < 3) return plainId(name);
       const project = await projectId(`${parts[0]}/${parts[1]}`);
       if (!project) return undefined;
       const r = await get(`/api/v1/projects/${project}/operations`);

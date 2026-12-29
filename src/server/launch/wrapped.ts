@@ -9,7 +9,7 @@ import posix from 'node:path/posix';
 import type { FlowDocument, FlowNode } from '@ansible-flow/core/flow/types';
 import type { RunSummary } from '@ansible-flow/core/run/events';
 import {
-  type Document,
+  Document,
   isAlias,
   isMap,
   isScalar,
@@ -19,16 +19,24 @@ import {
   Pair,
   parseDocument,
   Scalar,
+  visit,
   YAMLMap,
+  YAMLSeq,
 } from 'yaml';
 import { hostsOf, type InventoryNames } from '../actions/store';
 import { patternWords } from './hostNames';
 import {
   type Assigned,
   assign,
+  defaultsOf,
+  FAILED,
+  factName,
   type GroupBy,
   groupNames,
+  keepsFacts,
+  resultTexts,
   textOf,
+  textsIn,
   WAY,
   type WaySet,
   wayIn,
@@ -108,6 +116,8 @@ export interface PlaybookReading {
   /** R4T2-2: where it puts devices into groups, and what its loops go over, by their variable. */
   groupBys?: GroupBy[];
   loopTexts?: Assigned;
+  /** What the results of its tasks can be made of, by the names they are kept under. */
+  results?: Assigned;
 }
 
 /** AFS-463: the code a flow's own steps pull in (roles, task files), as read before the run. */
@@ -128,6 +138,7 @@ export interface CodeReading {
   stats: Set<string>;
   groupBys: GroupBy[];
   loopTexts: Assigned;
+  results: Assigned;
 }
 
 /**
@@ -149,10 +160,12 @@ export async function readCode(
     stats: new Set(),
     groupBys: [],
     loopTexts: new Map(),
+    results: new Map(),
   };
   const files = codeReader(read, code.why, { ...out, plays: [] }, out, listed);
   if (code.role) await files.role(code.role.name, code.why, code.role);
   if (code.tasks) await files.taskFile(posix.normalize(code.tasks), code.why);
+  files.end();
   return out;
 }
 
@@ -225,14 +238,56 @@ export async function readPlaybook(
           stats: new Set<string>(),
           groupBys: [],
           loopTexts: new Map(),
+          results: new Map(),
         }
       : {}),
   };
-  await codeReader(read, path, out, undefined, listed).playbook(
-    posix.normalize(path),
-    `The playbook ${path}`,
-  );
+  const files = codeReader(read, path, out, undefined, listed);
+  await files.playbook(posix.normalize(path), `The playbook ${path}`);
+  files.end();
   return out;
+}
+
+/** Whether something else in the file may stand for a part of this one. */
+function anchored(n: unknown): boolean {
+  if (isMap(n)) return !!n.anchor || n.items.some((p) => anchored(p.key) || anchored(p.value));
+  if (isSeq(n)) return !!n.anchor || n.items.some(anchored);
+  return isScalar(n) && !!n.anchor;
+}
+
+/**
+ * R5T2-4: a file as Ansible reads it: of a key written twice the last one counts (it only warns),
+ * and every merge (`<<`) does, the last one first.
+ */
+function asAnsible(text: string, lineCounter?: LineCounter): Document {
+  const of = parseDocument(text, {
+    ...(lineCounter ? { lineCounter } : {}),
+    uniqueKeys: false,
+  });
+  visit(of, {
+    Map(_, map) {
+      const last = new Map<unknown, Pair>();
+      for (const p of map.items) if (isScalar(p.key)) last.set(p.key.value, p as Pair);
+      const count = map.items.filter((p) => isScalar(p.key)).length;
+      if (last.size === count) return undefined;
+      const merges = map.items.filter((p) => isScalar(p.key) && p.key.value === '<<');
+      const merge = last.get('<<');
+      if (merge && merges.length > 1) {
+        const all = new YAMLSeq();
+        all.items = merges.map((p) => p.value).reverse();
+        merge.value = all;
+      }
+      map.items = map.items.filter((p, i) => {
+        if (!isScalar(p.key) || last.get(p.key.value) === p) return true;
+        if (p.key.value === '<<' || !anchored(p.value)) return false;
+        // Its anchors are read elsewhere: it stays, under a name that nothing reads.
+        p.key = new Scalar(`(written again) ${i}`);
+        return true;
+      });
+      return undefined;
+    },
+  });
+  return of;
 }
 
 /**
@@ -313,7 +368,7 @@ function codeReader(
       return undefined;
     }
     const lines = new LineCounter();
-    const of = parseDocument(text, { lineCounter: lines });
+    const of = asAnsible(text, lines);
     if (of.errors.length) {
       out.refused.push(`${file} is not YAML that can be read`);
       return undefined;
@@ -460,7 +515,7 @@ function codeReader(
   const looseFile = async (file: string, why: string) => {
     if (seen.has(file) || seen.has(`loose ${file}`)) return;
     seen.add(`loose ${file}`);
-    const of = parseDocument((await read(file)) ?? '');
+    const of = asAnsible((await read(file)) ?? '');
     if (isMap(of.contents))
       for (const p of of.contents.items) {
         const name = text(p.key) ?? '';
@@ -478,16 +533,93 @@ function codeReader(
       if (f === own || /^(\.(ya?ml|json)$|\/)/.test(f.startsWith(own) ? f.slice(own.length) : ''))
         await varFile(f, why);
   };
+  /** The facts of `set_fact` the code does not keep, and whether a `module_defaults` keeps all. */
+  const loose: [string, unknown][] = [];
+  let keepsAll = false;
+  /** R5T2-3: a fact that is kept is read as `ansible_facts.<name>` too. */
+  const facts = (fact: Node, args: Node | undefined, defaults: boolean) => {
+    const given = [plain(fact), args && plain(args)];
+    const kept = given.some(keepsFacts);
+    if (kept && defaults) keepsAll = true;
+    for (const own of given)
+      for (const [name, value] of typeof own === 'string'
+        ? [...own.matchAll(/(\w+)=/g)].map((m) => [m[1] ?? '', undefined] as const)
+        : Object.entries(own ?? {})) {
+        if (name === 'cacheable') continue;
+        if (kept) assign((code ?? out).sets, factName(name), value);
+        else loose.push([name, value]);
+      }
+  };
+  /** The environment and the defaults of a play, a block or a role: for any task under them. */
+  const around: string[] = [];
+  const surround = (item: YAMLMap) => {
+    const given = data(item);
+    if (files) around.push(...textsIn([given.environment, given.module_defaults]));
+  };
+  /** A task as data, with what its aliases stand for; one that cannot be known may be anything. */
+  const data = (item: YAMLMap): Record<string, unknown> => {
+    try {
+      if (doc) return item.toJS(doc) ?? {};
+    } catch {}
+    return { unread: '{{ vars }}' };
+  };
+  /** What the result of a task is made of, for the tasks that read it. */
+  const answers = (item: YAMLMap) => {
+    if (!files) return;
+    const { results } = code ?? out;
+    const kept = text(item.get('register', true));
+    for (const given of resultTexts(data(item)))
+      for (const name of [...FAILED, ...(kept ? [kept] : [])]) assign(results, name, given);
+  };
+  const end = () => {
+    const { results } = code ?? out;
+    for (const name of results?.keys() ?? [])
+      for (const given of around) assign(results, name, given);
+    if (keepsAll)
+      for (const [name, value] of loose) assign((code ?? out).sets, factName(name), value);
+  };
+  /**
+   * R5T2-2: `module_defaults` of a play, a block, a task or a role: each is what a task under it is
+   * given, so it is read as one.
+   */
+  const defaults = async (item: YAMLMap, file: string, where: string) => {
+    const given = files && (item.get('module_defaults', true) as Node | undefined);
+    if (!given) return;
+    const all = defaultsOf(plain(given));
+    if (!all) {
+      out.refused.push(`${where}: module_defaults are known only when it runs`);
+      return;
+    }
+    for (const [module, args] of all) {
+      const node = new Document(args).contents as Node | null;
+      if (!node) continue;
+      const task = new YAMLMap();
+      task.items.push(new Pair(new Scalar(module), node));
+      // Without a file it is no more than how the others are read.
+      const named = isMap(node)
+        ? ['file', 'dir', '_raw_params'].some((k) => node.has(k))
+        : module === 'include_vars';
+      if (module !== 'include_vars' || named) await effects(task, file, where, true);
+    }
+  };
   /** AFS-463: what a task of a step's own code changes for the tasks after it. */
   const changes = async (item: YAMLMap, file: string, where: string, at: (n: Node) => string) => {
     if (!files) return;
     addresses(item, at);
+    keywordWays(item, where);
+    await effects(item, file, where);
+    await defaults(item, file, where);
+    // A loop's variable has a value per turn.
+    if (!code) for (const name of loopsOf(item)) note(name);
+  };
+  /** What its module does to the tasks after it. `given`: by a `module_defaults`. */
+  const effects = async (item: YAMLMap, file: string, where: string, given = false) => {
     const fact = key(item, 'set_fact');
+    if (fact) facts(fact, item.get('args', true) as Node | undefined, given);
     const line = text(fact) ?? '';
     for (const [, name] of line.matchAll(/(\w+)=/g)) note(name ?? '');
     const oneLine = addressIn(line, true);
     if (line && fact) way('', fact, where, true);
-    keywordWays(item, where);
     if (oneLine)
       out.refused.push(`${where}: it sets ${oneLine}, so it may connect to another device`);
     const stats = key(item, 'set_stats');
@@ -508,14 +640,13 @@ function codeReader(
       const names = [grouped, ...(more ? [more] : [])].flatMap((n) => groupNames(plain(n)));
       // `args: "{{ given }}"`: any group.
       if (TEMPLATED.test(args)) names.push(args);
+      if (given && !isMap(grouped)) names.push(text(grouped) ?? '');
       (code ?? out).groupBys?.push({ names, at: where });
     }
     for (const p of item.items)
       if (/^(loop|with_\w+)$/.test(text(p.key) ?? ''))
         for (const name of loopsOf(item))
           assign((code ?? out).loopTexts, name, plain(p.value as Node | null));
-    // A loop's variable has a value per turn.
-    if (!code) for (const name of loopsOf(item)) note(name);
     const vars = key(item, 'include_vars');
     if (vars !== undefined) await included(item, vars, file, where);
   };
@@ -687,6 +818,8 @@ function codeReader(
                 if (files) addresses(d, m.at);
                 keywordWays(d, at);
                 delegation(d, at);
+                await defaults(d, f, at);
+                surround(d);
               }
               if (n) await role(n, at);
             }
@@ -711,12 +844,16 @@ function codeReader(
       }
       delegation(item, where);
       await changes(item, file, where, at);
+      if (item.has('block')) surround(item);
+      else answers(item);
       for (const name of ['include_tasks', 'include_role', 'args']) {
         const n = key(item, name);
         const apply = isMap(n) ? n.get('apply', true) : undefined;
         if (isMap(apply)) {
           delegation(merged(apply), where);
           keywordWays(merged(apply), where);
+          await defaults(merged(apply), file, where);
+          surround(merged(apply));
         } else if (apply !== undefined) out.refused.push(`${where}: apply that cannot be read`);
       }
       if (code) for (const name of loopsOf(item)) code.loops.add(name);
@@ -793,6 +930,8 @@ function codeReader(
       const item = merged(given);
       if (files) addresses(item, at);
       keywordWays(item, where);
+      await defaults(item, file, where);
+      surround(item);
       const imported = key(item, 'import_playbook');
       if (imported !== undefined) {
         const p = fileOf(imported, where, 'import_playbook');
@@ -839,13 +978,15 @@ function codeReader(
           if (isMap(r)) {
             delegation(r, at(r as Node));
             keywordWays(r, at(r as Node));
+            await defaults(r, file, at(r as Node));
+            surround(r);
           }
           if (n) await role(n, at(r as Node));
         }
     }
   };
 
-  return { playbook, role, taskFile };
+  return { playbook, role, taskFile, end };
 }
 
 /** The variables a task's loop sets, by its keywords. */

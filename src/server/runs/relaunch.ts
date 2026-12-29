@@ -29,6 +29,7 @@ import {
   withoutSecrets,
 } from '../launch/prepare';
 import { valueText } from '../launch/values';
+import { viaMcp } from '../mcp/mark';
 import { getProject } from '../projects/store';
 import { notFinished } from './contact';
 import { lostReportOf } from './contactRoutes';
@@ -784,6 +785,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     // AFS-436: the facts it runs with, the hosts it is limited to among them.
     const runPlan: RunPlan = {
       ...planOf(names ? { ...launch, limitedTo: names } : launch, prepared.form),
+      ...(was?.atMost ? { atMost: was.atMost } : {}),
       again: { run: old.id, ...(names ? { hosts: names } : {}) },
     };
     return { plan, runPlan, ...(names ? { names } : {}) };
@@ -838,7 +840,10 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       const refused = planRefusal({
         plan: runPlan,
         expect: body.expect,
-        required: !!me.token && plan.mode === 'real' && versionOf(request.originalUrl) === 'v2',
+        required:
+          !!me.token &&
+          plan.mode === 'real' &&
+          (versionOf(request.originalUrl) === 'v2' || viaMcp(request)),
         checkAt: 'POST /api/v2/runs/<id>/relaunch/check',
       });
       if (refused) return reply.code(refused.status).send(refused.body);

@@ -93,8 +93,13 @@ main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when i
   A name put together in a template (`lookup('vars', 'mgmt_' ~ site)`) is refused when it can be an
   input's name. The `group_vars` and `host_vars` beside a wrapped playbook, and beside each playbook
   it imports, are held to the same rule as the inventory's. A `group_by` whose group an input names
-  is refused when that group sets an address or the way to a device; one by the device's facts is
-  fine. A step whose devices only the run can
+  is refused when that group sets an address or the way to a device; the same holds for a group named by
+  a step's result when an input goes into that step and the devices are not all in the group already
+  (a lookup by site whose groups hold time servers goes on). One by the device's facts is
+  fine, and so is one written out whose group has fixed ssh arguments that only say how to talk to a
+  device (key algorithms, timeouts, host key checks). What `module_defaults` gives a task counts as
+  written on it, and what a run keeps of a step (`<step>_result`, `afd_<step>__<output>`, a cached
+  fact) as something the run sets. A step whose devices only the run can
   tell (a template that is not one of the inputs, a pattern, a group of a dynamic inventory, a role
   the repository does not have, `add_host`, `include_vars` of a file named by anything but the
   host's facts, variable files of a role encrypted as a whole) is refused with the reason: name the host in the flow or
@@ -103,7 +108,7 @@ main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when i
   `host_vars`, a role or a task file that is over the size limit or not text) is refused
   too, and named. A link is followed inside the repository; one that leads out of it, nowhere or in
   a circle is refused. A `group_vars` or `host_vars` file encrypted as a whole with Ansible Vault is not
-  read and not refused: do not set addresses in one. The controller (`localhost`) is not a device. What a script or a shell command
+  read and not refused: do not set addresses in one. The controller (`localhost`) is not a device: a scope of it alone cannot be saved. What a script or a shell command
   connects to by itself cannot be seen. No confirmation gets past it. A schedule outside it cannot be saved, and a fire outside
   it (after the scope changed) is refused and says why. Someone who may change the operation can
   still run outside it on purpose from the API (`engineering: true` on a launch); the audit log
@@ -155,7 +160,8 @@ becomes a chip with **×** to take it out, and a counter says how many it takes 
   host"); a second pick takes the place of the first.
 - Names must be in the inventory. When the inventory has a dynamic source, or a part of it could not be
   read here (the form says why), a name it does not list can be added: it is checked when the run
-  starts. A device scope and an input narrowed to a group refuse what cannot be checked.
+  starts. So is how many hosts the names come to: a group with more hosts than the input takes starts
+  nothing, and the run says why. A device scope and an input narrowed to a group refuse what cannot be checked.
 - A link that gives a group for a one-host input is not right: the form opens with that field empty
   and the reason under it ("Switch takes one host; edge is a group of 12").
 - The confirmation names the hosts: "Switch on 1 host: sw-edge-02".

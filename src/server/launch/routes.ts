@@ -39,6 +39,7 @@ import {
 import { namesIndex } from '../inventory/ansibleNames';
 import { Overlay, refusedInventory } from '../inventory/inventory';
 import { rangeProblem } from '../inventory/ranges';
+import { viaMcp } from '../mcp/mark';
 import { untoldNames } from '../notify/recipients';
 import { smtpSettings } from '../notify/settings';
 import { GitError } from '../projects/git';
@@ -63,7 +64,7 @@ import {
 } from './configs';
 import type { FactsReply, InventoryAnswer, InventoryQuestion } from './facts';
 import { FactsCache } from './factsCache';
-import { fingerprintOf, keepPlan, planOf, planRefusal } from './plan';
+import { fingerprintOf, planOf, planRefusal } from './plan';
 
 /** Reads a launch's inventory; the image is this server's when the launch names none. */
 export type InventoryReader = (
@@ -77,6 +78,7 @@ import {
   type LaunchForm,
   type LaunchRequest,
   type PrepareDeps,
+  type PreparedLaunch,
   prepareLaunch,
   readHostLists,
   refusedError,
@@ -799,7 +801,12 @@ export function registerLaunch(
     if (!hold || (was?.id === now?.id && was?.version === now?.version && was?.read === now?.read))
       return undefined;
     const again = await heldToForm(deps, config, hold.action, form, inputs);
+    if (!('refused' in again)) hold.held = again;
     return 'refused' in again ? again.refused : undefined;
+  };
+  /** CR-S7: the counts of the form that only the run can check, kept with the launch. */
+  const keepCounts = (launch: PreparedLaunch, hold: Awaited<ReturnType<typeof formHold>>) => {
+    if (hold && 'atMost' in hold.held && hold.held.atMost) launch.atMost = hold.held.atMost;
   };
 
   const devRequest = async (
@@ -886,6 +893,7 @@ export function registerLaunch(
       if (moved) return reply.code(moved.status).send(moved.body);
       if (await heldToScope(request, reply, config, prepared, request.body?.engineering))
         return reply;
+      keepCounts(prepared.launch, hold);
       // AFS-436: the plan as facts, and its fingerprint to launch it with (`expect`).
       const plan = planOf(prepared.launch, prepared.form);
       // R2T5-11: said to who may read the project's files, as on the launch page.
@@ -1158,6 +1166,7 @@ export function registerLaunch(
       const moved = await heldAgain(config, hold, prepared.form, asked.inputs);
       if (moved) return reply.code(moved.status).send(moved.body);
       if (await heldToScope(request, reply, config, prepared, engineering)) return reply;
+      keepCounts(prepared.launch, hold);
       // AFS-436: run what the caller was shown, or nothing. A program's real run at v2 says what
       // it expects; a person's page and v1 may leave it out, and it is checked when given.
       const plan = planOf(prepared.launch, prepared.form);
@@ -1165,7 +1174,9 @@ export function registerLaunch(
         plan,
         expect,
         required:
-          !!me.token && prepared.launch.mode === 'real' && versionOf(request.originalUrl) === 'v2',
+          !!me.token &&
+          prepared.launch.mode === 'real' &&
+          (versionOf(request.originalUrl) === 'v2' || viaMcp(request)),
         checkAt: 'POST /api/v2/operations/<id>/check',
       });
       if (refused) return reply.code(refused.status).send(refused.body);
@@ -1199,8 +1210,8 @@ export function registerLaunch(
         config.name,
         new Date(),
         request.idempotency,
+        plan,
       );
-      await keepPlan(deps.db, run.id, plan);
       // AFS-232: a run launched by a run of the same project that holds its only place says why it
       // waits (the collection's `run` with wait: true fails at once with these words).
       const held = me.token?.run ? await queue.heldByLauncher(run, me.token.run) : undefined;

@@ -75,6 +75,66 @@ export function assign(to: Assigned | undefined, name: string, value?: unknown):
   else to.set(name, [text]);
 }
 
+/** R5T2-3: the name a fact kept for later (`cacheable`) is read by in `ansible_facts`. */
+const KEPT = 'ansible_facts.';
+export const factName = (name: string) => KEPT + name.replace(/^ansible_/, '');
+
+/** Whether what `set_fact` is given keeps its facts: also when only the run knows. */
+export const keepsFacts = (given: unknown): boolean => {
+  const value =
+    typeof given === 'string'
+      ? /(?:^|\s)cacheable=("[^"]*"|'[^']*'|\S*)/.exec(given)?.[1]?.replace(/['"]/g, '')
+      : (given as { cacheable?: unknown } | null | undefined)?.cacheable;
+  return !(value === undefined || value === null || /^(false|no|off|n|f|0|)$/i.test(String(value)));
+};
+
+/**
+ * R5T2-2: what `module_defaults` gives the tasks under it, by the module's short name; undefined:
+ * only the run knows.
+ */
+export function defaultsOf(given: unknown): [string, unknown][] | undefined {
+  if (given === undefined || given === null) return [];
+  if (Array.isArray(given)) {
+    const all = given.map(defaultsOf);
+    return all.every((d) => d !== undefined) ? all.flat() : undefined;
+  }
+  if (typeof given !== 'object') return undefined;
+  return Object.entries(given).map(([k, v]) => [k.replace(/^ansible\.(builtin|legacy)\./, ''), v]);
+}
+
+/** Keywords of a task that say nothing of what it answers. */
+const BESIDE =
+  /^(name|register|when|tags|until|changed_when|failed_when|notify|listen|no_log|block|rescue|always)$/;
+
+/** Every text of a value, its keys too. */
+export function textsIn(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  if (!value || typeof value !== 'object') return [];
+  if (Array.isArray(value)) return value.flatMap(textsIn);
+  return Object.entries(value).flatMap(([k, v]) => [k, ...textsIn(v)]);
+}
+
+/**
+ * What a task's result can be made of: every text it is given. A template it writes is given as the
+ * lookup that reads the same file.
+ */
+export function resultTexts(task: Record<string, unknown>): string[] {
+  const given = Object.fromEntries(Object.entries(task).filter(([k]) => !BESIDE.test(k)));
+  const out = textsIn(given);
+  for (const [module, args] of Object.entries(given)) {
+    if (!/^(ansible\.(builtin|legacy)\.)?template$/.test(module)) continue;
+    const src =
+      typeof args === 'string'
+        ? /(?:^|\s)src=("[^"]*"|'[^']*'|\S+)/.exec(args)?.[1]?.replace(/['"]/g, '')
+        : (args as { src?: unknown } | null)?.src;
+    if (typeof src === 'string') out.push(`{{ lookup('template', '${src.replace(/'/g, '')}') }}`);
+  }
+  return out;
+}
+
+/** The variables Ansible itself gives the tasks of a `rescue` of the task that failed. */
+export const FAILED = ['ansible_failed_result', 'ansible_failed_task'];
+
 export function mergeAssigned(to: Assigned, from: Assigned | undefined): void {
   for (const [name, values] of from ?? []) to.set(name, [...(to.get(name) ?? []), ...values]);
 }
@@ -118,11 +178,94 @@ function codes(given: string): { code: string; statement: boolean }[] {
   return out;
 }
 
+const ANY_NAME = /\b(host)?vars\b/;
+/** Names that are no variables: of a test, of a filter, of an argument (`x is version('2.9', strict=y)`). */
+const NOT_READ =
+  /(?<=\bis\s+(?:not\s+)?)[A-Za-z_][\w.]*|(?<=\|\s*)[A-Za-z_][\w.]*|(?<=[(,]\s*)[A-Za-z_]\w*(?=\s*=(?!=))/g;
+
 /** The names a template reads: an attribute or a text is one only behind `vars` and `hostvars`. */
 function variables(template: string): string[] {
-  const any = /\b(host)?vars\b/.test(template);
-  const text = any ? template : template.replace(/'[^']*'|"[^"]*"/g, ' ');
+  const any = ANY_NAME.test(template);
+  let text = any ? template : template.replace(/'[^']*'|"[^"]*"/g, (s) => ' '.repeat(s.length));
+  for (const m of masked(template).matchAll(NOT_READ))
+    text = text.slice(0, m.index) + ' '.repeat(m[0].length) + text.slice(m.index + m[0].length);
   return [...text.matchAll(any ? /[A-Za-z_]\w*/g : /(?<![\w.])[A-Za-z_]\w*/g)].map(([w]) => w);
+}
+
+/** A `{% for %}`: the names it gives, and its code cut where they begin to count. */
+function loopOf(code: string): { names: Set<string>; over: string; inside: string } | undefined {
+  const mask = masked(code);
+  const head = /^[-+]?\s*for\s+([\w\s,()]+?)\s+in\s/.exec(mask);
+  if (!head) return undefined;
+  const from = head[0].length;
+  let depth = 0;
+  let cut = mask.length;
+  for (let i = from; i < mask.length; i++) {
+    if (OPEN.includes(mask[i] as string)) depth++;
+    else if (CLOSE.includes(mask[i] as string)) depth--;
+    else if (!depth && /^\sif\s/.test(mask.slice(i, i + 4))) {
+      cut = i;
+      break;
+    }
+  }
+  const names = new Set([...(head[1] ?? '').matchAll(/\w+/g)].map(([w]) => w));
+  names.add('loop');
+  return { names, over: code.slice(from, cut), inside: code.slice(cut) };
+}
+
+/**
+ * What the templates of a value read by name. A name a loop of the template itself gives is no
+ * variable up to its end (R5T2-5); where that is not sure, every name counts.
+ */
+function namesRead(value: string): string[] {
+  const all = codes(value);
+  const flat = () => all.flatMap(({ code }) => variables(code));
+  if (!all.some((c) => c.statement) || /\{#|\braw\b/.test(value)) return flat();
+  try {
+    // Of a map or a list each text is a template of its own.
+    if (typeof JSON.parse(value) === 'object') return flat();
+  } catch {}
+  const out: string[] = [];
+  /** The loops and conditions it is in, with the names of each. */
+  const open: { loop: boolean; names: ReadonlySet<string> }[] = [];
+  const read = (code: string) => {
+    const any = ANY_NAME.test(code);
+    for (const w of variables(code)) if (any || !open.some((o) => o.names.has(w))) out.push(w);
+  };
+  for (const { code, statement } of all) {
+    const word = statement ? /^[-+]?\s*(\w+)/.exec(code)?.[1] : undefined;
+    if (word === 'for') {
+      const loop = loopOf(code);
+      if (!loop) return flat();
+      read(loop.over);
+      open.push({ loop: true, names: loop.names });
+      read(loop.inside);
+      continue;
+    }
+    if (word === 'if') open.push({ loop: false, names: new Set() });
+    const last = open.at(-1);
+    if (word === 'else' && last?.loop) last.names = new Set();
+    if (word === 'endfor' || word === 'endif') {
+      if (last?.loop !== (word === 'endfor')) return flat();
+      open.pop();
+    }
+    read(code);
+  }
+  return open.length ? flat() : out;
+}
+
+/** The facts a template reads out of `ansible_facts`, each as a pattern of their names. */
+function factsRead(code: string): RegExp[] {
+  const out: RegExp[] = [];
+  for (const m of code.matchAll(/\bansible_facts\b/g)) {
+    const rest = code.slice((m.index ?? 0) + m[0].length).replace(/^['"]\s*\]/, '');
+    if (/^\s*is\s+(not\s+)?(un)?defined\b/.test(rest)) continue;
+    const name =
+      /^\s*\.\s*(?!get\s*\()(\w+)(?!\w*\s*\()/.exec(rest)?.[1] ??
+      /^\s*(?:\.\s*get\s*\(|\[)\s*(['"])(\w+)\1\s*[\]),]/.exec(rest)?.[2];
+    out.push(name === undefined ? ANY : new RegExp(`^${name}$`));
+  }
+  return out;
 }
 
 const ANY = /^/;
@@ -254,6 +397,8 @@ export function turnedBy(
     fixed = false,
     /** Only an input counts: what a task registers is the device's own, as a fact is. */
     onlyInputs = false,
+    /** With `onlyInputs`: what the results are made of, by their names: an input there counts too. */
+    results = undefined as Assigned | undefined,
     seen = new Set<string>(),
   } = {},
 ): string | undefined {
@@ -268,24 +413,38 @@ export function turnedBy(
     for (const d of Object.hasOwn(defs, name) ? (defs[name] ?? []) : [])
       pending.push(d.template ?? d.value ?? '');
     if (fixed || onlyInputs) for (const v of sets.get(name) ?? []) pending.push(v ?? '');
+    for (const v of results?.get(name) ?? []) pending.push(v ?? '');
   };
-  for (let value = pending.pop(); value !== undefined; value = pending.pop())
+  /** The facts the run keeps itself; what a device says of itself is none of them. */
+  const kept = [...sets.keys()].filter((n) => n.startsWith(KEPT));
+  for (let value = pending.pop(); value !== undefined; value = pending.pop()) {
+    for (const word of namesRead(value)) {
+      if (inputs.has(word)) return `the input ${word}`;
+      if (seen.has(word)) continue;
+      if (!known(word)) return `${word}, which the run sets`;
+      read(word);
+    }
     for (const { code, statement } of codes(value)) {
-      for (const word of variables(code)) {
-        if (inputs.has(word)) return `the input ${word}`;
-        if (seen.has(word)) continue;
-        if (!known(word)) return `${word}, which the run sets`;
-        read(word);
-      }
+      for (const fact of kept.length ? factsRead(code) : [])
+        for (const name of kept) {
+          if (!fact.test(name.slice(KEPT.length)) || seen.has(name)) continue;
+          if (!known(name)) return `${name}, which the run sets`;
+          read(name);
+        }
       for (const name of computed(code, statement)) {
         const put = 'a name it puts together when it runs, which can be';
         const input = [...inputs].find((n) => name.test(n));
         if (input !== undefined) return `${put} the input ${input}`;
-        const set = [...sets.keys()].find((n) => name.test(n) && !known(n));
+        const set = [...sets.keys()].find((n) => name.test(n) && !kept.includes(n) && !known(n));
         if (set !== undefined) return `${put} ${set}, which the run sets`;
-        for (const n of [...Object.keys(defs), ...(fixed || onlyInputs ? sets.keys() : [])])
+        for (const n of [
+          ...Object.keys(defs),
+          ...(fixed || onlyInputs ? sets.keys() : []),
+          ...(results?.keys() ?? []),
+        ])
           if (name.test(n)) read(n);
       }
     }
+  }
   return undefined;
 }

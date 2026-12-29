@@ -92,6 +92,7 @@ import { type Mask, maskAnswer, maskEvents, maskView, secretTexts } from './hide
 import { hostPaths, rewriteMounts, sameAs, type ToHost } from './hostPaths';
 import type { RunHub } from './hub';
 import {
+  AT_MOST_FILE,
   addInventoryCheck,
   emptyWords,
   missingSaid,
@@ -1742,6 +1743,7 @@ export class Executor implements Stepper {
       // Beside the run's events: the check in the server's probe reads it there.
       const asksFor = [...wanted.names, ...wanted.read];
       if (asksFor.length) serverEnv.AFD_WANTED = `${CONTAINER.run}/${WANTED_FILE}`;
+      if (job.atMost?.length) serverEnv.AFS_AT_MOST = `${CONTAINER.run}/${AT_MOST_FILE}`;
 
       const engine = this.engine as Engine;
       const env: Environment = {
@@ -1947,6 +1949,10 @@ export class Executor implements Stepper {
               if (asksFor.length) {
                 await mkdir(folder(runId), { recursive: true });
                 await writeFile(join(folder(runId), WANTED_FILE), JSON.stringify(asksFor));
+              }
+              if (job.atMost?.length) {
+                await mkdir(folder(runId), { recursive: true });
+                await writeFile(join(folder(runId), AT_MOST_FILE), JSON.stringify(job.atMost));
               }
               const inventoryFile = ownInventory ? join(folder(runId), INVENTORY_FILE) : undefined;
               if (inventoryFile) {
