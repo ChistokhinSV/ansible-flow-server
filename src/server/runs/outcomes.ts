@@ -204,8 +204,18 @@ export async function runResults(
         nodes: {},
       },
     } as ViewOfOutcomes;
+  const seen = v?.summary;
   v = devicesOnly(v, run.controllerSteps);
   if (!v?.summary) return undefined;
+  // R5T5-4: what went wrong on the controller is why the devices left that step by its fail port.
+  const why =
+    run.controllerSteps && seen
+      ? (({ failures, problems, targetFailed }: RunSummary & { targetFailed?: unknown }) => ({
+          ...(failures ? { failures } : {}),
+          ...(problems ? { problems } : {}),
+          ...(targetFailed ? { targetFailed } : {}),
+        }))(seen)
+      : {};
   const flow = await flowAt(deps.git, run.project, run.commit, run.flow.file).catch(
     () => undefined,
   );
@@ -281,13 +291,19 @@ export async function runResults(
   // A check looked at part of what the run does to them: "not changed" would be a guess.
   const partly = new Set(v.partlyChecked ?? []);
   const unsaid = changeUnsaid(doc, summary, run.mode);
-  const outcomes = hostOutcomes(doc, summary, {
-    hosts,
-    stopped: cut,
-    ...(short?.approval && short.stoppedAt ? { stoppedAt: short.stoppedAt } : {}),
-    ...(cut && v.step?.stopped?.after ? { stoppedAfter: true } : {}),
-    secrets,
-  })
+  const outcomes = hostOutcomes(
+    doc,
+    { ...summary, ...why },
+    {
+      hosts,
+      stopped: cut,
+      ...(short?.approval && short.stoppedAt ? { stoppedAt: short.stoppedAt } : {}),
+      ...(cut && v.step?.stopped?.after ? { stoppedAfter: true } : {}),
+      secrets,
+    },
+  )
+    // It is said by the devices it failed for, and is no line itself.
+    .filter((o) => !(run.controllerSteps && CONTROLLER_NAMES.has(o.name)))
     // AFS-516: "not reached" of a lost run would be a guess: nobody heard how far it went on.
     .map((o) =>
       // Nor did a run that recorded nothing of what it did say so.
@@ -600,10 +616,37 @@ const lineOf = (o: HostOutcome): HostOutcomeLine => ({
 });
 
 /**
+ * Per step that works on an Inventory target: the step or subflow the arriving hosts leave when the
+ * target's hosts are done there.
+ */
+function targetWorkers(doc: Pick<FlowDocument, 'nodes'>): Map<string, string> {
+  const out = new Map<string, string>();
+  // `target_mode` is newer than the pinned designer.
+  type Settings = { inventory_target?: string; target_mode?: string; rolling?: unknown };
+  const visit = (nodes: FlowDocument['nodes'], around?: { own?: string }) => {
+    for (const n of nodes) {
+      const set = n.settings as Settings | undefined;
+      const inner = n.subflow?.nodes;
+      const own =
+        inner?.length && set?.rolling === undefined && /^(play|job)$/.test(set?.target_mode ?? '');
+      const target = set?.inventory_target?.trim() ? (own ? { own: n.id } : {}) : around;
+      if (target) out.set(n.id, target.own ?? n.id);
+      if (inner) visit(inner, target);
+    }
+  };
+  visit(doc.nodes);
+  return out;
+}
+
+/**
  * AFS-301: the hosts that failed at a step and reached no end of the flow, although nothing failed
  * them. Ansible can give up on a playbook and end with 0 (a role a step includes is not found: the
  * step's rescue routes its hosts on to a rollback, and no later play runs, the outcome play
  * neither). Those hosts did not go well: the outcome play would have failed them.
+ *
+ * R5T1-2: a host an Inventory target names works for the hosts that arrived and leaves by no wire of
+ * the flow. What it had a problem with is over once those have left the step (or the subflow whose
+ * target's hosts go through it themselves): the run went on behind it.
  */
 export function strandedHosts(doc: Pick<FlowDocument, 'nodes' | 'edges'>, s: RunSummary): string[] {
   const byId = new Map(doc.nodes.map((n) => [n.id, n]));
@@ -619,9 +662,17 @@ export function strandedHosts(doc: Pick<FlowDocument, 'nodes' | 'edges'>, s: Run
     ...s.failures.map((f) => f.host),
     ...s.unreachable,
   ]);
+  const worker = targetWorkers(doc);
+  const left = (id: string) =>
+    [s.nodes[id], s.exits?.[id]].some((ports) =>
+      Object.values(ports ?? {}).some((hosts) => hosts.length > 0),
+    );
   // Only hosts that had a problem: a host a play on localhost names is at no end either.
   const troubled = new Set(
-    Object.values(s.problems ?? {}).flatMap((byHost) => Object.keys(byHost)),
+    Object.entries(s.problems ?? {}).flatMap(([id, byHost]) => {
+      const at = worker.get(id);
+      return at && left(at) ? [] : Object.keys(byHost);
+    }),
   );
   return s.hosts.filter((h) => troubled.has(h) && !atEnd.has(h) && !failed.has(h));
 }

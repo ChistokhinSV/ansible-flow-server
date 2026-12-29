@@ -22,6 +22,7 @@ import { optionA } from '@ansible-flow/core/engine/optionA';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import type { RunView } from '@ansible-flow/core/protocol';
 import { CONTAINER, runProcess } from '@ansible-flow/core/run/command';
+import type { RunSummary } from '@ansible-flow/core/run/events';
 import { summarizeRun } from '@ansible-flow/core/run/events';
 import { runsDir } from '@ansible-flow/node/run/pastRuns';
 import type { RunFlowHooks, RunFlowRequest } from '@ansible-flow/node/run/runFlow';
@@ -53,7 +54,7 @@ import {
   usernsOptions,
 } from '../../src/server/runs/executor';
 import { FolderHold } from '../../src/server/runs/folderHold';
-import { runOutcomes } from '../../src/server/runs/outcomes';
+import { runOutcomes, strandedHosts } from '../../src/server/runs/outcomes';
 import { OutputFile } from '../../src/server/runs/outputFile';
 import { RunQueue } from '../../src/server/runs/queue';
 import { registryOf } from '../../src/server/runs/registry';
@@ -1290,6 +1291,71 @@ describe('a run', () => {
         '1 of 1 host failed at Read a few facts: Ansible ended the run before it reached an end of the flow',
       hosts: { total: 1, failed: 1 },
     });
+  });
+
+  it('a target host that failed inside and was rescued there does not fail the run (R5T1-2)', () => {
+    const at = (key: string, more: object = {}) => ({ id: key, key, type: 'task', ...more });
+    const wire = (from: string, port: string, to: string) => ({
+      from: { node: from, port },
+      to: { node: to, port: 'in' },
+    });
+    /** `upgrade` works on fw-04 for the hosts that arrive; `install` fails there, `repair` helps. */
+    const of = (settings: object, holder = 'upgrade') =>
+      ({
+        nodes: [
+          at('start', { type: 'start' }),
+          at('upgrade', {
+            type: 'subflow',
+            ...(holder === 'upgrade' ? { settings } : {}),
+            subflow: {
+              nodes: [
+                at('install', holder === 'install' ? { settings } : {}),
+                at('repair', holder === 'install' ? { settings } : {}),
+              ],
+              edges: [wire('install', 'failed_hosts', 'repair')],
+            },
+          }),
+          at('done', { type: 'end' }),
+        ],
+        edges: [wire('start', 'ok_hosts', 'upgrade'), wire('upgrade', 'ok_hosts', 'done')],
+      }) as unknown as FlowDocument;
+    const target = { inventory_target: 'fw-04' };
+    const failed = (host: string) => ({ [host]: { task: 't', status: 'failed' as const } });
+    const summary = (nodes: RunSummary['nodes'], problems: RunSummary['problems']): RunSummary => ({
+      nodes,
+      problems,
+      outcome: {},
+      failures: [],
+      unreachable: [],
+      hosts: ['fw-01', 'fw-04'],
+      stoppedEarly: false,
+    });
+    const install = failed('fw-04');
+    // The hosts that arrived take the ports of each step, and those of a play's target their own.
+    const together = { install: { failed_hosts: ['fw-01'] } };
+    const own = { install: { failed_hosts: ['fw-04'] } };
+    const on = { upgrade: { ok_hosts: ['fw-01'] } };
+    const play = { ...target, target_mode: 'play' };
+    expect(strandedHosts(of(target), summary({ ...together, ...on }, { install }))).toEqual([]);
+    expect(
+      strandedHosts(of(target, 'install'), summary({ ...together, ...on }, { install })),
+    ).toEqual([]);
+    for (const target_mode of ['play', 'job'])
+      expect(
+        strandedHosts(of({ ...target, target_mode }), summary({ ...own, ...on }, { install })),
+      ).toEqual([]);
+    // Ansible gave up in the repair: nothing went on behind it, and the run did not go well.
+    for (const [doc, nodes] of [
+      [of(target), together],
+      [of(play), own],
+    ] as const) {
+      expect(strandedHosts(doc, summary(nodes, { install, repair: install }))).toEqual(['fw-04']);
+      expect(strandedHosts(doc, summary(nodes, { repair: install }))).toEqual(['fw-04']);
+    }
+    expect(strandedHosts(of(play), summary(own, { install }))).toEqual(['fw-04']);
+    // A host of the flow itself, and a step without a target.
+    const flowHost = summary(on, { install: failed('fw-01'), upgrade: failed('fw-04') });
+    expect(strandedHosts(of({}), flowHost)).toEqual(['fw-04']);
   });
 
   it('stops when someone cancels it, when it takes too long, and when the server stops', async () => {

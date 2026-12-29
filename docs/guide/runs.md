@@ -382,6 +382,8 @@ Each host of a run that ended gets one line:
 | `fw-02: not reached`                                                       | The run never got to it (a host of its limit, or of a batch that had not started)                                                                                                                                                        |
 | `sw-edge-06: stopped before Validate`                                      | The run was stopped before the host reached an end, as the run's header says it: `before` the step it had not started, `in` the step it had not finished, `after` the step a failure pause was stopped at, `at` an approval it waited at |
 
+- **A step on the controller failed** (an inventory target `localhost`): the devices it failed for say
+  "It failed on localhost" and why. The controller is not counted and has no line of its own.
 - **A run cut off in the middle** (Ansible was killed, the engine or the server stopped, the time
   was up, someone stopped the run inside a step) did not go well for the hosts that had reached no
   end: they read `stopped in` the step they were in (`stopped before` it in runs of older versions),
