@@ -22,7 +22,7 @@ import { markRead, pruneInboxReads } from '../../src/server/inbox/read';
 import { LaunchConfigs } from '../../src/server/launch/configs';
 import { prepareLaunch, withoutSecrets } from '../../src/server/launch/prepare';
 import { createLogger } from '../../src/server/log';
-import { inboxLine } from '../../src/server/mcp/routes';
+import { inboxLine, inboxText } from '../../src/server/mcp/routes';
 import { Git } from '../../src/server/projects/git';
 import { createProject, createWorkspace, type Project } from '../../src/server/projects/store';
 import { ProjectSync } from '../../src/server/projects/sync';
@@ -531,8 +531,90 @@ for (const [name, config] of databases) {
       const { body } = await inbox('nina');
       expect(body.items.filter((i) => i.kind === 'paused').map((i) => i.run?.id)).toEqual([run.id]);
       // The list shows a few; the count says them all.
-      expect(body.items.filter((i) => i.kind === 'failed')).toHaveLength(20);
+      // R5T5-3: the newest of them, and how many are left out.
+      const numbers = body.items.filter((i) => i.kind === 'failed').map((i) => i.run?.number);
+      expect(numbers).toEqual(Array.from({ length: 20 }, (_, i) => 9046 + i));
       expect(body.count).toBe(66);
+      expect(body.unlisted).toEqual({ failed: 45 });
+      const text = inboxText(body, 'https://afs.example.com');
+      expect(text).toContain('Not listed here: 45 failed (older than those listed).');
+      // Read ones take no place from the others.
+      await read(
+        'nina',
+        [9064, 9065].map((n) => ({ kind: 'failed', id: `nina-failed-${n - 9000}` })),
+      );
+      const withRead = (await inbox('nina', '?read=1')).body;
+      expect(withRead.items.filter((i) => i.kind === 'failed' && !i.read)).toHaveLength(20);
+      expect(withRead.unlisted).toEqual({ failed: 43 });
+    });
+
+    it('R5T5-3: what waits for somebody is listed far past 20, and said past that', async () => {
+      const approvals = async () =>
+        (await inbox('omar')).body.items.filter((i) => i.kind === 'approval');
+      const had = (await approvals()).length;
+      const made: string[] = [];
+      const more = async (n: number) => {
+        for (let i = 0; i < n; i++) made.push((await waiting('net', 'dana')).id);
+      };
+      await more(1);
+      const row = await db()
+        .selectFrom('run')
+        .selectAll()
+        .where('id', '=', made[0] as string)
+        .executeTakeFirstOrThrow();
+      const gate = await db()
+        .selectFrom('run_gate')
+        .selectAll()
+        .where('run_id', '=', row.id)
+        .executeTakeFirstOrThrow();
+      const silent = await db()
+        .selectFrom('run')
+        .selectAll()
+        .where('requested_by', '=', ids.rita as string)
+        .where('state', '=', 'waiting')
+        .executeTakeFirstOrThrow();
+      for (let n = 1; n < 105; n++) {
+        const at = new Date(Date.now() + n * 1000).toISOString();
+        const id = `omar-waits-${n}`;
+        made.push(id);
+        await db()
+          .insertInto('run')
+          .values({ ...row, id, number: 7000 + n, created_at: at, updated_at: at })
+          .execute();
+        await db()
+          .insertInto('run_gate')
+          .values({ ...gate, id: `gate-${n}`, run_id: id, created_at: at })
+          .execute();
+        if (n > 25) continue;
+        made.push(`silent-${n}`);
+        await db()
+          .insertInto('run')
+          .values({
+            ...silent,
+            id: `silent-${n}`,
+            number: 8000 + n,
+            state: 'running',
+            contact_lost_at: at,
+            worker_name: 'dc-east-2',
+          })
+          .execute();
+      }
+      const { body } = await inbox('omar');
+      const listed = body.items.filter((i) => i.kind === 'approval');
+      expect(listed).toHaveLength(100);
+      expect(body.counts.approval).toBe(had + 105);
+      expect(body.unlisted).toEqual({ approval: had + 5 });
+      // The newest are the ones left out.
+      expect(listed.at(-1)?.run?.number).toBe(7000 + 99 - had);
+      expect(inboxText(body, 'https://afs.example.com')).toContain(
+        `Not listed here: ${had + 5} approval (newer than those listed).`,
+      );
+      const ritas = (await inbox('rita')).body;
+      expect(ritas.items.filter((i) => i.kind === 'contact')).toHaveLength(25);
+      expect(ritas.counts.contact).toBe(25);
+      expect(ritas.unlisted).toBeUndefined();
+      await db().deleteFrom('run_gate').where('run_id', 'in', made).execute();
+      await db().deleteFrom('run').where('id', 'in', made).execute();
     });
 
     it('counts the runners of the whole server, the runs she may not see too', async () => {

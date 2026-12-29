@@ -136,6 +136,11 @@ export interface Inbox {
   /** AFS-226: when the newest unread item of each kind began to wait. */
   newest: Partial<Record<InboxKind, string>>;
   items: InboxItem[];
+  /**
+   * R5T5-3: how many unread items of a kind are not in `items`. Of what waits for somebody
+   * (approval, request, paused, contact) the newest are left out, of the rest the oldest.
+   */
+  unlisted?: Partial<Record<InboxKind, number>>;
   /** The runs made since the start of the asker's day (`since`), of what they may see. */
   today: InboxDay;
   /** The runs of the last seven days that ended, and how many of those went well. */

@@ -589,6 +589,26 @@ describe('home, the inbox', () => {
     }
   });
 
+  it('R5T5-3: says what is not listed, with where it is', async () => {
+    routes = {
+      ...PROJECTS,
+      'GET /session': () => ({ body: dana }),
+      'GET /runs?limit=8': () => ({ body: [] }),
+      'GET /inbox': () => ({
+        body: inbox(ITEMS, { unlisted: { failed: 3, draft: 1, request: 2 } }),
+      }),
+    };
+    render(<App />);
+    const failed = await screen.findByRole('link', { name: '3 older failed or lost runs' });
+    expect(failed.getAttribute('href')).toBe('/runs?state=failed');
+    expect(failed.closest('p')?.textContent).toBe(
+      'Not listed here: 3 older failed or lost runs, 1 older draft. They come up as those above are done.',
+    );
+    expect(screen.getByRole('link', { name: '2 newer runs' }).getAttribute('href')).toBe(
+      '/runs?state=waiting',
+    );
+  });
+
   it('narrows to one workspace, kept in the address', async () => {
     routes = {
       ...PROJECTS,

@@ -540,6 +540,9 @@ export function inboxLine(item: InboxItem, origin: string): string {
   return `- [${where}] ${item.read ? '(read) ' : ''}${what}. ${origin}${itemPath(item)} · since ${item.since}. You may: ${item.verbs.map((v) => VERB_WORDS[v]).join('; ')}.`;
 }
 
+/** Kinds that wait for somebody: past the most that are listed, the newest are left out. */
+const LISTED_OLDEST: ReadonlySet<string> = new Set(['approval', 'paused', 'contact']);
+
 /** AFS-276: the inbox in words: what needs you, then your runs that wait for others. */
 export function inboxText(inbox: Inbox, origin: string): string {
   const needs = inbox.items.filter((i) => i.kind !== 'request');
@@ -553,10 +556,16 @@ export function inboxText(inbox: Inbox, origin: string): string {
       : 'Nothing needs you.',
     ...needs.map((i) => inboxLine(i, origin)),
   ];
-  if (needs.length < inbox.count)
-    lines.push(`(${inbox.count - needs.length} more not listed: the newest 20 of each kind are.)`);
+  const { request, ...more } = inbox.unlisted ?? {};
+  // R5T5-3: which are missing is said: what waits is listed from the oldest, the rest from the newest.
+  const left = Object.entries(more).map(
+    ([kind, n]) =>
+      `${n} ${kind} (${LISTED_OLDEST.has(kind) ? 'newer' : 'older'} than those listed)`,
+  );
+  if (left.length) lines.push(`Not listed here: ${left.join(', ')}.`);
   if (others.length)
     lines.push('Your runs that wait for someone else:', ...others.map((i) => inboxLine(i, origin)));
+  if (request) lines.push(`Not listed here: ${request} more that wait, newer than those listed.`);
   return lines.join('\n');
 }
 
