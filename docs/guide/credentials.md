@@ -146,5 +146,9 @@ encrypted with a 32-byte **master key** kept outside the database:
 | `secrets status` | Verify which master key is active and that stored credentials decrypt cleanly             |
 | `secrets rotate` | Generate a new master key and re-seal all stored secrets (stop the server before running) |
 
+`secrets rotate` opens every stored certificate key before it changes anything, and says which one
+stops it. With `AFS_MASTER_KEY` it prints the new key before the secrets are sealed with it, and
+again at the end: keep both keys until it has ended.
+
 The [API reference](/docs/api) lists every `/api/v2/workspaces/:id/credentials` and
 `/credentials/:id` call and who may make it.
