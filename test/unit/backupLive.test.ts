@@ -1,7 +1,18 @@
 // R3T3-1, R3T3-3: a backup taken while people save and runs go holds every project whole, or says
 // that it does not; and an archive of an earlier version that lacks a project's newest commit is
 // not restored without a word.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
+import {
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -238,16 +249,51 @@ describe('a backup beside people who save', () => {
     expect(await opened(dir)).toEqual({ a: known, b: other });
   });
 
+  it('R4T3-1: the commit a project is at is missing on the server: said by the backup and the restore', async () => {
+    const s = await server(join(root, 'behind'), ['a', 'b']);
+    const [a, b] = s.ids as [string, string];
+    const known = await s.save(a);
+    const other = await s.save(b);
+    // Saved on another server of the same database, which is lost: only the row knows of it.
+    const lost = 'c'.repeat(40);
+    await recordSync(s.db, a, { commit: lost });
+    await s.database.close();
+    const file = join(root, 'behind.tar.gz');
+    const said = `Site a \\(a\\): main should be at ${lost.slice(0, 12)}`;
+    await expect(backup(s.config, file)).rejects.toThrow(
+      new RegExp(`No backup was made: a repository is not whole on this server\\. ${said}`),
+    );
+    const { manifest } = await backup(s.config, file, { allowBroken: true });
+    expect(manifest.broken).toHaveLength(1);
+
+    const dir = join(root, 'behind-to');
+    await expect(restore(configOf(dir), file)).rejects.toThrow(
+      new RegExp(`${said}.*With --allow-broken: it goes on from ${known.slice(0, 12)}`),
+    );
+    const done = await restore(configOf(dir), file, { allowBroken: true });
+    expect(done.broken).toHaveLength(1);
+    // Its row names the commit it goes on from (checked by `opened`), so its operations run.
+    expect(await opened(dir)).toEqual({ a: known, b: other });
+  });
+
   it('removes what a killed backup left, and not the folder of one that goes on', async () => {
     const dir = join(root, 'left');
     const s = await server(dir, ['a']);
     await s.database.close();
     for (const name of ['.afs-backup', '.afs-backup-dead', '.afs-backup-live'])
       mkdirSync(join(dir, name, 'database'), { recursive: true });
+    // R4T3-4: the half archives they were writing, under names of their own (a date).
+    const halves = ['dead', 'live'].map((n) => join(root, `left-${n}.tar.gz.0a1b2c3d.part`));
+    for (const half of halves) {
+      writeFileSync(half, 'half');
+      const of = half.includes('dead') ? '.afs-backup-dead' : '.afs-backup-live';
+      writeFileSync(join(dir, of, '.writing'), half);
+    }
     const hold = new FolderHold(join(dir, '.afs-backup-live'));
     expect(await hold.take()).toEqual({ state: 'held' });
     await backup(s.config, join(root, 'left.tar.gz'));
     expect(readdirSync(dir).filter((n) => n.startsWith('.afs'))).toEqual(['.afs-backup-live']);
+    expect(halves.map((h) => existsSync(h))).toEqual([false, true]);
     await hold.release();
   });
 });

@@ -173,6 +173,34 @@ export function gitReason(said: string): string {
     : 'The source could not be read, and it did not say why: check the address, and that the credential reaches the repository';
 }
 
+/**
+ * A repository this server may not use now: nothing is known of what is in it, so it must not read
+ * as empty or as one that lacks something. Its message says why, for whoever asked.
+ */
+export class RepoClosed extends Error {
+  readonly statusCode = 503;
+}
+
+/** R4T3-1: the work of the database is another server's: no repository is changed here. */
+export class NotOurs extends RepoClosed {}
+
+/** R4T3-3: git takes no repository of another account than the one it runs as. */
+export class NotOwner extends RepoClosed {
+  constructor() {
+    super(
+      "The server cannot read this project's repository: its files belong to another account than the one the server runs as, and git refuses them. Nothing is lost. An administrator gives the folder repos in the server's data folder, with all that is in it, to the server's account (chown -R)",
+    );
+  }
+}
+
+/** `otherwise` for a git that failed, unless the repository may not be used at all. */
+export const unlessClosed =
+  <T>(otherwise: T) =>
+  (e: unknown): T => {
+    if (e instanceof RepoClosed) throw e;
+    return otherwise;
+  };
+
 export interface GitOptions {
   /** Where the mirrors are kept (`<data folder>/repos`). */
   reposDir: string;
@@ -191,6 +219,8 @@ export interface GitOptions {
   caBundle?: string;
   /** AFS-60: told when the server trusts an SSH host it had not seen (trust on first use). */
   onTrusted?: (host: string, fingerprints: string[]) => void;
+  /** R4T3-1: why no repository may be changed now (another server has the work); undefined: it may. */
+  notChanging?: () => Promise<string | undefined>;
 }
 
 /**
@@ -370,6 +400,24 @@ export class Git {
     const hook = join(this.hooksDir, 'pre-receive');
     writeFileSync(hook, PRE_RECEIVE);
     chmodSync(hook, 0o755);
+  }
+
+  /** R4T3-3: git refused one of the server's own repositories for its owner (not a source's). */
+  private othersRepo(said: string): boolean {
+    const at = /detected dubious ownership in repository at '([^']+)'/.exec(said)?.[1];
+    const plain = (p: string) => p.replaceAll('\\', '/').toLowerCase();
+    return !!at && plain(at).startsWith(plain(this.options.reposDir));
+  }
+
+  /** Whether a project has a repository here at all. */
+  isThere(projectId: string): boolean {
+    return existsSync(join(this.mirror(projectId), 'HEAD'));
+  }
+
+  /** R4T3-1: refuses a change while the work of the database is another server's. */
+  async mayChange(): Promise<void> {
+    const why = await this.options.notChanging?.();
+    if (why) throw new NotOurs(why);
   }
 
   /** Where a project's mirror is. */
@@ -841,6 +889,7 @@ export class Git {
   ): Promise<void> {
     const problem = refProblem(branch);
     if (problem) throw new GitError(problem);
+    await this.mayChange();
     const { old, commit } = change;
     if ((old && !COMMIT.test(old)) || (commit && !COMMIT.test(commit)) || (!old && !commit))
       throw new GitError('Not a commit');
@@ -1123,6 +1172,7 @@ export class Git {
    */
   async devBundle(projectId: string, file: string, id: string): Promise<string> {
     if (!/^[A-Za-z0-9-]{1,64}$/.test(id)) throw new GitError('Not a bundle id');
+    await this.mayChange();
     const cwd = this.mirror(projectId);
     try {
       await this.run(['bundle', 'verify', '--quiet', file], { cwd, timeoutMs: FETCH_TIMEOUT_MS });
@@ -1160,6 +1210,7 @@ export class Git {
    * as a bundle's commit is kept: on no branch, never shown to who clones.
    */
   async keepDev(projectId: string, id: string, commit: string): Promise<void> {
+    await this.mayChange();
     if (!/^[A-Za-z0-9-]{1,64}$/.test(id)) throw new GitError('Not a bundle id');
     if (!COMMIT.test(commit) || !(await this.hasCommit(projectId, commit)))
       throw new GitError('Not a commit of this repository');
@@ -1622,6 +1673,7 @@ export class Git {
     const problem = refProblem(branch);
     if (problem) throw new GitError(problem);
     if (!COMMIT.test(old) || !COMMIT.test(commit)) throw new GitError('Not a commit');
+    await this.mayChange();
     const cwd = this.mirror(projectId);
     const ref = `refs/heads/${branch}`;
     if (upstream) {

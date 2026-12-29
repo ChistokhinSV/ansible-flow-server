@@ -1001,6 +1001,7 @@ export class Drafts {
     const row = await this.row(id);
     if (!row) throw new DraftError('not_found', 'No such draft');
     const { git } = this.deps;
+    await git.mayChange();
     return this.one(id, async () => {
       const draft = await this.row(id);
       if (!draft) throw new DraftError('not_found', 'No such draft');
@@ -1118,7 +1119,7 @@ export class Drafts {
     const row = await this.row(id);
     if (!row) throw new DraftError('not_found', 'No such draft');
     const { git, sync } = this.deps;
-    return sync.exclusive(row.project_id, () =>
+    return sync.changing(row.project_id, () =>
       this.one(id, async () => {
         const draft = await this.row(id);
         if (!draft) throw new DraftError('not_found', 'No such draft');

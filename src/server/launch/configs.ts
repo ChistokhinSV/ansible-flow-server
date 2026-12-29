@@ -14,7 +14,7 @@ import { errorsSentence, type FlowError } from '../flowErrors';
 import { checkFlow } from '../flows';
 import { namesWithoutAccess, unknownNames } from '../notify/recipients';
 import type { RunNotify } from '../notify/types';
-import { type Git, refProblem } from '../projects/git';
+import { type Git, refProblem, unlessClosed } from '../projects/git';
 import { getProject, getWorkspace, type Project } from '../projects/store';
 import type { LastRun } from '../runs/cursor';
 import type { WhereNow } from '../runs/targets';
@@ -207,7 +207,7 @@ export async function fullCommit(
   const asked = typed.trim().toLowerCase();
   if (!SHORT_COMMIT.test(asked))
     return { problem: 'A commit is its id: 7 to 40 hex digits, like c300821e56a6.' };
-  const commit = await git.commitOf(projectId, asked).catch(() => undefined);
+  const commit = await git.commitOf(projectId, asked).catch(unlessClosed(undefined));
   // A branch named like the digits is not taken for the commit.
   if (!commit || !COMMIT.test(commit) || !commit.startsWith(asked))
     return { problem: `The repository has no commit ${asked.slice(0, 12)}.` };
@@ -232,6 +232,10 @@ export function pathProblem(path: string): string | undefined {
     : undefined;
 }
 
+/** R4T3-1: the server's own copy of the repository cannot give a commit its database names. */
+export const commitGone = (commit: string) =>
+  `This server cannot read commit ${commit.slice(0, 12)}, which its database names: the project's repository on the server lacks it, or cannot be read. That is a fault of the server, not of the flow. The project goes on from the newest commit that is there once a file is saved in it, or its source is looked at`;
+
 /** The flow in a file at a commit, when it is one the server can run; else why not. */
 export async function flowAt(
   git: Git,
@@ -249,7 +253,9 @@ export async function flowAt(
 > {
   if (pathProblem(file) || !/\.flow\.ya?ml$/i.test(file))
     return { problem: 'A flow is a file named *.flow.yaml in the repository' };
-  const bytes = await git.read(projectId, commit, file).catch(() => undefined);
+  const bytes = await git.read(projectId, commit, file).catch(unlessClosed(undefined));
+  // R4T3-1: nothing is known of the flow then: it must not read as deleted.
+  if (!bytes && !(await git.hasCommit(projectId, commit))) return { problem: commitGone(commit) };
   if (!bytes) return { problem: `There is no flow ${file} at commit ${commit.slice(0, 12)}` };
   const { summary, doc, errors } = checkFlow(file, bytes.toString('utf8'));
   if (!summary.ok || !doc) return { problem: summary.problem ?? 'Not a flow file' };

@@ -42,6 +42,7 @@ import {
   lacks,
   mendRefs,
   NoGit,
+  readRefs,
   takeRepo,
   tidyRepo,
 } from './repos';
@@ -234,6 +235,8 @@ async function projectsIn(dir: string): Promise<ProjectRow[]> {
 interface BrokenRepo {
   project: ProjectRow;
   refs: BrokenRef[];
+  /** R4T3-1: the commit its rows say it is at is missing; the branch is at `newest`. */
+  behind?: { newest?: string };
   /** In words: which project, which branch, what is wrong. */
   text: string;
 }
@@ -253,6 +256,20 @@ async function brokenRepos(dir: string, projects: ProjectRow[]): Promise<BrokenR
       continue;
     }
     const refs = await brokenRefs(repo);
+    const own = `refs/heads/${project.git_ref}`;
+    // R4T3-1: the branch may be whole and yet not have what the database says is its newest: every
+    // operation of the project would then be refused.
+    const at = project.commit_id;
+    if (at && !refs.some((r) => r.name === own) && (await lacking(repo, [at])).length) {
+      const newest = (await readRefs(repo)).find((r) => r.name === own)?.commit;
+      found.push({
+        project,
+        refs,
+        behind: newest ? { newest } : {},
+        text: `${title}: ${project.git_ref} should be at ${at.slice(0, 12)}, as the database says, and that commit is not in its repository`,
+      });
+      continue;
+    }
     if (!refs.length) continue;
     const words = refs.slice(0, 5).map((r) => {
       return `${branchName(r.name)}${r.commit ? ` (${r.commit.slice(0, 12)})` : ''}: ${r.why}`;
@@ -333,13 +350,16 @@ async function takeFolders(dataDir: string, dir: string, folders: readonly strin
 /** Why the repositories put together are not what the rows need; none: they are. */
 async function checkRepos(config: Config, dir: string, named: Named): Promise<string[]> {
   const projects = await projectsIn(dir);
-  const broken = (await brokenRepos(dir, projects)).map((b) => b.text);
+  const found = await brokenRepos(dir, projects);
+  const broken = found.map((b) => b.text);
   for (const p of projects) {
     const repo = join(dir, 'repos', `${p.id}.git`);
     const live = join(config.dataDir, 'repos', `${p.id}.git`);
     if (!existsSync(repo)) continue;
-    // A commit the server itself has no more (an old run's) is no fault of the backup.
-    const missing = await lacking(repo, named.get(p.id) ?? []);
+    // A commit the server itself has no more (an old run's) is no fault of the backup. The one the
+    // project is at is looked for above.
+    const said = found.some((b) => b.behind && b.project.id === p.id) ? p.commit_id : null;
+    const missing = (await lacking(repo, named.get(p.id) ?? [])).filter((c) => c !== said);
     const had = missing.length - (await lacking(live, missing)).length;
     if (had) broken.push(`${p.name} (${p.key}): ${had} commits the database names are not in it`);
   }
@@ -380,7 +400,7 @@ export async function backup(
     const broken = await checkRepos(config, dir, named);
     if (broken.length && !options.allowBroken)
       throw new BackupError(
-        `No backup was made: ${broken.length === 1 ? 'a repository is' : `${broken.length} repositories are`} not whole on this server. ${broken.join('. ')}. Put it right (a project with a source gets everything from there again when its folder in ${join(config.dataDir, 'repos')} is moved away and it is synced), or back up all the same with --allow-broken`,
+        `No backup was made: ${broken.length === 1 ? 'a repository is' : `${broken.length} repositories are`} not whole on this server. ${broken.join('. ')}. Put it right (a project with a source gets everything from there again when its folder in ${join(config.dataDir, 'repos')} is moved away and it is synced; one without a source goes on from the newest commit that is there when a file is saved in it), or back up all the same with --allow-broken`,
       );
     const manifest: Manifest = {
       format: 1,
@@ -563,7 +583,7 @@ async function unpackRepos(
   manifest: Manifest,
   staging: string,
   allowBroken = false,
-): Promise<string[]> {
+): Promise<{ told: string[]; back: Map<string, string | null> }> {
   try {
     await tar.extract({
       file,
@@ -578,13 +598,22 @@ async function unpackRepos(
         if (e.isDirectory() && e.name.endsWith('.git')) await tidyRepo(join(folder, e.name));
 
     const told: string[] = [];
-    for (const { project, refs, text } of await brokenRepos(staging, await projectsIn(staging))) {
+    // R4T3-1: projects whose rows are to say another commit, one that is there.
+    const back = new Map<string, string | null>();
+    for (const { project, refs, behind, text } of await brokenRepos(
+      staging,
+      await projectsIn(staging),
+    )) {
       const dir = join(repos, `${project.id}.git`);
       const own = `refs/heads/${project.git_ref}`;
       const whole =
         existsSync(dir) && project.commit_id && !(await lacks(dir, [project.commit_id]));
       let then: string;
       if (!existsSync(dir)) then = 'it starts without files';
+      else if (behind)
+        then = behind.newest
+          ? `it goes on from ${await describe(dir, behind.newest)}, the newest that is there`
+          : `it starts without a commit on ${project.git_ref}`;
       else if (!refs.some((r) => r.name === own)) then = 'what is named here is left out';
       else if (!whole)
         then = `${project.git_ref} is left out: no whole commit of it is known. Older commits are still in the repository`;
@@ -594,18 +623,19 @@ async function unpackRepos(
         `${text}. ${allowBroken ? 'Restored all the same' : 'With --allow-broken'}: ${then}`,
       );
       if (!allowBroken || !existsSync(dir)) continue;
-      const back = whole && refs.some((r) => r.name === own);
+      if (behind) back.set(project.id, behind.newest ?? null);
+      const mended = whole && refs.some((r) => r.name === own);
       await mendRefs(
         dir,
         refs,
-        back ? { name: own, commit: project.commit_id as string } : undefined,
+        mended ? { name: own, commit: project.commit_id as string } : undefined,
       );
     }
     if (told.length && !allowBroken)
       throw new BackupError(
         `This backup is not whole: ${told.length === 1 ? 'the repository of one project is' : `the repositories of ${told.length} projects are`} broken in it.\n${told.map((t) => `  - ${t}`).join('\n')}\nEverything else in it can be used. Nothing was changed. Restore another backup if you have one, or this one with --allow-broken. It was made ${manifest.createdAt} by server ${manifest.server}; the server it was taken from has what is missing, if it is still there.`,
       );
-    return told;
+    return { told, back };
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOSPC')
       throw new BackupError(
@@ -676,7 +706,13 @@ export async function restore(
     }
     // Its database is empty here, or `force` is given: what the first start made may go.
     foldersFree(config, manifest, options.force, existing.length > 0);
-    const broken = await unpackRepos(config, file, manifest, staging, options.allowBroken);
+    const { told: broken, back } = await unpackRepos(
+      config,
+      file,
+      manifest,
+      staging,
+      options.allowBroken,
+    );
     // Before the drop too: a place it cannot be written to leaves this server as it was.
     if (key.write) await writeFile(key.write, key.text, { mode: 0o600, flag: 'wx' });
     const finished = await restoring(config.dataDir, file);
@@ -730,6 +766,8 @@ export async function restore(
         }
         await flush();
       }
+      for (const [id, commit] of back)
+        await trx.updateTable('project').set({ commit_id: commit }).where('id', '=', id).execute();
       // AFS-474: with the rows or not at all: whatever fails after this, a server that starts on
       // them knows they are a backup's and does not go on with their work.
       await markRestored(trx as never, manifest.createdAt);

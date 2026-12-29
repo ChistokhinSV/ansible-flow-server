@@ -60,6 +60,20 @@ for (const [name, config] of [
     });
     afterAll(() => database?.close());
 
+    it('R4T3-1: a server without the work may change nothing, and learns so when it is asked', async () => {
+      const one = await server('one');
+      expect(await one.notChanging()).toBeUndefined();
+      const two = await server('two');
+      expect(await two.notChanging()).toMatch(/^Nothing was changed: another server works on/);
+      // Cut off while a restore put the database into the hands of another: it has not looked
+      // since and still thinks it has the work.
+      await database.db.deleteFrom('setting').where('name', '=', HOLDER).execute();
+      await two.look();
+      expect([one.holds, two.holds]).toEqual([true, true]);
+      expect(await one.notChanging()).toMatch(/another server works on the database/);
+      expect(await two.notChanging()).toBeUndefined();
+    });
+
     it('a second server with a folder of its own takes nothing and says so once, also as the first restarts', async () => {
       const one = await server('one');
       const two = await server('two');

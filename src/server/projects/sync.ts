@@ -5,7 +5,7 @@ import { rm } from 'node:fs/promises';
 import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
 import type { Logger } from '../log';
-import { type Git, type GitAuth, GitError } from './git';
+import { type Git, type GitAuth, GitError, NotOurs, NotOwner } from './git';
 import { dueProjects, getProject, type Project, recordSync } from './store';
 
 /** How often the timer looks for projects that are due. */
@@ -66,6 +66,17 @@ export class ProjectSync {
   }
 
   /**
+   * R4T3-1: `exclusive` for work that ends in a commit or moves a branch: refused before anything
+   * is read while another server has the work of the database (what is read here may be old).
+   */
+  changing<T>(projectId: string, work: () => Promise<T>): Promise<T> {
+    return this.exclusive(projectId, async () => {
+      await this.git.mayChange();
+      return work();
+    });
+  }
+
+  /**
    * Looks at the project's source now (for a project the server hosts: at its own repository).
    * Resolves with the project as it stands afterwards (its commit, or why it failed); undefined
    * when there is no such project. Never rejects for a source that cannot be reached: that is
@@ -99,6 +110,7 @@ export class ProjectSync {
       // A hosted project nobody has pushed to yet is not a failure: it has nothing to run.
       else if (!(await this.git.branches(project.id)).length) return project;
       const commit = await this.git.resolve(project.id, project.gitRef);
+      await this.git.mayChange();
       await recordSync(this.db, project.id, { commit });
       if (commit !== project.commit) {
         this.log.info(
@@ -111,12 +123,24 @@ export class ProjectSync {
         );
       }
     } catch (e) {
-      if (!(e instanceof GitError)) throw e;
+      // R4T3-1: where a project is at, or why its source fails, is for the server that has the
+      // work to say: the commit may be in this one's folder only.
+      if (e instanceof NotOurs) return project;
+      if (!(e instanceof GitError || e instanceof NotOwner)) throw e;
+      const ours = await this.git.mayChange().then(
+        () => true,
+        () => false,
+      );
+      if (!ours) return project;
       await recordSync(this.db, project.id, { error: e.message });
       // The first failure is worth a line; the same failure every few minutes is not.
       if (project.sync.error !== e.message)
         this.log.warn(
-          { project: project.key, why: e.message, detail: e.detail.slice(0, 400) },
+          {
+            project: project.key,
+            why: e.message,
+            ...(e instanceof GitError ? { detail: e.detail.slice(0, 400) } : {}),
+          },
           'Project source could not be read',
         );
     }

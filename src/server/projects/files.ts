@@ -326,7 +326,7 @@ export async function saveFiles(
   if (!changes.length) throw new FilesRefused('invalid', 'There is nothing to save');
   if (changes.length > MAX_CHANGES)
     throw new FilesRefused('invalid', `More than ${MAX_CHANGES} changes in one save`);
-  return deps.sync.exclusive(project.id, async () => {
+  return deps.sync.changing(project.id, async () => {
     // A project with a source: where its branch is now, so nothing is pushed over.
     if (project.gitUrl) await deps.sync.refresh(project.id);
     const head = await branchHead(deps, project, input.branch);

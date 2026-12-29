@@ -87,6 +87,17 @@ export function registerGit(app: FastifyInstance, deps: ProjectDeps): void {
       refuse(reply, 403, 'You may read this project, not push to it');
       return undefined;
     }
+    // R4T3-1: a push taken by a server that has not the work would be missing on the one that has.
+    const why = push
+      ? await git.mayChange().then(
+          () => '',
+          (e: Error) => e.message,
+        )
+      : '';
+    if (why) {
+      refuse(reply, 503, why);
+      return undefined;
+    }
     return { user, project };
   };
 

@@ -53,7 +53,11 @@ beforeAll(async () => {
   database = openDatabase({ kind: 'sqlite', file: ':memory:' });
   await migrate(database.db as never);
   const log = createLogger({ level: 'error', format: 'json', write: () => undefined });
-  const git = new Git({ reposDir: join(root, 'repos'), allowLocal: true });
+  const git = new Git({
+    reposDir: join(root, 'repos'),
+    allowLocal: true,
+    notChanging: async () => notChanging,
+  });
   sync = new ProjectSync(database.db, git, log);
   app = buildApp({ log, database, instance: 'test', projects: { git, sync, allowLocal: true } });
   await app.listen({ port: 0, host: '127.0.0.1' });
@@ -97,6 +101,8 @@ const call = async (who: string, method: string, path: string, body?: unknown) =
 };
 const titleIn = (text: string, id: string) =>
   (parse(text).nodes as { id: string; title: string }[]).find((n) => n.id === id)?.title;
+/** Why the server may change no repository; undefined: it may. */
+let notChanging: string | undefined;
 const versionIn = (text: string) => Number(parse(text).flow.version);
 const retitle = (id: string, title: string) => ({
   command: { kind: 'updateNode', id, patch: { title } },
@@ -188,6 +194,21 @@ describe('editing a flow together', () => {
       (await call('lena', 'POST', `/drafts/${draft}/commands`, retitle(PING, 'x'))).status,
     ).toBe(403);
     expect((await call('lena', 'POST', `/drafts/${draft}/save`, {})).status).toBe(403);
+  });
+
+  it('R4T3-1: Save is refused while another server has the work, and the draft stays', async () => {
+    const head = async () =>
+      (await call('mia', 'GET', `/projects/${project.id}/files`)).json.commit;
+    const before = await head();
+    notChanging = 'Nothing was changed: another server works on the database of this one';
+    try {
+      const refused = await call('mia', 'POST', `/drafts/${draft}/save`, {});
+      expect([refused.status, refused.json.message]).toEqual([503, notChanging]);
+    } finally {
+      notChanging = undefined;
+    }
+    expect(await head()).toBe(before);
+    expect((await call('mia', 'GET', `/drafts/${draft}`)).status).toBe(200);
   });
 
   it('Save is one commit on the branch by the saver, with the other as co-author', async () => {

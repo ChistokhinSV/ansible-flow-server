@@ -8,7 +8,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createGrant } from '../../src/server/access/grants';
 import { buildApp } from '../../src/server/app';
 import { listAudit } from '../../src/server/audit/store';
@@ -772,6 +772,44 @@ for (const [name, config] of databases) {
       await sync.sync(project);
       expect((await call('rita', 'DELETE', at(`/${s.id}`))).statusCode).toBe(204);
       expect(await waits('dana')).toEqual([]);
+    });
+
+    it('R4T3-1: a commit this server lacks is a fault of the server: the schedule stays on', async () => {
+      const s = (
+        await call('rita', 'POST', at(), {
+          name: 'Every hour',
+          kind: 'cron',
+          cron: '0 * * * *',
+          timezone: 'UTC',
+          mode: 'check',
+        })
+      ).json();
+      // A commit of a server that is not there any more; nothing looks at the source meanwhile.
+      const had = (await getProject(db(), project))?.commit as string;
+      const fresh = vi.spyOn(sync, 'sync').mockImplementation((id) => getProject(db(), id));
+      try {
+        await db()
+          .updateTable('project')
+          .set({ commit_id: 'c'.repeat(40) })
+          .where('id', '=', project)
+          .execute();
+        await due(s.id);
+        await schedules.tick();
+      } finally {
+        fresh.mockRestore();
+        await db()
+          .updateTable('project')
+          .set({ commit_id: had })
+          .where('id', '=', project)
+          .execute();
+      }
+      const after = (await call('rita', 'GET', at()))
+        .json()
+        .find((x: { id: string }) => x.id === s.id);
+      expect(after.enabled).toBe(true);
+      expect(after.last).toMatchObject({ result: 'failed' });
+      expect(after.last.detail).toMatch(/cannot read commit cccccccccccc.*fault of the server/);
+      expect((await call('rita', 'DELETE', at(`/${s.id}`))).statusCode).toBe(204);
     });
 
     it('AFS-150: a schedule whose flow is gone is turned off at its fire, saying why', async () => {

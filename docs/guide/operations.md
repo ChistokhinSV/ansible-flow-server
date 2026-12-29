@@ -115,7 +115,8 @@ project and the branch; `--allow-broken` makes the backup all the same and says 
 `restore` checks them again, because backups of earlier versions, taken while somebody saved, can
 lack a project's newest commit: it then names the project and changes nothing. With
 `--allow-broken` it restores the rest, and that project's branch goes back to the newest commit the
-backup knows and has: what was saved after it is not in the backup. Both commands need `git`.
+backup knows and has: what was saved after it is not in the backup. A project whose newest commit is
+in the database and not in its repository is named too, by both. Both commands need `git`.
 
 A backup needs room for the database's rows in the data folder and for the archive itself (while it
 is written its name ends in `.part`), and for a copy of the files where the file system has no hard
@@ -168,7 +169,8 @@ Never run two servers on one PostgreSQL database either, each with a data folder
 repositories and the output of runs are in the folder of one of them. The work belongs to the server
 that was first. A second one serves its pages but takes no runs, for its own worker or for remote
 ones, fires no schedules and builds nothing; its log and the queue say so, and its `/readyz` is
-`degraded`. It takes the work over only when the first one has said nothing for two minutes, and
+`degraded`. It also refuses to save files, to commit drafts, to change branches and to take a git
+push: the commit would be missing on the server that has the work. It takes the work over only when the first one has said nothing for two minutes, and
 gives it back when that one returns (within a minute); after a day it keeps it. A server that starts
 again on its own data folder does not wait for a crash or a stop of its own, nor does a new
 container started beside the old one on the same volume. A copy of a data folder counts as the same

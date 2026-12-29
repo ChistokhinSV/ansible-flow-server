@@ -353,7 +353,7 @@ export async function startProject(
       'invalid',
       'Only a project the server hosts starts from files; this one has a source of its own',
     );
-  const commit = await deps.sync.exclusive(project.id, async () => {
+  const commit = await deps.sync.changing(project.id, async () => {
     await deps.git.ensure(project.id, project.gitRef);
     if ((await deps.git.branches(project.id)).length)
       throw new ProjectError('not_empty', 'The project has commits already: push to it instead');
