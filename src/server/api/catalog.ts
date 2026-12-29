@@ -2440,6 +2440,11 @@ const NEEDS: Record<string, Who> = {
   'GET /api/v1/runs/:id/approvals': 'ro',
   'POST /api/v1/runs/:id/approvals/:node': 'ro',
 };
+/** R4T6-21: who may, where the level a route asks for is not enough: its handler decides. */
+const WHO_SAYS: Record<string, string> = {
+  'POST /api/v1/runs/:id/approvals/:node':
+    'who may decide it (the approval names them, else those with Approve on the flow; administrators always), other than who launched the run unless the workspace allows that',
+};
 /**
  * AFS-253: a refusal in the words of who may, where the level alone would mislead: an operator
  * may not look into someone else's debug run either, so "This needs operator" is not the reason.
@@ -2806,8 +2811,8 @@ export function openApi(routes: Seen[], version: ApiVersion = 'v1'): Record<stri
       tags: [doc.tag],
       description:
         title === doc.summary
-          ? `Who: ${doc.who}.`
-          : `${doc.summary}${/[.!?]$/.test(doc.summary) ? '' : '.'}\n\nWho: ${doc.who}.`,
+          ? `Who: ${WHO_SAYS[`${route.method} ${route.url}`] ?? doc.who}.`
+          : `${doc.summary}${/[.!?]$/.test(doc.summary) ? '' : '.'}\n\nWho: ${WHO_SAYS[`${route.method} ${route.url}`] ?? doc.who}.`,
       operationId: `${method}${openPath(route.url).replace(/[^A-Za-z0-9]+(.)?/g, (_m, c: string) => (c ?? '').toUpperCase())}`,
       ...(parameters.length ? { parameters } : {}),
       ...(schema.body
