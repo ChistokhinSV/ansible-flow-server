@@ -527,6 +527,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         },
       }),
     ...(deps.workerJobs ? { jobs: deps.workerJobs } : {}),
+    ...(deps.readiness?.works ? { works: deps.readiness.works } : {}),
     ...(deps.runs ? { queue: deps.runs } : {}),
     // Read when asked: both are settings that change without a restart.
     address: () => ({ publicUrl: deps.publicUrl, runUrl: deps.runUrl }),

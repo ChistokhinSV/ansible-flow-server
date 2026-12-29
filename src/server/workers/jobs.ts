@@ -20,6 +20,7 @@ import type { Kysely } from 'kysely';
 import { approvalsOf, gateEvidence, gatesOf, lastGate } from '../approvals/gates';
 import { recordAudit } from '../audit/store';
 import { createRunToken, revokeRunTokens } from '../auth/tokens';
+import { isOutage } from '../db/outage';
 import type { Schema } from '../db/schema';
 import { boundCredentials, inventoryTextAt } from '../inventories/store';
 import { flowAt } from '../launch/configs';
@@ -58,6 +59,7 @@ import type { Revealed } from '../secrets/credentials';
 import type { MasterKey } from '../secrets/masterKey';
 import type { Caller } from '../secrets/providers/clients';
 import { SecretResolver } from '../secrets/providers/resolver';
+import { alone, BatchOutput, besideOutput } from './batch';
 import { WorkerCommands } from './commands';
 
 /** The job protocol's number: a later rule may let other numbers in (ADR-0041 §1.1). */
@@ -158,7 +160,7 @@ export type EventItem =
 /** A refusal, with its status. */
 export class JobRefused extends Error {
   constructor(
-    readonly status: 404 | 409 | 413 | 422,
+    readonly status: 404 | 409 | 413 | 422 | 503,
     readonly code: string,
     message: string,
   ) {
@@ -585,50 +587,127 @@ export class WorkerJobs {
     const kept = held.seq ?? 0;
     if (held.contactBack) await this.contactBack(held.run, worker, held.contactBack, items.length);
     if (seq <= kept) return { kept };
-    if (seq !== kept + 1 || !(await queue.keepSeq(id, token, seq)))
+    if (seq !== kept + 1)
       throw new JobRefused(409, 'out_of_order', `Send the batch after ${kept} first`);
+    return this.keepBatch(
+      id,
+      token,
+      seq,
+      items,
+      async () => {
+        const now = await queue.attempt(id, token);
+        return now ? (now.seq ?? 0) : undefined;
+      },
+      async (out) => {
+        let lastView: unknown;
+        for (const item of items)
+          await this.eachItem(id, async () => {
+            if (item.kind === 'output') {
+              await this.keepOutput(id, out, item.text);
+            } else if (item.kind === 'view') {
+              const view = maskView(item.view, this.masks(id));
+              hub?.publish(id, { kind: 'view', view });
+              lastView = view;
+            } else if (item.kind === 'state') hub?.publish(id, { kind: 'state' });
+            else if (item.kind === 'engine') {
+              const since = item.since && Date.parse(item.since);
+              await queue.keepEngineAway(
+                id,
+                since ? { since: new Date(since).toISOString() } : null,
+              );
+              hub?.publish(id, { kind: 'state' });
+            } else if (item.kind === 'paused') {
+              // AFS-333: as the built-in worker's link does: the record says the pause both ways, and
+              // what the run did so far is kept while it waits.
+              await queue.setPaused(id, token, item.title, !!item.after);
+              if (item.title && item.view)
+                await queue.saveView(id, maskView(item.view, this.masks(id)));
+              hub?.publish(id, { kind: 'state' });
+            } else if (item.kind === 'answer')
+              await this.remote.answer(worker, id, item.id, item.body);
+            else if (item.kind === 'scenario')
+              await this.deps.scenarioResult?.(id, maskJson(item.result, this.masks(id)));
+            else if (item.kind === 'events') await this.keepEvents(held.projectId, id, item);
+          });
+        // AFS-332: the last view a remote run sent is kept (every few seconds): if its worker falls
+        // silent, how far it got per host is read from it.
+        if (lastView !== undefined) await this.keepView(id, lastView);
+      },
+    );
+  }
+
+  /**
+   * CR-S4: keeps a batch, then says that it is kept. The other way round a batch the disk did not
+   * take, or a server killed in it, was lost: the worker was told that the server has it.
+   */
+  private async keepBatch(
+    id: string,
+    token: string,
+    seq: number,
+    items: EventItem[],
+    keptNow: () => Promise<number | undefined>,
+    keep: (out: BatchOutput) => Promise<void>,
+    head?: () => Promise<string | undefined>,
+  ): Promise<{ kept: number }> {
+    // Before anything is kept: a refused batch comes again as another one.
+    for (const item of items) if (item.kind === 'events') this.folder('', id, item.dir);
     const output = this.deps.outputFile(id);
-    let lastView: unknown;
-    for (const item of items) {
-      if (item.kind === 'output') {
-        const text = this.mask(id, item.text);
-        // The executor's limit, kept here too: a worker cannot fill the server's disk.
-        const n = (this.written.get(id) ?? 0) + text.length;
-        this.written.set(id, n);
-        if (n > 20 * 1024 * 1024 + 4096) continue;
-        await appendFile(output, text, { mode: 0o600 });
-        hub?.publish(id, { kind: 'output', text });
-      } else if (item.kind === 'view') {
-        const view = maskView(item.view, this.masks(id));
-        hub?.publish(id, { kind: 'view', view });
-        lastView = view;
-      } else if (item.kind === 'state') hub?.publish(id, { kind: 'state' });
-      else if (item.kind === 'engine') {
-        const since = item.since && Date.parse(item.since);
-        await queue.keepEngineAway(id, since ? { since: new Date(since).toISOString() } : null);
-        hub?.publish(id, { kind: 'state' });
-      } else if (item.kind === 'paused') {
-        // AFS-333: as the built-in worker's link does: the record says the pause both ways, and
-        // what the run did so far is kept while it waits.
-        await queue.setPaused(id, token, item.title, !!item.after).catch(() => undefined);
-        if (item.title && item.view)
-          await queue.saveView(id, maskView(item.view, this.masks(id))).catch(() => undefined);
-        hub?.publish(id, { kind: 'state' });
-      } else if (item.kind === 'answer') await this.remote.answer(worker, id, item.id, item.body);
-      else if (item.kind === 'scenario')
-        await this.deps.scenarioResult?.(id, maskJson(item.result, this.masks(id)));
-      else if (item.kind === 'events') {
-        const folder = this.folder(held.projectId, id, item.dir);
-        await mkdir(folder, { recursive: true });
-        await writeFile(join(folder, 'events.jsonl'), maskEvents(item.text, this.masks(id)), {
-          mode: 0o600,
-        });
-      }
+    // Also when the run was lost meanwhile: the batch comes again, and is a late one then.
+    const busy = () =>
+      new JobRefused(503, 'busy', 'This report is being kept just now: ask again in a moment');
+    const done = await alone(output, async () => {
+      // The one before may have been kept while this one waited to be read.
+      const kept = await keptNow();
+      if (kept === undefined) throw busy();
+      if (seq <= kept) return { kept };
+      await keep(await BatchOutput.begin(output, attemptOf(token), seq, head));
+      if (await this.deps.queue.keepSeq(id, token, seq)) return { kept: seq };
+      const after = await keptNow();
+      if (after === undefined) throw busy();
+      if (after >= seq) return { kept: after };
+      throw new JobRefused(409, 'out_of_order', `Send the batch after ${after} first`);
+    });
+    if (!done) throw busy();
+    return done;
+  }
+
+  /**
+   * One item of a batch. What the disk or the database does not take ends the batch, which comes
+   * again; an item that can never be kept must not, or nothing after it would ever come.
+   */
+  private async eachItem(run: string, keep: () => Promise<void>): Promise<void> {
+    try {
+      await keep();
+    } catch (e) {
+      if (isOutage(e) || (e as NodeJS.ErrnoException).syscall) throw e;
+      this.deps.log.error({ err: e, run }, 'A part of what a worker reported could not be kept');
     }
-    // AFS-332: the last view a remote run sent is kept (every few seconds): if its worker falls
-    // silent, how far it got per host is read from it.
-    if (lastView !== undefined) await this.keepView(id, lastView);
-    return { kept: seq };
+  }
+
+  private async keepOutput(id: string, out: BatchOutput, said: string): Promise<void> {
+    const text = this.mask(id, said);
+    // The executor's limit, kept here too: a worker cannot fill the server's disk.
+    const n = (this.written.get(id) ?? 0) + text.length;
+    if (n > 20 * 1024 * 1024 + 4096) {
+      this.written.set(id, n);
+      return;
+    }
+    // Not there yet, or a part of it only: whoever watches has not seen it.
+    if (!(await out.write(text))) return;
+    this.written.set(id, n);
+    this.deps.hub?.publish(id, { kind: 'output', text });
+  }
+
+  private async keepEvents(
+    projectId: string,
+    id: string,
+    item: Extract<EventItem, { kind: 'events' }>,
+  ): Promise<void> {
+    const folder = this.folder(projectId, id, item.dir);
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, 'events.jsonl'), maskEvents(item.text, this.masks(id)), {
+      mode: 0o600,
+    });
   }
 
   /** When each remote run's view was last kept. */
@@ -697,38 +776,36 @@ export class WorkerJobs {
     const { queue, hub } = this.deps;
     const id = late.run.id;
     if (seq <= late.seq) return { kept: late.seq };
-    if (seq !== late.seq + 1 || !(await queue.keepSeq(id, token, seq)))
+    if (seq !== late.seq + 1)
       throw new JobRefused(409, 'out_of_order', `Send the batch after ${late.seq} first`);
-    const output = this.deps.outputFile(id);
-    const first = !late.record.late;
-    if (first) {
-      const again = await this.runAgainOf(id);
-      await this.lateBegins(worker, late.run.id, late.record, again);
-      const header = this.lateHeader(worker, late.record, again);
-      await appendFile(output, header, { mode: 0o600 });
-      hub?.publish(id, { kind: 'output', text: header });
-    } else
-      await queue.keepContact(id, (r) =>
-        r.late ? { ...r, late: { ...r.late, events: r.late.events + 1 } } : r,
-      );
-    for (const item of items) {
-      if (item.kind === 'output') {
-        const text = this.mask(id, item.text);
-        const n = (this.written.get(id) ?? 0) + text.length;
-        this.written.set(id, n);
-        if (n > 20 * 1024 * 1024 + 4096) continue;
-        await appendFile(output, text, { mode: 0o600 });
-        hub?.publish(id, { kind: 'output', text });
-      } else if (item.kind === 'events') {
-        const folder = this.folder(late.projectId, id, item.dir);
-        await mkdir(folder, { recursive: true });
-        await writeFile(join(folder, 'events.jsonl'), maskEvents(item.text, this.masks(id)), {
-          mode: 0o600,
-        });
-      }
-      // Views are kept with the end: until then the page shows how far it got when lost.
-    }
-    return { kept: seq };
+    return this.keepBatch(
+      id,
+      token,
+      seq,
+      items,
+      async () => (await queue.lateAttempt(id, token, worker.id))?.seq,
+      async (out) => {
+        // Its line first, also when it comes again: then the record has the late report already.
+        if (out.head) {
+          await this.lateBegins(worker, id, late.record, await this.runAgainOf(id));
+          if (await out.write(out.head)) hub?.publish(id, { kind: 'output', text: out.head });
+        }
+        for (const item of items)
+          await this.eachItem(id, async () => {
+            if (item.kind === 'output') await this.keepOutput(id, out, item.text);
+            else if (item.kind === 'events') await this.keepEvents(late.projectId, id, item);
+            // Views are kept with the end: until then the page shows how far it got when lost.
+          });
+        if (!out.head)
+          await queue.keepContact(id, (r) =>
+            r.late ? { ...r, late: { ...r.late, events: r.late.events + 1 } } : r,
+          );
+      },
+      async () =>
+        late.record.late
+          ? undefined
+          : this.lateHeader(worker, late.record, await this.runAgainOf(id)),
+    );
   }
 
   /**
@@ -850,7 +927,10 @@ export class WorkerJobs {
     const said = stopped ?? body.said;
     if (said) {
       const text = `${this.mask(id, stripAnsi(said)).trim()}\n`;
-      await appendFile(this.deps.outputFile(id), text, { mode: 0o600 });
+      // The gate is open: a full disk must not keep its people from being asked.
+      await appendFile(this.deps.outputFile(id), text, { mode: 0o600 }).catch((e) =>
+        this.deps.log.error({ err: e, run: id }, "A run's output could not be written"),
+      );
       hub?.publish(id, { kind: 'output', text });
     }
     hub?.publish(id, { kind: 'view', view: waiting });
@@ -1062,6 +1142,8 @@ export class WorkerJobs {
   private forget(id: string): void {
     this.hidden.delete(id);
     this.written.delete(id);
+    for (const file of besideOutput(this.deps.outputFile(id)))
+      void rm(file, { force: true }).catch(() => undefined);
     void this.remote.forget(id);
     this.viewKept.delete(id);
     this.dropLater(id);

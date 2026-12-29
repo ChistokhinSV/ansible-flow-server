@@ -67,6 +67,10 @@ sudo /usr/local/bin/ansible-flow-server user add dana --name "Dana Whitfield" --
 | `/etc/systemd/system/ansible-flow-server.service` | Systemd unit (`systemctl status ansible-flow-server`)            |
 | `/usr/local/bin/ansible-flow-server`              | CLI (`user`, `cert`, `secrets`, `backup`, `restore`)             |
 
+- **The settings file** is read by the service and by the CLI in the same way, systemd's
+  (`EnvironmentFile`): `NAME=value` as it is, with no `export` and nothing filled in for `$NAME` or
+  a command. A password with `&`, `$` or a blank in it needs no quotes; one with a `\` goes
+  in single quotes.
 - **Rootless Podman vs Docker**: by default the service runs unprivileged as user `afs` with
   rootless Podman (subordinate IDs and lingering enabled; SELinux labels configured via `semanage`).
   Passing `--engine docker` runs the service as `root`, because access to the Docker socket grants

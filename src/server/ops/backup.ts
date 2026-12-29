@@ -376,6 +376,25 @@ export interface BackupResult {
   manifest: Manifest;
 }
 
+/**
+ * CR-S1: refuses a database no server has ever used. The command was given other settings than the
+ * server then, and "0 rows in 0 tables" would be taken for a backup.
+ */
+async function serversDatabase({ database: at }: Config): Promise<void> {
+  const none = () =>
+    new BackupError(
+      `No backup was made: ${at.kind === 'sqlite' ? `there is no database of a server in ${at.file}` : 'the PostgreSQL database of AFS_DATABASE_URL has no tables of a server'}. Start this command with the settings the server itself has (AFS_DATA_DIR, AFS_DATABASE_URL)`,
+    );
+  // Opening it would make it.
+  if (at.kind === 'sqlite' && !existsSync(at.file)) throw none();
+  const database = openDatabase(at);
+  try {
+    if (!(await appliedMigrations(database.db as never)).length) throw none();
+  } finally {
+    await database.close().catch(() => undefined);
+  }
+}
+
 /** Takes a backup of the server's data into `file` (.tar.gz). The server may be running. */
 export async function backup(
   config: Config,
@@ -390,6 +409,7 @@ export async function backup(
     throw new BackupError(
       `No backup was made: there is no folder ${dirname(file)}. Make it, or name a file in another one`,
     );
+  await serversDatabase(config);
   await mkdir(config.dataDir, { recursive: true });
   const staging = await openStaging(config.dataDir);
   const { dir, remove } = staging;

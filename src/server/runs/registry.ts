@@ -44,6 +44,7 @@ type EngineCall = (
   args: string[],
   input: string | undefined,
   timeoutMs: number,
+  signal?: AbortSignal,
 ) => Promise<{ code: number; said: string }>;
 
 /** Runs the engine with `input` on its standard input; resolves with its code and what it said. */
@@ -52,9 +53,10 @@ function engine(
   args: string[],
   input: string | undefined,
   timeoutMs: number,
+  signal?: AbortSignal,
 ): Promise<{ code: number; said: string }> {
   return new Promise((resolve) => {
-    const child = spawn(command, args, { windowsHide: true });
+    const child = spawn(command, args, { windowsHide: true, ...(signal ? { signal } : {}) });
     const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
     // R4T8-1: before the pipes, which a process that could not be started may not have.
     child.on('error', (e) => {
@@ -109,6 +111,24 @@ export async function imageIds(
     .split(/\s+/)
     .map((id) => /[0-9a-f]{64}$/.exec(id)?.[0])
     .filter((id): id is string => !!id);
+}
+
+/**
+ * CR-S2: the image, pulled when the engine does not have it. Without this the first container made of
+ * it pulls it, and what waits for that container (the user it runs as, the repository's config)
+ * gives up long before a large image is there. Resolves with why it could not be pulled; an image
+ * of the machine's own that the engine does not name is found by the containers themselves.
+ */
+export async function pullMissing(
+  command: Engine,
+  image: string,
+  signal?: AbortSignal,
+  cli: EngineCall = engine,
+): Promise<string | undefined> {
+  if ((await imageIds(command, image, cli)).length) return undefined;
+  const pulled = await cli(command, ['pull', image], undefined, 30 * 60_000, signal);
+  if (pulled.code === 0) return undefined;
+  return `The image could not be pulled: ${pulled.said.trim().split('\n').at(-1) ?? ''}`;
 }
 
 /**

@@ -113,8 +113,8 @@ import {
   serverProbeSource,
 } from './probes';
 import { type Job, type Outcome, pausedGone, type RunQueue, type StepRecord } from './queue';
-import { pullForPart } from './registry';
-import { repositoryConfig } from './repoConfig';
+import { pullForPart, pullMissing } from './registry';
+import { needsConfig, type RepoConfigOptions, repositoryConfig } from './repoConfig';
 import { wholeNames } from './startPattern';
 import {
   type DriveAsk,
@@ -246,7 +246,9 @@ export interface ExecutorOptions {
   /** AFS-45, tests: what runs a scenario check instead of the designer's scenario runner. */
   scenarioRunner?: (o: ScenarioRunOptions) => Promise<ScenarioResult[]>;
   /** Tests: how the repository's Ansible config is read (AFS-80); with a runner, by default not. */
-  repoConfig?: typeof repositoryConfig;
+  repoConfig?: (
+    o: RepoConfigOptions,
+  ) => Promise<Awaited<ReturnType<typeof repositoryConfig>> | undefined>;
   /**
    * AFS-196: the run's targets its inventory does not have (read beside the run by the inventory
    * probe; Ansible does not always warn of them). Tests give their own; with a runner and none,
@@ -1667,6 +1669,11 @@ export class Executor implements Stepper {
           return await finish('failed', laterPart ? notBegun(said, true) : said);
         }
       }
+      const notPulled =
+        this.engine && !this.options.runner
+          ? await pullMissing(this.engine, image, controller.signal)
+          : undefined;
+      if (controller.signal.aborted) return await finish(...stoppedWhy());
       const owner = await this.ownerOf(image);
       const secretsDir = join(this.options.dataDir, 'secrets-tmp', r.id);
       // Also when making them fails half-way, with the key already written.
@@ -1752,6 +1759,7 @@ export class Executor implements Stepper {
       // callbacks and adds its library/, module_utils/, plugin folders and root group_vars.
       const readConfig =
         this.options.repoConfig ?? (this.options.runner ? undefined : repositoryConfig);
+      let configUnread: string | undefined;
       const repoConfig = !readConfig
         ? undefined
         : await readConfig({
@@ -1763,8 +1771,28 @@ export class Executor implements Stepper {
             ...(this.toHost ? { toHost: this.toHost } : {}),
             log: this.deps.log,
             name: `afs-config-${r.id.slice(0, 12)}-${Date.now().toString(36)}`,
+            signal: controller.signal,
+          }).catch((e: Error) => {
+            // What happened, and the last the container or the engine said about it.
+            const said = e.message.trim().split('\n');
+            configUnread = notPulled ?? [...new Set([said[0], said.at(-1)])].join(': ');
+            return undefined;
           });
       if (controller.signal.aborted) return await finish(...stoppedWhy());
+      if (readConfig && !repoConfig) {
+        // CR-S2: with other variables or modules than the repository's, or without a callback it
+        // requires, the run would do something else and say that it succeeded.
+        const without = await needsConfig(workdir.dir);
+        const said = `the repository's Ansible config could not be read in the image ${image}${configUnread ? ` (${configUnread.replace(/\.$/, '')})` : ''}`;
+        if (without.length)
+          return await finish(
+            'failed',
+            notBegun(`${said}, and the run needs it for ${without.join(', ')}`, laterPart),
+          );
+        line(
+          `Note: ${said}. The repository has nothing that needs it; callbacks the image itself enables do not run`,
+        );
+      }
       const runner = this.options.runner ?? runFlow;
       const storage = join(this.options.dataDir, 'runs', r.project);
       const folder = (runId: string) => join(runsDir(storage, doc.flow.id), runId);

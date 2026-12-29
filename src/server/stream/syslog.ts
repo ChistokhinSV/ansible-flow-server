@@ -220,6 +220,8 @@ export function frame(text: string, framing: 'octet' | 'lf' = 'octet'): Buffer {
 export interface Wire {
   write(chunk: Buffer): boolean;
   readonly writableLength: number;
+  /** All that was written to it, with what its buffer still has. */
+  readonly bytesWritten?: number;
   readonly destroyed: boolean;
   once(event: 'drain' | 'close', listener: () => void): unknown;
   on(event: 'close' | 'error' | 'end' | 'data', listener: (arg?: unknown) => void): unknown;
@@ -268,14 +270,30 @@ export function dial(s: SyslogSettings, timeoutMs = 10_000, signal?: AbortSignal
   });
 }
 
-/** Resolves when the wire takes more; rejects when it closes first. */
-function drained(wire: Wire): Promise<void> {
+/**
+ * How long a receiver may take nothing. What it has to take in that time is small (a socket's
+ * buffer), so a slow one is not cut off, and one that stopped reading is.
+ */
+export const TAKES_NOTHING_MS = 30_000;
+const takesNothing = (ms: number) =>
+  `The receiver is connected and took nothing for ${Math.round(ms / 1000)} s: is it stuck, or its disk full?`;
+
+/** Resolves when the wire takes more; rejects when it closes first or takes nothing in time. */
+function drained(wire: Wire, limitMs: number, stuck: () => void): Promise<void> {
   return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      wire.off('drain', onDrain);
+      wire.off('close', onClose);
+      reject(new Error(takesNothing(limitMs)));
+      stuck();
+    }, limitMs);
     const onDrain = () => {
+      clearTimeout(timer);
       wire.off('close', onClose);
       resolve();
     };
     const onClose = () => {
+      clearTimeout(timer);
       wire.off('drain', onDrain);
       reject(new Error('the connection was closed'));
     };
@@ -306,7 +324,13 @@ export class SyslogLink {
   /** Aborts a connection being opened when the link is closed. */
   private readonly aborting = new AbortController();
 
-  constructor(private readonly open: (signal: AbortSignal) => Promise<Wire>) {}
+  /** What the receiver had taken when it was last looked at with something waiting, since when. */
+  private held: { taken: number; since: number } | undefined;
+
+  constructor(
+    private readonly open: (signal: AbortSignal) => Promise<Wire>,
+    private readonly takesNothingMs = TAKES_NOTHING_MS,
+  ) {}
 
   /** The socket, opened when there is none. */
   connect(): Promise<Wire> {
@@ -319,6 +343,7 @@ export class SyslogLink {
           this.wire = wire;
           this.upSince = Date.now();
           this.lastError = undefined;
+          this.held = undefined;
           wire.on('error', (e) => {
             this.lastError = (e as NodeJS.ErrnoException)?.code ?? (e as Error)?.message;
           });
@@ -353,9 +378,30 @@ export class SyslogLink {
     const generation = this.generation;
     for (const f of frames) {
       if (wire.destroyed) throw new Error('the connection was closed');
-      if (!wire.write(f)) await drained(wire);
+      if (!wire.write(f)) await drained(wire, this.takesNothingMs, () => this.stuck(wire));
     }
     return generation;
+  }
+
+  /**
+   * CR-S3: a few messages fit in the socket's buffer, so no write waits for the receiver and none
+   * fails: one that takes nothing is closed here, with what it had given back (`onLost`).
+   */
+  closeIfStuck(): void {
+    const wire = this.wire;
+    if (!wire || wire.destroyed || wire.writableLength === 0) {
+      this.held = undefined;
+      return;
+    }
+    const taken = (wire.bytesWritten ?? 0) - wire.writableLength;
+    if (this.held?.taken !== taken) this.held = { taken, since: Date.now() };
+    else if (Date.now() - this.held.since >= this.takesNothingMs) this.stuck(wire);
+  }
+
+  /** What was written on it before is lost with it, and goes again. */
+  private stuck(wire: Wire): void {
+    this.lastError = takesNothing(this.takesNothingMs);
+    wire.destroy();
   }
 
   close(): void {

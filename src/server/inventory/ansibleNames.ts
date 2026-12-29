@@ -29,6 +29,7 @@ import { buildVarIndex, type VarIndex } from '@ansible-flow/core/inventory/varIn
 import { ansibleScalar, nodeOf, pairsOf, parseAnsible } from '@ansible-flow/core/yaml/ansible';
 import { isMap, isScalar } from 'yaml';
 import { hostWord, iniHost, nameProblem, renamedWord } from './hostName';
+import { lineFinder } from './lines';
 import { isPaper, paperText, withoutPapers } from './papers';
 import { rangeProblems } from './ranges';
 import {
@@ -124,6 +125,7 @@ function yamlHosts(
   } catch {
     return none;
   }
+  const lineAt = lineFinder(text);
   const seen = new Set<unknown>();
   const said = new Set<unknown>();
   const taken = new Set<unknown>();
@@ -132,7 +134,7 @@ function yamlHosts(
     said.add(key);
     if (!message) return;
     const start = (key as { range?: number[] }).range?.[0] ?? 0;
-    problems.push({ file, line: text.slice(0, start).split('\n').length - 1, message });
+    problems.push({ file, line: lineAt(start), message });
   };
   const groups = (map: unknown, depth: number) => {
     if (!isMap(map) || depth > 32 || seen.has(map)) return;
@@ -241,7 +243,9 @@ export function asAnsible(data: InventoryData, strict = false): NamedData {
     // What a dynamic source before it has is not known here.
     if (text?.kind === 'ini' && data.sources.slice(0, i).every((x) => isStaticKind(x.kind)))
       problems.push(...undefinedGroups(text.path, text.read.text, known));
-    for (const e of text ? readSource(text.path, text.read.text, text.kind).entries : [])
+    // Read again only for an INI file after it: a large one takes a second.
+    const asked = data.sources.slice(i + 1).some((x) => x.kind === 'ini');
+    for (const e of text && asked ? readSource(text.path, text.read.text, text.kind).entries : [])
       if (e.type === 'group') known.add(e.name);
   }
   const texts = data.texts.map((t, i) => {

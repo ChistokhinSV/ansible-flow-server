@@ -5,6 +5,7 @@
 import { rm } from 'node:fs/promises';
 import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
+import { besideOutput } from '../workers/batch';
 import { ACTIVE } from './queue';
 
 export interface Retention {
@@ -58,7 +59,8 @@ export async function pruneRuns(
       .executeTakeFirst();
     if (!run) continue;
     await db.deleteFrom('run').where('id', '=', run.id).execute();
-    await rm(outputFile(run.id), { force: true }).catch(() => undefined);
+    for (const file of [outputFile(run.id), ...besideOutput(outputFile(run.id))])
+      await rm(file, { force: true }).catch(() => undefined);
     // A run of a flow with approvals has a folder per segment, and its gates (AFS-28).
     const dirs = new Set([
       ...(run.run_dir ? [run.run_dir] : []),

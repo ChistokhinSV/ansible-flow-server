@@ -36,7 +36,7 @@ for arch in "${ARCHES[@]}"; do
   cp -r "$WORK/app" "$dir/app"
   cp deploy/native/install.sh "$dir/"
   cp deploy/native/ansible-flow-server.service deploy/native/afs.env deploy/native/ansible-flow-server \
-    "$dir/deploy/"
+    deploy/native/env-file.cjs "$dir/deploy/"
   cp LICENSE README.md CHANGELOG.md "$dir/"
   chmod 0755 "$dir/install.sh" "$dir/deploy/ansible-flow-server"
   echo "$VERSION" >"$dir/VERSION"

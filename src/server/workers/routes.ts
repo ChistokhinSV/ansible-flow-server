@@ -70,6 +70,8 @@ export interface WorkerDeps {
   registry: WorkerRegistry;
   /** AFS-331: the job protocol; without it workers take no job (the routes answer 503). */
   jobs?: WorkerJobs;
+  /** Whether this server has its database's work (db/workHold.ts); without it, it has. */
+  works?: () => boolean;
   /** AFS-331: a revoke loses the worker's started runs and gives back the others. */
   queue?: RunQueue;
   /** AFS-348: the server's public address and its address for runs, read when asked. */
@@ -541,6 +543,14 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
         return reply
           .code(503)
           .send({ error: 'no_jobs', message: 'This server gives no jobs to workers' });
+      // CR-S4: a report kept here would be in this server's folder only, and counted as kept for
+      // the server that has the work. The worker keeps it and asks again.
+      if (deps.works?.() === false)
+        return reply.code(503).header('retry-after', '10').send({
+          error: 'other_server',
+          message:
+            'Another server works on this database, or it does not answer: reports are not taken here now',
+        });
       try {
         return await handler(worker, deps.jobs, request, reply);
       } catch (e) {
