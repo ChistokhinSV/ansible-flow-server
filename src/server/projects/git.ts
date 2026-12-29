@@ -693,6 +693,7 @@ export class Git {
           if ((error as { code?: string }).code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER')
             return reject(new GitError('Git gave more than was asked for', 'maxBuffer'));
           const said = scrub(stderr.toString('utf8'));
+          if (this.othersRepo(said)) return reject(new NotOwner());
           const timedOut = (error as { killed?: boolean }).killed === true;
           const ssh = timedOut ? undefined : sshReason(said);
           reject(
@@ -764,8 +765,9 @@ export class Git {
       const commit = out.toString('utf8').trim();
       if (!COMMIT.test(commit)) throw new Error('not a commit');
       return commit;
-    } catch {
-      const branches = await this.branches(projectId).catch(() => []);
+    } catch (e) {
+      if (e instanceof RepoClosed) throw e;
+      const branches = await this.branches(projectId).catch(unlessClosed([] as string[]));
       throw new GitError(
         `The repository has no branch ${ref}${branches.length ? ` (it has ${branches.slice(0, 8).join(', ')})` : ''}`,
       );
@@ -869,7 +871,8 @@ export class Git {
         });
         const commit = out.toString('utf8').trim();
         if (COMMIT.test(commit)) return commit;
-      } catch {
+      } catch (e) {
+        if (e instanceof RepoClosed) throw e;
         // Not a commit: perhaps a branch named like one.
       }
     }
@@ -962,7 +965,7 @@ export class Git {
     } catch (e) {
       if (e instanceof GitError && /maxBuffer/i.test(e.detail + e.message))
         throw new GitError(`The file is larger than ${MAX_FILE_BYTES / 1024 / 1024} MB`);
-      return undefined;
+      return unlessClosed(undefined)(e);
     }
   }
 
@@ -1235,10 +1238,7 @@ export class Git {
     return this.run(['cat-file', '-e', `${commit}^{commit}`], {
       cwd: this.mirror(projectId),
       timeoutMs: READ_TIMEOUT_MS,
-    }).then(
-      () => true,
-      () => false,
-    );
+    }).then(() => true, unlessClosed(false));
   }
 
   /** AFS-357: true when `ancestor` is `commit` or in its history. */
@@ -1773,7 +1773,7 @@ export class Git {
     const out = await this.run(
       ['ls-tree', '-z', '--name-only', commit, '--', path.replace(/\/+$/, '')],
       { cwd: this.mirror(projectId), timeoutMs: READ_TIMEOUT_MS },
-    ).catch(() => Buffer.alloc(0));
+    ).catch(unlessClosed(Buffer.alloc(0)));
     return out.length > 0;
   }
 

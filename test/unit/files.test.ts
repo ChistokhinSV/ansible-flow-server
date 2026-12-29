@@ -695,4 +695,33 @@ describe('a repository this server may not use', () => {
     expect((await call(omar, 'DELETE', url('/branches?name=mine'))).statusCode).toBeLessThan(300);
   });
 
+  it('R4T3-3: files of another account are an error that says what to do, not an empty project', async () => {
+    const before = await git.refs(project.id);
+    // Git's own switch for its tests: every repository then belongs to somebody else.
+    const plain = (git as unknown as { env: (x?: object) => object }).env.bind(git);
+    const others = vi
+      .spyOn(git as unknown as { env: (x?: object) => object }, 'env')
+      .mockImplementation((x) => ({ ...plain(x), GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' }));
+    try {
+      const file = before.get('main');
+      for (const reply of [
+        await files(),
+        await call(lina, 'GET', url('/commits')),
+        await call(lina, 'GET', url('/branches')),
+        await content(file as string, 'inventory.ini'),
+        await save(omar, { changes: [{ op: 'write', path: 'late.txt', text: 'x' }] }),
+      ]) {
+        const { message } = reply.json();
+        expect([reply.statusCode, message]).toEqual([
+          503,
+          expect.stringMatching(/belongs? to another account.*repos.*chown/),
+        ]);
+        expect(message).not.toContain('safe.directory');
+      }
+    } finally {
+      others.mockRestore();
+    }
+    expect(await git.refs(project.id)).toEqual(before);
+    expect((await files()).json().files.length).toBeGreaterThan(0);
+  });
 });

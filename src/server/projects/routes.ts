@@ -24,7 +24,7 @@ import { lastRuns } from '../runs/queue';
 import type { MasterKey } from '../secrets/masterKey';
 import { BranchRefused, createBranch, deleteBranch, listBranches } from './branches';
 import { FLOW_FILE, FlowError, flowInventoryOf, ProjectFlows, withRepo } from './flows';
-import { type Git, GitError, gitUrlProblem, refProblem, sshHost } from './git';
+import { type Git, GitError, gitUrlProblem, refProblem, sshHost, unlessClosed } from './git';
 import type { Library } from './library';
 import { missingFiles } from './notHeld';
 import {
@@ -423,7 +423,7 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
       // Another address that does not answer: the project says why, as for a new project.
       const now = await getProject(db, next.id);
       if (now?.gitUrl !== next.gitUrl) return undefined;
-      branches = await deps.git.branches(next.id).catch(() => []);
+      branches = await deps.git.branches(next.id).catch(unlessClosed([]));
       unread = ` in the server's copy, and the source cannot be read now (${e.message})`;
     }
     if (!branches.length || branches.includes(next.gitRef)) return undefined;

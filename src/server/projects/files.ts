@@ -111,7 +111,10 @@ export async function branchHead(
   const name = branch?.trim() || project.gitRef;
   const problem = refProblem(name);
   if (problem) throw new FilesRefused('invalid', problem);
-  const refs = await deps.git.refs(project.id).catch(() => new Map<string, string>());
+  // R4T3-3: a repository that is there and cannot be read is no empty project.
+  const refs = deps.git.isThere(project.id)
+    ? await deps.git.refs(project.id)
+    : new Map<string, string>();
   const commit = refs.get(name);
   if (!commit && name !== project.gitRef)
     throw new FilesRefused('not_found', `There is no branch ${name}`);

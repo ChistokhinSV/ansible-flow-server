@@ -10,7 +10,7 @@ import type { Kysely } from 'kysely';
 import { signedIn } from '../auth/guards';
 import type { Schema } from '../db/schema';
 import { FLOW_FILE } from './flows';
-import { type Git, GitError } from './git';
+import { type Git, GitError, unlessClosed } from './git';
 import { getProject } from './store';
 
 export interface HistoryRouteDeps {
@@ -111,7 +111,7 @@ export function registerHistory(app: FastifyInstance, deps: HistoryRouteDeps): v
             .send({ error: 'not_found', message: 'The project has no such commit' });
       } else {
         if (!project.commit && !request.query.branch) return { branch, commits: [] };
-        tip = await git.resolve(project.id, branch).catch(() => undefined);
+        tip = await git.resolve(project.id, branch).catch(unlessClosed(undefined));
         if (!tip)
           return reply
             .code(404)

@@ -30,7 +30,7 @@ import { LaunchConfigs, LaunchError } from '../launch/configs';
 import type { PrepareDeps } from '../launch/prepare';
 import { BranchRefused, createBranch, deleteBranch } from '../projects/branches';
 import { FilesRefused } from '../projects/files';
-import { GitError, refProblem } from '../projects/git';
+import { GitError, refProblem, unlessClosed } from '../projects/git';
 import { getProject, type Project, ProjectError } from '../projects/store';
 import { ScheduleError, type Schedules } from '../schedules/schedules';
 import { reveal } from '../secrets/credentials';
@@ -366,7 +366,7 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
           body.branch?.trim() ||
           freeBranch(
             `awx-import-${new Date().toISOString().slice(0, 10)}`,
-            await git.branches(project.id).catch(() => []),
+            await git.branches(project.id).catch(unlessClosed([])),
           );
         const problem = refProblem(branch);
         if (problem) throw new StartFromError('refused', problem);
@@ -389,7 +389,7 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
               'A template of an export file is named by its name',
             );
         }
-        const commit = await git.resolve(project.id, project.gitRef).catch(() => undefined);
+        const commit = await git.resolve(project.id, project.gitRef).catch(unlessClosed(undefined));
         if (!commit)
           throw new StartFromError(
             'not_found',
@@ -525,7 +525,7 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
         // AFS-313: a configuration without an inventory runs with what ansible.cfg names; with no
         // ansible.cfg inventory it would run with none, so an inventory is picked before anything
         // is made. A repository with no inventory at all is imported, and Left to do says so.
-        const base = await git.resolve(project.id, project.gitRef).catch(() => undefined);
+        const base = await git.resolve(project.id, project.gitRef).catch(unlessClosed(undefined));
         const repoInv = base
           ? await repoInventories(
               git,
