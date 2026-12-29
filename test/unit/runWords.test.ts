@@ -107,11 +107,30 @@ describe('a run in words (AFS-147)', () => {
     });
     const own = { ...failed, summary: { ...failed.summary, targetFailed: { n9: ['localhost'] } } };
     expect(failedWhy(own as RunView, [...nodes, note], undefined)).toMatch(
-      /^2 of 2 hosts failed.*, and the controller \(localhost\)$/,
+      /^2 of 2 hosts failed.*, and the controller \(localhost\) at Note$/,
     );
     const alone = { ...own, summary: { ...own.summary, outcome: {} } };
     expect(failedWhy(alone as RunView, [...nodes, note], undefined)).toBe(
       'The controller (localhost) failed at Note',
+    );
+    // R5T5-4: as a play of an imported playbook, which it goes through itself.
+    const settings = { inventory_target: 'localhost', target_mode: 'play' };
+    const play = {
+      id: 'n8',
+      title: 'Report',
+      settings,
+      subflow: { nodes: [{ id: 'n9', title: 'Note' }] },
+    };
+    const report = {
+      ...own,
+      summary: {
+        ...own.summary,
+        targetFailed: { n8: ['localhost'] },
+        nodes: { n8: { failed_hosts: ['fw-01', 'fw-02'] }, n9: { failed_hosts: ['localhost'] } },
+      },
+    };
+    expect(failedWhy(report as never, [...nodes, play] as never, undefined)).toMatch(
+      /^2 of 2 hosts failed.*, and the controller \(localhost\) at Note$/,
     );
     // Where the run is for localhost, it is a device.
     const local = view({ hosts: ['localhost'], outcome: { localhost: 'Failed' } });

@@ -204,8 +204,18 @@ export async function runResults(
         nodes: {},
       },
     } as ViewOfOutcomes;
+  const seen = v?.summary;
   v = devicesOnly(v, run.controllerSteps);
   if (!v?.summary) return undefined;
+  // R5T5-4: what went wrong on the controller is why the devices left that step by its fail port.
+  const why =
+    run.controllerSteps && seen
+      ? (({ failures, problems, targetFailed }: RunSummary & { targetFailed?: unknown }) => ({
+          ...(failures ? { failures } : {}),
+          ...(problems ? { problems } : {}),
+          ...(targetFailed ? { targetFailed } : {}),
+        }))(seen)
+      : {};
   const flow = await flowAt(deps.git, run.project, run.commit, run.flow.file).catch(
     () => undefined,
   );
@@ -281,13 +291,19 @@ export async function runResults(
   // A check looked at part of what the run does to them: "not changed" would be a guess.
   const partly = new Set(v.partlyChecked ?? []);
   const unsaid = changeUnsaid(doc, summary, run.mode);
-  const outcomes = hostOutcomes(doc, summary, {
-    hosts,
-    stopped: cut,
-    ...(short?.approval && short.stoppedAt ? { stoppedAt: short.stoppedAt } : {}),
-    ...(cut && v.step?.stopped?.after ? { stoppedAfter: true } : {}),
-    secrets,
-  })
+  const outcomes = hostOutcomes(
+    doc,
+    { ...summary, ...why },
+    {
+      hosts,
+      stopped: cut,
+      ...(short?.approval && short.stoppedAt ? { stoppedAt: short.stoppedAt } : {}),
+      ...(cut && v.step?.stopped?.after ? { stoppedAfter: true } : {}),
+      secrets,
+    },
+  )
+    // It is said by the devices it failed for, and is no line itself.
+    .filter((o) => !(run.controllerSteps && CONTROLLER_NAMES.has(o.name)))
     // AFS-516: "not reached" of a lost run would be a guess: nobody heard how far it went on.
     .map((o) =>
       // Nor did a run that recorded nothing of what it did say so.

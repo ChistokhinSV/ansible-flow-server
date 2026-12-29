@@ -201,6 +201,19 @@ function controllerStepIds(nodes: readonly Titled[], around = false, out = new S
   return out;
 }
 
+/**
+ * The steps inside a subflow whose target's hosts go through it themselves: the controller leaves
+ * those by their ports too, and is no device for it. A designer before 2.0 has no `target_mode`.
+ */
+function ownWaySteps(nodes: readonly Titled[], own: ReadonlySet<string>, inside = false): string[] {
+  return nodes.flatMap((n) => {
+    const target = n.settings?.inventory_target;
+    const mode = String((n.settings as { target_mode?: unknown } | undefined)?.target_mode ?? '');
+    const here = target ? own.has(n.id) && /^(play|job)$/.test(mode) : inside;
+    return [...(inside ? [n.id] : []), ...ownWaySteps(n.subflow?.nodes ?? [], own, here)];
+  });
+}
+
 /** The steps where these hosts had a problem, by title. */
 const titlesAt = (s: Summary, nodes: readonly Titled[], hosts: readonly string[]) => [
   ...new Set(
@@ -224,6 +237,7 @@ function asideIn(s: Summary, nodes: readonly Titled[]): string[] {
   if (!names.length || names.length === s.hosts.length) return [];
   const own = controllerStepIds(nodes);
   if (!own.size) return [];
+  const through = new Set(ownWaySteps(nodes, own));
   const at = (h: string) => [
     ...s.failures.filter((f) => f.host === h).map((f) => f.node ?? ''),
     ...Object.entries(s.problems ?? {})
@@ -235,8 +249,9 @@ function asideIn(s: Summary, nodes: readonly Titled[]): string[] {
   ];
   return names.filter(
     (h) =>
-      !Object.values(s.nodes ?? {}).some((ports) =>
-        Object.values(ports).some((list) => list.includes(h)),
+      !Object.entries(s.nodes ?? {}).some(
+        ([node, ports]) =>
+          !through.has(node) && Object.values(ports).some((list) => list.includes(h)),
       ) && at(h).every((node) => own.has(node)),
   );
 }
@@ -297,7 +312,10 @@ export function failedWhy(
     ),
   ];
   const total = Math.max(s.hosts.length - beside.length, failed.size);
-  const onIt = besideFailed.length ? `, and the controller (${list(besideFailed)})` : '';
+  const where = titlesAt(s, nodes, besideFailed);
+  const onIt = besideFailed.length
+    ? `, and the controller (${list(besideFailed)})${where.length ? ` at ${list(where)}` : ''}`
+    : '';
   const of = (n: number) => `${n} of ${total} ${total === 1 ? 'host' : 'hosts'}`;
   const at = steps.length ? ` at ${list(steps)}` : '';
   // Only unreachable hosts: that, with their names, says more than "failed".
