@@ -111,7 +111,8 @@ main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when i
   fact) as something the run sets. A step whose devices only the run can
   tell (a template that is not one of the inputs, a pattern, a group of a dynamic inventory, a role
   the repository does not have, `add_host`, `include_vars` of a file named by anything but the
-  host's facts, variable files of a role encrypted as a whole) is refused with the reason: name the host in the flow or
+  host's facts or a value that is fixed text in the inventory or the playbook
+  (`vars/{{ net_os }}.yml`, also for `include_tasks` and `vars_files`: every file it can be is read), variable files of a role encrypted as a whole) is refused with the reason: name the host in the flow or
   in an input. An input that a run leaves out counts as one of those: the inventory may have a
   variable of that name. A file of the repository that was not read (an inventory, `group_vars`,
   `host_vars`, a role or a task file that is over the size limit or not text) is refused

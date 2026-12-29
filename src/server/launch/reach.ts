@@ -2,6 +2,7 @@
 // inventory_target (its own or its subflow's) and what it delegates to. Worked out before the run
 // from the flow, the run's inputs and the inventory, for the plan people are shown and for the
 // device scope of a published operation. What only the run can know is said as that, never left out.
+import posix from 'node:path/posix';
 import { engineFor } from '@ansible-flow/core/engine/engines';
 import { effectiveTargets } from '@ansible-flow/core/engine/targets';
 import { disabledBy } from '@ansible-flow/core/flow/disabled';
@@ -9,6 +10,7 @@ import { modelOf } from '@ansible-flow/core/flow/model';
 import type { FlowDocument, FlowNode } from '@ansible-flow/core/flow/types';
 import { parse } from 'yaml';
 import { groupHosts, hostsOf, type InventoryNames } from '../actions/store';
+import { filesNamed, fixedFor, givenTo, type NamedFile } from './fixedNames';
 import { hostNames, patternWords } from './hostNames';
 import { fixedParts, piecesOf, textsIn } from './jinja';
 import type { InventoryReading } from './reading';
@@ -125,18 +127,6 @@ function delegated(
     ? { hosts: [host] }
     : { hosts: [], unknown: `${short(host)} is not a host of the inventory` };
 }
-
-/** Whether a variable written here is one of this host's. */
-const givenTo = (
-  scope: Turns['defs'][string][number]['scope'],
-  host: string,
-  inventory: InventoryNames | undefined,
-) =>
-  scope.kind === 'host'
-    ? scope.host === host
-    : !scope.group ||
-      scope.group === 'all' ||
-      (groupHosts(inventory?.groups ?? {}, scope.group) ?? []).includes(host);
 
 /** What the inventory builds an address, or the way to one, from. */
 const builtFrom = (name: string, turns: Turns, outside = false) =>
@@ -485,11 +475,19 @@ export interface ReachOf {
   results?: Assigned;
   /** Their tasks, by module. */
   modules?: readonly ModuleTask[];
+  /** The files they name by a template, with those that were read for it. */
+  named?: readonly NamedFile[];
   /** The devices the run is for, as names and groups. */
   devices?: readonly string[];
   /** The inventory's variables read whole; absent: the short ones its names came with. */
   reading?: () => Promise<InventoryReading>;
 }
+
+/** Whether a step of the flow puts devices into groups. */
+export const movesDevices = (doc: FlowDocument) => JSON.stringify(doc.nodes).includes('group_by');
+
+/** The keyword a file named by a template is said under, where only the run knows it. */
+export const NAMED_FILE = 'a file it includes';
 
 /** AFS-463: the devices the steps reach besides the run's own, in the order of the flow. */
 export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
@@ -536,6 +534,22 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
   const carried = new Set<string>(opts.stats);
   const approval = [...model.nodes.values()].some(({ node }) => node.type === 'approval');
   const targets = effectiveTargets(model);
+  const namedFiles: NamedFile[] = [...(opts.named ?? [])];
+  /** R6T2-7: the inventory's values for the names of files; every device's where a step has its own. */
+  const fixedNow = async () => {
+    const inventory = await opts.inventory();
+    const picked =
+      opts.devices && targets.size === 0
+        ? filledIn(opts.devices.join(','), inputs, new Set())
+        : undefined;
+    const got = picked ? named(picked, inventory) : undefined;
+    return fixedFor(
+      inventory,
+      (await opts.reading?.())?.defs ?? {},
+      got && !got.unknown ? got.hosts : undefined,
+      movesDevices(opts.doc) || groupBys.length > 0,
+    );
+  };
   for (const [id, { node }] of model.nodes) {
     if (disabledBy(model, id)) continue;
     const target = targets.get(id);
@@ -724,11 +738,26 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
     const role = impl.kind === 'role' ? impl.ref : include === 'role' ? params.name : undefined;
     if (impl.kind !== 'role' && !include) continue;
     const own = roleFiles((k) => params[k]);
+    const templated = TEMPLATE.test(String(file ?? role));
+    const could =
+      templated && typeof file === 'string' && ref === 'include_tasks'
+        ? filesNamed(file, await fixedNow())
+        : undefined;
+    // One that is not there fails the task of its device.
+    const there = could?.length ? ((await opts.files?.()) ?? []) : [];
+    const values = could?.filter((v) => there.includes(posix.normalize(v)));
+    if (could && values?.length)
+      namedFiles.push({
+        text: String(file),
+        values: could,
+        own: {},
+        why: `the step ${node.key} names its file`,
+      });
     if (
       !own ||
       typeof (file ?? role) !== 'string' ||
       !(file ?? role) ||
-      TEMPLATE.test(String(file ?? role))
+      (templated && !values?.length)
     ) {
       add(node, 'delegate', String(file ?? role ?? impl.ref), {
         unknown: 'its tasks are named only when it runs',
@@ -739,10 +768,14 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
       opts.read,
       {
         why: `the step ${node.key}`,
-        ...(typeof file === 'string' ? { tasks: file } : { role: { name: String(role), ...own } }),
+        ...(typeof file === 'string'
+          ? { tasks: values ?? [file] }
+          : { role: { name: String(role), ...own } }),
       },
       opts.files ?? (async () => []),
+      fixedNow,
     );
+    namedFiles.push(...got.named);
     mergeAssigned(assigned, got.sets);
     // Its tasks have the step's module_defaults too: which of its names are facts is not told apart.
     if (keepsFacts(preset))
@@ -832,7 +865,7 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
         if (on.some((hosts) => !hosts)) return own.length > 0;
         return on
           .flatMap((hosts) => hosts ?? [])
-          .every((h) => own.some(({ scope }) => givenTo(scope, h, inventory)));
+          .every((h) => own.some(({ scope }) => givenTo(scope, h, inventory?.groups ?? {})));
       },
     };
   }
@@ -867,6 +900,26 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
         shadowed: new Set(),
         unknown: why,
       });
+  }
+  for (const { text, values, own, why } of opts.read ? namedFiles : []) {
+    const by = turnedBy([text], turns, { fixed: true, outside: true });
+    const known = fixedFor(
+      inventory,
+      turns.defs,
+      on.some((h) => !h) ? undefined : (on.flat() as string[]),
+      groupBys.length > 0,
+    );
+    const now = by ? undefined : filesNamed(text, known && { ...known, sets: assigned }, own);
+    if (now?.every((v) => values.includes(v))) continue;
+    const all = `${why} ${by ? `from ${by}` : 'only when it runs'}`;
+    uses.set(all, {
+      steps: ['the playbook'],
+      by: 'delegate',
+      to: NAMED_FILE,
+      hosts: [],
+      shadowed: new Set(),
+      unknown: all,
+    });
   }
   const redirects = opts.read ? redirected(turns) : undefined;
   for (const w of opts.read ? ways : []) {

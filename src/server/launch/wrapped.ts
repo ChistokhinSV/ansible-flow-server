@@ -24,6 +24,7 @@ import {
   YAMLSeq,
 } from 'yaml';
 import { hostsOf, type InventoryNames } from '../actions/store';
+import { CONNECTIONS, type Fixed, filesNamed, type NamedFile } from './fixedNames';
 import { patternWords } from './hostNames';
 import { codes, masked, piecesOf, quotedIn, textsIn } from './jinja';
 import { type ModuleTask, modulesOf, namedVariables } from './setters';
@@ -96,6 +97,9 @@ export function addressSet(value: unknown): string | undefined {
 /** Files read for one playbook, at most: a chain that goes on longer is not read. */
 const MAX_FILES = 200;
 
+/** The end of a refusal of a file named by a template. */
+export const ONLY_THEN = 'names its file only when it runs';
+
 /** A wrapped playbook as read from the repository before the run. */
 export interface PlaybookReading {
   /** Each play's host pattern, where it is (file:line). */
@@ -121,6 +125,8 @@ export interface PlaybookReading {
   results?: Assigned;
   /** R6T2-1: its tasks by their modules: one that is not known may set any variable. */
   modules?: ModuleTask[];
+  /** R6T2-7: the files it names by a template whose values are known, asked once more later. */
+  named?: NamedFile[];
 }
 
 /** AFS-463: the code a flow's own steps pull in (roles, task files), as read before the run. */
@@ -143,6 +149,7 @@ export interface CodeReading {
   loopTexts: Assigned;
   results: Assigned;
   modules: ModuleTask[];
+  named: NamedFile[];
 }
 
 /**
@@ -151,8 +158,9 @@ export interface CodeReading {
  */
 export async function readCode(
   read: Reader,
-  code: { role?: { name: string } & RoleFiles; tasks?: string; why: string },
+  code: { role?: { name: string } & RoleFiles; tasks?: readonly string[]; why: string },
   listed: () => Promise<readonly string[]>,
+  fixed?: () => Promise<Fixed | undefined>,
 ): Promise<CodeReading> {
   const out: CodeReading = {
     controller: [],
@@ -166,10 +174,11 @@ export async function readCode(
     loopTexts: new Map(),
     results: new Map(),
     modules: [],
+    named: [],
   };
-  const files = codeReader(read, code.why, { ...out, plays: [] }, out, listed);
+  const files = codeReader(read, code.why, { ...out, plays: [] }, out, listed, fixed);
   if (code.role) await files.role(code.role.name, code.why, code.role);
-  if (code.tasks) await files.taskFile(posix.normalize(code.tasks), code.why);
+  for (const f of code.tasks ?? []) await files.taskFile(posix.normalize(f), code.why);
   files.end();
   return out;
 }
@@ -228,6 +237,8 @@ export async function readPlaybook(
   path: string,
   /** The files of the commit, for an operation held to a device scope. */
   listed?: () => Promise<readonly string[]>,
+  /** The inventory's values, for the files it names by them. */
+  fixed?: () => Promise<Fixed | undefined>,
 ): Promise<PlaybookReading> {
   const out: PlaybookReading = {
     plays: [],
@@ -235,6 +246,7 @@ export async function readPlaybook(
     refused: [],
     prompts: [],
     dirs: new Set(),
+    named: [],
     ...(listed
       ? {
           sets: new Map(),
@@ -247,7 +259,7 @@ export async function readPlaybook(
         }
       : {}),
   };
-  const files = codeReader(read, path, out, undefined, listed);
+  const files = codeReader(read, path, out, undefined, listed, fixed);
   await files.playbook(posix.normalize(path), `The playbook ${path}`);
   files.end();
   return out;
@@ -306,6 +318,7 @@ function codeReader(
   code?: CodeReading,
   /** AFS-463: held to a device scope: what sets a host's address is refused too. */
   files?: () => Promise<readonly string[]>,
+  fixed?: () => Promise<Fixed | undefined>,
 ) {
   const seen = new Set<string>();
   let count = 0;
@@ -436,8 +449,31 @@ function codeReader(
     return undefined;
   };
   /** A file path an import or include names, or undefined (said) when it cannot be known now. */
+  const fileGiven = (n: Node | undefined) =>
+    (isMap(n) ? text(n.get('file', true)) : text(n))?.replace(/^file=/, '');
+  /** R6T2-7: the files a template names, where the inventory or the code fixes its values. */
+  const filesOf = async (given: string, where: string, what: string) => {
+    const known = await fixed?.();
+    const { sets, groupBys } = code ?? out;
+    const own = { playbook_dir: from.play, ...(from.role ? { role_path: from.role } : {}) };
+    const values =
+      known &&
+      filesNamed(
+        given,
+        { ...known, ...(sets ? { sets } : {}), moves: known.moves || !!groupBys?.length },
+        own,
+      );
+    if (values)
+      (code ?? out).named?.push({
+        text: given,
+        values,
+        own,
+        why: `${where}: ${what} names its file`,
+      });
+    return values;
+  };
   const fileOf = (n: Node | undefined, where: string, what: string): string | undefined => {
-    const value = (isMap(n) ? text(n.get('file', true)) : text(n))?.replace(/^file=/, '');
+    const value = fileGiven(n);
     if (value === undefined || TEMPLATED.test(value)) {
       out.refused.push(`${where}: ${what} names its file only when it runs`);
       return undefined;
@@ -505,6 +541,9 @@ function codeReader(
     for (const k of ['connection', 'port']) {
       const value = item.get(k, true) as Node | undefined;
       if (value) way(`ansible_${k}`, value, at);
+      // One of its own kind, which a file may be named by.
+      const kind = k === 'connection' ? text(value) : undefined;
+      if (kind !== undefined && !CONNECTIONS.includes(kind)) note('ansible_connection', value);
     }
   };
   const varFile = async (file: string, why: string) => {
@@ -748,14 +787,22 @@ function codeReader(
       return found.length;
     };
     const at = (d: string, name: string) => posix.normalize(posix.join(d, name));
-    if (named && !TEMPLATED.test(named) && !named.startsWith('/')) {
+    const names =
+      named && TEMPLATED.test(named)
+        ? await filesOf(named, where, 'include_vars')
+        : named && !named.startsWith('/')
+          ? [named]
+          : undefined;
+    if (names) {
       const found =
         dir === undefined
-          ? await take((f) => folders.some((d) => at(d, named) === f))
+          ? await take((f) => folders.some((d) => names.some((n) => at(d, n) === f)))
           : await take(
               (f) =>
                 isVars(f) &&
-                folders.some((d) => f.startsWith(`${at(d, named).replace(/\/$/, '')}/`)),
+                folders.some((d) =>
+                  names.some((n) => f.startsWith(`${at(d, n).replace(/\/$/, '')}/`)),
+                ),
             );
       if (!found) out.refused.push(`${where}: include_vars reads a file that is not known`);
       return took;
@@ -933,7 +980,13 @@ function codeReader(
       for (const name of ['include_tasks', 'import_tasks', 'include']) {
         const n = key(item, name);
         if (n === undefined) continue;
-        const f = fileOf(n, where, name);
+        const given = fileGiven(n) ?? '';
+        // An import is read before any device is known: it has no values of the inventory.
+        const names =
+          name === 'include_tasks' && TEMPLATED.test(given)
+            ? await filesOf(given, where, name)
+            : undefined;
+        const f = names ? given : fileOf(n, where, name);
         if (!f) continue;
         const near = posix.dirname(file);
         const { role: own, play } = from;
@@ -945,7 +998,7 @@ function codeReader(
             play,
             `${play}/tasks`,
             '.',
-          ].map((d) => posix.join(d, f)),
+          ].flatMap((d) => (names ?? [f]).map((n) => posix.join(d, n))),
         );
         if (!found.length) await taskFile(posix.join(near, f), where);
         for (const one of found)
@@ -1024,11 +1077,15 @@ function codeReader(
         const named = isSeq(vars) ? vars.items : vars === undefined ? [] : [vars];
         for (const v of named) {
           const n = text(v);
-          if (n === undefined || TEMPLATED.test(n))
+          const names =
+            n !== undefined && TEMPLATED.test(n) ? await filesOf(n, where, 'vars_files') : [n];
+          if (n === undefined || !names)
             out.refused.push(`${where}: vars_files names its file only when it runs`);
           else {
             const near = posix.dirname(file);
-            const found = await present([posix.join(near, 'vars', n), posix.join(near, n), n]);
+            const found = await present(
+              names.flatMap((v = '') => [posix.join(near, 'vars', v), posix.join(near, v), v]),
+            );
             for (const f of found.length ? found : [posix.join(near, n)]) await varFile(f, where);
           }
         }

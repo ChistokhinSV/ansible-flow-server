@@ -15,6 +15,7 @@ import { createToken } from '../../src/server/auth/tokens';
 import { createUser } from '../../src/server/auth/users';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
+import { fixedFor } from '../../src/server/launch/fixedNames';
 import { stepDevicesOf, withinLimit } from '../../src/server/launch/reach';
 import { readPlaybook } from '../../src/server/launch/wrapped';
 import { createLogger } from '../../src/server/log';
@@ -989,6 +990,144 @@ describe('the devices the steps reach on their own', () => {
       expect(await reach(HELLO, { ansible_ssh_common_args: jump })).toMatch(from('the lookup env'));
     });
 
+    it('a file named by a value of the inventory is read as one with a fixed name (R6T2-7)', async () => {
+      const PINGS = '- ping: {}\n';
+      const AWAY = '- set_fact: {ansible_host: 192.0.2.9}\n';
+      const files = {
+        'pb/os/ios.yml': PINGS,
+        'pb/os/nxos.yml': AWAY,
+        'pb/vars/ios.yml': 'cmd: show version\n',
+        'pb/vars/nxos.yml': 'ansible_port: "{{ where }}"\n',
+      };
+      type Scoped = { scope: object; value?: string; template?: string }[];
+      const run = async (
+        text: string,
+        given: Record<string, Scoped>,
+        { more = {}, inventory = INVENTORY, first = given } = {},
+      ) => {
+        const all: Record<string, string> = { ...files, 'pb/a.yml': text, ...more };
+        const got = await readPlaybook(
+          async (path) => all[path],
+          'pb/a.yml',
+          async () => Object.keys(all),
+          async () => fixedFor(inventory, first as never, ['fw-01']),
+        );
+        if (got.refused.length) return got.refused.join('; ');
+        const { dirs: _, plays: __, prompts: ___, refused: ____, controller: _____, ...read } = got;
+        return reach(HELLO, {}, all, {
+          ...read,
+          devices: ['fw-01'],
+          inventory: async () => inventory,
+          reading: async () => ({ unread: [], defs: given, parents: {} }),
+        });
+      };
+      const at = (kind: string, name: string) => ({ kind, [kind]: name });
+      const ios: Record<string, Scoped> = {
+        net_os: [{ scope: at('group', 'edge'), value: 'ios' }],
+      };
+      const other = { scope: at('group', 'core'), value: 'nxos' };
+      const TASKS = play('- include_tasks: "os/{{ net_os }}.yml"\n');
+      const VARS = play('- include_vars: "vars/{{ net_os }}.yml"\n');
+      const PLAY = '- hosts: all\n  vars_files: ["vars/{{ net_os }}.yml"]\n  tasks: [{ping: }]\n';
+      for (const text of [
+        TASKS,
+        VARS,
+        PLAY,
+        play('- include_tasks: {file: "os/{{ net_os | lower }}.yml"}\n'),
+        play('- include_vars: {file: "{{ net_os }}.yml", name: osvars}\n'),
+        play('- include_vars: file="{{ playbook_dir }}/vars/{{ net_os }}.yml"\n'),
+      ]) {
+        expect(await run(text, ios), text).toBe('');
+        // Another device's is not in this run; one of the run's own is read, and so refused.
+        expect(await run(text, { net_os: [...(ios.net_os ?? []), other] }), text).toBe('');
+        const own = { net_os: [{ scope: at('host', 'fw-01'), value: 'nxos' }] };
+        if (!text.includes('name:')) expect(await run(text, own), text).toMatch(/nxos\.yml|a\.yml/);
+        // No value, or one only the run has.
+        expect(await run(text, {}), text).toMatch(/names its file only when it runs/);
+        const built = { net_os: [{ scope: { kind: 'group' }, template: '{{ where }}' }] };
+        expect(await run(text, built), text).toMatch(/only when it runs/);
+        // Set by the run, by an input of that name, or not as it was read.
+        const set = text.replace(
+          '  tasks:',
+          '  pre_tasks: [{set_fact: {net_os: "{{ x }}"}}]\n  tasks:',
+        );
+        expect(await run(set, ios), set).toMatch(/names its file (only when|from net_os, which)/);
+        const late = await run(
+          text,
+          { net_os: [...(ios.net_os ?? []), ...own.net_os] },
+          { first: ios },
+        );
+        expect(late, text).toMatch(/names its file only when it runs/);
+        expect(await run(text, ios, { inventory: { ...INVENTORY, dynamic: true } }), text).toMatch(
+          /names its file only when it runs/,
+        );
+      }
+      // Put into another group by what it says of itself, a device has the value of that group.
+      const moved = `- group_by: {key: "os_{{ ansible_facts.system }}"}\n- include_tasks: "os/{{ net_os }}.yml"\n`;
+      const both = { net_os: [...(ios.net_os ?? []), other] };
+      expect(await run(play(moved), both)).toMatch(/nxos\.yml:1: it sets ansible_host/);
+      expect(await run(play(moved), both, { more: { 'pb/os/nxos.yml': PINGS } })).toBe('');
+      const registered = play(
+        '- command: x\n  register: net_os\n- include_tasks: "os/{{ net_os }}.yml"\n',
+      );
+      expect(await run(registered, ios)).toMatch(/names its file/);
+      const fixed = '- hosts: all\n  vars: {net_os: ios}\n  tasks:\n';
+      const include = '    - include_tasks: "os/{{ net_os }}.yml"\n';
+      expect(await run(fixed + include, {})).toBe('');
+      expect(await run(fixed.replace('ios', '"{{ where }}"') + include, {})).toMatch(
+        /names its file/,
+      );
+      // An input of the run is over what the inventory has.
+      const doc = parse(HELLO) as FlowDocument;
+      const input = await stepDevicesOf({
+        doc,
+        inputs: { devices: ['fw-01'], net_os: 'nxos' },
+        inventory: async () => INVENTORY,
+        read: async () => undefined,
+        reading: async () => ({ unread: [], defs: ios as never }),
+        named: [{ text: 'os/{{ net_os }}.yml', values: ['os/ios.yml'], own: {}, why: 'x' }],
+      });
+      expect(input.map((u) => u.unknown)).toEqual(['x from the input net_os']);
+
+      // A role, by how its device is connected to; and by the device's name.
+      const role = {
+        'pb/roles/ntp/tasks/main.yml':
+          '- include_tasks: "{{ ansible_connection | default(\'ssh\') }}.yml"\n',
+        'pb/roles/ntp/tasks/ssh.yml': PINGS,
+      };
+      const ROLES = '- hosts: all\n  roles: [{role: ntp}]\n';
+      expect(await run(ROLES, {}, { more: role })).toBe('');
+      expect(
+        await run(ROLES, {}, { more: { ...role, 'pb/roles/ntp/tasks/local.yml': AWAY } }),
+      ).toMatch(/tasks\/local\.yml:1: it sets ansible_host/);
+      const NAMED = play('- include_tasks: "{{ inventory_hostname }}.yml"\n');
+      expect(await run(NAMED, {}, { more: { 'pb/fw-01.yml': PINGS } })).toBe('');
+      expect(await run(NAMED, {}, { more: { 'pb/fw-01.yml': AWAY } })).toMatch(/sets ansible_host/);
+      // What the device answers is not known, whatever the default.
+      expect(
+        await run(play('- include_tasks: "{{ ansible_os_family | default(\'x\') }}.yml"\n'), {}),
+      ).toMatch(/names its file only when it runs/);
+
+      // A step of the flow, and a role it calls.
+      const flow = (tasks: string) =>
+        reach(
+          tasks,
+          { net_os: 'ios' },
+          {
+            'os/ios.yml': PINGS,
+            'roles/backup/tasks/main.yml': '- include_tasks: "{{ net_os }}.yml"\n',
+            'roles/backup/tasks/ios.yml': '- ping:\n  delegate_to: fw-02\n',
+          },
+        );
+      expect(await flow(ROLE)).toBe('fw-02');
+      expect(
+        await flow(step('ansible.builtin.include_tasks', '{file: "os/{{ net_os }}.yml"}')),
+      ).toBe('');
+      expect(
+        await flow(step('ansible.builtin.include_tasks', '{file: "os/{{ where }}.yml"}')),
+      ).toMatch(/named only when it runs/);
+    });
+
     it('a group named by a result an input can change (reggroup)', async () => {
       const vars = host('alt_ip');
       const why =
@@ -1473,6 +1612,50 @@ describe('a scope holds for every step (R1T2-4)', () => {
     }
     await save(HELLO, site);
     expect((await run()).statusCode).toBe(201);
+  });
+
+  it('a playbook with a file for each system of the inventory runs, with a scope and without (R6T2-7)', async () => {
+    const wrapped = HELLO.replace(
+      `    kind: module\n${PING}`,
+      '    kind: playbook\n    ref: pb/site.yml\n',
+    );
+    const files = {
+      'pb/site.yml':
+        '- hosts: all\n  tasks:\n    - include_tasks: "os/{{ net_os }}.yml"\n    - include_vars: "{{ net_os }}.yml"\n',
+      'pb/os/ios.yml': '- ping:\n',
+      'pb/vars/ios.yml': 'cmd: show version\n',
+      'pb/group_vars/all.yml': 'net_os: ios\n',
+    };
+    const scope = (value: string | null) =>
+      database.db
+        .updateTable('launch_config')
+        .set({ form_scope: value })
+        .where('id', '=', config)
+        .execute();
+    let n = 0;
+    const run = () =>
+      call('dana', 'POST', `${op()}/launch`, { inputs: { devices: 'fw-01', where: `os${++n}` } });
+    for (const allow of [JSON.stringify({ allow: ['edge'], max: 2 }), null]) {
+      await scope(allow);
+      await save(wrapped, files);
+      const fine = await run();
+      expect(fine.statusCode, fine.body).toBe(201);
+      for (const [path, text, why] of [
+        ['pb/os/ios.yml', '- ping:\n  delegate_to: sw-core-01\n', /sw-core-01/],
+        [
+          'pb/site.yml',
+          `${files['pb/site.yml']}    - set_fact: {net_os: "{{ where }}"}\n`,
+          /names its file/,
+        ],
+      ] as const) {
+        await save(wrapped, { ...files, [path]: text });
+        const reply = await run();
+        expect([409, 422], `${path} ${reply.body}`).toContain(reply.statusCode);
+        expect(reply.body, path).toMatch(why);
+      }
+    }
+    await scope(JSON.stringify({ allow: ['edge'], max: 2 }));
+    await save(HELLO, files);
   });
 
   it('a playbook that puts devices into a group named by an answer to an input (reggroup)', async () => {
