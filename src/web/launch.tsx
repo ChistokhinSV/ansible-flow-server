@@ -18,7 +18,7 @@ import {
 } from 'react';
 import { errorsLead, type FlowError } from '../server/flowErrors';
 import type { FactsReply } from '../server/launch/facts';
-import { hostNames, hostText } from '../server/launch/hostNames';
+import { hostNames, hostText, limitProblem } from '../server/launch/hostNames';
 import { type StepDevices, stepDevicesWords } from '../server/launch/stepDevices';
 import {
   emptyValue,
@@ -2395,6 +2395,13 @@ export function LaunchConfigPage({
         <p className="notice warn" role="status">
           {c.flowGone}: it cannot be launched until the flow is back, or the operation is pointed at
           another flow.
+        </p>
+      )}
+      {/* The Launch tab says it in place of its form. */}
+      {tab !== 'launch' && c.limit && limitProblem(c.limit) && (
+        <p className="notice warn" role="status" data-limit-problem>
+          {limitProblem(c.limit)}. Nothing starts with the limit <code>{c.limit}</code>, a schedule
+          neither, until it is changed under Settings.
         </p>
       )}
       <Tabs

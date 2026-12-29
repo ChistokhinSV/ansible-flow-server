@@ -39,7 +39,7 @@ import type { ScenarioChecks } from '../scenarios/checks';
 import { approvalProblem } from './approvalPlaces';
 import { type ConfigTarget, flowAt, fullCommit, type LaunchConfig, type RunMode } from './configs';
 import { type Happens, happensOf } from './happens';
-import { patternWords, readHostList, wholeLimit } from './hostNames';
+import { limitProblem, readHostList, wholeLimit } from './hostNames';
 import { insideSteps } from './insideSteps';
 import { askedDevices, narrowed, notAmong } from './narrowed';
 import { readExact, shownNumbers } from './numbers';
@@ -466,14 +466,8 @@ export async function prepareLaunch(
   if (mode !== 'check' && mode !== 'real') return fail('A run is check or real', 'mode');
   // AFS-191: a limit given at launch, even an empty one, is the run's: empty runs without one.
   let limit = request.limit !== undefined ? request.limit.trim() || undefined : config.limit;
-  if (limit && (limit.length > 500 || /[\n\r\0]/.test(limit)))
-    return fail('A limit is one line of at most 500 characters', 'limit');
-  // Ansible reads each line of the file as a pattern: nobody would know here what it runs on.
-  if (limit && patternWords(limit).some((w) => w.startsWith('@')))
-    return fail(
-      'A limit cannot take its hosts from a file (@): name the hosts or groups in the limit',
-      'limit',
-    );
+  const never = limit ? limitProblem(limit) : undefined;
+  if (never) return fail(never, 'limit');
 
   // AFS-32: the environment's image now; the configuration's own image when it names none.
   let eeImage = config.eeImage;
@@ -535,10 +529,10 @@ export async function prepareLaunch(
     const start = config.inputs[field.name] ?? given;
     if (start !== undefined) field.text = valueText(start, field.type);
   }
-  let limitProblem: string | undefined;
+  let limitUnread: string | undefined;
   if (limit) {
     const whole = wholeLimit(limit, /[\s:]/.test(limit) ? await namesOf() : undefined);
-    if ('error' in whole) limitProblem = whole.error;
+    if ('error' in whole) limitUnread = whole.error;
     else limit = whole.limit;
   }
   const steps = stepsOf(flow.doc);
@@ -563,7 +557,7 @@ export async function prepareLaunch(
   };
 
   const problems: Problem[] = [];
-  if (limitProblem) problems.push({ field: 'limit', message: limitProblem });
+  if (limitUnread) problems.push({ field: 'limit', message: limitUnread });
   // Its hosts are offered as they are written, and Ansible would find none of them.
   const refused = (await namesOf())?.refused;
   if (refused)

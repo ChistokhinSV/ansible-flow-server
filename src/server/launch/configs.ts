@@ -12,10 +12,13 @@ import type { Schema } from '../db/schema';
 import { environmentImage } from '../environments/image';
 import { errorsSentence, type FlowError } from '../flowErrors';
 import { checkFlow } from '../flows';
+import { INVENTORY_FILE, inventoryForLaunch, inventoryFs } from '../inventories/store';
+import { namesIndex } from '../inventory/ansibleNames';
 import { namesWithoutAccess, unknownNames } from '../notify/recipients';
 import type { RunNotify, Untold } from '../notify/types';
 import { type Git, refProblem, unlessClosed } from '../projects/git';
 import { getProject, getWorkspace, type Project } from '../projects/store';
+import { VarIndexes } from '../projects/vars';
 import type { LastRun } from '../runs/cursor';
 import type { WhereNow } from '../runs/targets';
 import {
@@ -29,7 +32,7 @@ import {
 } from '../runs/targets';
 import type { CredentialKind } from '../secrets/credentials';
 import { KIND_NAME } from '../secrets/kinds';
-import { readHostList } from './hostNames';
+import { limitProblem, readHostList, wholeLimit } from './hostNames';
 import { ROUNDED, rounded } from './numbers';
 import { emptyValue, valueText } from './values';
 
@@ -395,6 +398,25 @@ export class LaunchConfigs {
     return project.commit;
   }
 
+  /** Why a limit with a blank or a colon may be one device or more: the inventory says which. */
+  private async limitUnread(
+    limit: string,
+    project: Project,
+    commit: string,
+    of: { inventory?: string; inventoryId?: string },
+  ): Promise<string | undefined> {
+    if (!/[\s:]/.test(limit)) return undefined;
+    const kept = of.inventoryId
+      ? await inventoryForLaunch(this.db, of.inventoryId, project.workspace)
+      : undefined;
+    const names = await (kept
+      ? namesIndex(inventoryFs(kept.text), { inventory: INVENTORY_FILE })
+      : new VarIndexes(this.git).index(project.id, commit, { inventory: of.inventory ?? '' })
+    ).catch(() => undefined);
+    const whole = wholeLimit(limit, names);
+    return 'error' in whole ? whole.error : undefined;
+  }
+
   /**
    * Everything a configuration says, checked against the project as it is now. An environment
    * picked here must have an image, or a build going that will give it one (AFS-170): the launch
@@ -491,8 +513,14 @@ export class LaunchConfigs {
     const mode = input.mode ?? 'check';
     if (mode !== 'check' && mode !== 'real') throw invalid('A run is check or real', 'mode');
     const limit = input.limit?.trim() || undefined;
-    if (limit && (limit.length > 500 || /[\n\r\0]/.test(limit)))
-      throw invalid('A limit is one line of at most 500 characters', 'limit');
+    // As a launch asks. One an earlier version saved stays while nobody changes it: a rename is
+    // not refused for it, its launches and schedules are, and its page says why.
+    if (limit && limit !== current?.limit) {
+      const problem =
+        limitProblem(limit) ??
+        (await this.limitUnread(limit, project, at, { inventory, inventoryId }));
+      if (problem) throw invalid(problem, 'limit');
+    }
 
     // Start values only for inputs the flow has, of the kind the input is, and never a secret.
     const inputs = input.inputs ?? {};

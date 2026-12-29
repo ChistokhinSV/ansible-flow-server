@@ -466,6 +466,30 @@ describe("an operation's tabs (AFS-85)", () => {
     expect((limit.closest('details') as HTMLDetailsElement).open).toBe(true);
   });
 
+  it('an older operation whose limit no launch takes says so (R6T2-6)', async () => {
+    const message =
+      'A limit cannot take its hosts from a file (@): name the hosts or groups in the limit';
+    routes = {
+      ...common(dana),
+      'GET /operations/c1': () => ({ body: { ...config, limit: '@limits.txt' } }),
+      'GET /operations/c1/form?': () => ({
+        status: 422,
+        body: { error: 'not_ready', message, problems: [{ field: 'limit', message }] },
+      }),
+    };
+    const { unmount } = page('settings');
+    await waitFor(() =>
+      expect(document.querySelector('[data-limit-problem]')?.textContent).toMatch(
+        /^A limit cannot take its hosts from a file .*Nothing starts with the limit @limits.txt/,
+      ),
+    );
+    unmount();
+    // Said once there, in place of the form.
+    page('launch');
+    expect(await screen.findByText(/A limit cannot take its hosts from a file/)).toBeTruthy();
+    expect(document.querySelector('[data-limit-problem]')).toBeNull();
+  });
+
   it('Runs: the runs of this configuration, asked of the server', async () => {
     routes = {
       ...common(dana),

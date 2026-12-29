@@ -271,6 +271,10 @@ for (const [name, config] of databases) {
       );
       expect(await make({ mode: 'dry' })).toMatch(/^invalid\/mode/);
       expect(await make({ limit: 'a\nb' })).toMatch(/^invalid\/limit/);
+      // R6T2-6: what no launch takes is not saved.
+      expect(await make({ limit: 'edge,@limits.txt' })).toMatch(/^invalid\/limit: .* from a file/);
+      const inventory = 'inventory/prod';
+      expect(await make({ inventory, limit: 'core 01' })).toMatch(/^invalid\/limit: .* may be one/);
       expect(await make({ eeImage: 'not an image; rm -rf' })).toMatch(/^invalid\/eeImage/);
       // Inputs: only the flow's own, of their kind, and never one that looks like a secret.
       expect(await make({ inputs: { colour: 'red' } })).toMatch(
@@ -335,6 +339,27 @@ for (const [name, config] of databases) {
       } as never);
       expect(pinned.commit).toBe(first);
       await configs.delete(pinned.id);
+    });
+
+    it('a limit no launch takes stays on an older operation until it is changed (R6T2-6)', async () => {
+      const made = await configs.create(project.id, {
+        name: 'Old limit',
+        flowFile: 'ping.flow.yaml',
+      });
+      await db()
+        .updateTable('launch_config')
+        .set({ run_limit: '@limits.txt' })
+        .where('id', '=', made.id)
+        .execute();
+      expect(await configs.update(made.id, { name: 'Older limit' })).toMatchObject({
+        name: 'Older limit',
+        limit: '@limits.txt',
+      });
+      expect(await refused(() => configs.update(made.id, { limit: '@other.txt' }))).toMatch(
+        /^invalid\/limit/,
+      );
+      expect((await configs.update(made.id, { limit: 'edge' })).limit).toBe('edge');
+      await configs.delete(made.id);
     });
 
     it('changes one thing and checks the whole again', async () => {
