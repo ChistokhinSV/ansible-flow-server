@@ -8,7 +8,10 @@ USER_NAME=@USER@
 ENV_FILE=/etc/ansible-flow-server/afs.env
 
 if [ "$(id -un)" = "$USER_NAME" ]; then
-  set -a; . "$ENV_FILE"; set +a
+  # Read as systemd reads it, not as a shell would (CR-S1): `&` or `$` in a value is a part of it.
+  # Not in one line with eval: that would go on after a file that cannot be read.
+  settings=$("$PREFIX/current/node/bin/node" "$PREFIX/env-file.cjs" "$ENV_FILE")
+  eval "$settings"
   cd "$AFS_DATA_DIR"
   exec "$PREFIX/current/node/bin/node" "$PREFIX/current/app/dist/server.js" "$@"
 fi

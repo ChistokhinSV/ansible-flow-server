@@ -259,6 +259,18 @@ describe('backup and restore', () => {
     expect(existsSync(file)).toBe(true);
   });
 
+  it('CR-S1: refuses a database no server has used, and does not make one', async () => {
+    const dir = join(root, 'never');
+    const file = join(root, 'never.tar.gz');
+    const none = /^No backup was made: there is no database of a server/;
+    await expect(backup(configOf(dir), file)).rejects.toThrow(none);
+    expect(existsSync(dir)).toBe(false);
+    mkdirSync(dir);
+    writeFileSync(join(dir, 'afs.db'), '');
+    await expect(backup(configOf(dir), file)).rejects.toThrow(none);
+    expect(existsSync(file)).toBe(false);
+  });
+
   it('AFS-476: --force with a key of another server is refused before anything is dropped', async () => {
     const theirs = await server(join(root, 'theirs'));
     const file = join(root, 'b-theirs.tar.gz');

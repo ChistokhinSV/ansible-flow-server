@@ -65,6 +65,9 @@ docker compose exec server node dist/server.js backup /var/lib/afs/backup.tar.gz
 sudo -u afs /usr/local/bin/ansible-flow-server backup /var/lib/ansible-flow-server/backup.tar.gz
 ```
 
+The command makes no backup, and says so, when the data folder or the PostgreSQL database it was
+pointed at has no server's data: give it the settings the server itself runs with.
+
 - **Included**: a single-transaction export of all database tables (portable between SQLite and
   PostgreSQL), Git repositories, TLS certificates and history, run outputs/views and EE build logs.
 - **Master key**: omitted by default so backups do not carry your encryption key — store
