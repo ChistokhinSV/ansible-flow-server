@@ -246,6 +246,22 @@ for (const [name, config] of databases) {
       expect((await q.claim('server:test', min(1)))?.run.id).toBe(old.id);
     });
 
+    it('runs queued while the clock was a day ahead do not wait behind later ones (R5T7-5)', async () => {
+      const q = queue();
+      const day = 24 * 60;
+      const before = await q.enqueue(launchOf('none'), {}, DANA, undefined, T0);
+      const ahead = await q.enqueue(launchOf('none'), {}, DANA, undefined, min(day));
+      const ahead2 = await q.enqueue(launchOf('none'), {}, DANA, undefined, min(day + 1));
+      // The clock is right again.
+      await q.advance(min(3));
+      const after = await q.enqueue(launchOf('none'), {}, DANA, undefined, min(4));
+      const waits = await q.queueView(undefined, min(5));
+      expect(waits.map((w) => w.run.id)).toEqual([before, ahead, ahead2, after].map((r) => r.id));
+      expect(waits.map((w) => w.waitingSince)).toEqual(
+        [T0, min(2), min(3), min(4)].map((t) => t.toISOString()),
+      );
+    });
+
     /** Looks once a minute, as the ticker does (more often), and what came of them. */
     const looks = async (q: RunQueue, from: number, to: number) => {
       const sum = { moved: 0, failed: 0 };

@@ -5,6 +5,7 @@
 import { rm } from 'node:fs/promises';
 import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
+import { setSetting, topNumberKey } from '../db/settings';
 import { ACTIVE } from './queue';
 
 export interface Retention {
@@ -50,6 +51,15 @@ export async function pruneRuns(
     seen.set(flow, rank);
     if (run.ended < cutoff || rank > keep.perFlow) gone.push(run.id);
   }
+  // R5T7-4: a run's number is never given again, also when no run is left to count from.
+  if (gone.length)
+    for (const top of await db
+      .selectFrom('run')
+      .select(['project_id', (eb) => eb.fn.max('number').as('number')])
+      .where('number', '>', 0)
+      .groupBy('project_id')
+      .execute())
+      await setSetting(db, topNumberKey(top.project_id), String(top.number));
   for (const id of gone) {
     const run = await db
       .selectFrom('run')
