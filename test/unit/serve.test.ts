@@ -91,7 +91,7 @@ describe('startServer', () => {
     const server = await startServer(one.config, logTo(one.lines));
     const port = Number(new URL(server.url).port);
     const two = settings({ port, database: { kind: 'sqlite', file: join(dir, 'port2.db') } });
-    await expect(startServer(two.config, logTo(two.lines))).rejects.toThrow(/EADDRINUSE/);
+    await expect(startServer(two.config, logTo(two.lines))).rejects.toThrow(/in use/);
     await server.stop('test');
   });
 });

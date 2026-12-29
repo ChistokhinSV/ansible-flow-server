@@ -11,7 +11,7 @@ import type { Kysely } from 'kysely';
 import { recordAudit } from '../audit/store';
 import { type Config, ConfigError, loadConfig, shownAddress } from '../config';
 import type { Schema, ServerSettingTable } from '../db/schema';
-import type { Logger } from '../log';
+import { createLogger, type Logger } from '../log';
 import { open, seal } from '../secrets/crypto';
 import type { MasterKey } from '../secrets/masterKey';
 import { SETTING, SETTINGS, type SettingDef } from './registry';
@@ -98,6 +98,24 @@ export class ServerSettings {
     await settings.applyPending(options.probe);
     settings.rebuild(true);
     return settings;
+  }
+
+  /**
+   * R7U-2: the config the values saved and in use give, and the names with one waiting for this
+   * start; nothing is applied or written.
+   */
+  static async asSaved(
+    db: Db,
+    env: Env,
+    base: Config,
+  ): Promise<{ config: Config; waiting: string[] }> {
+    // What is not used is said when the settings are really read.
+    const quiet = createLogger({ level: 'silent', format: 'text' });
+    const settings = new ServerSettings(db, env, base, quiet);
+    await settings.load();
+    settings.rebuild(true);
+    const waiting = [...settings.rows.values()].filter((r) => r.pending !== null);
+    return { config: settings.config, waiting: waiting.map((r) => r.name) };
   }
 
   private async load(): Promise<void> {

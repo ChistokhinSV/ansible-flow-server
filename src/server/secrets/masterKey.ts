@@ -31,6 +31,9 @@ export class MasterKeyError extends Error {
   }
 }
 
+/** Nothing names a key and none was made here: a first start, or a data folder that is not the one. */
+export class NoMasterKeyYet extends MasterKeyError {}
+
 /** The name of the key file a server makes for itself. */
 export const KEY_FILE = 'master.key';
 
@@ -96,7 +99,7 @@ export function loadMasterKey(settings: KeySettings, create = true): MasterKey {
     );
   // A file someone named and that is not there is a mistake, not a first start.
   if (named) throw new MasterKeyError(`AFS_MASTER_KEY_FILE names ${file}, which is not there`);
-  if (!create) throw new MasterKeyError(`There is no master key yet (${file})`);
+  if (!create) throw new NoMasterKeyYet(`There is no master key yet (${file})`);
   const key = newKey();
   writeKeyFile(file, key);
   return { key, id: keyId(key), source: 'generated', file };

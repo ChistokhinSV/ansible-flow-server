@@ -1775,6 +1775,11 @@ const LOCK = sql.raw('3853314791062309107');
 export interface MigrateOptions {
   /** Called once when another server, or a command, is changing the database. */
   waiting?: () => void;
+  /**
+   * R7U-2: asked under the lock before the changes are made, with the names of those the database
+   * has; not when it has them all, or is of a newer version. What it throws leaves it as it was.
+   */
+  before?: (db: Kysely<unknown>, applied: string[]) => Promise<void>;
 }
 
 /**
@@ -1816,12 +1821,12 @@ async function alone<T>(
  */
 async function migrated<T extends { error?: unknown }>(
   db: Kysely<unknown>,
-  work: (migrator: Migrator) => Promise<T>,
+  work: (migrator: Migrator, on: Kysely<unknown>) => Promise<T>,
   { waiting }: MigrateOptions = {},
 ): Promise<T> {
   const migratorOf = (on: Kysely<unknown>) => new Migrator({ db: on, provider, ...ORDER });
   if (db.getExecutor().adapter.supportsTransactionalDdl)
-    return alone(db, (on) => work(migratorOf(on)), waiting);
+    return alone(db, (on) => work(migratorOf(on), on), waiting);
   return db.connection().execute(async (connection) => {
     const until = Date.now() + BUSY_MS;
     for (;;) {
@@ -1834,7 +1839,7 @@ async function migrated<T extends { error?: unknown }>(
       }
     }
     try {
-      const done = await work(migratorOf(connection));
+      const done = await work(migratorOf(connection), connection);
       await (done.error ? sql`rollback` : sql`commit`).execute(connection);
       return done;
     } catch (e) {
@@ -1851,6 +1856,18 @@ export const migrationNames = (): string[] => Object.keys(MIGRATIONS).sort();
 export async function appliedMigrations(db: Kysely<unknown>): Promise<string[]> {
   const known = await new Migrator({ db, provider, ...ORDER }).getMigrations();
   return known.filter((m) => m.executedAt).map((m) => m.name);
+}
+
+/** The changes a database says it has, those this server does not know too; read only. */
+async function appliedOf(db: Kysely<unknown>): Promise<string[]> {
+  const table = 'kysely_migration';
+  const { rows: there } = await (db.getExecutor().adapter.supportsTransactionalDdl
+    ? sql<{ yes: boolean }>`select 1 as yes where to_regclass(${table}) is not null`
+    : sql<{ yes: number }>`select 1 as yes from sqlite_master where name = ${table}`
+  ).execute(db);
+  if (!there.length) return [];
+  const { rows } = await sql<{ name: string }>`select name from ${sql.ref(table)}`.execute(db);
+  return rows.map((r) => r.name);
 }
 
 /** AFS-37: brings a new database up to one change (a restore loads rows of that schema). */
@@ -1872,7 +1889,19 @@ export async function migrate(
   db: Kysely<unknown>,
   options: MigrateOptions = {},
 ): Promise<string[]> {
-  const { error, results } = await migrated(db, (m) => m.migrateToLatest(), options);
+  const { error, results } = await migrated(
+    db,
+    async (m, on) => {
+      if (options.before) {
+        const applied = await appliedOf(on);
+        const known = new Set(migrationNames());
+        if (applied.every((n) => known.has(n)) && applied.length < known.size)
+          await options.before(on, applied);
+      }
+      return m.migrateToLatest();
+    },
+    options,
+  );
   const failed = results?.find((r) => r.status === 'Error');
   if (error || failed) {
     const why = error instanceof Error ? error.message : String(error ?? 'unknown error');
