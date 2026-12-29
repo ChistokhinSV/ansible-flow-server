@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { type FlowCommand, planCommand } from '@ansible-flow/core/flow/commands';
 import { parseFlow } from '@ansible-flow/core/flow/document';
 import { createIdFactory } from '@ansible-flow/core/flow/ids';
+import type { MergeConflict } from '@ansible-flow/core/flow/merge';
 import type { FlowDocument, FlowNode } from '@ansible-flow/core/flow/types';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -22,6 +23,7 @@ import { createUser } from '../../src/server/auth/users';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
 import { fieldWords, openedPorts, rewiredPairs } from '../../src/server/drafts/drafts';
+import { wiresLeftOut } from '../../src/server/drafts/mergeCheck';
 import { createLogger } from '../../src/server/log';
 import { Git } from '../../src/server/projects/git';
 import { createProject, createWorkspace, type Project } from '../../src/server/projects/store';
@@ -368,6 +370,87 @@ describe('editing a flow together', () => {
     expect((await call('mia', 'POST', `/drafts/${id}/undo`, {})).status).toBe(200);
     expect((await call('mia', 'POST', `/drafts/${id}/save`, {})).status).toBe(200);
   });
+
+  it('steps grouped by one and wired by the other: every wire is in the result, or nothing is saved (R4T5-1)', async () => {
+    const FACTS = '01M6GPM99KC9TX091MCH61REQV';
+    const made = createIdFactory();
+    const between = (text: string): FlowCommand => ({
+      kind: 'addNode',
+      type: 'task',
+      title: 'Wait a moment',
+      insertOn: parse(text).edges.find(
+        (e: { from: { node: string; port: string } }) =>
+          e.from.node === PING && e.from.port === 'ok_hosts',
+      ).id,
+    });
+    const group: FlowCommand = {
+      kind: 'extractSubflow',
+      nodes: [PING, FACTS],
+      title: 'Look first',
+    };
+    const cases = [
+      [() => group, between],
+      [between, () => group],
+    ] as const;
+    // Save, after a colleague's push.
+    const original = blob('main');
+    for (const [mine, theirs] of cases) {
+      const id = await open();
+      const base = await textOf(id);
+      await call('mia', 'POST', `/drafts/${id}/commands`, { command: mine(base) });
+      const draftText = await textOf(id);
+      colleague((t) => planCommand(t, theirs(t), { newId: made }).text);
+      const branch = blob('main');
+      const save = (body: unknown) => call('mia', 'POST', `/drafts/${id}/save`, body);
+      let saved = await save({});
+      let about: MergeConflict[] = [];
+      if (saved.json.error === 'conflict') {
+        // Asked in words, and no answer saves a flow whose main line is cut.
+        const { conflicts } = saved.json;
+        for (const c of conflicts)
+          expect(`${c.label} ${c.draft} ${c.branch}`).not.toMatch(/[0-9A-HJKMNP-TV-Z]{26}|[{}]/);
+        about = [PING, FACTS].map((node) => ({ id: node, kind: 'wire', label: '', node }));
+        saved = await save({
+          choices: Object.fromEntries(conflicts.map((c: { id: string }) => [c.id, 'branch'])),
+        });
+      }
+      if (saved.status === 200)
+        expect(wiresLeftOut(base, draftText, branch, blob(saved.json.commit), about)).toEqual([]);
+      else {
+        // The designer that merges here has no place for the wire: refused, with the reason.
+        expect(saved.json).toMatchObject({ error: 'refused' });
+        expect(saved.json.message).toMatch(/Nothing is saved.*(the wire from|the main line)/);
+        expect(await textOf(id)).toBe(draftText);
+      }
+      await call('mia', 'DELETE', `/drafts/${id}`);
+      colleague(() => original);
+      // Drafts open on what the server fetched last.
+      const { status } = await call('mia', 'POST', `/projects/${project.id}/sync`);
+      expect(status).toBeLessThan(300);
+    }
+    // Bring back, into the draft someone began since.
+    for (const [first, second] of cases) {
+      const old = await open();
+      const base = await textOf(old);
+      await call('mia', 'POST', `/drafts/${old}/commands`, { command: first(base) });
+      const kept = await textOf(old);
+      await call('omar', 'DELETE', `/drafts/${old}`);
+      const fresh = await open('omar');
+      await call('omar', 'POST', `/drafts/${fresh}/commands`, { command: second(base) });
+      const now = await textOf(fresh);
+      const back = await call(
+        'mia',
+        'POST',
+        `/projects/${project.id}/drafts/restore?path=${FILE}`,
+        { draft: old },
+      );
+      const text = await textOf(fresh);
+      if (back.status === 200 && !back.json.kept?.length)
+        expect(wiresLeftOut(base, now, kept, text)).toEqual([]);
+      else if (back.status !== 200) expect(text).toBe(now);
+      await call('omar', 'DELETE', `/drafts/${fresh}`);
+    }
+  }, 90_000);
 
   it('one library copy updated by two people is saved once, or not at all (R3T5-6)', async () => {
     const made = createIdFactory();

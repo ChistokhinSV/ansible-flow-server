@@ -72,8 +72,9 @@ Pressing **Edit** on a flow's page opens a live draft shared by everyone editing
   every other contributor as `Co-authored-by`, bumping `flow.version` when logic changed. If the
   branch moved while the draft was open, the server merges non-overlapping changes automatically and
   lets you choose between draft and branch values for any conflict. Comments written on the branch
-  meanwhile stay; one whose step is gone is named after the save. A merge that would break the flow
-  is refused: nothing is saved, the draft is kept, and the message says what is wrong.
+  meanwhile stay; one whose step is gone is named after the save. A merge that would break the flow,
+  or lose a wire (one of you grouped steps into a subflow, the other wired them), is refused:
+  nothing is saved, the draft is kept, and the message says what is wrong.
 - **A flow deleted or renamed meanwhile**: its draft is kept. The flow's old address still offers
   **Open the draft**, and **Save** says what happened to the flow; **Put it back and save** makes the
   file again with the draft's edits. A renamed flow keeps its new file as it is, without the edits.
