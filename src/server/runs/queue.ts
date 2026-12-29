@@ -3247,13 +3247,19 @@ export class RunQueue {
   /**
    * AFS-330: the queued runs someone may see (`visible`, as for lists; absent: all), oldest
    * first, with their targets and why each waits: the first 500 of them (`queuedCount` says how
-   * many there are), or `run` alone, however long the queue is.
+   * many there are), or `run` alone, however long the queue is; `workspace`: that one's only.
    */
-  async queueView(visible?: Visible, now = new Date(), run?: string): Promise<QueuedRun[]> {
+  async queueView(
+    visible?: Visible,
+    now = new Date(),
+    run?: string,
+    workspace?: string,
+  ): Promise<QueuedRun[]> {
     if (visible && !visible.workspaces.length && !visible.flows.length) return [];
     let query = this.db.selectFrom('run').select(LISTED).where('state', '=', 'queued');
     if (visible) query = query.where(seenBy(visible));
     if (run) query = query.where('id', '=', run);
+    if (workspace) query = query.where(seenBy({ workspaces: [workspace], flows: [] }));
     const seen = await query
       .orderBy('created_at')
       .orderBy('number')
@@ -3302,13 +3308,14 @@ export class RunQueue {
   }
 
   /** R1T3-5: how many queued runs someone may see, beside the ones the view shows. */
-  async queuedCount(visible?: Visible): Promise<number> {
+  async queuedCount(visible?: Visible, workspace?: string): Promise<number> {
     if (visible && !visible.workspaces.length && !visible.flows.length) return 0;
     let query = this.db
       .selectFrom('run')
       .select((eb) => eb.fn.countAll().as('n'))
       .where('state', '=', 'queued');
     if (visible) query = query.where(seenBy(visible));
+    if (workspace) query = query.where(seenBy({ workspaces: [workspace], flows: [] }));
     return Number((await query.executeTakeFirstOrThrow()).n);
   }
 

@@ -9,6 +9,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../../src/server/app';
 import { listAudit } from '../../src/server/audit/store';
+import { createToken } from '../../src/server/auth/tokens';
 import { createUser } from '../../src/server/auth/users';
 import type { Config } from '../../src/server/config';
 import { type Database, openDatabase } from '../../src/server/db/database';
@@ -1044,6 +1045,29 @@ describe.skipIf(!databases[0]?.[1])('targets over HTTP', () => {
       name: 'server',
       builtIn: true,
     });
+
+    // A token made for one workspace: its runs only, and not the server's workers.
+    const lab = await createWorkspace(db(), { key: 'lab', name: 'Lab' });
+    const boss = await createUser(db(), { login: 'boss', name: 'Boss', admin: true });
+    const kim = await createUser(db(), { login: 'kim', name: 'Kim' });
+    for (const key of ['net', 'lab']) await grant(db(), key, 'kim', 'ro');
+    for (const user of [boss, kim]) {
+      const get = async (workspace: string, path: string) => {
+        const { token } = await createToken(db(), user.id, { name: workspace, workspace });
+        const headers = { authorization: `Bearer ${token}` };
+        return (await app.inject({ method: 'GET', url: `/api/v2${path}`, headers })).json();
+      };
+      const net = await get(project.workspace, '/queue');
+      expect(net.runs.map((r: { run: { id: string } }) => r.run.id)).toContain(launched.json().id);
+      expect(net.workers).toBeUndefined();
+      expect(await get(lab.id, '/queue')).toEqual({ runs: [] });
+      if (user === kim)
+        expect(
+          (await get(lab.id, '/session/access')).workspaces.map(
+            (w: { workspace: { key: string } }) => w.workspace.key,
+          ),
+        ).toEqual(['lab']);
+    }
   });
 
   // AFS-337: Stop is offered on the queue page to who may stop a run; the launch's audit entry

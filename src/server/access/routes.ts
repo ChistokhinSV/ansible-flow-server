@@ -194,7 +194,10 @@ export function registerAccess(app: FastifyInstance, deps: { db: Kysely<Schema> 
       .where('disabled', '=', 0)
       .orderBy('name')
       .execute();
-    return { ...reach, administrators: admins.map((a) => a.name) };
+    // A token made for one workspace says nothing of the others.
+    const scoped = me.token?.workspace;
+    const workspaces = reach.workspaces.filter((w) => !scoped || w.workspace.id === scoped);
+    return { ...reach, workspaces, administrators: admins.map((a) => a.name) };
   });
 
   app.get<WithId>('/api/v1/groups/:id/grants', { schema: ID }, async (request, reply) => {

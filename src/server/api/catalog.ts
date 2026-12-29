@@ -2074,7 +2074,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     'self',
   )(
-    'The queued runs you may see, oldest first: each with its targets (the reached ones marked) and why it waits, in words; administrators also get the workers with their free slots',
+    'The queued runs you may see, oldest first: each with its targets (the reached ones marked) and why it waits, in words; administrators also get the workers with their free slots (not with a token for one workspace)',
     json(ANSWERS.queue),
   ),
   'GET /api/v1/worker-targets': S('Workers', 'rw on the workspace', {
