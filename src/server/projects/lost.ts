@@ -29,7 +29,7 @@ import {
   lostWords,
   newestWords,
 } from './lostTypes';
-import type { Project } from './store';
+import { getWorkspace, type Project } from './store';
 
 type Db = Kysely<Schema>;
 type Refs = ReadonlyMap<string, string>;
@@ -271,11 +271,13 @@ export class LostCommits {
       },
       'The source of a project no longer has commits it had: they are kept here for a while',
     );
+    const ws = await getWorkspace(this.db, project.workspace);
     await recordAudit(this.db, {
       actor: null,
       source: 'server',
       action: 'project.commits-lost',
-      object: { type: 'project', id: project.id, name: project.name },
+      // R7T-4: named as in every other entry, so that a look for its name finds it.
+      object: { type: 'project', id: project.id, name: `${ws?.key ?? ''}/${project.key}` },
       result: 'ok',
       detail: {
         branch: lost.branch,

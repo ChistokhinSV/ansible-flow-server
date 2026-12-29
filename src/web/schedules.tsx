@@ -35,6 +35,7 @@ import {
   useLoad,
   useRefresh,
 } from './ui';
+import { SettleValue } from './unusedValues';
 
 /** What a configuration launches: its pinned commit, else the newest of its branch. */
 interface Takes {
@@ -243,6 +244,18 @@ function ScheduleForm({
   // otherwise, and saving another name put that value back.
   const [typedIn, setTypedIn] = useState<ReadonlySet<string>>(new Set());
   const givenEmpty = (name: string) => editing?.inputs[name] === '' && !typedIn.has(name);
+  // R7W-1: what it keeps for inputs the flow lost, until it is removed or moved here and saved.
+  const left = (editing?.unused ?? []).filter((u) => u.name in inputs);
+  const land = useFocusLanding();
+  const settle = (name: string, to?: string) => {
+    const { [name]: kept = '', ...rest } = inputs;
+    setInputs(to ? { ...rest, [to]: kept } : rest);
+    // The button pressed is gone.
+    const form = document.activeElement?.closest('form');
+    land(() =>
+      form?.querySelector<HTMLElement>(to ? `[name="inputs.${to}"]` : 'button[type="submit"]'),
+    );
+  };
   const ids = { kind: useId(), mode: useId(), missed: useId(), overlap: useId() };
   const set = (key: keyof typeof input) => (e: { target: { value: string } }) =>
     setInput((before) => ({ ...before, [key]: e.target.value }));
@@ -388,6 +401,27 @@ function ScheduleForm({
         spellCheck={false}
         hint={`As shown here (12 digits) or in full. Empty: ${takes.pinned ? `the operation's pinned commit (${takes.pinned.slice(0, 12)})` : `the newest commit of ${takes.branch} when it fires`}.${takes.published ? ` “${takes.published.title}” is published at ${takes.published.commit.slice(0, 12)}: give that commit to run only what is published.` : ''}`}
       />
+      {left.length > 0 && (
+        <div className="notice warn" role="status" data-unused-values>
+          {left.map((u) => (
+            <div key={u.name} data-unused={u.name}>
+              <p>
+                It keeps a value for <code>{u.name}</code> (<code>{inputs[u.name] || 'empty'}</code>
+                ){lostWords(u)}. Remove it, or move it to another input, and save.
+              </p>
+              <SettleValue
+                name={u.name}
+                to={
+                  u.why === 'gone'
+                    ? fields.filter((f) => !inputs[f.name]?.trim()).map((f) => f.name)
+                    : []
+                }
+                settle={(to) => settle(u.name, to)}
+              />
+            </div>
+          ))}
+        </div>
+      )}
       {fields.length > 0 && (
         <fieldset>
           <legend>Inputs</legend>
@@ -455,6 +489,31 @@ function ScheduleForm({
       </div>
       {changed.notice}
     </Form>
+  );
+}
+
+const lostWords = (u: { why: string }) =>
+  u.why === 'secret'
+    ? ', which is a secret input now and takes none'
+    : ', and its flow has no such input';
+
+/** R7W-1: said before its next time, which would fail. */
+function KeepsUnused({ schedule: s, mayManage }: { schedule: Schedule; mayManage: boolean }) {
+  if (!s.unused?.length) return null;
+  return (
+    <div className="notice warn" role="status" data-schedule-unused>
+      {s.unused.map((u) => (
+        <p key={u.name}>
+          It keeps a value for <code>{u.name}</code>
+          {lostWords(u)}.
+        </p>
+      ))}
+      <p>
+        {s.enabled ? 'It launches nothing at its next time' : 'It cannot be resumed'} until this is
+        settled: {mayManage ? 'Change' : 'someone who may change the flow'} removes the value or
+        moves it to another input.
+      </p>
+    </div>
   );
 }
 
@@ -660,6 +719,7 @@ export function SchedulesSection({
             </p>
           )}
           {s.enabled && s.owner.gone && <OwnerGone schedule={s} me={me} />}
+          {open !== s.id && <KeepsUnused schedule={s} mayManage={mayManage} />}
           <dl className="facts">
             <dt>When</dt>
             <dd>

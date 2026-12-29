@@ -95,7 +95,8 @@ project follows it and says so: its page, the inbox and mail of those with `rw`,
 name the branch, how many commits are gone, who made them and what waits for them. The server keeps
 them for 90 days (at most 20 such notices per project): **Make a branch from them** gets them back.
 Until somebody presses **I have read this**, schedules, signed links and service accounts start no
-real run of the older state; check runs, and runs a person starts, go on. A rebase or a squash that
+real run of the older state; check runs, and runs a person starts, go on. The **Launch** tab and a
+published form that follows the branch say that they run the older state. A rebase or a squash that
 brings the same changes, and a side branch that nothing here uses, are not told. A new address whose
 repository lacks commits the project has asks first.
 

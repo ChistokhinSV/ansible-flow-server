@@ -1336,6 +1336,11 @@ export const SCHEMAS = {
         description:
           'Values the operation keeps that the flow has no input for: a launch is refused',
       },
+      schedulesUnused: {
+        ...listOf(obj({ id: str, name: str, inputs: strings })),
+        description:
+          'Its schedules that are on and keep a value for an input their flow no longer takes: they launch nothing',
+      },
     },
     'What a launch would run, as a form: the inputs with the values they start with',
   ),
@@ -1366,6 +1371,11 @@ export const SCHEMAS = {
       offWhy: str,
       mode,
       commit: str,
+      unused: {
+        ...listOf(obj({ name: str, why: UNUSED_WHY }, { stored: { const: true } })),
+        description:
+          'Values it keeps that its flow has no input for (in the list of schedules): it launches nothing until each is removed or moved',
+      },
       next: time,
       last: obj(
         { at: time, result: of('ok', 'skipped', 'refused', 'failed') },
@@ -1458,6 +1468,7 @@ export const SCHEMAS = {
       replies: of('netbox', 'zabbix'),
       commit: str,
       inventory: str,
+      commitsLost: obj({ branch: str, count: int }),
       seen: str,
     },
     "A published operation's form: the inputs it asks, and what will happen; `commit` and `inventory`: what it runs with; `seen`: the fingerprint of all of it, to send back with a run",

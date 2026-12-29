@@ -34,6 +34,7 @@ import { launchHeld } from './heldDevices';
 import { midnight, runAddress } from './home';
 import { type HostOutcomeLine, HostOutcomes } from './hostOutcomes';
 import { LiveStream } from './liveStream';
+import { OlderState } from './lostCommits';
 import { formChangedWords } from './planWords';
 import { UPDATE_LATEST } from './publishedValues';
 import { holdUnsaved, Link, navigate, useHash, useSearch, useUnsaved } from './router';
@@ -1121,6 +1122,7 @@ export function ActionFormView({
               {...(x.hosts ? { hosts: picksFor(x, hosts) } : {})}
             />
           ))}
+          <OlderState lost={f.commitsLost} project={f.operationPage?.split('/launch/')[0]} />
           <div className="happens">
             <h2>What will happen</h2>
             <ul>
@@ -1695,7 +1697,10 @@ export function ConfigActionSection({
     whole: true,
     send: (b) => {
       // Unpublished meanwhile: published again as it stands here, not half of it.
-      const all = b.title ? b : { ...body(), was: b.was };
+      const all: Record<string, unknown> = b.title ? b : { ...body(), was: b.was };
+      // R7W-1: only turned off, it keeps what it asks, also what the flow no longer has.
+      if (all.enabled === false && JSON.stringify(all.asked) === JSON.stringify(base.opened.asked))
+        all.asked = action?.asked ?? all.asked;
       return api.setConfigAction(config, all as unknown as ActionSettings);
     },
     done: (now) => {

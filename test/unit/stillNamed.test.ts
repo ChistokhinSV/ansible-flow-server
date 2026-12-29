@@ -130,6 +130,7 @@ for (const [name, config] of databases)
       await set(rules, {
         form_title: 'Firewall rules',
         form_commit: 'a'.repeat(40),
+        form_enabled: 1,
         form_asked_json: JSON.stringify([
           { name: 'devices', label: 'Firewalls', group: 'firewalls' },
         ]),
@@ -187,10 +188,12 @@ for (const [name, config] of databases)
           name: 'firewalls',
           now: 'fw_prod',
           by: [
-            'Monthly rules: its limit',
-            'Monthly rules: its start value of devices',
+            // R7W-2: its form runs the older commit with these: they wait for its next update.
+            'Monthly rules: its limit (pinned)',
+            'Monthly rules: its start value of devices (pinned)',
             'Monthly rules: its form offers the hosts of it for Firewalls (pinned)',
-            'Monthly rules: the devices its runs may touch',
+            'Monthly rules: the devices its runs may touch (pinned)',
+            // A schedule is not held to the published commit.
             'Nightly of Monthly rules: its value of devices',
           ],
         },

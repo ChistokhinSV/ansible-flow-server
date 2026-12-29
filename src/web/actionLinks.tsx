@@ -4,6 +4,7 @@
 // Opening it never runs anything: Run is a POST from the page (and an action set to run on open
 // makes that POST itself, and says so). And on the action's Settings: Copy link for NetBox and
 // Zabbix, and signed links for systems with no person.
+
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import {
   ActionFormView,
@@ -17,6 +18,7 @@ import {
 } from './actions';
 import { type Action, type ActionLink, type ActionToken, ApiError, api } from './api';
 import { ask } from './confirm';
+import { OlderState } from './lostCommits';
 import { formChangedWords } from './planWords';
 import { Link, navigate } from './router';
 import { useHere } from './startHold';
@@ -161,6 +163,7 @@ export function ActionLinkPage({ id }: { id: string }) {
             </div>
           ))}
         </dl>
+        <OlderState lost={f.commitsLost} project={f.operationPage?.split('/launch/')[0]} />
         <div className="happens">
           <h2>What will happen</h2>
           <ul>

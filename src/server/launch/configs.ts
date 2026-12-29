@@ -7,6 +7,7 @@ import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import { launchFields, parseInput } from '@ansible-flow/core/run/launch';
 import type { Kysely, Selectable } from 'kysely';
 import { changedSettings, forgetChanges, inputSettings, noteChanges } from '../approvals/shapers';
+import { changedKeys } from '../audit/changes';
 import { laterThan, Moved, onNewest, refuseChanged, type Was } from '../changedSince';
 import type { Schema } from '../db/schema';
 import { environmentImage } from '../environments/image';
@@ -199,6 +200,18 @@ const SETTINGS = Object.keys({
 type Db = Kysely<Schema>;
 type Row = Selectable<Schema['launch_config']>;
 const now = () => new Date().toISOString();
+/** R7W-1: a change that only turns something off: its flow, broken or gone, has no say in it. */
+function onlyOff(change: Partial<LaunchConfigInput>, current: LaunchConfig): boolean {
+  const changed = changedKeys(change, current, change);
+  return (
+    changed.length > 0 &&
+    changed.every((k) =>
+      k === 'notify'
+        ? change.notify === null
+        : (k === 'requireScenarios' || k === 'controllerPlays') && change[k] === false,
+    )
+  );
+}
 const invalid = (message: string, field?: string, errors?: FlowError[]) =>
   new LaunchError('invalid', message, field, errors);
 export const COMMIT = /^[0-9a-f]{40}$/;
@@ -817,12 +830,19 @@ export class LaunchConfigs {
       requireScenarios: change.requireScenarios ?? !!current.requireScenarios,
       controllerPlays: change.controllerPlays ?? !!current.controllerPlays,
     };
-    const { credentials, ...columns } = await this.checked(
-      project,
-      merged,
-      current.environment,
-      current,
-    );
+    const {
+      credentials,
+      ...columns
+    }: Partial<Awaited<ReturnType<LaunchConfigs['checked']>>> & {
+      credentials: string[];
+    } = onlyOff(change, current)
+      ? {
+          credentials: current.credentials,
+          ...(change.requireScenarios === false ? { require_scenarios: 0 } : {}),
+          ...(change.controllerPlays === false ? { controller_plays: 0 } : {}),
+          ...(change.notify === null ? { notify_json: null } : {}),
+        }
+      : await this.checked(project, merged, current.environment, current);
     try {
       await this.db.transaction().execute(async (trx) => {
         const was = await trx
@@ -847,10 +867,14 @@ export class LaunchConfigs {
             changedSettings(
               {
                 ...Object.fromEntries(Object.keys(rest).map((k) => [k, was[k as keyof Row]])),
-                ...inputSettings(was.inputs_json),
+                ...(inputs_json === undefined ? {} : inputSettings(was.inputs_json)),
                 credentials: current.credentials,
               },
-              { ...rest, ...inputSettings(inputs_json), credentials },
+              {
+                ...rest,
+                ...(inputs_json === undefined ? {} : inputSettings(inputs_json)),
+                credentials,
+              },
             ),
             by,
           );

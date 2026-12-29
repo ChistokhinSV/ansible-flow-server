@@ -108,10 +108,8 @@ const page = (me: object, schedules: () => unknown[]) => ({
   'GET /users': () => ({ body: [dana, ci] }),
 });
 /** AFS-85: the schedules are a tab of the configuration's page. */
-const show = (me: object) =>
-  render(
-    <LaunchConfigPage me={me as User} workspace="net" project="core" id="c1" tab="schedules" />,
-  );
+const show = (me: object, tab: 'schedules' | 'launch' = 'schedules') =>
+  render(<LaunchConfigPage me={me as User} workspace="net" project="core" id="c1" tab={tab} />);
 const section = async () =>
   (await screen.findByRole('heading', { name: 'Schedules' })).closest('section') as HTMLElement;
 
@@ -289,6 +287,55 @@ describe('schedules of an operation', () => {
     expect(await rename()).toMatchObject({ inputs: { devices: 'fw-edge-01', retries: '' } });
     // Typed in and cleared: the start value, as the field says.
     expect(((await rename('4')) as { inputs: object }).inputs).toEqual({ devices: 'fw-edge-01' });
+  });
+
+  it('a value for an input the flow lost is said, and moved or removed in the form (R7W-1)', async () => {
+    const mine = {
+      ...weekdays,
+      inputs: { devices: 'fw-edge-01', site: 'production' },
+      unused: [{ name: 'site', why: 'gone' }],
+    };
+    routes = {
+      ...page(dana, () => [mine]),
+      'PATCH /operations/c1/schedules/s1': (body) => ({ body: { ...mine, ...(body as object) } }),
+    };
+    show(dana);
+    const box = await section();
+    const one = await within(box).findByRole('article', { name: 'Weekdays at three' });
+    expect(one.querySelector('[data-schedule-unused]')?.textContent).toBe(
+      'It keeps a value for site, and its flow has no such input.It launches nothing at its next time until this is settled: Change removes the value or moves it to another input.',
+    );
+    const saved = async (press: string) => {
+      fireEvent.click(await within(box).findByRole('button', { name: /^Change Weekdays/ }));
+      expect(box.querySelector('[data-unused="site"]')?.textContent).toContain('(production)');
+      const before = sent('PATCH /operations/c1/schedules/s1').length;
+      fireEvent.click(within(box).getByRole('button', { name: press }));
+      expect(box.querySelector('[data-unused="site"]')).toBeNull();
+      fireEvent.click(within(box).getByRole('button', { name: 'Save' }));
+      await waitFor(() =>
+        expect(sent('PATCH /operations/c1/schedules/s1').length).toBeGreaterThan(before),
+      );
+      return (sent('PATCH /operations/c1/schedules/s1').at(-1) as { inputs: object }).inputs;
+    };
+    expect(await saved('Move it to retries')).toEqual({
+      devices: 'fw-edge-01',
+      retries: 'production',
+    });
+    expect(await saved('Remove site')).toEqual({ devices: 'fw-edge-01' });
+  });
+
+  it('the Launch tab names the schedules that would launch nothing (R7W-1)', async () => {
+    const schedulesUnused = [{ id: 's1', name: 'Weekdays at three', inputs: ['site'] }];
+    routes = {
+      ...page(dana, () => []),
+      'GET /operations/c1/form?': () => ({ body: { ...form, schedulesUnused } }),
+    };
+    show(dana, 'launch');
+    const link = await screen.findByRole('link', { name: 'Schedules tab' });
+    expect(link.getAttribute('href')).toBe('/w/net/core/launch/c1/schedules');
+    expect(link.closest('[data-schedules-unused]')?.textContent).toContain(
+      'Its schedule Weekdays at three (site) keeps a value',
+    );
   });
 
   it('Delete gives the focus to the heading and says so (AFS-309)', async () => {

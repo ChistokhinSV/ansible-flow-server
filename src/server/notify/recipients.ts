@@ -302,25 +302,23 @@ export async function adminContacts(db: Db): Promise<Contact[]> {
   return rows.map((r) => ({ label: r.login, email: r.email, webhook_url: r.webhook_url }));
 }
 
-/** R6T7-3: who manages a workspace (the Manage grant, theirs or a group's). */
-export async function managerContacts(db: Db, workspace: string): Promise<Contact[]> {
+/** R7T-2: who may change a workspace (the Edit or Manage grant on it, theirs or a group's). */
+export async function editorContacts(db: Db, workspace: string): Promise<Contact[]> {
   const grants = await db
     .selectFrom('access_grant')
     .select(['principal_type', 'principal_id'])
-    .where('level', '=', 'manage')
+    .where('level', 'in', ['rw', 'manage'])
     .where('workspace_id', '=', workspace)
+    // Edit on one flow is not edit on the workspace.
+    .where('project_id', 'is', null)
     .execute();
   const of = (type: string) =>
     grants.filter((g) => g.principal_type === type).map((g) => g.principal_id);
   return [...(await usersById(db, of('user'))), ...(await groupContacts(db, of('group')))];
 }
 
-/** R6T7-3: of these people (by login), who may read the workspace's projects. */
-export async function readerContacts(
-  db: Db,
-  logins: string[],
-  workspace: string,
-): Promise<Contact[]> {
+/** R7T-2: of these people (by login), who may change the workspace, administrators too. */
+export async function editorsOf(db: Db, logins: string[], workspace: string): Promise<Contact[]> {
   if (!logins.length) return [];
   const users = await db
     .selectFrom('user_account')
@@ -329,7 +327,9 @@ export async function readerContacts(
     .execute();
   const ids: string[] = [];
   for (const u of users)
-    if ((await Access.of(db, { id: u.id, admin: u.is_admin === 1 })).onWorkspace(workspace))
+    if (
+      (await Access.of(db, { id: u.id, admin: u.is_admin === 1 })).onWorkspace(workspace) === 'rw'
+    )
       ids.push(u.id);
   return usersById(db, ids);
 }

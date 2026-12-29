@@ -57,6 +57,7 @@ import {
   stepAsked,
   stepsAt,
 } from '../runs/stepping';
+import { schedulesStopped } from '../schedules/unused';
 import {
   flowAt,
   fullCommit,
@@ -730,8 +731,10 @@ export function registerLaunch(
                 : a,
             ),
           ));
+        const stopped = repo || full ? await schedulesStopped(deps, config) : [];
         return {
           ...prepared.form,
+          ...(stopped.length ? { schedulesUnused: stopped } : {}),
           ...(approvals?.length ? { approvals } : {}),
           ...(read ? { origins: read.origins } : {}),
           ...(read?.dynamic ? { dynamic: true } : {}),

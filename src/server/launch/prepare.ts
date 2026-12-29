@@ -275,6 +275,8 @@ export interface LaunchForm {
   published?: { title: string; commit: string };
   /** R6T7-4: values the operation keeps that this flow has no input for: a launch is refused. */
   unused?: UnusedValue[];
+  /** R7W-1: its schedules that are on and keep a value for an input the flow lost. */
+  schedulesUnused?: { id: string; name: string; inputs: string[] }[];
   commit: string;
   ref?: string;
   flow: PreparedLaunch['flow'];

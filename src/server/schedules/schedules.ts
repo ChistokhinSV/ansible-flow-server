@@ -48,6 +48,7 @@ import { NotKnown, NotOurs } from '../projects/git';
 import { getProject } from '../projects/store';
 import { ACTIVE, type RunQueue } from '../runs/queue';
 import { JumpWatch } from '../runs/silence';
+import { unusedBySchedules } from './unused';
 
 type Db = Kysely<Schema>;
 
@@ -502,7 +503,14 @@ export class Schedules {
       .where('config_id', '=', configId)
       .orderBy('name')
       .execute();
-    return this.withRuns(rows.map((r) => of(r)));
+    return this.withUnused(configId, await this.withRuns(rows.map((r) => of(r))));
+  }
+
+  private async withUnused(configId: string, list: Schedule[]): Promise<Schedule[]> {
+    const config = list.length ? await this.configs.get(configId) : undefined;
+    if (!config) return list;
+    const unused = await unusedBySchedules(this.deps, config, list);
+    return list.map((s, i) => (unused[i]?.length ? { ...s, unused: unused[i] } : s));
   }
 
   /**
@@ -739,7 +747,9 @@ export class Schedules {
       !enabled || (on && (taken ?? waiting) !== undefined),
     );
     // AFS-187: turned on, it must be able to launch, as a new one must; else only what it says.
-    await this.launchable(config, s, enabled && !on);
+    // R7W-1: turned off or handed on, it asks for nothing new, so its flow has no say in it.
+    const asks = change.inputs !== undefined || change.commit !== undefined || !!change.mode;
+    if ((enabled && !on) || asks) await this.launchable(config, s, enabled && !on);
     const rule = { kind, cron: s.cron, timezone: s.timezone, once_at: s.onceAt };
     const due = taken ?? waiting;
     const dropped = due !== undefined && (!enabled || otherTimes(before, rule)) ? due : undefined;

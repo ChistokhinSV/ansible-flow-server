@@ -27,7 +27,6 @@ import {
   runsWhenEmpty,
   valueText,
 } from '../server/launch/values';
-import { lostWords } from '../server/projects/lostTypes';
 import { type CredentialKind, KIND_NAME as KIND_LABEL } from '../server/secrets/kinds';
 import { atLeast, flowLevel, useProjectAccess } from './access';
 import { LaunchFormSection } from './actionEdit';
@@ -55,6 +54,7 @@ import { EnvironmentCheck, environmentAddress } from './environments';
 import { SameAsLine, useSameAs } from './firstCheck';
 import { launchHeld } from './heldDevices';
 import { Missing, MissingProject, NotRead, notRead } from './help';
+import { OlderState } from './lostCommits';
 import { noHostWhy } from './noHost';
 import { movedWords, planChangedWords, screenFacts } from './planWords';
 import { OperationValues } from './publishedValues';
@@ -1177,12 +1177,7 @@ function WillRun({
         <dd data-will-approvals>{approvalWords(approvals, real)}</dd>
       </dl>
       {real && nobody && <NobodyDecides of={nobody} launching />}
-      {form.commitsLost && (
-        <p className="notice warn" role="note" data-commits-lost>
-          {lostWords(form.commitsLost)}: this runs the older state of {form.commitsLost.branch}. The{' '}
-          <Link to={`/w/${workspace}/${project}`}>project's page</Link> has what is gone.
-        </p>
-      )}
+      <OlderState lost={form.commitsLost} project={`/w/${workspace}/${project}`} />
       {form.inventoryProblem && (
         <p className="notice error" role="note" data-inventory-problem>
           A run will not start: {form.inventoryProblem}
@@ -2666,6 +2661,20 @@ export function LaunchConfigPage({
                       form.reload();
                     }}
                   />
+                )}
+                {!!form.data?.schedulesUnused?.length && (
+                  <p className="notice warn" role="status" data-schedules-unused>
+                    {form.data.schedulesUnused.length === 1 ? 'Its schedule' : 'Its schedules'}{' '}
+                    {form.data.schedulesUnused
+                      .map((s) => `${s.name} (${s.inputs.join(', ')})`)
+                      .join(', ')}{' '}
+                    {form.data.schedulesUnused.length === 1 ? 'keeps' : 'keep'} a value for an input
+                    the flow does not take, and will launch nothing until that is settled on the{' '}
+                    <Link to={`${base(workspace, key)}/launch/${c.id}/schedules`}>
+                      Schedules tab
+                    </Link>
+                    .
+                  </p>
                 )}
                 {fields.length === 0 && form.data && (
                   <p className="muted">The flow takes no inputs.</p>
