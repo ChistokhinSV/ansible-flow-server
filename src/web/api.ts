@@ -79,6 +79,7 @@ import type { Branch } from '../server/projects/branches';
 import type { FileChange, FileEntry } from '../server/projects/files';
 import type { FlowList, FlowSummary } from '../server/projects/flows';
 import type { LibraryProject, LibrarySubflow } from '../server/projects/library';
+import type { CommitsLost, LostWaits } from '../server/projects/lostTypes';
 import type { Project, Push, Workspace } from '../server/projects/store';
 import type { LastRun } from '../server/runs/cursor';
 import type { DebugPause } from '../server/runs/debugStore';
@@ -222,6 +223,8 @@ export class ApiError extends Error {
       plan?: Record<string, unknown>;
       /** R1T6-2: what somebody else changed since (`changed_since`), as it is now. */
       now?: Record<string, unknown>;
+      /** R6T7-3: what a new address has not (`commits_lost`). */
+      lost?: Pick<CommitsLost, 'branch' | 'count' | 'commits'>[];
     } = {},
   ) {
     super(message);
@@ -365,6 +368,7 @@ function refusal(status: number, data: Refused, path: string): ApiError {
     ...(typeof data?.run?.id === 'string' ? { run: data.run } : {}),
     ...(data?.plan && typeof data.plan === 'object' ? { plan: data.plan } : {}),
     ...(data?.now && typeof data.now === 'object' ? { now: data.now } : {}),
+    ...(Array.isArray(data?.lost) ? { lost: data.lost } : {}),
   });
 }
 
@@ -595,8 +599,15 @@ export const api = {
       gitUrl?: string;
       name?: string;
       description?: string | null;
+      /** R6T7-3: the new address has not all the commits, and that is known. */
+      acceptLostCommits?: boolean;
     },
   ) => call<Project>('PATCH', `/projects/${id}`, input),
+  /** R6T7-3: commits the project's source no longer has, the newest first. */
+  lostCommits: (id: string) =>
+    call<(CommitsLost & { waits?: LostWaits })[]>('GET', `/projects/${id}/lost-commits`),
+  lostCommitsSeen: (id: string, lost: string) =>
+    call<CommitsLost>('POST', `/projects/${id}/lost-commits/${lost}/seen`).then(inboxChanged),
   syncProject: (id: string) => call<Project>('POST', `/projects/${id}/sync`),
   /** A push hook for the git host: its token (the secret GitHub signs with) is shown once. */
   makeHook: (id: string) =>

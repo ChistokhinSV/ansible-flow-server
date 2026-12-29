@@ -78,6 +78,8 @@ top right to narrow to one workspace via `?workspace=<key>`):
   - **Schedules and signed links that did not run**: yours, and those of operations that tell you of
     failed runs, with the reason and since when (**Open**). The flow's operators see them when the
     owner is gone or a service account. They leave when it launches again.
+  - **Commits gone from a project's source**, for those with `rw` on the workspace, until somebody has
+    read it on the [project's page](workspaces-and-projects.md#keeping-an-external-repository-in-sync).
   - **Runs out of contact** you launched, or of flows you operate, while their worker is silent.
   - **Hosts changed twice** by a lost run's late report and its run again, for who launched either
     run and the flow's operators, until read.

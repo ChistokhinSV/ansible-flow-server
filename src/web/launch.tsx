@@ -27,6 +27,7 @@ import {
   runsWhenEmpty,
   valueText,
 } from '../server/launch/values';
+import { lostWords } from '../server/projects/lostTypes';
 import { type CredentialKind, KIND_NAME as KIND_LABEL } from '../server/secrets/kinds';
 import { atLeast, flowLevel, useProjectAccess } from './access';
 import { LaunchFormSection } from './actionEdit';
@@ -1106,6 +1107,12 @@ function WillRun({
         <dd data-will-approvals>{approvalWords(approvals, real)}</dd>
       </dl>
       {real && nobody && <NobodyDecides of={nobody} launching />}
+      {form.commitsLost && (
+        <p className="notice warn" role="note" data-commits-lost>
+          {lostWords(form.commitsLost)}: this runs the older state of {form.commitsLost.branch}. The{' '}
+          <Link to={`/w/${workspace}/${project}`}>project's page</Link> has what is gone.
+        </p>
+      )}
       {form.inventoryProblem && (
         <p className="notice error" role="note" data-inventory-problem>
           A run will not start: {form.inventoryProblem}

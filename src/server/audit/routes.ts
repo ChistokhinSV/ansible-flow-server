@@ -93,6 +93,10 @@ export const ACTIONS: Record<string, Action> = {
   'POST /api/v1/drafts/:id/start-from': { action: 'draft.start', id: at() },
   'POST /api/v1/projects/:id/branches': { action: 'project.branch-create', id: at() },
   'DELETE /api/v1/projects/:id/branches': { action: 'project.branch-delete', id: at() },
+  'POST /api/v1/projects/:id/lost-commits/:lost/seen': {
+    action: 'project.commits-seen',
+    id: at(),
+  },
   'POST /api/v1/projects/:id/hook': { action: 'project.hook-set', id: at() },
   'DELETE /api/v1/projects/:id/hook': { action: 'project.hook-remove', id: at() },
   'POST /api/v1/hooks/projects/:id/push': { action: 'project.hook-push', id: at() },

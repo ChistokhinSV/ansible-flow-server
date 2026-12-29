@@ -842,6 +842,46 @@ for (const [width, height] of SIZES)
     expect(found, `the inbox at ${width}px`).toEqual([]);
   });
 
+// R6T7-3: commits gone from the source, on the project's page: long subjects, and its two buttons.
+for (const [width, height] of SIZES)
+  test(`commits gone from the source at ${width}px${height === 720 ? ` x ${height}` : ''}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    const at = new Date(Date.now() - 3_600_000).toISOString();
+    const commit = { commit: 'c'.repeat(40), author: 'Dana Whitfield', at, savedBy: 'dana' };
+    await page.route('**/api/v2/projects/*/lost-commits', (route) =>
+      route.fulfill({
+        json: [
+          {
+            id: 'layout-lost',
+            branch: `change/${LONG_NAME}`,
+            at,
+            from: 'c'.repeat(40),
+            to: 'a'.repeat(40),
+            count: 12,
+            commits: [
+              { ...commit, subject: `Night fix of ${LONG_NAME}` },
+              { ...commit, commit: 'd'.repeat(40), subject: 'Time servers' },
+            ],
+            runs: { project: true },
+            waits: {
+              runs: [{ id: 'layout-run', number: 40, flow: LONG_NAME, waiting: true }],
+              drafts: [`flows/${LONG_NAME}.flow.yaml`],
+            },
+          },
+        ],
+      }),
+    );
+    await page.goto(stack.base + (stack.pages?.project ?? '/'));
+    const notice = page.getByRole('region', { name: 'Commits gone from the source' });
+    await expect(notice).toBeVisible({ timeout: 45_000 });
+    expect(await page.evaluate(look), `the notice at ${width}px`).toEqual([]);
+    await notice.getByRole('button', { name: 'Make a branch from them' }).click();
+    await expect(notice.getByLabel('Name of the branch')).toBeVisible();
+    expect(await page.evaluate(look), `its form at ${width}px`).toEqual([]);
+  });
+
 // AFS-226 (ADR-0040 §4): the dot on the menu: on the icon's corner in the open menu and in the
 // folded rail, and on the menu button of a phone. Inside its item, inside the window.
 for (const [width, how] of [

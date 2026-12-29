@@ -15,6 +15,8 @@ export const EVENTS = [
   // A schedule launched nothing at its time; a signed link's caller was refused.
   'schedule.refused',
   'link.refused',
+  // R6T7-3: a project's source no longer has commits it had (its managers, who saved them here).
+  'project.commits-lost',
   'test',
 ] as const;
 export type EventKind = (typeof EVENTS)[number];

@@ -19,12 +19,14 @@ import type { LaunchedThrough } from '../approvals/shapers';
 import { type AbsentHost, absentWords, type Gate, throughWords } from '../approvals/types';
 import type { Schema } from '../db/schema';
 import type { Logger } from '../log';
+import type { CommitsLost, LostWaits } from '../projects/lostTypes';
 import { type LostReason, type LostReport, lostWords, placeWords } from '../runs/contact';
 import { countsText, type OutcomeCount } from '../runs/counts';
 import { summaryPlain } from '../runs/summaries';
 import { STATE_WORDS } from '../runs/words';
 import type { CertificateInfo } from '../tls/certificates';
 import type { Channel, Message } from './channels';
+import { tellCommitsLost } from './commitsLost';
 import { saidWhy, tell, tellAdministrators, untoldWords } from './instead';
 import { type NotLaunched, tellNotLaunched } from './notLaunched';
 import {
@@ -1015,6 +1017,20 @@ export class Notifier {
       tellNotLaunched(
         this.db,
         told,
+        (path) => this.link(path),
+        (kind, extra) => this.envelope(kind, extra),
+      ),
+    );
+  }
+
+  /** R6T7-3: a project's source no longer has commits it had. */
+  commitsLost(project: string, lost: CommitsLost, waits: LostWaits): void {
+    this.track('project.commits-lost', () =>
+      tellCommitsLost(
+        this.db,
+        project,
+        lost,
+        waits,
         (path) => this.link(path),
         (kind, extra) => this.envelope(kind, extra),
       ),

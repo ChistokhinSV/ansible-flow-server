@@ -89,6 +89,15 @@ Push hook**, administrators):
 A push told while the server is looking at the source is looked for right after, so the newest push is
 always the one it ends at. The same holds for a look you ask for and for a launch of the newest commit.
 
+**When the source has lost commits** (a forced push, or a git server put back to an older copy), the
+project follows it and says so: its page, the inbox and mail of those with `rw`, and the audit log
+name the branch, how many commits are gone, who made them and what waits for them. The server keeps
+them for 90 days (at most 20 such notices per project): **Make a branch from them** gets them back.
+Until somebody presses **I have read this**, schedules, signed links and service accounts start no
+real run of the older state; check runs, and runs a person starts, go on. A rebase or a squash that
+brings the same changes, and a side branch that nothing here uses, are not told. A new address whose
+repository lacks commits the project has asks first.
+
 ## Git: clone, fetch and push through the server
 
 Every project — hosted or mirrored — has a Git HTTP address on this server (shown with a **Copy**

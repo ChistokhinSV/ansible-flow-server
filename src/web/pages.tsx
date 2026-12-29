@@ -12,6 +12,7 @@ import {
   WorkspaceAccess,
 } from './access';
 import {
+  ApiError,
   api,
   type Branch,
   type FlowChanges,
@@ -30,6 +31,7 @@ import { Missing, MissingProject, NotRead, notRead } from './help';
 import { ProjectHistory } from './history';
 import { LaunchConfigsSection } from './launch';
 import { LiveStream } from './liveStream';
+import { LostCommits, loseQuestion } from './lostCommits';
 import { Link, navigate } from './router';
 import { RunList, RunWords } from './runs';
 import {
@@ -1053,10 +1055,23 @@ function SourceAddress({
       submit="Change the address and look"
       onSubmit={async () => {
         if (url.trim() === project.gitUrl) refuse('gitUrl', 'This is the address already.');
-        await api.changeProject(project.id, {
+        const change = {
           gitUrl: url.trim(),
           ...(elsewhere ? { gitCredential: credential || null } : {}),
-        });
+        };
+        try {
+          await api.changeProject(project.id, change);
+        } catch (e) {
+          if (!(e instanceof ApiError) || e.code !== 'commits_lost' || !e.details.lost) throw e;
+          if (
+            !(await ask(loseQuestion(e.details.lost), {
+              yes: 'Change the address all the same',
+              danger: true,
+            }))
+          )
+            return;
+          await api.changeProject(project.id, { ...change, acceptLostCommits: true });
+        }
         onSaved();
       }}
     >
@@ -1656,6 +1671,10 @@ export function ProjectPage({
     async () => (id && repository ? api.pushes(id) : []),
     [id, project?.commit, repository],
   );
+  const lost = useLoad(
+    async () => (id && repository ? api.lostCommits(id) : []),
+    [id, project?.commit, project?.sync.at, repository],
+  );
   const runs = useLoad(async () => (id ? api.runs({ project: id, limit: RUNS_SHOWN }) : []), [id]);
   const flows = useLoad(
     async () => (id ? api.flows(id) : ({ flows: [] } as FlowList)),
@@ -1846,6 +1865,18 @@ export function ProjectPage({
         base={base}
         quiet={tab === 'settings' && !project.hosted}
       />
+      {!!lost.data?.length && (
+        <LostCommits
+          lost={lost.data}
+          project={project}
+          mayChange={mayPush}
+          all={tab === 'branches'}
+          onChanged={() => {
+            lost.reload();
+            branchList.reload();
+          }}
+        />
+      )}
       {looked && (
         <p className={looked.ok ? 'notice' : 'notice error'} role="status">
           {/* AFS-150: on Settings the reason is under Last look: said there only. */}

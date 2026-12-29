@@ -426,6 +426,22 @@ export const ROUTES: Record<string, RouteDoc> = {
     "Delete a branch (?name=, ?force=true for one with commits not on the project's branch)",
     json(ANSWERS.branchChanged),
   ),
+  'GET /api/v1/projects/:id/lost-commits': S(
+    'Projects',
+    'signed in',
+    P,
+  )(
+    "Commits the project's source no longer has (kept here for a while), the newest first",
+    json(ANSWERS.commitsLost),
+  ),
+  'POST /api/v1/projects/:id/lost-commits/:lost/seen': S(
+    'Projects',
+    'signed in',
+    P,
+  )(
+    'Says that somebody read it: real runs that nobody starts by hand go on',
+    json(ANSWERS.commitsLostOne),
+  ),
   'GET /api/v1/projects/:id/pushes': S(
     'Projects',
     'signed in',
@@ -2282,6 +2298,8 @@ const NEEDS: Record<string, Who> = {
   'GET /api/v1/projects/:id/branches': 'can see',
   // AFS-206: the pushes' messages and authors are the repository's: ro on it, as History.
   'GET /api/v1/projects/:id/pushes': 'ro',
+  'GET /api/v1/projects/:id/lost-commits': 'ro',
+  'POST /api/v1/projects/:id/lost-commits/:lost/seen': 'rw on the workspace',
   'GET /api/v1/projects/:id/flows': 'can see',
   'GET /api/v1/projects/:id/access': 'can see',
   'GET /api/v1/projects/:id/flows/view': 'ro',

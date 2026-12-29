@@ -27,6 +27,7 @@ import { BranchRefused, createBranch, deleteBranch, listBranches } from './branc
 import { FLOW_FILE, FlowError, flowInventoryOf, ProjectFlows, withRepo } from './flows';
 import { type Git, GitError, gitUrlProblem, refProblem, sshHost, unlessClosed } from './git';
 import type { Library } from './library';
+import { WouldLose } from './lost';
 import { missingFiles } from './notHeld';
 import {
   addSampleLaunchConfigs,
@@ -126,6 +127,8 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
           return reply
             .code(e.code === 'not_found' ? 404 : 409)
             .send({ error: e.code, message: e.message, ...e.details });
+        if (e instanceof WouldLose)
+          return reply.code(409).send({ error: 'commits_lost', message: e.message, lost: e.lost });
         // A source that refused a branch change: its reason, without what git said around it.
         if (e instanceof GitError)
           return reply.code(400).send({ error: 'source_refused', message: e.message });
@@ -439,6 +442,7 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
     gitRef?: string;
     pollSeconds?: number;
     library?: boolean;
+    acceptLostCommits?: boolean;
   };
   app.patch<WithId & { Body: ProjectChangeBody }>(
     '/api/v1/projects/:id',
@@ -453,6 +457,8 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
           gitRef: text(200, 1),
           pollSeconds: { type: 'integer', minimum: 0 },
           library: { type: 'boolean' },
+          // R6T7-3: the caller knows that the new address has not all the commits.
+          acceptLostCommits: { type: 'boolean' },
         }),
       },
     },
@@ -466,13 +472,32 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
           error: 'forbidden',
           message: 'Only an administrator makes a project a library',
         });
+      const { acceptLostCommits, ...change } = request.body;
+      let accepted: WouldLose['lost'] = [];
       const changed = await updateProject(
         db,
         request.params.id,
-        request.body,
+        change,
         deps.allowLocal,
-        missingBranch,
+        async (next) => {
+          const missing = change.gitRef !== undefined ? await missingBranch(next) : undefined;
+          if (missing) return missing;
+          const now = await getProject(db, next.id);
+          if (!next.gitUrl || !now || now.gitUrl === next.gitUrl) return undefined;
+          accepted = await deps.sync
+            .auth(next)
+            .then((auth) => deps.sync.lost.wouldLose(now, next.gitUrl as string, auth))
+            .catch((e) => {
+              // One that does not answer: the project says why, as before.
+              if (!(e instanceof GitError)) throw e;
+              return [];
+            });
+          if (accepted.length && !acceptLostCommits) throw new WouldLose(accepted);
+          return undefined;
+        },
       );
+      if (change.gitUrl !== undefined || change.gitCredential !== undefined)
+        deps.sync.lost.changedBy(changed.id, me.login, accepted);
       request.log.info({ by: me.login, project: changed.key }, 'Project changed');
       // A new source or branch is looked at right away.
       const moved =
@@ -597,6 +622,39 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
     if (!signedIn(request, reply)) return reply;
     return (await deps.sync.sync(request.params.id)) ?? reply.code(404).send(NO_PROJECT);
   });
+
+  app.get<WithId>('/api/v1/projects/:id/lost-commits', { schema: ID }, async (request, reply) => {
+    // ro on the workspace: checked before (api/catalog.ts).
+    if (!signedIn(request, reply)) return reply;
+    if (!(await getProject(db, request.params.id))) return reply.code(404).send(NO_PROJECT);
+    return deps.sync.lost.list(request.params.id);
+  });
+
+  app.post<{ Params: { id: string; lost: string } }>(
+    '/api/v1/projects/:id/lost-commits/:lost/seen',
+    {
+      schema: {
+        params: {
+          type: 'object',
+          properties: { id: text(64, 1), lost: text(64, 1) },
+          required: ['id', 'lost'],
+        },
+      },
+    },
+    async (request, reply) => {
+      // rw on the workspace: checked before (api/catalog.ts).
+      const me = signedIn(request, reply);
+      if (!me) return reply;
+      const { id, lost } = request.params;
+      const seen = await deps.sync.exclusive(id, () => deps.sync.lost.see(id, lost, me.login));
+      if (!seen)
+        return reply
+          .code(404)
+          .send({ error: 'not_found', message: 'No such notice: the commits may be back' });
+      request.auditDetail = { branch: seen.branch, was: seen.from, commits: String(seen.count) };
+      return seen;
+    },
+  );
 
   app.get<WithId>('/api/v1/projects/:id/branches', { schema: ID }, async (request, reply) => {
     if (!signedIn(request, reply)) return reply;

@@ -38,6 +38,8 @@ outcomes; editors (`rw` on the flow) add, edit, pause and delete schedules, and 
   [Who may decide](approvals.md#who-may-decide)).
 - **Scenarios**: when its operation says **Real runs need passing scenarios**, a real fire whose
   commit's [scenarios](scenarios.md) did not pass in Ansible is refused.
+- **Commits lost at the source**: when the project's branch went back to an older state, a real fire is
+  refused until somebody has [read the notice](workspaces-and-projects.md#keeping-an-external-repository-in-sync).
 - **When it launches nothing**: a schedule that is refused, fails to launch or is turned off is told
   to its owner and to those the operation tells of a failed run, once for a reason
   ([notifications](notifications.md)), and stays in their [inbox](inbox-and-navigation.md) until it

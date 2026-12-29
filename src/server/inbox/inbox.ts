@@ -10,6 +10,8 @@ import type { ApprovalLists } from '../approvals/routes';
 import type { Schema } from '../db/schema';
 import { summarizeFlow } from '../flows';
 import type { Git } from '../projects/git';
+import { allLost } from '../projects/lost';
+import { lostWords } from '../projects/lostTypes';
 import { contactOf, type LostReason, partWayHosts } from '../runs/contact';
 import type { RunQueue } from '../runs/queue';
 import { pauseTitle } from '../runs/words';
@@ -290,6 +292,24 @@ export async function inboxFor(
   // R3T7-2: schedules and signed links whose newest try launched nothing.
   items.push(...(await notLaunchedItems(db, who, now, places, levelOn, reads)));
 
+  // R6T7-3: commits a project's source no longer has, to who may say that they read it (then it is
+  // read for everybody: real runs that nobody starts by hand waited for that).
+  for (const [id, lost] of await allLost(db)) {
+    const place = places.get(id);
+    if (!place || !(who.admin || access.onWorkspace(place.workspace.id) === 'rw')) continue;
+    for (const l of lost)
+      if (!l.seen)
+        items.push({
+          kind: 'commits-lost',
+          id: l.id,
+          ...place,
+          title: `${place.project.name}: ${lostWords(l)}`,
+          since: l.at,
+          verbs: ['open'],
+          commitsLost: l,
+        });
+  }
+
   // Drafts the asker changed and nobody saved, and whether their flow moved on since.
   const drafts = await draftsOf(deps, who, places, levelOn, reads);
   items.push(...drafts.items);
@@ -386,6 +406,7 @@ export async function inboxFor(
     'twice',
     'contact',
     'failed',
+    'commits-lost',
     'not-launched',
     'inventory',
     'certificate',

@@ -31,6 +31,7 @@ import {
 import { commentedSources, namesIndex } from '../inventory/ansibleNames';
 import { type Git, GitError, NO_BRANCH, refProblem, type TreeEntry } from '../projects/git';
 import { followLinks } from '../projects/links';
+import { heldWords, unseenOn } from '../projects/lost';
 import { missingFiles } from '../projects/notHeld';
 import { getProject } from '../projects/store';
 import type { ProjectSync } from '../projects/sync';
@@ -128,6 +129,11 @@ export interface LaunchRequest {
   devices?: string[];
   /** AFS-422: nobody is there to confirm such a pick (a signed link): it is refused. */
   unattended?: boolean;
+  /**
+   * R6T7-3: nobody starts it by hand (a schedule, a signed link, a service account): a real run of
+   * a branch whose source lost commits is held until somebody has read that. Set by the server.
+   */
+  automatic?: boolean;
   /**
    * AFS-426: read the operation's dynamic workspace inventory again before the run, for a device
    * just added to its source; else the run takes its newest good answer.
@@ -262,6 +268,8 @@ export interface LaunchForm {
   mode: RunMode;
   /** The flow's inputs as a form shows them, starting with the configuration's values. */
   fields: FormField[];
+  /** R6T7-3: the branch's source lost commits, and nobody has read that yet: how many. */
+  commitsLost?: { branch: string; count: number };
   inventory?: string;
   /** AFS-424: the workspace inventory a run gets. */
   workspaceInventory?: InventoryAtLaunch;
@@ -315,11 +323,11 @@ export type Prepared =
       /**
        * AFS-45: 409 when the only thing in the way is "Real runs need passing scenarios" (the
        * flow's scenarios at this commit did not pass in Ansible); else the problems are the
-       * launch's own (422).
+       * launch's own (422). R6T7-3: 409 too for a held automatic run.
        */
       status?: 409;
       /** AFS-422: the pick only partly survives: the devices are confirmed first. */
-      error?: 'confirm_devices';
+      error?: 'confirm_devices' | 'commits_lost';
     };
 
 /** The answer's status for a launch that cannot go: 409 for scenarios, else 422. */
@@ -546,8 +554,10 @@ export async function prepareLaunch(
     flow.doc,
     await insideSteps(deps.git, project.id, commit, config.flowFile, flow.doc),
   );
+  const lost = pinned ? undefined : await unseenOn(deps.db, project.id, ref ?? project.gitRef);
   const form: LaunchForm = {
     commit,
+    ...(lost ? { commitsLost: { branch: lost.branch, count: lost.count } } : {}),
     ...(pinned ? {} : { ref: ref ?? project.gitRef }),
     flow: flowOf(flow.doc, config.flowFile),
     mode,
@@ -686,6 +696,14 @@ export async function prepareLaunch(
         ? [...problems, { field: 'scenarios', message: scenarios.message }]
         : problems,
       form,
+    };
+  if (lost && mode === 'real' && request.automatic)
+    return {
+      ok: false,
+      problems: [{ message: heldWords(lost) }],
+      form,
+      status: 409,
+      error: 'commits_lost',
     };
   if (scenarios)
     return {

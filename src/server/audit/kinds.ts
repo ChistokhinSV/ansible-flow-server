@@ -108,6 +108,8 @@ export const AUDIT_ACTION_WORDS: Record<string, string> = {
   'project.branch-create': 'made a branch',
   'project.branch-delete': 'deleted a branch',
   'project.change': 'changed a project',
+  'project.commits-lost': 'noticed commits gone from the source',
+  'project.commits-seen': 'read the notice of commits gone from the source',
   'project.create': 'added a project',
   'project.delete': 'deleted a project',
   'project.awx-import': 'imported from AWX',
