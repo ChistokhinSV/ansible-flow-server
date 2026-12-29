@@ -602,6 +602,208 @@ describe('the devices the steps reach on their own', () => {
     expect(await own('ios')).toMatch(/the group ios sets/);
   });
 
+  describe('names that only the code of the run has', () => {
+    type Def = { scope: { kind: string; group?: string }; value?: string; template?: string };
+    const def = (text: string, group?: string): Def[] => [
+      {
+        scope: { kind: 'group', ...(group ? { group } : {}) },
+        ...(/\{[{%]/.test(text) ? { template: text } : { value: text }),
+      },
+    ];
+    const GROUPS = {
+      alt_ip: def('192.0.2.9', 'alt'),
+      ansible_ssh_common_args: def('-o HostKeyAlgorithms=+ssh-rsa -oConnectTimeout=5 -C', 'old'),
+    };
+    /** Why a run is refused; empty: it runs. */
+    const reach = async (
+      doc: string,
+      vars: Record<string, string>,
+      files: Record<string, string> = {},
+      more = {},
+      inputs: Record<string, unknown> = {},
+    ) =>
+      (
+        await stepDevicesOf({
+          doc: parse(doc) as FlowDocument,
+          inputs: { devices: ['fw-01'], where: 'alt', ...inputs },
+          inventory: async () => INVENTORY,
+          read: async (path: string) => files[path],
+          files: async () => Object.keys(files),
+          reading: async () => ({
+            unread: [],
+            defs: {
+              ...GROUPS,
+              ...Object.fromEntries(Object.entries(vars).map(([n, v]) => [n, def(v, 'all')])),
+            },
+            parents: {},
+          }),
+          ...more,
+        })
+      )
+        .map((u) => u.unknown ?? u.hosts.join())
+        .join('; ');
+    const host = (name: string) => ({ ansible_host: `{{ ${name} | default(mgmt_ip) }}` });
+    /** The first step as this module, with these keywords. */
+    const step = (ref: string, params: string, keywords = '') =>
+      HELLO.replace(
+        PING,
+        `    ref: ${ref}\n    params: ${params}\n${keywords ? `    keywords: ${keywords}\n` : ''}`,
+      );
+    const roleReach = (tasks: string, vars: Record<string, string>) =>
+      reach(ROLE, vars, { 'roles/backup/tasks/main.yml': tasks });
+    const playbook = async (text: string, vars: Record<string, string>) => {
+      const got = await readPlaybook(
+        async (path) => (path === 'pb/a.yml' ? text : undefined),
+        'pb/a.yml',
+        async () => [],
+      );
+      if (got.refused.length) return got.refused.join('; ');
+      const { sets, ways, groupBys, loopTexts } = got;
+      return reach(HELLO, vars, {}, { sets, ways, groupBys, loopTexts });
+    };
+
+    it('what the run keeps of a step, under the name its code gives it (R5T2-1, R5T2-3)', async () => {
+      const out = HELLO.replace(
+        'title: Check the host answers\n',
+        'title: Check the host answers\n  outputs: {addr: {type: string}}\n',
+      );
+      expect(await reach(HELLO, host('ping_result.stdout'))).toMatch(
+        /builds ansible_host from ping_result, which the run sets/,
+      );
+      expect(await reach(HELLO, { ansible_connection: '{{ ping_result.stdout }}' })).toMatch(
+        /builds ansible_connection from ping_result, which the run sets/,
+      );
+      expect(await reach(out, host('afd_ping__addr'))).toMatch(
+        /from afd_ping__addr, which the run/,
+      );
+      const way = '{vars: {ansible_connection: "{{ facts_result.x }}"}}';
+      expect(await reach(step('ansible.builtin.ping', '{}', way), {})).toMatch(
+        /sets ansible_connection from facts_result, which the run sets/,
+      );
+      // Names the code has of its own say nothing of a device.
+      for (const vars of [{}, host('mgmt_ip'), { ansible_host: '{{ afd_repo_root }}' }])
+        expect(await reach(out, vars)).toBe('');
+    });
+
+    it('a fact that is kept is read from ansible_facts (R5T2-3)', async () => {
+      const kept = (more: string) => step('ansible.builtin.set_fact', `{alt: "{{ x }}"${more}}`);
+      const reads = ['ansible_facts.alt', "ansible_facts['alt']", "ansible_facts.get('alt')"];
+      for (const read of [...reads, 'ansible_facts | dict2items', 'ansible_facts[where2]']) {
+        expect(await reach(kept(', cacheable: true'), host(read)), read).toMatch(
+          /from ansible_facts\.alt, which the run sets/,
+        );
+        expect(await reach(kept(', cacheable: false'), host(read)), read).toBe('');
+        expect(await reach(kept(''), host(read)), read).toBe('');
+      }
+      const line = '- set_fact: alt={{ x }} cacheable=yes\n';
+      const map = '- set_fact: {ansible_alt: "{{ x }}", cacheable: true}\n';
+      const all =
+        '- set_fact: {alt: "{{ x }}"}\n  module_defaults: {set_fact: {cacheable: true}}\n';
+      for (const tasks of [line, map, all]) {
+        const from = /from ansible_facts\.alt, which the run sets/;
+        expect(await roleReach(tasks, host('ansible_facts.alt')), tasks).toMatch(from);
+        const text = `- hosts: all\n  tasks:\n${tasks.replace(/^(?=.)/gm, '    ')}`;
+        expect(await playbook(text, host('ansible_facts.alt')), tasks).toMatch(from);
+        // What the device says of itself stays its own.
+        expect(await roleReach(tasks, host('ansible_facts.fqdn')), tasks).toBe('');
+      }
+    });
+
+    it('module_defaults count as what the task is given (R5T2-2)', async () => {
+      const vars = host('alt_ip');
+      const chosen = /group chosen by the input where|builds ansible_host from alt/;
+      const group = '{module_defaults: {ansible.builtin.group_by: {key: "{{ where }}"}}}';
+      const facts = '{module_defaults: [{set_fact: {alt_ip: "{{ where }}"}}]}';
+      expect(await reach(step('ansible.builtin.group_by', '{}', group), vars)).toMatch(chosen);
+      expect(await reach(step('set_fact', '{}', facts), vars)).toMatch(chosen);
+      expect(await reach(step('group_by', '{}', group.replace('where', 'os')), vars)).toBe('');
+      expect(await reach(step('ping', '{}', '{module_defaults: "{{ x }}"}'), {})).toMatch(
+        /module_defaults are known only when it runs/,
+      );
+      const play = (head: string, tasks: string) => `- hosts: all\n${head}  tasks:\n${tasks}`;
+      const by = '{group_by: {key: "{{ where }}"}}';
+      const onPlay = play(`  module_defaults: ${by}\n`, '    - group_by:\n');
+      const onBlock = play('', `    - module_defaults: ${by}\n      block: [{group_by: {}}]\n`);
+      const onList = play(`  module_defaults: [{group/net: {}}, ${by}]\n`, '    - group_by:\n');
+      for (const text of [onPlay, onBlock, onList])
+        expect(await playbook(text, vars), text).toMatch(chosen);
+      expect(await roleReach(`- group_by:\n  module_defaults: ${by}\n`, vars)).toMatch(chosen);
+      const file = play(
+        '  module_defaults: {include_vars: {file: "{{ where }}.yml"}}\n',
+        '    []\n',
+      );
+      expect(await playbook(file, vars)).toMatch(/include_vars names its file only when it runs/);
+      // Ordinary ones.
+      for (const given of [
+        '{uri: {timeout: 10}, group/cisco.ios.ios: {provider: "{{ cli }}"}}',
+        '{group_by: {key: patched}, include_vars: {name: site}}',
+      ])
+        expect(await playbook(play(`  module_defaults: ${given}\n`, '    - ping:\n'), vars)).toBe(
+          '',
+        );
+    });
+
+    it('a fixed choice and a word that is no variable stay (R5T2-5)', async () => {
+      const old = step('ansible.builtin.group_by', '{key: old}');
+      expect(await reach(old, {})).toBe('');
+      const withArgs = (args: string) => ({
+        reading: async () => ({
+          unread: [],
+          defs: { ansible_ssh_common_args: def(args, 'old') },
+          parents: {},
+        }),
+      });
+      for (const args of [
+        '-o HostName=192.0.2.9',
+        '-J hop',
+        '-o ProxyCommand="nc 192.0.2.9 22"',
+        '-o "Port 2022"',
+        '-F other.cfg',
+        '-oStrictHostKeyChecking=no 192.0.2.9',
+        '-o ConnectTimeout={{ x }}',
+      ])
+        expect(await reach(old, {}, {}, withArgs(args)), args).toMatch(
+          /the group old sets ansible_ssh_common_args/,
+        );
+      expect(
+        await reach(
+          step('ansible.builtin.group_by', '{key: "{{ where }}"}'),
+          {},
+          {},
+          {},
+          { where: 'old' },
+        ),
+      ).toMatch(/the group old sets ansible_ssh_common_args/);
+
+      const tasks =
+        '- command: x\n  register: version\n- debug: {msg: x}\n  loop: [1]\n- set_fact: {alt: "{{ x }}"}\n';
+      for (const value of [
+        "{{ 'ssh' if ansible_version.full is version('2.9', '>=') else 'paramiko' }}",
+        '{% for item in nets %}{{ item }}{% endfor %}',
+        '{%- for item in nets if item is not version -%}{{ item.x }}{%- else -%}b{%- endfor -%}',
+        '{{ nets | alt | join(alt=1) }}',
+      ]) {
+        expect(await roleReach(tasks, { ansible_connection: value }), value).toBe('');
+        expect(await roleReach(tasks, { ansible_host: value }), value).toBe('');
+      }
+      for (const value of [
+        '{{ version.stdout }}',
+        "{{ x is version(version.stdout, '>=') }}",
+        '{{ alt | version }}',
+        '{% for item in item %}{{ item }}{% endfor %}',
+        '{% for a in nets %}{% endfor %}{{ item }}',
+        '{% for item in nets %}{% else %}{{ item }}{% endfor %}',
+        '{% for item in nets %}{% endfor %}{{ item }}',
+        '{# {% for alt in nets %} #}{{ alt }}{# {% endfor %} #}',
+        "{% for alt in nets %}{{ lookup('vars', 'alt') }}{% endfor %}",
+        '{% if a %}{% for item in nets %}{% endfor %}{% else %}{{ item }}{% endif %}',
+      ])
+        expect(await roleReach(tasks, { ansible_host: value }), value).toMatch(
+          /which the run sets/,
+        );
+    });
+  });
+
   it('a limit narrows where a step runs, never where it delegates', async () => {
     const uses = [...(await reached(TARGET('core'))), ...(await reached(DELEGATE('sw-core-01')))];
     expect(withinLimit(uses, ['fw-01', 'sw-edge-01']).map((u) => u.hosts)).toEqual([

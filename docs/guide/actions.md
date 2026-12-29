@@ -94,7 +94,10 @@ main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when i
   input's name. The `group_vars` and `host_vars` beside a wrapped playbook, and beside each playbook
   it imports, are held to the same rule as the inventory's. A `group_by` whose group an input names
   is refused when that group sets an address or the way to a device; one by the device's facts is
-  fine. A step whose devices only the run can
+  fine, and so is one written out whose group has fixed ssh arguments that only say how to talk to a
+  device (key algorithms, timeouts, host key checks). What `module_defaults` gives a task counts as
+  written on it, and what a run keeps of a step (`<step>_result`, `afd_<step>__<output>`, a cached
+  fact) as something the run sets. A step whose devices only the run can
   tell (a template that is not one of the inputs, a pattern, a group of a dynamic inventory, a role
   the repository does not have, `add_host`, `include_vars` of a file named by anything but the
   host's facts, variable files of a role encrypted as a whole) is refused with the reason: name the host in the flow or

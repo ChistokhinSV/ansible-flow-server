@@ -9,7 +9,7 @@ import posix from 'node:path/posix';
 import type { FlowDocument, FlowNode } from '@ansible-flow/core/flow/types';
 import type { RunSummary } from '@ansible-flow/core/run/events';
 import {
-  type Document,
+  Document,
   isAlias,
   isMap,
   isScalar,
@@ -26,8 +26,11 @@ import { patternWords } from './hostNames';
 import {
   type Assigned,
   assign,
+  defaultsOf,
+  factName,
   type GroupBy,
   groupNames,
+  keepsFacts,
   textOf,
   WAY,
   type WaySet,
@@ -153,6 +156,7 @@ export async function readCode(
   const files = codeReader(read, code.why, { ...out, plays: [] }, out, listed);
   if (code.role) await files.role(code.role.name, code.why, code.role);
   if (code.tasks) await files.taskFile(posix.normalize(code.tasks), code.why);
+  files.end();
   return out;
 }
 
@@ -228,10 +232,9 @@ export async function readPlaybook(
         }
       : {}),
   };
-  await codeReader(read, path, out, undefined, listed).playbook(
-    posix.normalize(path),
-    `The playbook ${path}`,
-  );
+  const files = codeReader(read, path, out, undefined, listed);
+  await files.playbook(posix.normalize(path), `The playbook ${path}`);
+  files.end();
   return out;
 }
 
@@ -478,16 +481,69 @@ function codeReader(
       if (f === own || /^(\.(ya?ml|json)$|\/)/.test(f.startsWith(own) ? f.slice(own.length) : ''))
         await varFile(f, why);
   };
+  /** The facts of `set_fact` the code does not keep, and whether a `module_defaults` keeps all. */
+  const loose: [string, unknown][] = [];
+  let keepsAll = false;
+  /** R5T2-3: a fact that is kept is read as `ansible_facts.<name>` too. */
+  const facts = (fact: Node, args: Node | undefined, defaults: boolean) => {
+    const given = [plain(fact), args && plain(args)];
+    const kept = given.some(keepsFacts);
+    if (kept && defaults) keepsAll = true;
+    for (const own of given)
+      for (const [name, value] of typeof own === 'string'
+        ? [...own.matchAll(/(\w+)=/g)].map((m) => [m[1] ?? '', undefined] as const)
+        : Object.entries(own ?? {})) {
+        if (name === 'cacheable') continue;
+        if (kept) assign((code ?? out).sets, factName(name), value);
+        else loose.push([name, value]);
+      }
+  };
+  const end = () => {
+    if (keepsAll)
+      for (const [name, value] of loose) assign((code ?? out).sets, factName(name), value);
+  };
+  /**
+   * R5T2-2: `module_defaults` of a play, a block, a task or a role: each is what a task under it is
+   * given, so it is read as one.
+   */
+  const defaults = async (item: YAMLMap, file: string, where: string) => {
+    const given = files && (item.get('module_defaults', true) as Node | undefined);
+    if (!given) return;
+    const all = defaultsOf(plain(given));
+    if (!all) {
+      out.refused.push(`${where}: module_defaults are known only when it runs`);
+      return;
+    }
+    for (const [module, args] of all) {
+      const node = new Document(args).contents as Node | null;
+      if (!node) continue;
+      const task = new YAMLMap();
+      task.items.push(new Pair(new Scalar(module), node));
+      // Without a file it is no more than how the others are read.
+      const named = isMap(node)
+        ? ['file', 'dir', '_raw_params'].some((k) => node.has(k))
+        : module === 'include_vars';
+      if (module !== 'include_vars' || named) await effects(task, file, where, true);
+    }
+  };
   /** AFS-463: what a task of a step's own code changes for the tasks after it. */
   const changes = async (item: YAMLMap, file: string, where: string, at: (n: Node) => string) => {
     if (!files) return;
     addresses(item, at);
+    keywordWays(item, where);
+    await effects(item, file, where);
+    await defaults(item, file, where);
+    // A loop's variable has a value per turn.
+    if (!code) for (const name of loopsOf(item)) note(name);
+  };
+  /** What its module does to the tasks after it. `given`: by a `module_defaults`. */
+  const effects = async (item: YAMLMap, file: string, where: string, given = false) => {
     const fact = key(item, 'set_fact');
+    if (fact) facts(fact, item.get('args', true) as Node | undefined, given);
     const line = text(fact) ?? '';
     for (const [, name] of line.matchAll(/(\w+)=/g)) note(name ?? '');
     const oneLine = addressIn(line, true);
     if (line && fact) way('', fact, where, true);
-    keywordWays(item, where);
     if (oneLine)
       out.refused.push(`${where}: it sets ${oneLine}, so it may connect to another device`);
     const stats = key(item, 'set_stats');
@@ -508,14 +564,13 @@ function codeReader(
       const names = [grouped, ...(more ? [more] : [])].flatMap((n) => groupNames(plain(n)));
       // `args: "{{ given }}"`: any group.
       if (TEMPLATED.test(args)) names.push(args);
+      if (given && !isMap(grouped)) names.push(text(grouped) ?? '');
       (code ?? out).groupBys?.push({ names, at: where });
     }
     for (const p of item.items)
       if (/^(loop|with_\w+)$/.test(text(p.key) ?? ''))
         for (const name of loopsOf(item))
           assign((code ?? out).loopTexts, name, plain(p.value as Node | null));
-    // A loop's variable has a value per turn.
-    if (!code) for (const name of loopsOf(item)) note(name);
     const vars = key(item, 'include_vars');
     if (vars !== undefined) await included(item, vars, file, where);
   };
@@ -687,6 +742,7 @@ function codeReader(
                 if (files) addresses(d, m.at);
                 keywordWays(d, at);
                 delegation(d, at);
+                await defaults(d, f, at);
               }
               if (n) await role(n, at);
             }
@@ -717,6 +773,7 @@ function codeReader(
         if (isMap(apply)) {
           delegation(merged(apply), where);
           keywordWays(merged(apply), where);
+          await defaults(merged(apply), file, where);
         } else if (apply !== undefined) out.refused.push(`${where}: apply that cannot be read`);
       }
       if (code) for (const name of loopsOf(item)) code.loops.add(name);
@@ -793,6 +850,7 @@ function codeReader(
       const item = merged(given);
       if (files) addresses(item, at);
       keywordWays(item, where);
+      await defaults(item, file, where);
       const imported = key(item, 'import_playbook');
       if (imported !== undefined) {
         const p = fileOf(imported, where, 'import_playbook');
@@ -839,13 +897,14 @@ function codeReader(
           if (isMap(r)) {
             delegation(r, at(r as Node));
             keywordWays(r, at(r as Node));
+            await defaults(r, file, at(r as Node));
           }
           if (n) await role(n, at(r as Node));
         }
     }
   };
 
-  return { playbook, role, taskFile };
+  return { playbook, role, taskFile, end };
 }
 
 /** The variables a task's loop sets, by its keywords. */
