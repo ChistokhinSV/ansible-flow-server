@@ -725,6 +725,8 @@ export interface RelaunchMay {
   change: boolean;
   /** Debug this failure. */
   debug: boolean;
+  /** R6T7-1: Change and run may keep the run's commit (absent: only who may change the flow). */
+  commit?: boolean;
   /** Why they may not run it again, in words. */
   why?: string;
 }

@@ -72,6 +72,7 @@ import type { RunHub } from '../runs/hub';
 import { runResults } from '../runs/outcomes';
 import { ACTIVE, type Run, type RunQueue, type RunState } from '../runs/queue';
 import { atMostOf, inventoryOf as formInventory, hostsAnswer, problemsOf } from './form';
+import { forLauncher, pinOf, ranPublished } from './pinned';
 import { flowSteps, progressOf, runLine } from './progress';
 import { scopedHosts, scopeRefusal } from './scope';
 import {
@@ -755,7 +756,12 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         !!access &&
         !!place &&
         (access.admin || atLeast(access.onFlow(place.workspace, place.project, place.file), 'rw'));
-      if ((ref || commit || dev) && !full)
+      const named =
+        !!commit &&
+        !ref &&
+        !dev &&
+        (commit === pinOf(action) || (await ranPublished(db, config.id, commit)));
+      if ((ref || commit || dev) && !full && !named)
         return reply.code(403).send({
           error: 'forbidden',
           message: 'Another branch or commit needs read and write on this flow',
@@ -768,7 +774,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       const at = bundle
         ? { commit: bundle.commit, ...(bundle.flowFile ? { flowFile: bundle.flowFile } : {}) }
         : { ...(ref ? { ref } : {}), ...(commit ? { commit } : {}) };
-      const prepared = await prepareLaunch(deps, config, at, false);
+      const prepared = await prepareLaunch(deps, forLauncher(config, action, full), at, false);
       const answer = await hostsAnswer(
         deps,
         config,

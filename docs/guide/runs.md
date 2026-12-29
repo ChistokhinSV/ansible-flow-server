@@ -29,7 +29,7 @@ launch form opens first. Change the operation later to run for real.
 | Setting             | What it sets                                                                                                                                                                                     |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **Flow**            | Path to `*.flow.yaml` in the project (flows with validation errors cannot launch)                                                                                                                |
-| **Branch / Commit** | Defaults to the newest commit on the project's branch; optionally pin a branch or commit                                                                                                         |
+| **Branch / Commit** | Defaults to the newest commit on the project's branch; optionally pin a branch or commit. An operation [published at one commit](actions.md) runs that one for who may not change its flow       |
 | **Inventory**       | Inventory path in the repository (defaults to what `ansible.cfg` configures)                                                                                                                     |
 | **Hosts from**      | A [workspace inventory](inventory.md#workspace-inventories) in place of the Inventory path (shown when the workspace has one); each run keeps the version it started with                        |
 | **Environment**     | Workspace [execution environment](environments.md) or image (defaults to the server default)                                                                                                     |
@@ -517,8 +517,10 @@ different hosts (chosen by name or by reason) go side by side.
 
 **Rules**: every **Run again** validates against the operation **as it stands now**
 (current credentials and environment). **A run whose operation was deleted cannot run
-again** — launch from an active operation instead. Re-running a run of another branch or commit
-than the operation names, or a dev run, requires `rw` on the flow.
+again** — launch from an active operation instead. Who may run an operation, or was given
+its published form, runs its runs again at the commit they ran: the one the operation or its
+publication names, or one it was published at before. A run of any other branch or commit, or a dev
+run, requires `rw` on the flow. **Change and run…** keeps the run's commit and hosts in the same way.
 
 **The whole inventory, or no run**: Ansible itself only warns when it cannot read an inventory to its
 end, and goes on without the hosts after the mistake. The server does not: such a run ends before its

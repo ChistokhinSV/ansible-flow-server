@@ -40,6 +40,8 @@ import {
 interface Takes {
   pinned?: string;
   branch: string;
+  /** R6T7-2: the commit its publication is pinned to, which a schedule does not follow. */
+  published?: { title: string; commit: string };
 }
 
 const RESULT_TONE: Record<string, string> = {
@@ -384,7 +386,7 @@ function ScheduleForm({
         pattern={COMMIT_PATTERN}
         title={COMMIT_TITLE}
         spellCheck={false}
-        hint={`As shown here (12 digits) or in full. Empty: ${takes.pinned ? `the operation's pinned commit (${takes.pinned.slice(0, 12)})` : `the newest commit of ${takes.branch} when it fires`}.`}
+        hint={`As shown here (12 digits) or in full. Empty: ${takes.pinned ? `the operation's pinned commit (${takes.pinned.slice(0, 12)})` : `the newest commit of ${takes.branch} when it fires`}.${takes.published ? ` “${takes.published.title}” is published at ${takes.published.commit.slice(0, 12)}: give that commit to run only what is published.` : ''}`}
       />
       {fields.length > 0 && (
         <fieldset>
@@ -709,6 +711,14 @@ export function SchedulesSection({
                 <>
                   , newest commit of <code>{takes.branch}</code>
                 </>
+              )}
+              {takes.published && (s.commit ?? takes.pinned) !== takes.published.commit && (
+                <span className="muted" data-schedule-unpublished>
+                  {' '}
+                  · not held to the published commit{' '}
+                  <code>{takes.published.commit.slice(0, 12)}</code> “{takes.published.title}” runs
+                  {s.commit ? '' : ': to run that one, name it as this schedule’s pinned commit'}
+                </span>
               )}
               {Object.keys(s.inputs).length > 0 && (
                 <div data-schedule-inputs>

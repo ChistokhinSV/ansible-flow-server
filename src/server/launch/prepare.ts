@@ -199,6 +199,8 @@ export interface PreparedLaunch {
   limitHosts?: string[];
   /** The launch named fewer devices than it would run on. */
   narrowed?: true;
+  /** R6T7-1: its commit is the one the operation is published at now, or not; absent: at none. */
+  publication?: 'pinned' | 'other';
   /** A step runs on the controller: a limit of chosen devices needs localhost beside them. */
   needsController?: true;
   /** A step runs on the controller, which neither the inventory nor the launch names as a device. */
@@ -257,6 +259,8 @@ export type FormField = LaunchField & {
 };
 
 export interface LaunchForm {
+  /** R6T7-2: the publication and the commit it is pinned to: who may not change the flow runs that. */
+  published?: { title: string; commit: string };
   commit: string;
   ref?: string;
   flow: PreparedLaunch['flow'];
@@ -726,13 +730,13 @@ export async function prepareLaunch(
 
   // AFS-422: a wrapped playbook names its own hosts: the run is held to the picked devices.
   const targets = targetsOf(flow.doc, read.inputs);
-  const scoped = !!(
-    await deps.db
-      .selectFrom('launch_config')
-      .select('form_scope')
-      .where('id', '=', config.id)
-      .executeTakeFirst()
-  )?.form_scope;
+  const published = await deps.db
+    .selectFrom('launch_config')
+    .select(['form_scope', 'form_enabled', 'form_commit'])
+    .where('id', '=', config.id)
+    .executeTakeFirst();
+  const scoped = !!published?.form_scope;
+  const pin = published?.form_enabled ? published.form_commit : null;
   let tree: Promise<TreeEntry[]> | undefined;
   const treeOf = () => {
     tree ??= deps.git.tree(project.id, commit);
@@ -1012,6 +1016,7 @@ export async function prepareLaunch(
       ...(saved ? { saved } : {}),
       ...(route(config) ?? {}),
       ...(wrapped ?? {}),
+      ...(pin ? { publication: pin === commit ? ('pinned' as const) : ('other' as const) } : {}),
       ...(works && !starts ? { needsController: true as const } : {}),
       ...(aside ? { controllerSteps: true as const } : {}),
       ...(stepDevices.length ? { stepDevices, ...(limitedTo ? { limitedTo } : {}) } : {}),

@@ -346,6 +346,27 @@ describe('Change and run', () => {
       stepped: true,
       line: 'Filled in from run #41: unlike the operation, step by step. Run #41 ran on only edge-02: this launch runs on every host its limit takes.',
     });
+    // R6T7-1: a published form asks its hosts with none picked: the run's are, also when they are
+    // the operation's start value; which commit it is, the page says by the published one.
+    const published = {
+      ...form,
+      published: { title: 'Monthly rules', commit: 'b'.repeat(40) },
+      launchForm: {
+        limited: true,
+        fields: [{ name: 'devices', label: 'Firewalls', required: true, text: '' }],
+      },
+    };
+    expect(
+      fillFrom(
+        { ...from, mode: 'check', limit: 'edge', inputs: { devices: ['edge-01'] } },
+        published,
+        true,
+      ),
+    ).toEqual({
+      texts: { devices: 'edge-01' },
+      commit: 'b'.repeat(40),
+      line: 'Filled in from run #41: unlike the operation, commit bbbbbbbbbbbb; the input devices.',
+    });
     // Who may not pick a commit runs the configuration's, and is told.
     expect(fillFrom({ ...from, mode: 'check', limit: 'edge', inputs: {} }, form, false)).toEqual({
       texts: {},

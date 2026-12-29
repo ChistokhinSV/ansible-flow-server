@@ -137,7 +137,7 @@ function Takes({ config, project }: { config: LaunchConfig; project?: Project })
 export function fillFrom(
   run: Pick<Run, 'number' | 'mode' | 'commit' | 'limit' | 'inputs'> &
     Partial<Pick<Run, 'step' | 'hostLimit'>>,
-  form: Pick<LaunchForm, 'mode' | 'commit' | 'limit' | 'fields'>,
+  form: Pick<LaunchForm, 'mode' | 'commit' | 'limit' | 'fields' | 'launchForm' | 'published'>,
   mayPickCommit: boolean,
 ): {
   texts: Record<string, string>;
@@ -156,7 +156,9 @@ export function fillFrom(
       continue;
     }
     const text = valueText(run.inputs[f.name], f.type);
-    if (text !== f.text) texts[f.name] = text;
+    // R6T7-1: what its form asks starts with the form's own text (a host list: none picked).
+    const start = form.launchForm?.fields.find((a) => a.name === f.name)?.text ?? f.text;
+    if (text !== start) texts[f.name] = text;
   }
   const differs: string[] = [];
   const notes: string[] = [];
@@ -168,10 +170,12 @@ export function fillFrom(
   const commit = run.commit !== form.commit && mayPickCommit ? run.commit : undefined;
   if (commit) {
     differs.push(`commit ${short}`);
-    // R5T8-9: who has just saved the fix would run the old files again.
-    notes.push(
-      `The operation now runs commit ${form.commit.slice(0, 12)}: clear “Or a commit” to run that one.`,
-    );
+    // R5T8-9: who has just saved the fix would run the old files again. The line below says it of
+    // a published operation, with the way there.
+    if (!form.published)
+      notes.push(
+        `The operation now runs commit ${form.commit.slice(0, 12)}: clear “Or a commit” to run that one.`,
+      );
   } else if (run.commit !== form.commit)
     notes.push(`It runs commit ${form.commit.slice(0, 12)}; run #${run.number} ran ${short}.`);
   const names = Object.keys(texts);
@@ -197,6 +201,52 @@ export function fillFrom(
     ...(stepped ? { stepped: true as const } : {}),
     line: [head, ...notes].join(' '),
   };
+}
+
+/**
+ * R6T7-2: an operation pinned to a published commit: which commit this launch runs, that one or
+ * another, and for who may choose, the other one press away.
+ */
+function WhichCommit({
+  form,
+  asked,
+  mayChoose,
+  onCommit,
+}: {
+  form: LaunchForm;
+  /** The branch or commit typed; empty: the operation's own. */
+  asked: string;
+  mayChoose: boolean;
+  onCommit(commit: string): void;
+}) {
+  if (!form.published) return null;
+  const { title, commit } = form.published;
+  const own = form.commit === commit;
+  const other = own ? mayChoose && !!asked : mayChoose || !!asked;
+  return (
+    <p className="notice" role="status" data-which-commit={own ? 'published' : 'other'}>
+      {own ? (
+        <>
+          This runs <strong>the published commit</strong> <code>{commit.slice(0, 12)}</code>, the
+          one “{title}” runs.
+        </>
+      ) : (
+        <>
+          This runs commit <code>{form.commit.slice(0, 12)}</code>
+          {form.ref ? `, the newest of ${form.ref}` : ''}: <strong>not the published one</strong>. “
+          {title}”, and who may not change this flow, run <code>{commit.slice(0, 12)}</code>.
+        </>
+      )}
+      {other && (
+        <>
+          {' '}
+          <button type="button" className="link" onClick={() => onCommit(own ? '' : commit)}>
+            {own ? 'Run the newest commit instead' : 'Run the published commit instead'}
+          </button>
+        </>
+      )}
+    </p>
+  );
 }
 
 /** The choice of the environment chooser that asks for an image's name instead. */
@@ -1745,10 +1795,15 @@ export function LaunchConfigPage({
     () => new URLSearchParams(window.location.search).get('from') ?? undefined,
     [],
   );
-  const source = useLoad(
-    async () => (fromRun ? await api.run(fromRun).catch(() => undefined) : undefined),
-    [fromRun],
-  ).data;
+  const source = useLoad(async () => {
+    if (!fromRun) return undefined;
+    const [run, offer] = await Promise.all([
+      api.run(fromRun).catch(() => undefined),
+      // R6T7-1: who may not pick a commit keeps the run's when it was a published one.
+      api.relaunchOffer(fromRun).catch(() => undefined),
+    ]);
+    return run && { ...run, keepsCommit: !!offer?.may?.commit };
+  }, [fromRun]).data;
   const [filledFrom, setFilledFrom] = useState<string>();
   const filled = useRef(false);
   const accessKnown = me.admin || !!access;
@@ -1756,7 +1811,9 @@ export function LaunchConfigPage({
     if (filled.current || !source || !form.data || !config.data || !accessKnown) return;
     filled.current = true;
     const mayPick =
-      me.admin || (!!access && atLeast(flowLevel(access, config.data.flowFile), 'rw'));
+      me.admin ||
+      (!!access && atLeast(flowLevel(access, config.data.flowFile), 'rw')) ||
+      !!source.keepsCommit;
     const plan = fillFrom(source, form.data, mayPick);
     setFilledStart({
       texts: plan.texts,
@@ -2393,8 +2450,10 @@ export function LaunchConfigPage({
       )}
       {c.flowGone && (
         <p className="notice warn" role="status">
-          {c.flowGone}: it cannot be launched until the flow is back, or the operation is pointed at
-          another flow.
+          {c.flowGone}:{' '}
+          {c.formGoesOn
+            ? `launches and schedules of the branch do not start until the flow is back, or the operation is pointed at another flow. Its published form and signed links go on: they run commit ${c.formGoesOn.slice(0, 12)}, which has the flow.`
+            : 'it cannot be launched until the flow is back, or the operation is pointed at another flow.'}
         </p>
       )}
       {/* The Launch tab says it in place of its form. */}
@@ -2426,6 +2485,7 @@ export function LaunchConfigPage({
           takes={{
             ...(c.commit ? { pinned: c.commit } : {}),
             branch: c.gitRef ?? project.data.gitRef,
+            ...(form.data?.published ? { published: form.data.published } : {}),
           }}
           mayManage={mayManage}
           me={me}

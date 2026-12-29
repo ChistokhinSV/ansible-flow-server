@@ -18,6 +18,7 @@ import { checkInputs } from '@ansible-flow/core/run/launch';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { accessOf, atLeast } from '../access/grants';
 import { heldToForm, inventoryOf } from '../actions/form';
+import { forLauncher, pinOf, ranPublished } from '../actions/pinned';
 import { scopeRefusal } from '../actions/scope';
 import { actionFields, getAction } from '../actions/store';
 import { versionOf } from '../api/versions';
@@ -57,6 +58,7 @@ import {
 } from '../runs/stepping';
 import {
   flowAt,
+  fullCommit,
   type LaunchConfig,
   type LaunchConfigInput,
   LaunchConfigs,
@@ -358,6 +360,32 @@ export function registerLaunch(
     return false;
   };
   /**
+   * R6T7-2: the operation as this person launches it: who may not change its flow runs the
+   * commit it is published at, when it is pinned to one.
+   */
+  const asLaunched = async (request: FastifyRequest, config: LaunchConfig) => {
+    const [action, project, access] = await Promise.all([
+      getAction(deps.db, config.id),
+      getProject(deps.db, config.project),
+      accessOf(deps.db, request),
+    ]);
+    const full =
+      !!project &&
+      (access?.admin === true ||
+        atLeast(access?.onFlow(project.workspace, project.id, config.flowFile), 'rw'));
+    return forLauncher(config, action, full);
+  };
+  /** R6T7-1: a commit the operation or its publication names, or a published run ran before. */
+  const namedCommit = async (config: LaunchConfig, typed: string) => {
+    if (config.commit?.startsWith(typed.toLowerCase())) return true;
+    const found = await fullCommit(deps.git, config.project, typed);
+    return (
+      'commit' in found &&
+      !!pinOf(await getAction(deps.db, config.id)) &&
+      (await ranPublished(deps.db, config.id, found.commit))
+    );
+  };
+  /**
    * AFS-437: a prepared launch held to its publication's scope. True when it answered (refused).
    * `engineering`: someone who may change the operation runs outside the scope on purpose; the
    * audit says so. Without it no one, the operation's editors included, gets past the scope.
@@ -466,6 +494,7 @@ export function registerLaunch(
       : undefined;
     const files =
       project && !config.commit && !config.gitRef ? await flowFiles(project.id) : undefined;
+    const pin = pinOf(await getAction(deps.db, config.id));
     const where = project
       ? await deps.queue?.whereNow(config.id, project.workspace).catch(() => undefined)
       : undefined;
@@ -491,7 +520,12 @@ export function registerLaunch(
           }
         : {}),
       ...(files && !files.has(config.flowFile)
-        ? { flowGone: `There is no flow ${config.flowFile} on the project's branch` }
+        ? {
+            flowGone: `There is no flow ${config.flowFile} on the project's branch`,
+            ...(pin && (await deps.git.exists(config.project, pin, config.flowFile))
+              ? { formGoesOn: pin }
+              : {}),
+          }
         : {}),
       // AFS-338 (ADR-0041 §2): where its runs go now, with its targets' workers as they stand.
       ...(where ? { where } : {}),
@@ -636,8 +670,9 @@ export function registerLaunch(
     },
     async (request, reply) => {
       if (!signedIn(request, reply)) return reply;
-      const found = await configs.get(request.params.id);
-      if (!found) return reply.code(404).send(NONE);
+      const saved = await configs.get(request.params.id);
+      if (!saved) return reply.code(404).send(NONE);
+      const found = await asLaunched(request, saved);
       const { dev, ref: _ref, commit: _commit, ...rest } = request.query;
       let asked: LaunchRequest = request.query;
       if (dev) {
@@ -689,6 +724,10 @@ export function registerLaunch(
           ...(read ? { origins: read.origins } : {}),
           ...(read?.dynamic ? { dynamic: true } : {}),
           ...(read?.inventoryProblem ? { inventoryProblem: read.inventoryProblem } : {}),
+          // R6T7-2: the page says whether this is the published commit or another.
+          ...(action && pinOf(action)
+            ? { published: { title: action.title, commit: pinOf(action) } }
+            : {}),
           ...(action?.enabled
             ? {
                 launchForm: {
@@ -883,8 +922,9 @@ export function registerLaunch(
       // Asking changes nothing, so a read-only token may ask.
       if (!request.user)
         return reply.code(401).send({ error: 'unauthorized', message: 'Sign in first' });
-      const config = await configs.get(request.params.id);
-      if (!config) return reply.code(404).send(NONE);
+      const saved = await configs.get(request.params.id);
+      if (!saved) return reply.code(404).send(NONE);
+      const config = await asLaunched(request, saved);
       const asked = await devRequest(config.project, request.body ?? {});
       if ('status' in asked) {
         const { status, ...refusal } = asked;
@@ -961,8 +1001,9 @@ export function registerLaunch(
       },
       async (request, reply) => {
         if (!signedIn(request, reply)) return reply;
-        const config = await configs.get(request.params.id);
-        if (!config) return reply.code(404).send(NONE);
+        const saved = await configs.get(request.params.id);
+        if (!saved) return reply.code(404).send(NONE);
+        const config = await asLaunched(request, saved);
         const { groups, fresh, ...body } = request.body ?? {};
         const asked = await devRequest(config.project, body);
         if ('status' in asked) {
@@ -1080,8 +1121,9 @@ export function registerLaunch(
       // names is rw's: an operator runs what was set up for them.
       const me = signedIn(request, reply);
       if (!me) return reply;
-      const config = await configs.get(request.params.id);
-      if (!config) return reply.code(404).send(NONE);
+      const saved = await configs.get(request.params.id);
+      if (!saved) return reply.code(404).send(NONE);
+      const config = await asLaunched(request, saved);
       const { step: stepBody, expect, engineering, ...body } = request.body ?? {};
       // AFS-177: step by step, as long as a pause may wait here.
       const step = stepAsked(stepBody, deps.stepTimeoutMinutes ?? STEP_TIMEOUT_MINUTES);
@@ -1126,7 +1168,7 @@ export function registerLaunch(
       if (
         (body.dev ||
           (body.ref && body.ref !== config.gitRef) ||
-          (body.commit && !config.commit?.startsWith(body.commit.toLowerCase()))) &&
+          (body.commit && !(await namedCommit(config, body.commit)))) &&
         !(await mayManage(request, reply, config.project, config.flowFile))
       )
         return reply;

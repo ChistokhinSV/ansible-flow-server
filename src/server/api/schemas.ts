@@ -1141,6 +1141,11 @@ export const SCHEMAS = {
       credentialNames: strings,
       environmentInfo: obj({ name: str }, { image: str, why: str }),
       flowGone: str,
+      formGoesOn: {
+        ...str,
+        description:
+          'With `flowGone`: the commit its published form goes on with, which has the flow',
+      },
       noMail: {
         const: true,
         description: 'This server has no mail server: nobody is told by mail',
@@ -1256,6 +1261,8 @@ export const SCHEMAS = {
         ),
         limited: bool,
       }),
+      // R6T7-2: the commit its publication is pinned to: who may not change the flow runs that.
+      published: obj({ title: str, commit: str }),
     },
     'What a launch would run, as a form: the inputs with the values they start with',
   ),
@@ -2534,7 +2541,7 @@ export const ANSWERS = {
       ),
       line: str,
       reasons: listOf(obj({ code: str, hosts: listOf(HOST_AT), preselected: bool })),
-      may: obj({ again: bool, change: bool, debug: bool }, { why: str }),
+      may: obj({ again: bool, change: bool, debug: bool }, { commit: bool, why: str }),
     },
     'What Run again offers for a run: how its hosts went, what a host limit changes, its approvals; `reasons`: its hosts by why they are offered (one reason a host), `preselected` ones ticked to start with; `sets.notOk` (1.x) also holds rollbacks, missing approvals, stops and hosts not reached',
   ),

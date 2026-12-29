@@ -66,7 +66,9 @@ in [Security faults of 1.3](#security-faults-of-13), with what to check and rene
    `evidence_changed` with the facts and their version.
 5. **Resume the schedules.** One that is refused [tells its people](notifications.md).
 6. **Open Govern › Settings › Upgrade report.** It lists who still calls `/api/v1`, by route and token,
-   and the published operations and schedules that follow a branch or have no device scope. Look again
+   the published operations and schedules that follow a branch or have no device scope, and the values
+   operations keep for inputs their flows no longer have: 1.3 left such a value out without a word,
+   2.0 starts nothing until it is removed or moved. Look again
    after a few days: `/api/v1` is removed in 2.1.
 7. **Renew flow merging**: a repository set up for it with a 1.x designer is offered the new merge
    driver in VS Code. One person accepts it and commits it.

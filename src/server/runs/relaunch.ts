@@ -8,19 +8,24 @@
 //
 // A run again goes through the launch's checks: its operation as it is now (the
 // credentials it gives its operators now, its flow, its environment), rw for another branch or
-// commit than the configuration names or for a dev run, and its inputs read again as the flow's
-// types. Approvals are asked again: a run's approvals are its own. `{}` is 1.1's Run again.
+// commit than the configuration or its publication names or for a dev run (actions/pinned.ts), and
+// its inputs read again as the flow's types. Approvals are asked again: a run's approvals are its own. `{}` is 1.1's Run again.
 
 import { REDACTED } from '@ansible-flow/core/run/redact';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { accessOf, atLeast } from '../access/grants';
+import { type Access, accessOf, atLeast } from '../access/grants';
+import { forLauncher, mayRepeat } from '../actions/pinned';
 import { scopeRefusal } from '../actions/scope';
+import { getAction, grantedActions } from '../actions/store';
+import type { Action } from '../actions/types';
 import { versionOf } from '../api/versions';
 import { signedIn } from '../auth/guards';
-import { flowAt, LaunchConfigs } from '../launch/configs';
+import { flowAt, type LaunchConfig, LaunchConfigs } from '../launch/configs';
 import { getDevBundle } from '../launch/dev';
+import { flowPathAt } from '../launch/moved';
 import { fingerprintOf, keepPlan, planOf, planRefusal, type RunPlan } from '../launch/plan';
 import {
+  branchTip,
   type PrepareDeps,
   prepareLaunch,
   refusedError,
@@ -30,7 +35,7 @@ import {
 } from '../launch/prepare';
 import { valueText } from '../launch/values';
 import { viaMcp } from '../mcp/mark';
-import { getProject } from '../projects/store';
+import { getProject, type Project } from '../projects/store';
 import { notFinished } from './contact';
 import { lostReportOf } from './contactRoutes';
 import { devicesOnly } from './controller';
@@ -227,13 +232,34 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
   const { queue } = deps;
 
   /** The flow's nodes at a commit; none when the flow cannot be read there. */
-  const docAt = async (run: Run, commit = run.commit) => {
-    const flow = await flowAt(deps.git, run.project, commit, run.flow.file).catch(() => undefined);
+  const docAt = async (run: Run, commit = run.commit, file = run.flow.file) => {
+    const flow = await flowAt(deps.git, run.project, commit, file).catch(() => undefined);
     const doc = flow && 'doc' in flow ? flow.doc : undefined;
     return doc ? { nodes: doc.nodes as Node[], edges: (doc.edges ?? []) as FlowEdge[] } : undefined;
   };
-  const nodesAt = async (run: Run, commit = run.commit): Promise<Node[] | undefined> =>
-    (await docAt(run, commit))?.nodes;
+  const nodesAt = async (run: Run, commit?: string, file?: string): Promise<Node[] | undefined> =>
+    (await docAt(run, commit, file))?.nodes;
+  /** The operation's flow is the run's: at its path, or (R6T7-5) moved from there since. */
+  const sameFlow = async (config: LaunchConfig, run: Run, project: Project) =>
+    config.flowFile === run.flow.file ||
+    (await flowPathAt(
+      deps.git,
+      run.project,
+      config.flowFile,
+      run.commit,
+      await branchTip(deps, project, config.id),
+    )) === run.flow.file;
+  /** What this person may do on the run's flow: on both its paths, when it was moved. */
+  const levelOn = (
+    access: Access | undefined,
+    project: Project,
+    config: LaunchConfig,
+    run: Run,
+  ) => {
+    const then = access?.onFlow(project.workspace, project.id, run.flow.file);
+    const now = access?.onFlow(project.workspace, project.id, config.flowFile);
+    return then && now && atLeast(then, now) ? now : now && then;
+  };
   /**
    * How a run's hosts went, by its flow at its own commit (its ends and the wires into them).
    * AFS-407: a host a rollback ran for did not go well, whatever end it reached and whatever its
@@ -395,37 +421,65 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     const project = await getProject(deps.db, run.project);
     if (!project) return none('The project is gone');
     const access = await accessOf(deps.db, request);
-    const level = access?.onFlow(project.workspace, project.id, run.flow.file);
-    if (!atLeast(level, 'operator')) return none('Operators of this flow run it again');
     const config = run.operation ? await configs.get(run.operation.id) : undefined;
-    if (!config || config.flowFile !== run.flow.file)
+    if (!config || !(await sameFlow(config, run, project)))
       return none(
         config
           ? `The operation ${config.name} runs ${config.flowFile} now: launch it from there`
           : `The operation of run #${run.number} is gone: launch the flow from one of its operations`,
       );
+    const level = levelOn(access, project, config, run);
     const row = await deps.db
       .selectFrom('run')
-      .select(['dev_bundle'])
+      .select(['dev_bundle', 'plan_json'])
       .where('id', '=', run.id)
       .executeTakeFirst();
     const dev = !!row?.dev_bundle;
-    const configRef = config.gitRef ?? project.gitRef;
-    const asConfigured = config.commit
-      ? !run.ref && run.commit.startsWith(config.commit.toLowerCase())
-      : run.ref === configRef;
-    const runs = atLeast(level, 'rw') || (!dev && asConfigured);
+    const action = await getAction(deps.db, config.id);
+    const operates = atLeast(level, 'operator');
+    if (!operates && !(await runsItsForm(request, run, action)))
+      return none('Operators of this flow run it again');
+    const branch = config.gitRef ?? project.gitRef;
+    const { own, published } = await mayRepeat(deps.db, {
+      run,
+      config,
+      branch,
+      action,
+      plan: row?.plan_json,
+    });
+    const runs = atLeast(level, 'rw') || (!dev && own);
     const debugWhy = await debugRefusal(deps.db, project.workspace, level, run.flow.file);
     // AFS-257: Run again of a debug run is a debug run (settle asks the same of it).
     const again = runs && !(run.step?.debug && debugWhy);
     const debug = runs && !debugWhy;
     const why = !runs
-      ? `Run #${run.number} ran ${dev ? 'unpushed work (a dev run)' : 'another branch or commit than its operation names'}: people who may change this flow run it again`
+      ? `${notTheirs(run, dev, action)}: people who may change this flow run it again`
       : !again
         ? `Run #${run.number} is a debug run: running it again debugs it again, which needs rw on ${run.flow.file} (or operator, where the workspace lets operators debug)`
         : undefined;
-    return { again, change: true, debug, ...(why ? { why } : {}) };
+    return {
+      again,
+      change: operates,
+      debug: operates && debug,
+      ...(operates && !dev && published ? { commit: true } : {}),
+      ...(why ? { why } : {}),
+    };
   };
+
+  /** What a run ran that only who may change the flow runs again, in words. */
+  const notTheirs = (run: Run, dev: boolean, action: Action | undefined) =>
+    dev
+      ? `Run #${run.number} ran unpushed work (a dev run)`
+      : action?.enabled && action.commit
+        ? `Run #${run.number} ran commit ${run.commit.slice(0, 12)}, which "${action.title}" was never published at (it runs ${action.commit.slice(0, 12)})`
+        : `Run #${run.number} ran another branch or commit than its operation names`;
+
+  /** R6T7-1: a run of an operation's form, seen by someone who was given that form to run. */
+  const runsItsForm = async (request: FastifyRequest, run: Run, action: Action | undefined) =>
+    !!run.published &&
+    !!action?.enabled &&
+    !!request.user &&
+    (await grantedActions(deps.db, request.user.id)).has(action.id);
 
   /** Settles a run again, or says what stands in its way. */
   const settle = async (
@@ -443,15 +497,27 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
         422,
         `The operation of run #${old.number} is gone: launch the flow from one of its operations`,
       );
-    if (config.flowFile !== old.flow.file)
+    const project = await getProject(deps.db, old.project);
+    if (!project) return refuse(422, 'The project is gone');
+    if (!(await sameFlow(config, old, project)))
       return refuse(
         422,
         `The operation ${config.name} runs ${config.flowFile} now: launch it from there`,
       );
-    const project = await getProject(deps.db, old.project);
-    if (!project) return refuse(422, 'The project is gone');
     const access = await accessOf(deps.db, request);
-    const rw = atLeast(access?.onFlow(project.workspace, project.id, old.flow.file), 'rw');
+    const level = levelOn(access, project, config, old);
+    const rw = atLeast(level, 'rw');
+    const action = await getAction(deps.db, config.id);
+    if (!atLeast(level, 'operator')) {
+      if (!(await runsItsForm(request, old, action)))
+        return refuse(403, `Running it again needs operator on ${old.flow.file}`);
+      // Their form asks no other mode, no steps and no other commit.
+      if ((body.mode ?? old.mode) !== old.mode || body.step || body.commit === 'newest')
+        return refuse(
+          403,
+          `You run "${action?.title}" by its form: another mode, commit or step by step needs operator on ${old.flow.file}`,
+        );
+    }
 
     const commit = body.commit ?? 'same';
     const mode = body.mode ?? old.mode;
@@ -480,9 +546,13 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     // The launch's rule: another branch or commit than the configuration names is rw's.
     const configRef = config.gitRef ?? project.gitRef;
     const ownBranch = !!old.ref && old.ref !== configRef;
-    const asConfigured = config.commit
-      ? !old.ref && old.commit.startsWith(config.commit.toLowerCase())
-      : old.ref === configRef;
+    const repeat = await mayRepeat(deps.db, {
+      run: old,
+      config,
+      branch: configRef,
+      action,
+      plan: row?.plan_json,
+    });
     // AFS-427: hosts typed at its launch go again, as rw's on the workspace, in check mode.
     if (
       old.typedHosts &&
@@ -492,11 +562,11 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
         403,
         `Run #${old.number} ran on hosts not in its inventory (${old.typedHosts.hosts.join(', ')}): running it again needs rw on the workspace`,
       );
-    const needsRw = !!dev || (commit === 'same' ? !asConfigured : ownBranch);
+    const needsRw = !!dev || (commit === 'same' ? !repeat.own : ownBranch);
     if (needsRw && !rw)
       return refuse(
         403,
-        `Run #${old.number} ran ${dev ? 'unpushed work (a dev run)' : 'another branch or commit than its operation names'}: running it again needs rw on ${old.flow.file}`,
+        `${commit === 'same' ? notTheirs(old, !!dev, action) : `Run #${old.number} ran another branch than its operation names`}: running it again needs rw on ${old.flow.file}`,
       );
 
     // AFS-214: the step-by-step part: as the run was asked (absent), none (null), or new.
@@ -511,12 +581,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     // ADR-0038 §1: a debug run looks into the run's variables: rw on the flow, or operator where
     // the workspace lets operators debug (AFS-179).
     if (step?.debug) {
-      const why = await debugRefusal(
-        deps.db,
-        project.workspace,
-        access?.onFlow(project.workspace, project.id, old.flow.file),
-        old.flow.file,
-      );
+      const why = await debugRefusal(deps.db, project.workspace, level, old.flow.file);
       if (why) return refuse(403, why, 'step');
     }
 
@@ -559,7 +624,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
           )
         : await prepareLaunch(
             deps,
-            config,
+            forLauncher(config, action, rw),
             {
               ...(ownBranch && old.ref ? { ref: old.ref } : {}),
               mode,
@@ -580,7 +645,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     const launch = prepared.launch;
 
     // The flow at the commit that runs: its steps for the pause points, its titles for the sets.
-    const nodes = await nodesAt(old, launch.commit);
+    const nodes = await nodesAt(old, launch.commit, launch.flow.file);
     // AFS-324: a step's key is its step, as when launching.
     if (step?.points.length) {
       const on = pointsOnSteps(step.points, nodes ?? []);
@@ -783,8 +848,16 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       relaunchOf,
     };
     // AFS-436: the facts it runs with, the hosts it is limited to among them.
+    const { publication: now, ...facts } = planOf(
+      names ? { ...launch, limitedTo: names } : launch,
+      prepared.form,
+    );
+    // What its first run could be run again by, this one can too.
+    const publication =
+      commit === 'newest' || !repeat.own ? now : repeat.published ? 'pinned' : undefined;
     const runPlan: RunPlan = {
-      ...planOf(names ? { ...launch, limitedTo: names } : launch, prepared.form),
+      ...facts,
+      ...(publication ? { publication } : {}),
       ...(was?.atMost ? { atMost: was.atMost } : {}),
       again: { run: old.id, ...(names ? { hosts: names } : {}) },
     };
@@ -825,7 +898,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       },
     },
     async (request, reply: FastifyReply) => {
-      // operator on the run's flow: checked before (api/catalog.ts); the rest here.
+      // ro on the run's flow: checked before (api/catalog.ts); operator, or its form's runner, here.
       const me = signedIn(request, reply);
       if (!me) return reply;
       const body = request.body ?? {};
