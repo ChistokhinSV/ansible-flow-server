@@ -18,7 +18,7 @@ import { checkInputs } from '@ansible-flow/core/run/launch';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { accessOf, atLeast } from '../access/grants';
 import { heldToForm, inventoryOf } from '../actions/form';
-import { forLauncher, pinOf, ranPublished } from '../actions/pinned';
+import { forLauncher, pinOf } from '../actions/pinned';
 import { scopeRefusal } from '../actions/scope';
 import { actionFields, getAction } from '../actions/store';
 import { versionOf } from '../api/versions';
@@ -59,7 +59,6 @@ import {
 } from '../runs/stepping';
 import {
   flowAt,
-  fullCommit,
   type LaunchConfig,
   type LaunchConfigInput,
   LaunchConfigs,
@@ -386,16 +385,6 @@ export function registerLaunch(
       (access?.admin === true ||
         atLeast(access?.onFlow(project.workspace, project.id, config.flowFile), 'rw'));
     return forLauncher(config, action, full);
-  };
-  /** R6T7-1: a commit the operation or its publication names, or a published run ran before. */
-  const namedCommit = async (config: LaunchConfig, typed: string) => {
-    if (config.commit?.startsWith(typed.toLowerCase())) return true;
-    const found = await fullCommit(deps.git, config.project, typed);
-    return (
-      'commit' in found &&
-      !!pinOf(await getAction(deps.db, config.id)) &&
-      (await ranPublished(deps.db, config.id, found.commit))
-    );
   };
   /**
    * AFS-437: a prepared launch held to its publication's scope. True when it answered (refused).
@@ -1181,7 +1170,8 @@ export function registerLaunch(
       if (
         (body.dev ||
           (body.ref && body.ref !== config.gitRef) ||
-          (body.commit && !(await namedCommit(config, body.commit)))) &&
+          // Of a pinned publication, `config` names the published commit: an older one is not theirs.
+          (body.commit && !config.commit?.startsWith(body.commit.toLowerCase()))) &&
         !(await mayManage(request, reply, config.project, config.flowFile))
       )
         return reply;

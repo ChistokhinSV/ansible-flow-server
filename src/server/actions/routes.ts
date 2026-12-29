@@ -74,7 +74,7 @@ import { runResults } from '../runs/outcomes';
 import { ACTIVE, type Run, type RunQueue, type RunState } from '../runs/queue';
 import { everyUnused, startsGone } from './afterSave';
 import { atMostOf, inventoryOf as formInventory, hostsAnswer, problemsOf } from './form';
-import { forLauncher, pinOf, ranPublished } from './pinned';
+import { forLauncher, pinOf } from './pinned';
 import { flowSteps, progressOf, runLine } from './progress';
 import { scopedHosts, scopeRefusal } from './scope';
 import {
@@ -770,11 +770,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         !!access &&
         !!place &&
         (access.admin || atLeast(access.onFlow(place.workspace, place.project, place.file), 'rw'));
-      const named =
-        !!commit &&
-        !ref &&
-        !dev &&
-        (commit === pinOf(action) || (await ranPublished(db, config.id, commit)));
+      const named = !!commit && !ref && !dev && commit === pinOf(action);
       if ((ref || commit || dev) && !full && !named)
         return reply.code(403).send({
           error: 'forbidden',
