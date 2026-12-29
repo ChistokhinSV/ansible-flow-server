@@ -144,7 +144,17 @@ export function registerGit(app: FastifyInstance, deps: ProjectDeps): void {
       if (!found) return reply;
       const { user, project } = found;
 
+      // R5T4-2: a client may go away while its push waits for its turn: git would then wait for
+      // the rest of the request, and everybody else for git.
+      let gone = reply.raw.destroyed;
+      let onGone = () => {};
+      reply.raw.once('close', () => {
+        gone = true;
+        onGone();
+      });
+
       const serve = async () => {
+        if (gone) return;
         const before = push ? await git.refs(project.id) : undefined;
         const auth =
           push && project.gitUrl ? await sync.auth(project).catch(() => undefined) : undefined;
@@ -152,6 +162,7 @@ export function registerGit(app: FastifyInstance, deps: ProjectDeps): void {
           push && project.gitUrl
             ? await git.pushTarget(project.gitUrl, auth)
             : { upstream: project.gitUrl };
+        if (gone) return;
         const child = git.serve(project.id, toGit(service), {
           protocol: push ? undefined : protocolOf(request),
           protectedRef: project.gitRef,
@@ -166,7 +177,7 @@ export function registerGit(app: FastifyInstance, deps: ProjectDeps): void {
           if (child.exitCode === null) child.kill();
         };
         const timer = setTimeout(stop, RPC_TIMEOUT_MS);
-        reply.raw.on('close', stop);
+        onGone = stop;
         let said = '';
         child.stderr.on('data', (chunk: Buffer) => {
           if (said.length < 4000) said += chunk.toString('utf8');

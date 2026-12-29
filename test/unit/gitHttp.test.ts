@@ -3,6 +3,7 @@
 // the server keeps of it.
 
 import { execFileSync } from 'node:child_process';
+import { once } from 'node:events';
 import {
   existsSync,
   mkdirSync,
@@ -12,7 +13,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import type { AddressInfo } from 'node:net';
+import { type AddressInfo, connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -247,6 +248,40 @@ describe('a project the server hosts', () => {
     notChanging = undefined;
     await must(dir, 'push', '--quiet', 'origin', 'main');
     expect(await git.branches(project.id)).toEqual(['main']);
+  });
+
+  it('R5T4-2: a push given up while it waits for its turn holds nobody up', async () => {
+    const project = await hosted();
+    let go: () => void = () => {};
+    const before = sync.exclusive(project.id, () => new Promise<void>((done) => (go = done)));
+    // Half a push: the server waits for the rest of it.
+    const [host, port] = base.split(':');
+    const socket = connect(Number(port), host as string);
+    await once(socket, 'connect');
+    const waiting = vi.spyOn(sync, 'exclusive');
+    socket.write(
+      [
+        `POST ${project.gitPath}/git-receive-pack HTTP/1.1`,
+        `Host: ${base}`,
+        `Authorization: Basic ${Buffer.from(`git:${admin}`).toString('base64')}`,
+        'Content-Type: application/x-git-receive-pack-request',
+        'Content-Length: 5000',
+        '',
+        '00',
+      ].join('\r\n'),
+    );
+    await vi.waitFor(() => expect(waiting).toHaveBeenCalled(), { timeout: 20_000 });
+    const serving = vi.spyOn(git, 'serve');
+    socket.destroy();
+    await new Promise((done) => setTimeout(done, 300));
+    go();
+    await before;
+    // The next one has its turn at once: 10 minutes later before.
+    await Promise.race([
+      sync.exclusive(project.id, async () => undefined),
+      new Promise((_, no) => setTimeout(() => no(new Error('still locked')), 15_000)),
+    ]);
+    expect(serving).not.toHaveBeenCalled();
   });
 
   it('is put aside, not removed, when the project is deleted', async () => {
