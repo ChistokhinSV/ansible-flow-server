@@ -1,6 +1,7 @@
 // AFS-147: how a run that ended says why, in plain words: hosts that failed and at which step,
 // targets the inventory does not have, a limit that leaves no host, who stopped it and where.
 import type { RunView } from '@ansible-flow/core/protocol';
+import { hostNames } from '../launch/hostNames';
 import { CONTROLLER_NAMES } from './controller';
 
 /** Ansible's warning for a target the inventory does not have: the target, or undefined. */
@@ -102,17 +103,21 @@ export function noHostWhy(run: {
 }): string {
   const inventory = run.inventory ? `the inventory ${run.inventory}` : 'the inventory';
   const skipped = run.skipped ?? [];
-  if (run.limit && skipped.length < run.targets.length)
+  // A limit that only names targets of the run leaves those, and they had no host.
+  const limited = run.limit ? hostNames(run.limit) : [];
+  const named = limited.length > 0 && limited.every((n) => run.targets.includes(n));
+  if (run.limit && !named && run.targets.some((n) => !skipped.includes(n)))
     return `No host ran: the limit ${run.limit} matched none of the targets (${list(run.targets)}) in ${inventory}`;
   if (!run.targets.length) return 'No host ran: the flow has no targets';
   // R3T2-7: only a name Ansible does not know is not there; a group without hosts is.
-  const held = run.limitHosts?.length ? run.limitHosts : undefined;
+  const held = run.limitHosts?.length ? run.limitHosts : named ? limited : undefined;
   const asked = held ?? run.targets;
   const gone = asked.filter((n) => skipped.includes(n));
   const rest = asked.filter((n) => !skipped.includes(n));
   const is = (names: readonly string[]) => (names.length === 1 ? 'is' : 'are');
-  if (held && gone.length) return `No host ran: ${list(gone)} ${is(gone)} not in ${inventory}`;
-  if (held)
+  if (run.limitHosts?.length && gone.length)
+    return `No host ran: ${list(gone)} ${is(gone)} not in ${inventory}`;
+  if (held && !held.every((n) => run.targets.includes(n)))
     return `No host ran: none of the devices it was held to (${list(held)}) is one of the targets in ${inventory}`;
   if (!rest.length)
     return `No host ran: none of the targets (${list(run.targets)}) is in ${inventory}`;
@@ -121,6 +126,12 @@ export function noHostWhy(run: {
     ? `No host ran: ${list(gone)} ${is(gone)} not in ${inventory}, and ${empty} there`
     : `No host ran: ${empty} in ${inventory}`;
 }
+
+/** Whether the words of `noHostWhy` already name all of these as not in the inventory. */
+export const saysMissing = (error: string, gone: readonly string[]): boolean =>
+  gone.length <= 5 &&
+  /^No host ran: (.* (is|are) not in |none of the targets \(.*\) is in )/.test(error) &&
+  gone.every((n) => error.includes(n));
 
 /** AFS-167: what ansible-playbook's exit codes mean. */
 export const EXIT_CODES: Readonly<Record<number, string>> = {

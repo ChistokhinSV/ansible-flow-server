@@ -72,6 +72,8 @@ describe.skipIf(!image)('the inventory of a run in the engine (R2T6-1)', () => {
       // R2T5-11: a comment INI does not have behind a host: the group's variables are after it.
       'half.ini':
         '[web]\nsw-edge-01 ansible_connection=local\nsw-edge-02 ansible_connection=local ; spare\n\n[web:vars]\nchange=safe\n',
+      // R4T2-1: groups without a host in them, and one that holds only such.
+      'empty.yml': `${hosts('sw-edge-01')}    spare:\n    later:\n      children:\n        spare:\n`,
       'lab/a.yml': hosts('sw-edge-01', 'sw-[01:02]'),
       'lab/README.md': 'Our lab: the hosts live here\n',
       'lab/requirements.yml': '- name: community.general\n',
@@ -204,6 +206,24 @@ describe.skipIf(!image)('the inventory of a run in the engine (R2T6-1)', () => {
     expect(r.state).toBe('failed');
     expect(r.error).toBe('Not in the inventory Ansible read, so nothing ran there: sw-07');
   }, 300_000);
+
+  it('goes well beside a group without hosts, and not on one alone (R4T2-1)', async () => {
+    for (const devices of ['access, spare', 'access, later', 'access:spare', 'access:!spare']) {
+      const { run: r, summary } = await run('empty.yml', devices);
+      expect(r.state, `${devices}: ${r.error}`).toBe('succeeded');
+      expect(summary?.hosts).toEqual(['sw-edge-01']);
+    }
+    for (const alone of ['spare', 'later']) {
+      const { run: r } = await run('empty.yml', alone);
+      expect(r.state).toBe('failed');
+      expect(r.error).toBe(`No host ran: ${alone} has no hosts in the inventory empty.yml`);
+    }
+    for (const devices of ['access, spare, sw-ghost', 'access:sw-ghost']) {
+      const { run: r } = await run('empty.yml', devices);
+      expect(r.state, devices).toBe('failed');
+      expect(r.error).toBe('Not in the inventory Ansible read, so nothing ran there: sw-ghost');
+    }
+  }, 900_000);
 
   it('goes well beside files that are no inventory, on all, a group and a playbook (R3T2-1)', async () => {
     for (const [devices, flow] of [

@@ -824,6 +824,65 @@ describe('a run', () => {
     expect(questions[0]?.commit).toBe(run.commit);
   });
 
+  it('R4T2-1: what Ansible said of the names counts, not another reading: an empty group is there', async () => {
+    const seen: string[] = [];
+    const go = async (event: object, hosts: string[], limit?: string) => {
+      const { ex } = executor(
+        async (request) => {
+          const dir = join(runsDir(request.storage, request.doc.flow.id), request.id as string);
+          mkdirSync(dir, { recursive: true });
+          const events = [event, { event: 'play', name: 'Start' }];
+          writeFileSync(
+            join(dir, 'events.jsonl'),
+            events.map((e) => `${JSON.stringify({ ts: 1, ...e })}\n`).join(''),
+          );
+          return {
+            summary: {
+              nodes: {},
+              outcome: {},
+              failures: [],
+              unreachable: [],
+              hosts,
+              stoppedEarly: false,
+            },
+          };
+        },
+        { missingTargets: async () => ['spare'] },
+      );
+      const run = await launch({
+        inputs: { devices: 'fw-edge-01, spare' },
+        ...(limit ? { limit } : {}),
+      });
+      await ex.start();
+      await ended(run.id);
+      await ex.stop();
+      seen.push(readFileSync(ex.outputFile(run.id), 'utf8'));
+      return { run: await queue.get(run.id), view: await queue.view(run.id) };
+    };
+    const well = await go({ event: 'inventory', missing: [], empty: ['spare'] }, ['fw-edge-01']);
+    expect(well.run?.state, well.run?.error).toBe('succeeded');
+    expect(well.view).not.toHaveProperty('skippedTargets');
+    expect(well.view).not.toHaveProperty('neverReached');
+    expect(seen[0]).toContain('No hosts in the group spare, so nothing ran there');
+    // A name that is not there is no success, whatever the other reading says.
+    const gone = await go({ event: 'inventory', missing: ['spare'] }, ['fw-edge-01']);
+    expect(gone.run).toMatchObject({
+      state: 'failed',
+      error: 'Not in the inventory Ansible read, so nothing ran there: spare',
+    });
+    // Nor is a run in which no host ran.
+    const none = await go({ event: 'inventory', missing: [], empty: ['fw-edge-01', 'spare'] }, []);
+    expect(none.run).toMatchObject({
+      state: 'failed',
+      error: 'No host ran: fw-edge-01, spare have no hosts in the inventory',
+    });
+    // R4T2-6: said once, and the two halves agree.
+    const both = await go({ event: 'inventory', missing: ['fw-edge-01'], empty: ['spare'] }, []);
+    expect(both.run?.error).toBe(
+      'No host ran: fw-edge-01 is not in the inventory, and spare has no hosts there',
+    );
+  });
+
   it('R2T6-1: gives the run the names it is for, and says why its inventory refused it', async () => {
     let names: unknown;
     let env: NodeJS.ProcessEnv | undefined;

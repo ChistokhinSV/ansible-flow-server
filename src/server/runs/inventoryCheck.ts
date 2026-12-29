@@ -9,7 +9,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { hostsOf, type InventoryNames } from '../actions/store';
-import { hostNames } from '../launch/hostNames';
+import { hostNames, patternWords } from '../launch/hostNames';
 import { CONTROLLERS, type Run } from './queue';
 
 /** The file of a run's folder with the names it was started for (the designer's name for it). */
@@ -25,8 +25,10 @@ inventory folder for a README or a requirements.yml in it.
 
 What it says goes to the run's output and, as one event, to the run's events: unread (the files,
 each with the reason) or missing (names of AFD_WANTED, a JSON list in a file, that are neither a
-host, a group nor a pattern that takes a host). missing is said again at the end: a name the run
-itself added (add_host, group_by) is no longer in it.
+host, a group nor a pattern that takes a host). missing is said also when it is empty: then every
+name is there, and nobody has to ask another way. With it, empty: the names that are groups without
+a host. Both are said again at the end: a name the run itself added (add_host, group_by) is no
+longer missing.
 """
 
 from __future__ import annotations
@@ -254,12 +256,9 @@ class CallbackModule(CallbackBase):
         for name in self._wanted():
             if name in manager.hosts or name in manager.groups:
                 continue
-            # With a comma a name is one pattern, whatever blanks or colons it has; without one,
-            # web:!db is what it says.
-            forms = [name + ","]
-            if re.search(r"[:&!]", name) and " " not in name:
-                forms.append(name)
-            if any(self._takes(manager, form) for form in forms):
+            # With a comma a name is one pattern, whatever blanks or colons it has: as Ansible
+            # reads it in the list of a run. Patterns are not asked for.
+            if self._takes(manager, name + ","):
                 continue
             # A text of several names with blanks between them, as Ansible reads one.
             words = name.split()
@@ -267,6 +266,18 @@ class CallbackModule(CallbackBase):
                 continue
             out.append(name)
         return out
+
+    def _names(self, manager) -> dict[str, list[str]]:
+        return {
+            "missing": self._missing(manager),
+            "empty": [
+                n
+                for n in self._wanted()
+                if n not in manager.hosts
+                and n in manager.groups
+                and not manager.groups[n].get_hosts()
+            ],
+        }
 
     def v2_playbook_on_start(self, playbook) -> None:
         try:
@@ -277,10 +288,10 @@ class CallbackModule(CallbackBase):
             # Another Ansible than these names are of: it goes on as it would without this check.
             return
         if not unread:
-            missing = self._missing(manager)
-            if missing:
+            names = self._names(manager)
+            if names["missing"]:
                 self._manager = manager
-                self._say(missing=missing)
+            self._say(**names)
             return
         # What Ansible has warned of so far: it keeps it, to say each thing once.
         said = list(getattr(self._display, "_warns", None) or [])
@@ -304,7 +315,7 @@ class CallbackModule(CallbackBase):
 
     def v2_playbook_on_stats(self, stats) -> None:
         if self._manager is not None:
-            self._say(missing=self._missing(self._manager))
+            self._say(**self._names(self._manager))
 `;
 
 /** Puts the callback into the server's copy of the designer's probe. */
@@ -314,34 +325,58 @@ export async function addInventoryCheck(probeDir: string): Promise<void> {
   await writeFile(join(dir, 'afs_inventory.py'), PLUGIN);
 }
 
-/**
- * The names the inventory did not have, as the check said last, and those the run then added itself
- * (add_host, group_by): Ansible warns of these too as it starts.
- */
-export function missingSaid(events: string): { missing: string[]; added: string[] } {
+/** What the check said of the names a run is started for. */
+export interface NamesSaid {
+  /** The names the inventory did not have, as the check said last. */
+  missing: string[];
+  /** Those the run then added itself (add_host, group_by): Ansible warns of these too as it starts. */
+  added: string[];
+  /** R4T2-1: the groups that are there and have no host: nothing to do there, and nothing amiss. */
+  empty: string[];
+  /** It looked: whatever it does not name is in the inventory Ansible read. */
+  checked: boolean;
+}
+
+export function missingSaid(events: string): NamesSaid {
   let out: string[] = [];
+  let empty: string[] = [];
+  let checked = false;
+  const names = (list: unknown) =>
+    Array.isArray(list)
+      ? [...new Set(list.filter((n): n is string => typeof n === 'string' && !!n))]
+      : [];
   const ever = new Set<string>();
   for (const line of events.split('\n')) {
     if (!/"event": ?"inventory"/.test(line)) continue;
     try {
-      const e = JSON.parse(line) as { event?: string; missing?: unknown };
-      if (e.event === 'inventory' && Array.isArray(e.missing))
-        out = [...new Set(e.missing.filter((n): n is string => typeof n === 'string' && !!n))];
+      const e = JSON.parse(line) as { event?: string; missing?: unknown; empty?: unknown };
+      if (e.event === 'inventory' && Array.isArray(e.missing)) {
+        checked = true;
+        out = names(e.missing);
+        empty = names(e.empty);
+      }
       for (const name of out) ever.add(name);
     } catch {
       // A line cut short says nothing.
     }
   }
-  return { missing: out, added: [...ever].filter((n) => !out.includes(n)) };
+  return { missing: out, added: [...ever].filter((n) => !out.includes(n)), empty, checked };
 }
+
+const some = (names: readonly string[]) =>
+  `${names.slice(0, 20).join(', ')}${names.length > 20 ? ` and ${names.length - 20} more` : ''}`;
 
 /** "Not in the inventory Ansible read, so nothing ran there: fw-09, sw-edge-07". */
 export const missingWords = (names: readonly string[]): string =>
-  `Not in the inventory Ansible read, so nothing ran there: ${names.slice(0, 20).join(', ')}${names.length > 20 ? ` and ${names.length - 20} more` : ''}`;
+  `Not in the inventory Ansible read, so nothing ran there: ${some(names)}`;
+
+/** The words for groups asked for that have no hosts: said in the output, and no failure. */
+export const emptyWords = (names: readonly string[]): string =>
+  `No hosts in the ${names.length === 1 ? 'group' : 'groups'} ${some(names)}, so nothing ran there`;
 
 /** The words for names the server read as devices and Ansible did not: no failure (R3T2-1). */
 export const onlyReadWords = (names: readonly string[]): string =>
-  `Read as devices by the server and not by Ansible, so nothing ran there: ${names.slice(0, 20).join(', ')}${names.length > 20 ? ` and ${names.length - 20} more` : ''}. A file beside the inventory that is no inventory is often why`;
+  `Read as devices by the server and not by Ansible, so nothing ran there: ${some(names)}. A file beside the inventory that is no inventory is often why`;
 
 /** Whether a host pattern of only names, * and ? takes this host. */
 export const globbed = (pattern: string, host: string) =>
@@ -349,6 +384,10 @@ export const globbed = (pattern: string, host: string) =>
   new RegExp(`^${pattern.replace(/[.-]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`).test(
     host,
   );
+
+/** The hosts and groups a pattern names itself, but those it leaves out (`!`) or cuts down to (`&`). */
+const namedIn = (pattern: string) =>
+  patternWords(pattern).filter((w) => !/[*?!&~[\]]/.test(w) && w !== pattern);
 
 /** What a run is started for. */
 export interface Wanted {
@@ -381,10 +420,17 @@ export function wantedNames(
     const asked: string[] = [];
     const groups: { name: string; hosts: string[] }[] = [];
     let whole = true;
-    for (const name of hostNames(text)) {
+    const items = hostNames(text);
+    for (const name of items) {
       const got = hostsOf(name, names);
       const globs = got.patterns.flatMap((p) => names.hosts.filter((h) => globbed(p, h)));
       whole &&= got.patterns.every((p) => /^[\w.*?-]+$/.test(p));
+      // "fw-01:fw-09": a name in a pattern is asked for as much as one between commas. Ansible cuts
+      // it at its colons only where it stands alone: among others it is one name, and none has it.
+      for (const p of got.patterns)
+        if (items.length > 1 && /:/.test(p.replace(/\[[^\]]*\]/g, '')) && !p.startsWith('~'))
+          asked.push(p);
+        else asked.push(...namedIn(p).filter((n) => hostsOf(n, names).unknown.length));
       if (got.unknown.length || got.hosts.includes(name)) asked.push(name);
       else groups.push({ name: got.patterns.length ? '' : name, hosts: [...got.hosts, ...globs] });
     }

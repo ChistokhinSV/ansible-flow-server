@@ -491,6 +491,117 @@ describe('the devices the steps reach on their own', () => {
     expect(await playbook(play("  vars: {ansible_port: '{{ where }}'}\n"))).toMatch(from);
   });
 
+  it('a group chosen by an input gives a device no other address or way (R4T2-2)', async () => {
+    const files: Record<string, string> = {};
+    type Def = { scope: { kind: string; group?: string }; value?: string; template?: string };
+    const inGroup = (group: string, value: string): Def[] => [
+      {
+        scope: { kind: 'group', group },
+        ...(/\{\{/.test(value) ? { template: value } : { value }),
+      },
+    ];
+    const DEFS = {
+      ansible_network_os: inGroup('ios', 'cisco.ios.ios'),
+      ansible_host: inGroup('all', '{{ alt_ip | default(mgmt_ip) }}'),
+      alt_ip: inGroup('spare-net', '192.0.2.9'),
+      ansible_port: inGroup('console', '2022'),
+      motd: inGroup('patched', 'x'),
+      ansible_ssh_common_args: inGroup('jump', '-J hop'),
+    };
+    const reach = async (doc: string, inputs: Record<string, unknown>, more = {}) =>
+      (
+        await stepDevicesOf({
+          doc: parse(doc) as FlowDocument,
+          inputs: { devices: ['fw-01'], where: 'patched', ...inputs },
+          inventory: async () => INVENTORY,
+          read: async (path: string) => files[path],
+          files: async () => Object.keys(files),
+          reading: async () => ({ unread: [], defs: DEFS, parents: { lab: ['console'] } }),
+          ...more,
+        })
+      )
+        .map((u) => u.unknown ?? u.hosts.join())
+        .join('; ');
+    const step = (params: string, more = '') =>
+      HELLO.replace(PING, `    ref: ansible.builtin.group_by\n    params: ${params}\n${more}`);
+    const role = async (tasks: string, where: string) => {
+      files['roles/backup/tasks/main.yml'] = tasks;
+      return reach(ROLE, { where });
+    };
+    const playbook = async (tasks: string, where: string) => {
+      const text = `- hosts: all\n  tasks:\n${tasks.replace(/^(?=.)/gm, '    ')}`;
+      const { refused, sets, ways, groupBys, loopTexts } = await readPlaybook(
+        async () => text,
+        'pb/a.yml',
+        async () => [],
+      );
+      expect(refused).toEqual([]);
+      return reach(HELLO, { where }, { sets, ways, groupBys, loopTexts });
+    };
+
+    // By what the device says of itself, a fixed group, or an input that names a group that sets
+    // nothing of the kind: ordinary work, which stays.
+    for (const [params, where] of [
+      ['{key: "os_{{ ansible_facts.distribution }}"}', 'ios'],
+      ['{key: "{{ ansible_network_os }}"}', 'ios'],
+      ['{key: ios}', 'x'],
+      ['{key: console}', 'x'],
+      ['{key: "{{ where }}"}', 'patched'],
+      ['{key: "{{ where }}"}', 'a new one'],
+      ['{key: "wave_{{ where }}"}', 'ios'],
+      ['{key: "wave_{{ where | lower }}"}', 'ios'],
+      ['key="wave_{{ where }}"', 'ios'],
+    ] as const)
+      expect(await reach(step(params), { where }), `${params} ${where}`).toBe('');
+    const said = '- command: show version\n  register: v\n- group_by: {key: "{{ v.stdout }}"}\n';
+    expect(await role(said, 'ios')).toBe('');
+    expect(await playbook(said, 'ios')).toBe('');
+    expect(await playbook('- group_by: key={{ where }}\n', 'patched')).toBe('');
+
+    for (const [params, where, why] of [
+      [
+        '{key: "{{ where }}"}',
+        'ios',
+        /chosen by the input where, and the group ios sets ansible_n/,
+      ],
+      ['{key: "{{ where }}"}', 'console', /the group console sets ansible_port/],
+      // In a group of a group, and as a parent.
+      ['{key: "{{ where }}"}', 'lab', /the group console sets ansible_port/],
+      ['{key: new, parents: ["{{ where }}"]}', 'jump', /the group jump sets ansible_ssh_common/],
+      ['key={{ where }}', 'ios', /the group ios sets/],
+      // Not known well enough: any group it can be.
+      ['{key: "{{ where | lower }}"}', 'patched', /the group ios sets/],
+      ['{key: "con{{ where[0:4] }}"}', 'patched', /^[^;]*the group console sets[^;]*$/],
+      // The group feeds the address of all; a blank and a dash are written alike.
+      ['{key: "{{ where }}"}', 'spare net', /builds ansible_host from alt_ip, which the run sets/],
+      ['{key: spare-net}', 'x', /builds ansible_host from alt_ip, which the run sets/],
+      ['{key: jump}', 'x', /a group, and the group jump sets ansible_ssh_common_args/],
+    ] as const)
+      expect(await reach(step(params), { where }), `${params} ${where}`).toMatch(why);
+    const from = /tasks\/main\.yml:\d+ puts .* chosen by .*where.* the group ios sets/;
+    expect(await role('- group_by: {key: "{{ where }}"}\n', 'ios')).toMatch(from);
+    expect(
+      await role('- set_fact: {g: "{{ where }}"}\n- group_by: {key: "{{ g }}"}\n', 'ios'),
+    ).toMatch(from);
+    const loop = '- group_by: {key: "{{ item }}"}\n  loop: "{{ where }}"\n';
+    expect(await role(loop, 'ios')).toMatch(from);
+    expect(await playbook(loop, 'ios')).toMatch(/a\.yml:3 puts .* chosen by .*where/);
+    expect(await playbook('- group_by:\n  args: {key: "{{ where }}"}\n', 'ios')).toMatch(
+      /the group ios sets/,
+    );
+    // An input of the step under a name of its own.
+    const own = (where: string) =>
+      reach(
+        step('{key: "{{ g }}"}').replace(
+          'title: Check the host answers\n',
+          'title: Check the host answers\n  inputs: {g: {type: string, from: flow.where}}\n',
+        ),
+        { where },
+      );
+    expect(await own('patched')).toBe('');
+    expect(await own('ios')).toMatch(/the group ios sets/);
+  });
+
   it('a limit narrows where a step runs, never where it delegates', async () => {
     const uses = [...(await reached(TARGET('core'))), ...(await reached(DELEGATE('sw-core-01')))];
     expect(withinLimit(uses, ['fw-01', 'sw-edge-01']).map((u) => u.hosts)).toEqual([
@@ -710,6 +821,37 @@ describe('a scope holds for every step (R1T2-4)', () => {
     expect(await runs()).toBe(before);
     await save(HELLO, { 'group_vars/all.yml': 'site: north\n' });
     expect((await call('omar', 'POST', `${published()}/run`, pick)).statusCode).toBe(201);
+  });
+
+  it('variables beside a wrapped playbook count as those at the root (R4T2-2)', async () => {
+    const wrapped = HELLO.replace(
+      `    kind: module\n${PING}`,
+      '    kind: playbook\n    ref: pb/site.yml\n',
+    );
+    const site = {
+      'pb/site.yml': '- import_playbook: ../net/a.yml\n',
+      'net/a.yml': '- hosts: all\n  gather_facts: false\n  tasks: [{ping: }]\n',
+      'net/group_vars/all.yml': 'site: north\n',
+      'pb/host_vars/fw-01.yml': 'mtu: 9000\n',
+      // Beside no playbook of this flow.
+      'other/group_vars/all.yml': 'ansible_host: "{{ where }}"\n',
+    };
+    const run = () =>
+      call('omar', 'POST', `${published()}/run`, { inputs: { devices: 'fw-01', where: 'x' } });
+    await save(wrapped, site);
+    const fine = await run();
+    expect(fine.statusCode, fine.body).toBe(201);
+    for (const [path, text, why] of [
+      ['net/group_vars/all.yml', 'ansible_host: "{{ where }}"\n', /builds ansible_host from the i/],
+      ['pb/host_vars/fw-01.yml', 'ansible_port: "{{ where }}"\n', /builds ansible_port from the i/],
+    ] as const) {
+      await save(wrapped, { ...site, [path]: text });
+      const reply = await run();
+      expect(reply.statusCode, `${path} ${reply.body}`).toBe(409);
+      expect(reply.json().message).toMatch(why);
+    }
+    await save(HELLO, site);
+    expect((await run()).statusCode).toBe(201);
   });
 
   it('a schedule and Run again are held to it, once the flow has such a step', async () => {

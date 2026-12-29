@@ -30,6 +30,8 @@ export interface InventoryReading {
   defs: Defs;
   /** What was not read, each in words that name the file. */
   unread: string[];
+  /** Of each group that is in others, those others. */
+  parents?: Record<string, string[]>;
 }
 
 const YAML_NAME = /\.(ya?ml|json)$/;
@@ -84,6 +86,7 @@ function mapping(text: string): Record<string, unknown> | null | undefined {
   }
 }
 
+type Scope = Defs[string][number]['scope'];
 type From = { inventory: string } | { own: string };
 type Names = Pick<InventoryNames, 'hosts' | 'groups' | 'dynamic'> | undefined;
 
@@ -99,13 +102,16 @@ export function readInventoryVars(
   tree: TreeEntry[],
   from: From,
   names: Names,
+  /** The folders of the playbooks the flow wraps: Ansible reads the variables beside each too. */
+  playbooks: readonly string[] = [],
 ): Promise<InventoryReading> {
-  if ('own' in from) return readNow(git, project, commit, tree, from, names);
+  const beside = [...new Set(playbooks.map((d) => (d === '.' ? '' : d)))].sort();
+  if ('own' in from) return readNow(git, project, commit, tree, from, names, beside);
   const mine = kept.get(git) ?? new Map<string, Promise<InventoryReading>>();
   kept.set(git, mine);
-  const key = JSON.stringify([project, commit, from.inventory]);
+  const key = JSON.stringify([project, commit, from.inventory, beside]);
   const had = mine.get(key);
-  const reading = had ?? readNow(git, project, commit, tree, from, names);
+  const reading = had ?? readNow(git, project, commit, tree, from, names, beside);
   mine.delete(key);
   mine.set(key, reading);
   if (mine.size > KEPT) mine.delete(mine.keys().next().value as string);
@@ -117,7 +123,7 @@ export function readInventoryVars(
 
 /**
  * The variables of the inventory a run uses: its sources' own, and the group_vars and host_vars
- * beside each and at the repository's root, as Ansible picks their files. `own`: a workspace
+ * beside each, beside the playbooks and at the repository's root, as Ansible picks their files. `own`: a workspace
  * inventory, which no folder of the repository is beside; the root's variables still apply.
  */
 async function readNow(
@@ -127,12 +133,13 @@ async function readNow(
   listed: TreeEntry[],
   from: From,
   names: Names,
+  beside: readonly string[],
 ): Promise<InventoryReading> {
   const followed = await followLinks(git, project, listed);
   const { tree } = followed;
   const unread = new Set<string>();
   const defs: Record<string, Defs[string][number][]> = Object.create(null);
-  const add = (name: string, value: unknown, scope: { kind: string; host?: string }) => {
+  const add = (name: string, value: unknown, scope: Scope) => {
     defs[name] = [...(defs[name] ?? []), { scope, ...template(value) }];
   };
   const links: Files = { at: new Map(tree.map((e) => [e.path, e])), why: followed.why };
@@ -153,15 +160,23 @@ async function readNow(
     list: async (path) => (/(^|\/)(host|group)_vars(\/|$)/.test(path) ? [] : files.list(path)),
   };
   const inv = await readInventory(fs, 'own' in from ? INVENTORY_FILE : from.inventory);
-  const group = (given: unknown) => {
+  const parents: Record<string, string[]> = Object.create(null);
+  const within = (inner: string, outer: string) => {
+    parents[inner] = [...(parents[inner] ?? []), outer];
+  };
+  const group = (given: unknown, name: string) => {
     if (!isMap(given)) return;
     if (isMap(given.vars))
-      for (const [k, v] of Object.entries(given.vars)) add(k, v, { kind: 'group' });
+      for (const [k, v] of Object.entries(given.vars)) add(k, v, { kind: 'group', group: name });
     if (isMap(given.hosts))
       for (const [host, vars] of Object.entries(given.hosts))
         for (const [k, v] of Object.entries(isMap(vars) ? vars : {}))
           add(k, v, { kind: 'host', host: hostWord(host).name });
-    if (isMap(given.children)) for (const inner of Object.values(given.children)) group(inner);
+    if (isMap(given.children))
+      for (const [inner, g] of Object.entries(given.children)) {
+        within(inner, name);
+        group(g, inner);
+      }
   };
   for (const s of inv.sources) {
     const text = s.kind === 'outside' || s.kind === 'missing' ? undefined : await fs.read(s.path);
@@ -172,16 +187,19 @@ async function readNow(
     else if (s.kind === 'yaml') {
       const data = mapping(text);
       if (data === undefined) unread.add(`${s.path} is not YAML that can be read`);
-      for (const g of Object.values(data ?? {})) group(g);
-    } else if (s.kind === 'ini') iniVars(text, add);
+      for (const [name, g] of Object.entries(data ?? {})) group(g, name);
+    } else if (s.kind === 'ini') iniVars(text, add, within);
     else if (s.kind === 'toml')
       for (const m of text.matchAll(/([\w-]+)["']?\s*=\s*(?=(.*))/g))
         add(m[1] ?? '', m[2] ?? '', { kind: 'group' });
     else if (/^\s*use_extra_vars\s*:\s*["']?(true|yes|on|1)\b/im.test(text))
       unread.add(`${s.path} builds its hosts from the inputs of the run (use_extra_vars)`);
   }
-  const cfg = inv.sources.some((s) => s.kind === 'plugin') ? await fs.read('ansible.cfg') : '';
-  if (/^\s*use_extra_vars\s*[=:]\s*(true|yes|on|1)\b/im.test(cfg ?? ''))
+  const cfg = await fs.read('ansible.cfg');
+  if (
+    inv.sources.some((s) => s.kind === 'plugin') &&
+    /^\s*use_extra_vars\s*[=:]\s*(true|yes|on|1)\b/im.test(cfg ?? '')
+  )
     unread.add('ansible.cfg has inventories built from the inputs of the run (use_extra_vars)');
 
   // A folder is its files; one that holds more than the designer reads may name more hosts.
@@ -199,6 +217,13 @@ async function readNow(
     if (missed) unread.add(`${path} has more files than are read (${missed.path})`);
   }
   bases.add('');
+  for (const dir of beside) bases.add(dir);
+  // Beside the playbook alone, unless the repository says so: a role and a task file have them then.
+  if (/^\s*playbook_vars_root\s*[=:]\s*(?!top\b)\w/im.test(cfg ?? ''))
+    for (const e of tree) {
+      const at = /^(?:(.*)\/)?(?:group|host)_vars(?:\/|$)/.exec(e.path);
+      if (at) bases.add(at[1] ?? '');
+    }
 
   const known = (name: string) =>
     !names ||
@@ -207,7 +232,7 @@ async function readNow(
     Object.hasOwn(names.groups, name) ||
     name === 'all' ||
     name === 'ungrouped';
-  const take: { entry: TreeEntry; sure: boolean; scope: { kind: string; host?: string } }[] = [];
+  const take: { entry: TreeEntry; sure: boolean; scope: Scope }[] = [];
   for (const base of bases)
     for (const of of ['host', 'group'] as const) {
       const dir = base ? `${base}/${of}_vars` : `${of}_vars`;
@@ -233,7 +258,7 @@ async function readNow(
           take.push({
             entry,
             sure,
-            scope: of === 'host' ? { kind: of, host: name } : { kind: of },
+            scope: of === 'host' ? { kind: of, host: name } : { kind: of, group: name },
           });
       }
     }
@@ -256,13 +281,14 @@ async function readNow(
       }
     }
   }
-  return { defs, unread: [...unread] };
+  return { defs, unread: [...unread], parents };
 }
 
 /** The variables of an INI inventory: every one of a host written more than once. */
 function iniVars(
   text: string,
-  add: (name: string, value: string, scope: { kind: string; host?: string }) => void,
+  add: (name: string, value: string, scope: Scope) => void,
+  within: (inner: string, outer: string) => void,
 ): void {
   let section = '';
   for (const raw of text.split(/\r?\n/)) {
@@ -275,7 +301,15 @@ function iniVars(
     }
     if (section.endsWith(':vars')) {
       const eq = line.indexOf('=');
-      if (eq > 0) add(line.slice(0, eq).trim(), line.slice(eq + 1).trim(), { kind: 'group' });
+      if (eq > 0)
+        add(line.slice(0, eq).trim(), line.slice(eq + 1).trim(), {
+          kind: 'group',
+          group: section.slice(0, -':vars'.length),
+        });
+      continue;
+    }
+    if (section.endsWith(':children')) {
+      within(line.split(/[\s#]/)[0] ?? '', section.slice(0, -':children'.length));
       continue;
     }
     const [, ...words] = iniHostWords(line) ?? line.split(/\s+/);

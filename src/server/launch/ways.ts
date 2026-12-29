@@ -32,6 +32,38 @@ export interface WaySet {
   at: string;
 }
 
+/** R4T2-2: a `group_by`: the groups it puts a device into, whose variables the device gets. */
+export interface GroupBy {
+  /** Its key and its parents, as written. */
+  names: string[];
+  at: string;
+}
+
+/** The names a `group_by` is given: a map, or a line of `key=... parents=...`. */
+export function groupNames(given: unknown): string[] {
+  const of = (line: string, name: string) =>
+    new RegExp(`(?:^|\\s)${name}=(.*?)(?=\\s+(?:key|parents)=|$)`, 's')
+      .exec(line)?.[1]
+      ?.trim()
+      .replace(/^(['"])(.*)\1$/s, '$2');
+  const args =
+    typeof given === 'string'
+      ? { key: of(given, 'key'), parents: of(given, 'parents') }
+      : ((given ?? {}) as { key?: unknown; parents?: unknown });
+  const parents = typeof args.parents === 'string' ? args.parents.split(',') : args.parents;
+  return [args.key, ...(Array.isArray(parents) ? parents : [parents])]
+    .filter((n) => n !== undefined && n !== null)
+    .map(textOf);
+}
+
+/** The groups a name or template can come to; signs Ansible may write as others count as the same. */
+export function groupsNamed(text: string): (group: string) => boolean {
+  const plain = (s: string) => s.replace(/\W/g, '_');
+  const parts = text.trim().split(/\{\{.*?\}\}|\{%.*?%\}/s);
+  const name = new RegExp(`^${parts.map(plain).join('.*')}$`, 's');
+  return (group) => name.test(plain(group));
+}
+
 export const textOf = (value: unknown) =>
   typeof value === 'string' ? value : (JSON.stringify(value) ?? '');
 
@@ -218,19 +250,24 @@ export interface Turns {
 export function turnedBy(
   values: readonly string[],
   { defs, inputs, sets }: Turns,
-  { fixed = false, seen = new Set<string>() } = {},
+  {
+    fixed = false,
+    /** Only an input counts: what a task registers is the device's own, as a fact is. */
+    onlyInputs = false,
+    seen = new Set<string>(),
+  } = {},
 ): string | undefined {
   const pending = [...values];
   const known = (name: string) => {
     const given = sets.get(name);
-    return !given || (fixed && given.every((v) => v !== undefined));
+    return !given || onlyInputs || (fixed && given.every((v) => v !== undefined));
   };
   const read = (name: string) => {
     if (seen.has(name)) return;
     seen.add(name);
     for (const d of Object.hasOwn(defs, name) ? (defs[name] ?? []) : [])
       pending.push(d.template ?? d.value ?? '');
-    if (fixed) for (const v of sets.get(name) ?? []) pending.push(v ?? '');
+    if (fixed || onlyInputs) for (const v of sets.get(name) ?? []) pending.push(v ?? '');
   };
   for (let value = pending.pop(); value !== undefined; value = pending.pop())
     for (const { code, statement } of codes(value)) {
@@ -246,7 +283,7 @@ export function turnedBy(
         if (input !== undefined) return `${put} the input ${input}`;
         const set = [...sets.keys()].find((n) => name.test(n) && !known(n));
         if (set !== undefined) return `${put} ${set}, which the run sets`;
-        for (const n of [...Object.keys(defs), ...(fixed ? sets.keys() : [])])
+        for (const n of [...Object.keys(defs), ...(fixed || onlyInputs ? sets.keys() : [])])
           if (name.test(n)) read(n);
       }
     }

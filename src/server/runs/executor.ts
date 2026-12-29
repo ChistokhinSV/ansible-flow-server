@@ -80,6 +80,7 @@ import { cameToTheEnd, neverAnswered, uncheckedDevices } from './ansibleFacts';
 import { resumedCarry, vetCarried } from './carry';
 import { type CatalogState, ModuleCatalogs } from './catalogs';
 import { containerOutput, type Following, followContainer } from './container';
+import { CONTROLLER_NAMES } from './controller';
 import { AGENT_FAILURES } from './credentials';
 import { imageGone, NO_EVENTS, neverRan } from './cut';
 import { keepInspected } from './debugStore';
@@ -90,6 +91,7 @@ import { hostPaths, rewriteMounts, sameAs, type ToHost } from './hostPaths';
 import type { RunHub } from './hub';
 import {
   addInventoryCheck,
+  emptyWords,
   missingSaid,
   missingWords,
   onlyReadWords,
@@ -134,6 +136,7 @@ import {
   PLAY_LINE,
   pathOf,
   plainStepLine,
+  saysMissing,
   skippedTarget,
   titleOf,
   UNRECORDED,
@@ -1387,6 +1390,14 @@ export class Executor implements Stepper {
     const added = new Set<string>();
     /** R3T2-1: devices only the server read in the inventory. */
     let onlyRead: string[] = [];
+    /** R4T2-1: groups the run was for that have no host. */
+    const emptyGroups = new Set<string>();
+    const noHosts = () =>
+      noHostWhy({
+        ...r,
+        limitHosts: job.limitHosts?.filter((h) => !CONTROLLER_NAMES.has(h)),
+        skipped: [...skipped, ...absent()],
+      });
     const absent = () => [
       ...new Set([
         ...lacking,
@@ -1464,7 +1475,13 @@ export class Executor implements Stepper {
         outcome = 'failed';
         error = missingWords(gone);
         line(error);
-      } else if (gone.length && outcome === 'failed' && view?.summary && error)
+      } else if (
+        gone.length &&
+        outcome === 'failed' &&
+        view?.summary &&
+        error &&
+        !saysMissing(error, gone)
+      )
         // Before "1 of 4 hosts failed at …": pages leave that out where the hosts are counted.
         error = /^\d+ of \d+ hosts? /.test(error)
           ? `${missingWords(gone)}. ${error}`
@@ -1946,6 +1963,12 @@ export class Executor implements Stepper {
         if (more.length) line(onlyReadWords(more));
         onlyRead = [...onlyRead, ...more];
         for (const name of said.added) added.add(name);
+        // R4T2-1: Ansible itself said which names its inventory has: no other reading counts beside
+        // it, which would be asked for on this machine and not on a remote worker.
+        if (said.checked) missing = undefined;
+        const idle = said.empty.filter((n) => !emptyGroups.has(n));
+        for (const name of idle) emptyGroups.add(name);
+        if (idle.length) line(emptyWords(idle));
         const at = unfinishedAt(events, code.routes);
         // AFS-177: a run stopped at a step boundary has its own words for where.
         cutOff = !!at && !view.step?.stopped;
@@ -2033,7 +2056,7 @@ export class Executor implements Stepper {
         // engine error): that is the reason, not "no events".
         // AFS-147: no host to target says which targets or limit left none, not Ansible's words.
         if (view.error === NO_EVENTS && errorLines.some((l) => NO_HOSTS.test(l)))
-          return await finish('failed', noHostWhy({ ...r, skipped: [...skipped] }), view);
+          return await finish('failed', noHosts(), view);
         const lostImage = view.error === NO_EVENTS && neverRan(view.rc) && imageGone(errorLines);
         if (lostImage)
           return await finish(
@@ -2052,7 +2075,7 @@ export class Executor implements Stepper {
           );
         // AFS-132: a run that reached no host did nothing: not a success.
         if (view.state === 'done' && view.rc === 0 && !view.error && whole && noHostRan(view))
-          return await finish('failed', noHostWhy({ ...r, skipped: [...skipped] }), view);
+          return await finish('failed', noHosts(), view);
         // A check that skipped a task (a command, a module that cannot check) learned nothing of
         // what it does: the device is not said to be unchanged by it, whatever kind of step it is.
         const unchecked =

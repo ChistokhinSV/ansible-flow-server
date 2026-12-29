@@ -76,6 +76,29 @@ describe('filling an action (the seam AFS-176 links use)', () => {
   });
 });
 
+describe('a text given to an action', () => {
+  const field = (type?: string) => ({
+    name: 'note',
+    label: 'Why',
+    ...(type ? { type } : {}),
+    required: true,
+    text: '',
+  });
+  it('of several lines keeps its indentation and last line end; of one line not (R4T2-3)', () => {
+    const lines = '  description uplink\n  mtu 9000\n!\n';
+    const got = (type: string | undefined, note: string) => fillAction([field(type)], { note });
+    for (const type of ['string', 'any', undefined])
+      expect(got(type, lines)).toEqual({ texts: { note: lines }, missing: [] });
+    // A start value nobody touched too.
+    expect(fillAction([{ ...field('string'), text: lines }], {})).toMatchObject({
+      texts: { note: lines },
+    });
+    expect(got('string', ' x ')).toMatchObject({ texts: { note: 'x' } });
+    expect(got('string', ' \n ')).toMatchObject({ missing: ['note'] });
+    expect(got('list', 'a,\nb\n')).toMatchObject({ texts: { note: 'a,\nb' } });
+  });
+});
+
 describe('host lists of an action (AFS-207)', () => {
   const inventory = {
     hosts: ['sw-core-01', 'sw-edge-01', 'sw-edge-02', 'sw-edge-03', 'sw-edge-04'],

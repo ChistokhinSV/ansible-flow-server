@@ -8,12 +8,13 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CONTAINER, probeProcess } from '@ansible-flow/core/run/command';
 import type { Environment } from '@ansible-flow/core/run/environment';
+import { targetsOf } from '@ansible-flow/core/run/launch';
 import { ProbeClient } from '@ansible-flow/node/env/probeClient';
 import { inventoryGroups, launchFacts } from '@ansible-flow/node/run/facts';
 import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
 import type { InventoryAnswer, InventoryQuestion } from '../launch/facts';
-import { itemPattern } from '../launch/hostNames';
+import { itemPattern, patternWords } from '../launch/hostNames';
 import type { Logger } from '../log';
 import type { MasterKey } from '../secrets/masterKey';
 import { SecretResolver } from '../secrets/providers/resolver';
@@ -21,6 +22,7 @@ import { hideSaid } from '../secrets/said';
 import { inventoryEnv, registrySignIn } from './credentials';
 import type { Engine } from './executor';
 import { rewriteMounts, type ToHost } from './hostPaths';
+import { globbed } from './inventoryCheck';
 import { pullWithSignIn, type RegistrySignIn } from './registry';
 import type { Workdir, Workdirs } from './workdir';
 
@@ -111,11 +113,29 @@ export interface ProbesOptions {
   max?: number;
 }
 
+/** Whether a name or pattern that takes no host is of groups the inventory has. */
+function isThere(name: string, groups: readonly string[], alone: boolean): boolean {
+  if (groups.includes(name)) return true;
+  // `a:!b` may be empty by what it leaves out; what it starts from has to be there.
+  // Between commas Ansible does not cut a name at its colons.
+  const words = (alone ? patternWords(name) : [name]).filter((w) => !w.startsWith('!'));
+  return (
+    words.length > 0 &&
+    words.every((w) => groups.some((g) => g === w.replace(/^&/, '') || globbed(w, g)))
+  );
+}
+
 /**
  * The probe asked about a run's targets item by item: an item with a blank in it goes with a comma
  * after it, as the run's play reads it, and its name comes back without it.
+ *
+ * R4T2-1: the probe calls every name that takes no host unknown, a group without hosts too. That one
+ * is in the inventory: it goes to `noHosts`, as the run itself reads it.
  */
-export function namedTargets<C extends { call(...args: never[]): Promise<unknown> }>(client: C): C {
+export function namedTargets<C extends { call(...args: never[]): Promise<unknown> }>(
+  client: C,
+  noHosts?: Set<string>,
+): C {
   const call = client.call.bind(client) as (
     method: string,
     params: Record<string, unknown>,
@@ -129,7 +149,16 @@ export function namedTargets<C extends { call(...args: never[]): Promise<unknown
       const got = (await call(method, { ...params, targets: [...own.keys()] }, ...rest)) as {
         unknown?: string[];
       };
-      return got?.unknown ? { ...got, unknown: got.unknown.map((n) => own.get(n) ?? n) } : got;
+      if (!got?.unknown) return got;
+      const unknown = got.unknown.map((n) => own.get(n) ?? n);
+      if (!unknown.length) return { ...got, unknown };
+      const tree = (await call('inventory_tree', { inventory: params.inventory }, ...rest).catch(
+        () => undefined,
+      )) as { groups?: { name: string }[] } | undefined;
+      const groups = tree?.groups?.map((g) => g.name) ?? [];
+      const empty = unknown.filter((n) => isThere(n, groups, own.size === 1));
+      for (const n of empty) noHosts?.add(n);
+      return { ...got, unknown: unknown.filter((n) => !empty.includes(n)) };
     },
   });
 }
@@ -173,7 +202,8 @@ export class InventoryProbes {
         given: [],
       };
     }
-    const runProbe = { client: namedTargets(probe.client), label: probe.label };
+    const noHosts = new Set<string>();
+    const runProbe = { client: namedTargets(probe.client, noHosts), label: probe.label };
     try {
       const pattern = q.limit?.trim();
       const [found, groups, limitHosts] = await Promise.all([
@@ -196,8 +226,19 @@ export class InventoryProbes {
         const hosts = found.facts.hosts.filter((h) => allowed.has(h));
         limited = { pattern, hosts, count: hosts.length };
       }
+      // The groups of the run's own targets, not of a step's.
+      const targets = targetsOf(q.doc, q.inputs);
+      const empty = targets.filter((n) => noHosts.has(n));
+      const why =
+        !found.ok && empty.length === targets.length && empty.length
+          ? `None of the targets (${targets.join(', ')}) has a host in the inventory`
+          : !found.ok
+            ? found.error
+            : undefined;
       return {
-        ...(found.ok ? { facts: found.facts } : { factsError: found.error }),
+        ...(found.ok
+          ? { facts: { ...found.facts, ...(empty.length ? { empty } : {}) } }
+          : { factsError: why }),
         ...(limited ? { limited } : {}),
         ...(groups ? { groups: groups.groups, groupHosts: groups.hosts } : {}),
         environment: probe.label,

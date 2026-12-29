@@ -963,7 +963,8 @@ export function fillAction(
   const texts: Record<string, string> = {};
   const missing: string[] = [];
   for (const f of fields) {
-    const text = (given[f.name] ?? f.text).trim();
+    const own = given[f.name] ?? f.text;
+    const text = own.trim();
     // `[]` names no host, as an empty text does.
     const value = f.type === 'host_list' && !names(text).length ? '' : text;
     if (value && f.choices?.length) {
@@ -978,7 +979,9 @@ export function fillAction(
     if (f.required && !value) missing.push(f.name);
     // Left as it started, empty: not given.
     if (!value && !f.required && given[f.name] === undefined && !f.text.trim()) continue;
-    texts[f.name] = value;
+    // R4T2-3: a text of several lines is taken as it is, as every other launch takes it.
+    const whole = [undefined, 'string', 'any'].includes(f.type) && !f.choices?.length;
+    texts[f.name] = value && whole && own.includes('\n') ? own : value;
   }
   return { texts, missing };
 }
@@ -1021,7 +1024,12 @@ export interface InventoryNames {
   /** Its variables' definitions, where they were read. */
   defs?: Record<
     string,
-    readonly { scope: { kind: string; host?: string }; value?: string; template?: string }[]
+    readonly {
+      /** `group`: whose it is; a group without a name: not told apart. */
+      scope: { kind: string; host?: string; group?: string };
+      value?: string;
+      template?: string;
+    }[]
   >;
 }
 

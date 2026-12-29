@@ -114,7 +114,7 @@ export interface AuditFilter {
   from?: string;
   /** Before this time (ISO). */
   to?: string;
-  /** The entries older than this one: the `next` of a page before. */
+  /** The entries older than this one: the `next` of a page before, or a time. */
   before?: string;
   limit?: number;
 }
@@ -178,7 +178,7 @@ export async function listAudit(
   const limit = Math.min(Math.max(filter.limit ?? 100, 1), MOST_ENTRIES);
   let query = matching(db, filter).selectAll();
   // Entries of one millisecond are told apart by their id: the cursor is both.
-  const cursor = filter.before ? cursorOf(filter.before) : undefined;
+  const cursor = filter.before ? auditCursor(filter.before) : undefined;
   if (cursor)
     query = query.where((eb) =>
       eb.or([
@@ -196,10 +196,12 @@ export async function listAudit(
   return rows.length > limit && last ? { entries, next: `${last.at}_${last.id}` } : { entries };
 }
 
-const cursorOf = (text: string): { at: string; id: string } | undefined => {
-  const at = text.indexOf('_');
-  return at > 0 ? { at: text.slice(0, at), id: text.slice(at + 1) } : undefined;
-};
+/** Reads `before`; undefined: it names no place in the log (R4T2-6: never the newest page then). */
+export function auditCursor(text: string): { at: string; id: string } | undefined {
+  const [at = '', id = ''] = text.split(/_(.*)/s);
+  const time = Date.parse(at);
+  return Number.isNaN(time) ? undefined : { at: new Date(time).toISOString(), id };
+}
 
 /** Removes entries older than `days` (0: keeps them all). Resolves with how many went. */
 export async function pruneAudit(db: Kysely<Schema>, days: number, now = new Date()) {

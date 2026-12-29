@@ -611,6 +611,11 @@ for (const [name, config] of databases) {
       expect(await idsOf({ q: 'oma' })).toEqual([two.id]);
       expect(await idsOf({ q: `#${three.number}`, project: b })).toEqual([three.id]);
       expect(await idsOf({ q: '%' })).toEqual([]);
+      // R4T2-5: letters outside ASCII, in any case.
+      const north = await q.enqueue(launchOf(a), {}, DANA, 'VLAN Østfold', at(3));
+      for (const words of ['Østfold', 'østfold', 'VLAN ØST'])
+        expect(await idsOf({ q: words })).toEqual([north.id]);
+      expect(await idsOf({ q: 'ostfold' })).toEqual([]);
       // AFS-170: a path is matched as typed: "../" names no run here.
       expect(await idsOf({ q: '../' })).toEqual([]);
       expect(await idsOf({ q: '..' })).toEqual([]);
@@ -838,6 +843,15 @@ describe('launching over HTTP', () => {
     expect((await since(new Date(Date.now() - 60_000).toISOString())).json()).toHaveLength(1);
     expect((await since(new Date(Date.now() + 60_000).toISOString())).json()).toEqual([]);
     expect((await since('yesterday')).statusCode).toBe(400);
+    // R4T2-6: `before` is held to a time as well, whatever its offset.
+    const older = (at: string) =>
+      call('GET', `/api/v2/runs?before=${encodeURIComponent(at)}`, { cookie: member });
+    const offset = (ms: number) =>
+      new Date(Date.now() + ms + 2 * 3_600_000).toISOString().replace('Z', '+02:00');
+    expect((await older(offset(60_000))).json()).toHaveLength(1);
+    expect((await older(offset(-60_000))).json()).toEqual([]);
+    for (const no of ['garbage', 'garbage,1,x', '2026-13-40T00:00:00Z'])
+      expect((await older(no)).statusCode).toBe(400);
     expect((await call('GET', '/api/v2/runs/nothing', { cookie: member })).statusCode).toBe(404);
     expect((await call('GET', '/api/v2/runs?state=sleeping', { cookie: member })).statusCode).toBe(
       400,
