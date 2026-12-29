@@ -301,7 +301,17 @@ async function whomToAsk(
     .where('disabled', '=', 0)
     .orderBy('name')
     .execute();
-  const owner = action?.owner && action.owner.login !== viewer ? action.owner : undefined;
+  // R4T6-6: nor one who cannot sign in any more.
+  const there =
+    action?.owner && action.owner.login !== viewer
+      ? await deps.db
+          .selectFrom('user_account')
+          .select('id')
+          .where('login', '=', action.owner.login)
+          .where('disabled', '=', 0)
+          .executeTakeFirst()
+      : undefined;
+  const owner = there ? action?.owner : undefined;
   const ask = owner ? [`${owner.name} (who published this operation)`] : [];
   const names = admins
     .filter((a) => a.login !== viewer)
