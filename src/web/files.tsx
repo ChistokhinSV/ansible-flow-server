@@ -1,6 +1,7 @@
 // AFS-78: a project's files. The tree of a branch, a file to read (and to edit, for text), and the
 // changes made here, kept as a change set until Save makes one commit of them on the branch. The
 // change set lives in this browser until then (a reload keeps it); the server checks it all again.
+
 import {
   type ChangeEvent,
   useEffect,
@@ -12,6 +13,7 @@ import {
 } from 'react';
 import { changeWords, defaultMessage, whereAfter } from '../server/projects/changeWords';
 import { atLeast, ProjectYourAccess, useProjectAccess } from './access';
+import { stillOnWords, unusedWords } from './afterSave';
 import {
   ApiError,
   answerLost,
@@ -1159,7 +1161,9 @@ function BranchFiles({
               `Saved ${n} change${n === 1 ? '' : 's'} as ${done.commit.slice(0, 12)} on ${done.branch}.`,
               ...followed,
               ...off,
-            ].join(' '),
+            ].join(' ') +
+            stillOnWords(done.stillOn) +
+            unusedWords(done.unusedValues),
       });
       listing.reload();
       reread();

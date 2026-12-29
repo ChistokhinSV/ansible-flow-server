@@ -370,6 +370,27 @@ const SAVED_FILES = {
   maybe: { commit: str, unchanged: { const: true } },
 };
 
+/** R6T7-4: why a kept value is of no use: no such input, a secret one now, or not one any more. */
+const UNUSED_WHY = of('gone', 'secret', 'plain');
+/** What a save leaves behind (R6T7-4, R6T7-6). */
+const LEFT_BEHIND = {
+  stillOn: {
+    ...listOf(obj({ name: str, commit: str })),
+    description:
+      'The published operations that read what was saved and go on with an older commit, without it',
+  },
+  unusedValues: {
+    ...listOf(
+      obj(
+        { operation: str, operationName: str, name: str, why: UNUSED_WHY },
+        { stored: { const: true }, schedule: str, form: { const: true } },
+      ),
+    ),
+    description:
+      'Values kept for inputs the saved flows no longer have (of an operation, its schedule or its form): its runs do not start until each is removed or moved',
+  },
+};
+
 /** Resources other answers add to. */
 // AFS-330 (ADR-0041 §2): where runs go.
 const condition = of('offline', 'busy', 'draining', 'update-needed');
@@ -1186,6 +1207,11 @@ export const SCHEMAS = {
       credentialNames: strings,
       environmentInfo: obj({ name: str }, { image: str, why: str }),
       flowGone: str,
+      formGoesOn: {
+        ...str,
+        description:
+          'With `flowGone`: the commit its published form goes on with, which has the flow',
+      },
       noMail: {
         const: true,
         description: 'This server has no mail server: nobody is told by mail',
@@ -1303,6 +1329,13 @@ export const SCHEMAS = {
         ),
         limited: bool,
       }),
+      // R6T7-2: the commit its publication is pinned to: who may not change the flow runs that.
+      published: obj({ title: str, commit: str }),
+      unused: {
+        ...listOf(obj({ name: str, why: UNUSED_WHY }, { stored: { const: true } })),
+        description:
+          'Values the operation keeps that the flow has no input for: a launch is refused',
+      },
     },
     'What a launch would run, as a form: the inputs with the values they start with',
   ),
@@ -2265,9 +2298,10 @@ export const ANSWERS = {
     },
     {
       unscoped: listOf(values),
+      unusedValues: listOf(values),
       v1Use: listOf(obj({ route: str, caller: str, count: int, lastAt: time })),
     },
-    'Publications and schedules with real runs that follow a branch, each with the commit it runs now (`runs`); `unscoped`: publications with no device scope, with their owners; `v1Use`: calls to /api/v1 by route and caller (a token by its name and owner), newest first',
+    'Publications and schedules with real runs that follow a branch, each with the commit it runs now (`runs`); `unscoped`: publications with no device scope, with their owners; `unusedValues`: values operations, their schedules and their forms keep for inputs their flows no longer have, which stop their runs; `v1Use`: calls to /api/v1 by route and caller (a token by its name and owner), newest first',
   ),
   launchCheck: obj(
     {
@@ -2581,7 +2615,7 @@ export const ANSWERS = {
       ),
       line: str,
       reasons: listOf(obj({ code: str, hosts: listOf(HOST_AT), preselected: bool })),
-      may: obj({ again: bool, change: bool, debug: bool }, { why: str }),
+      may: obj({ again: bool, change: bool, debug: bool }, { commit: bool, why: str }),
     },
     'What Run again offers for a run: how its hosts went, what a host limit changes, its approvals; `reasons`: its hosts by why they are offered (one reason a host), `preselected` ones ticked to start with; `sets.notOk` (1.x) also holds rollbacks, missing approvals, stops and hosts not reached',
   ),
@@ -2673,6 +2707,7 @@ export const ANSWERS = {
       ...SAVED_FILES.maybe,
       repointed: listOf(obj({ id: str, name: str, from: str, to: str })),
       turnedOff: listOf(obj({ id: str, name: str, why: str })),
+      ...LEFT_BEHIND,
     },
     'The commit made (201), or nothing to change (200)',
   ),
@@ -2760,7 +2795,12 @@ export const ANSWERS = {
       ),
       obj(
         SAVED_FILES.always,
-        { ...SAVED_FILES.maybe, lines: strings, stillNamed: STILL_NAMED },
+        {
+          ...SAVED_FILES.maybe,
+          lines: strings,
+          stillNamed: STILL_NAMED,
+          stillOn: LEFT_BEHIND.stillOn,
+        },
         'The commit made',
       ),
     ],
@@ -2801,10 +2841,7 @@ export const ANSWERS = {
           coAuthors: strings,
           added: strings,
           leftOut: strings,
-          stillOn: {
-            ...listOf(obj({ name: str, commit: str })),
-            description: 'The published operations of this flow that go on with an older commit',
-          },
+          ...LEFT_BEHIND,
         },
         'The commit made',
       ),

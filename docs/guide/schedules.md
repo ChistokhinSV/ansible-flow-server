@@ -44,6 +44,9 @@ outcomes; editors (`rw` on the flow) add, edit, pause and delete schedules, and 
   to its owner and to those the operation tells of a failed run, once for a reason
   ([notifications](notifications.md)), and stays in their [inbox](inbox-and-navigation.md) until it
   launches again.
+- **Its commit**: a schedule runs the newest commit of the operation's branch, or its own pinned
+  commit, also when the operation is [published at another one](actions.md): its line then names the
+  published commit. Give that commit as the schedule's pinned one to run only what is published.
 - **Overrides**: a schedule can override the operation's mode (`check` or `real`), non-secret
   inputs, and pinned commit. An input field left empty takes the operation's start value (one the schedule was given empty stays
   empty until you type in it); over the

@@ -4,6 +4,7 @@
 // which sends the inventory as it would be and a masked diff. Save makes one commit by the person.
 // No value of a vaulted or secret-looking variable ever reaches this page: such a value is
 // replaced write-only, typed twice.
+
 import {
   groupNameProblem,
   hostNameProblem,
@@ -32,6 +33,7 @@ import { secretLooking } from '../server/inventory/secretNames';
 import type { StillNamed as Still } from '../server/inventory/stillNamedTypes';
 import type { Credential } from '../server/secrets/credentials';
 import { atLeast, useProjectAccess } from './access';
+import { stillOnWords } from './afterSave';
 import { ApiError, answerLost, api, apiCall, type User } from './api';
 import { ask } from './confirm';
 import { MissingProject } from './help';
@@ -108,6 +110,8 @@ interface Saved {
   files: string[];
   lines: string[];
   unchanged?: boolean;
+  /** R6T7-6: the published operations that go on with an older commit. */
+  stillOn?: { name: string; commit: string }[];
 }
 
 export const inventoryApi = {
@@ -365,7 +369,7 @@ export function InventoryPage({
                 ...(base ? { base } : {}),
                 ...(message ? { message } : {}),
               });
-              return `Saved to ${done.branch} as ${done.commit.slice(0, 12)}.`;
+              return `Saved to ${done.branch} as ${done.commit.slice(0, 12)}.${stillOnWords(done.stillOn)}`;
             },
             onSaved: () => {
               found.reload();

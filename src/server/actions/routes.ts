@@ -72,7 +72,9 @@ import type { VarIndexes } from '../projects/vars';
 import type { RunHub } from '../runs/hub';
 import { runResults } from '../runs/outcomes';
 import { ACTIVE, type Run, type RunQueue, type RunState } from '../runs/queue';
+import { everyUnused, startsGone } from './afterSave';
 import { atMostOf, inventoryOf as formInventory, hostsAnswer, problemsOf } from './form';
+import { forLauncher, pinOf, ranPublished } from './pinned';
 import { flowSteps, progressOf, runLine } from './progress';
 import { scopedHosts, scopeRefusal } from './scope';
 import {
@@ -518,13 +520,21 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
 
   type Got = NonNullable<Awaited<ReturnType<typeof runnable>>>;
 
+  /** R6T7-4: a start value of the form's own (hosts it begins with) the flow has no input for. */
+  const startGone = (action: Action, form: LaunchForm): string | undefined => {
+    const [name] = startsGone(action.asked, new Set(form.fields.map((f) => f.name)));
+    return name === undefined
+      ? undefined
+      : `"${action.title}" keeps a start value for ${name}, and its flow has no such input at commit ${form.commit.slice(0, 12)}: change what it asks, on the operation's Settings`;
+  };
+
   /** An action's form, the launch form's fields under it, and the commit it reads. */
   const formFor = async ({ action, place, config, access, user }: Got) => {
     const prepared = await prepareLaunch(deps, atPin(config, action), {}, false);
     const launchForm = prepared.form;
     const fields = launchForm ? actionFields(action, launchForm.fields) : [];
     const flow = launchForm
-      ? await flowAt(deps.git, config.project, launchForm.commit, config.flowFile)
+      ? await flowAt(deps.git, config.project, launchForm.commit, launchForm.flow.file)
       : undefined;
     const doc = flow && 'doc' in flow ? flow.doc : undefined;
     // AFS-439: what it may change in the designer's words, the same as the launch form and the
@@ -597,7 +607,11 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         `When it was started from a ${SYSTEM_NAME[action.reply.system]} link, ${SYSTEM_NAME[action.reply.system]} is told how it ended${action.reply.when === 'failed' ? ', if it did not go well' : ''}.`,
       );
     const asked = new Set(fields.map((f) => f.name));
-    const problems = prepared.ok ? [] : prepared.problems;
+    const lost = launchForm && startGone(action, launchForm);
+    const problems = [
+      ...(lost ? [{ field: undefined, message: lost }] : []),
+      ...(prepared.ok ? [] : prepared.problems),
+    ];
     const blocking = problems.find((p) => !p.field || !asked.has(p.field));
     const kept = launchForm?.workspaceInventory;
     const inventory = kept ? `${kept.name}, version ${kept.version}` : launchForm?.inventory;
@@ -756,7 +770,12 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         !!access &&
         !!place &&
         (access.admin || atLeast(access.onFlow(place.workspace, place.project, place.file), 'rw'));
-      if ((ref || commit || dev) && !full)
+      const named =
+        !!commit &&
+        !ref &&
+        !dev &&
+        (commit === pinOf(action) || (await ranPublished(db, config.id, commit)));
+      if ((ref || commit || dev) && !full && !named)
         return reply.code(403).send({
           error: 'forbidden',
           message: 'Another branch or commit needs read and write on this flow',
@@ -769,7 +788,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       const at = bundle
         ? { commit: bundle.commit, ...(bundle.flowFile ? { flowFile: bundle.flowFile } : {}) }
         : { ...(ref ? { ref } : {}), ...(commit ? { commit } : {}) };
-      const prepared = await prepareLaunch(deps, config, at, false);
+      const prepared = await prepareLaunch(deps, forLauncher(config, action, full), at, false);
       const answer = await hostsAnswer(
         deps,
         config,
@@ -963,6 +982,8 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         return true;
       };
       if (await moved(at.form)) return undefined;
+      const lost = startGone(action, at.form);
+      if (lost) return void reply.code(422).send({ error: 'not_ready', message: lost });
       const fields = actionFields(action, at.form.fields);
       const filled = fillAction(fields, request.body?.inputs ?? {});
       if ('error' in filled)
@@ -1902,7 +1923,9 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       count: u.count,
       lastAt: u.last_at,
     }));
-    return { publications, schedules, unscoped, v1Use };
+    // R6T7-4: kept from before the upgrade, and a run is refused for them now.
+    const unusedValues = await everyUnused(db, deps.git, head);
+    return { publications, schedules, unscoped, unusedValues, v1Use };
   });
 
   app.delete<WithId>(

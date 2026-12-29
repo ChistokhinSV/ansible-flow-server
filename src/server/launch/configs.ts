@@ -128,6 +128,8 @@ export interface LaunchConfig {
   environmentInfo?: { name: string; image?: string; why?: string };
   /** AFS-147: in the list and read by id: the flow is not in the repository any more. */
   flowGone?: string;
+  /** R6T7-5: with `flowGone`: the commit its pinned form goes on with, which has the flow. */
+  formGoesOn?: string;
   /** AFS-338: read by id only: where its runs go now, with its targets' workers as they stand. */
   where?: WhereNow;
 }
@@ -529,6 +531,15 @@ export class LaunchConfigs {
     );
     for (const [key, value] of doc ? Object.entries(inputs) : []) {
       const field = fields.get(key);
+      // R6T7-4: one kept from before the flow changed does not stop a change of the other
+      // settings: its launches are, and its page takes it away or moves it.
+      if (
+        (!field || field.secret) &&
+        flowFile === current?.flowFile &&
+        key in current.inputs &&
+        JSON.stringify(current.inputs[key]) === JSON.stringify(value)
+      )
+        continue;
       if (!field) throw invalid(`The flow has no input ${key.slice(0, 60)}`, key);
       if (field.secret)
         throw invalid(

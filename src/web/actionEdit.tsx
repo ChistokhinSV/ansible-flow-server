@@ -92,6 +92,9 @@ export function LaunchFormSection({ config }: { config: string }) {
               configPage={configAddress(place.workspaceKey, place.projectKey, config)}
               action={a}
               inputs={form.data?.fields ?? []}
+              unused={form.data?.unused}
+              published={form.data?.published?.commit}
+              onSettled={form.reload}
             />
           )}
         />

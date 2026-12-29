@@ -329,6 +329,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       ...(deps.catalog ? { catalog: deps.catalog } : {}),
       roles: new RepoRoles(deps.projects.git),
       files: deps.projects.git,
+      git: deps.projects.git,
       drafts,
     });
     // AFS-202: a subflow of a draft saved to a library project, and made the library's copy.

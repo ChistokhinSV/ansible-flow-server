@@ -59,7 +59,14 @@ main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when i
   the version.
 - **The commit it runs**: a published operation with real runs runs one commit, the one it was
   published at (or turned to real runs at), so a change pushed to its branch never reaches its
-  runners unseen. Save of a flow names the published operations that still run an older commit. When
+  runners unseen. That holds for everyone who may not change the flow, whichever way they start it:
+  this form, a link, the operation's **Launch** tab, the API, MCP or the Ansible collection. Who may
+  change the flow launches the branch's newest commit from the **Launch** tab; it says which of the
+  two runs, with the other one a press away. A schedule follows what its own settings say (the
+  branch, or a commit of its own), and says so beside the published commit. A save names the
+  published operations that read what it changed (the flow, its inventory and variables, the roles and
+  templates it uses) and still run an older commit. That commit keeps its own paths: a flow or an
+  inventory moved since runs from where it was then. When
   the branch moves on, its Settings say so (_main has moved on to
   4b81c07d9a2e (2 newer commits)_). **Update to latest** lists those commits and the files they
   change; **Update to 4b81c07d9a2e** then runs that commit, and only that one: if the branch
@@ -74,7 +81,8 @@ main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when i
 - **Upgrade report** (administrators, **Govern › Settings › Upgrade report**): every published
   operation and schedule with real runs that still follows a branch, each with the commit it runs
   now. They keep working; pin each from its Settings. It also lists the published operations with
-  no device scope, with who set each up.
+  no device scope, with who set each up, and the [values kept for inputs that are
+gone](runs.md#operations), which stop their runs.
 - **Device scope**: the groups, hosts or patterns (`edge`, `fw-0?`, between commas) every run of the operation may
   reach, and how many devices one run may reach at most. It holds every way a run starts: this
   form, links, the operation's **Launch** tab, the API and MCP, schedules and **Run again**. The

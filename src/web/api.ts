@@ -20,6 +20,7 @@ import type {
   ReachedAction,
   UserReach,
 } from '../server/access/types';
+import type { KeptUnused } from '../server/actions/afterSave';
 import type {
   Action,
   ActionCard,
@@ -711,6 +712,10 @@ export const api = {
       unchanged?: boolean;
       repointed?: { id: string; name: string; from: string; to: string }[];
       turnedOff?: { id: string; name: string; why: string }[];
+      /** R6T7-6: the published operations that go on with an older commit of what changed. */
+      stillOn?: { name: string; commit: string }[];
+      /** R6T7-4: values kept for inputs the flows saved no longer have. */
+      unusedValues?: KeptUnused[];
     }>('POST', `/projects/${id}/files`, input),
   flows: (id: string) => call<FlowList>('GET', `/projects/${id}/flows`),
   /** AFS-45: a flow's scenarios at a commit (else the branch's newest). */
@@ -804,6 +809,8 @@ export const api = {
           leftOut?: string[];
           /** R3T6-14: the published operations of the flow that go on with an older commit. */
           stillOn?: { name: string; commit: string }[];
+          /** R6T7-4: values kept for inputs the flow no longer has. */
+          unusedValues?: KeptUnused[];
           conflicts?: undefined;
         }
       | {
@@ -818,6 +825,7 @@ export const api = {
           added?: undefined;
           leftOut?: undefined;
           stillOn?: undefined;
+          unusedValues?: undefined;
         }
     >('POST', `/drafts/${id}/save`, input),
   /** AFS-186: `tab`: this page, whose typing is not waited for. */
@@ -1217,6 +1225,8 @@ export const api = {
       unscoped?: Unscoped[];
       /** AFS-435: calls to /api/v1 by route and caller (absent: an older server). */
       v1Use?: V1Use[];
+      /** R6T7-4: values kept for inputs flows no longer have (absent: an older server). */
+      unusedValues?: (KeptUnused & { workspaceKey: string; projectKey: string })[];
     }>('GET', '/upgrade-report'),
   grantAction: (config: string, who: { user: string } | { group: string }) =>
     call<ActionGrant>('POST', `/operations/${encodeURIComponent(config)}/publication/grants`, who),

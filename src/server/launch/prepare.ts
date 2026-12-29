@@ -45,6 +45,7 @@ import { type Fixed, fixedFor, type NamedFile } from './fixedNames';
 import { type Happens, happensOf } from './happens';
 import { limitProblem, readHostList, wholeLimit } from './hostNames';
 import { insideSteps } from './insideSteps';
+import { flowPathAt, inventoryPathAt } from './moved';
 import { askedDevices, narrowed, notAmong } from './narrowed';
 import { readExact, shownNumbers } from './numbers';
 import { movesDevices, NAMED_FILE, stepDevicesOf } from './reach';
@@ -53,6 +54,7 @@ import { type SavedAt, savedAt } from './savedAt';
 import type { ModuleTask } from './setters';
 import type { StepDevices } from './stepDevices';
 import { type TypedHosts, typedHostsOf } from './typedHosts';
+import { type UnusedValue, unusedValues, unusedWords } from './unused';
 import { emptyValue, givenValue, runsWhenEmpty, valueText } from './values';
 import { type Assigned, type GroupBy, mergeAssigned, type WaySet } from './ways';
 import {
@@ -153,6 +155,8 @@ export interface LaunchRequest {
    * check): the flow run in place of the operation's. Never taken from a request.
    */
   flowFile?: string;
+  /** Unpushed work sent from VS Code (the server's own mark, as `flowFile`). */
+  unpushed?: true;
 }
 
 export interface Problem {
@@ -207,6 +211,8 @@ export interface PreparedLaunch {
   limitHosts?: string[];
   /** The launch named fewer devices than it would run on. */
   narrowed?: true;
+  /** R6T7-1: its commit is the one the operation is published at now, or not; absent: at none. */
+  publication?: 'pinned' | 'other';
   /** A step runs on the controller: a limit of chosen devices needs localhost beside them. */
   needsController?: true;
   /** A step runs on the controller, which neither the inventory nor the launch names as a device. */
@@ -265,6 +271,10 @@ export type FormField = LaunchField & {
 };
 
 export interface LaunchForm {
+  /** R6T7-2: the publication and the commit it is pinned to: who may not change the flow runs that. */
+  published?: { title: string; commit: string };
+  /** R6T7-4: values the operation keeps that this flow has no input for: a launch is refused. */
+  unused?: UnusedValue[];
   commit: string;
   ref?: string;
   flow: PreparedLaunch['flow'];
@@ -420,6 +430,22 @@ const flowOf = (doc: FlowDocument, file: string): PreparedLaunch['flow'] => ({
   version: doc.flow.version,
 });
 
+/** The newest commit of the operation's branch, as this server knows it. */
+export async function branchTip(
+  deps: Pick<PrepareDeps, 'db' | 'git'>,
+  project: { id: string; commit?: string },
+  operation: string,
+): Promise<string | undefined> {
+  const own = await deps.db
+    .selectFrom('launch_config')
+    .select('git_ref')
+    .where('id', '=', operation)
+    .executeTakeFirst();
+  return own?.git_ref
+    ? deps.git.resolve(project.id, own.git_ref).catch(() => undefined)
+    : project.commit;
+}
+
 /**
  * Settles a launch. With `look`, a project that has a source is brought up to date first, so
  * "the newest commit" is the newest there is, not the newest the server happened to know.
@@ -431,7 +457,7 @@ export async function prepareLaunch(
   look = true,
 ): Promise<Prepared> {
   // AFS-404: a role draft's check runs its own one-step flow with the operation's settings.
-  const config = request.flowFile ? { ...given, flowFile: request.flowFile } : given;
+  let config = request.flowFile ? { ...given, flowFile: request.flowFile } : given;
   const fail = (message: string, field?: string, errors?: FlowError[]): Prepared => ({
     ok: false,
     problems: [{ message, ...(field ? { field } : {}), ...(errors?.length ? { errors } : {}) }],
@@ -476,7 +502,16 @@ export async function prepareLaunch(
     commit = project.commit;
   }
 
-  const flow = await flowAt(deps.git, project.id, commit, config.flowFile);
+  let flow = await flowAt(deps.git, project.id, commit, config.flowFile);
+  // R6T7-5: a commit of its own has the flow and the inventory where they were then.
+  const head = pinned ? () => branchTip(deps, project, config.id) : undefined;
+  if (head && 'problem' in flow && !flow.doc && !request.flowFile) {
+    const was = await flowPathAt(deps.git, project.id, config.flowFile, commit, await head());
+    if (was) {
+      config = { ...config, flowFile: was };
+      flow = await flowAt(deps.git, project.id, commit, was);
+    }
+  }
   if ('problem' in flow) return fail(flow.problem, 'flowFile', flow.errors);
   const mode = request.mode ?? config.mode;
   if (mode !== 'check' && mode !== 'real') return fail('A run is check or real', 'mode');
@@ -515,7 +550,7 @@ export async function prepareLaunch(
         ...(kept.read !== undefined ? { read: kept.read } : {}),
       }
     : undefined;
-  const inventory = kept ? undefined : ownFile || config.inventory;
+  let inventory = kept ? undefined : ownFile || config.inventory;
   if (
     inventory &&
     (inventory.length > 500 ||
@@ -524,6 +559,9 @@ export async function prepareLaunch(
       inventory.startsWith('/'))
   )
     return fail('An inventory is a path inside the repository', 'inventory');
+  if (inventory && head && !ownFile)
+    inventory =
+      (await inventoryPathAt(deps.git, project.id, inventory, commit, await head())) ?? inventory;
   let inventoryNames: Promise<InventoryNames | undefined> | undefined;
   const namesOf = () => {
     inventoryNames ??= (
@@ -590,12 +628,24 @@ export async function prepareLaunch(
   const unasked = mode === 'real' ? approvalProblem(flow.doc, config.flowFile) : undefined;
   if (unasked) problems.push({ message: unasked });
   const known = new Set(fields.map((f) => f.name));
+  const stored = (await deps.queue?.storedInputs?.(config.id)) ?? {};
   for (const name of Object.keys(request.inputs ?? {}))
     if (!known.has(name))
       problems.push({ field: name, message: `The flow has no input ${name.slice(0, 60)}` });
+  // R6T7-4: nor does the operation keep a value the flow would leave out without a word. A run
+  // again has its run's inputs; a dev run tries a flow the operation is not told of yet.
+  if (!request.exact) {
+    const unused = unusedValues(fields, config.inputs, Object.keys(stored));
+    if (unused.length) form.unused = unused;
+    for (const value of request.unpushed ? [] : unused)
+      if (value.why === 'gone' || !request.inputs?.[value.name]?.trim())
+        problems.push({
+          field: value.name,
+          message: unusedWords(value, config.name, pinned ? commit : undefined),
+        });
+  }
   // AFS-400: a secret input the configuration has stored is the run's, unless the launch gives
   // one of its own. An input that is not secret (any more) never takes a stored value.
-  const stored = (await deps.queue?.storedInputs?.(config.id)) ?? {};
   for (const field of fields)
     if (field.secret && stored[field.name] !== undefined) field.stored = true;
   const typed = Object.fromEntries(
@@ -718,13 +768,13 @@ export async function prepareLaunch(
 
   // AFS-422: a wrapped playbook names its own hosts: the run is held to the picked devices.
   const targets = targetsOf(flow.doc, read.inputs);
-  const scoped = !!(
-    await deps.db
-      .selectFrom('launch_config')
-      .select('form_scope')
-      .where('id', '=', config.id)
-      .executeTakeFirst()
-  )?.form_scope;
+  const published = await deps.db
+    .selectFrom('launch_config')
+    .select(['form_scope', 'form_enabled', 'form_commit'])
+    .where('id', '=', config.id)
+    .executeTakeFirst();
+  const scoped = !!published?.form_scope;
+  const pin = published?.form_enabled ? published.form_commit : null;
   let tree: Promise<TreeEntry[]> | undefined;
   const treeOf = () => {
     tree ??= deps.git.tree(project.id, commit);
@@ -1010,6 +1060,7 @@ export async function prepareLaunch(
       ...(saved ? { saved } : {}),
       ...(route(config) ?? {}),
       ...(wrapped ?? {}),
+      ...(pin ? { publication: pin === commit ? ('pinned' as const) : ('other' as const) } : {}),
       ...(works && !starts ? { needsController: true as const } : {}),
       ...(aside ? { controllerSteps: true as const } : {}),
       ...(stepDevices.length ? { stepDevices, ...(limitedTo ? { limitedTo } : {}) } : {}),

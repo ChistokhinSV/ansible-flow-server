@@ -129,7 +129,9 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
   `POST` the same with `{"to": "<latest>"}` runs that commit from then on (409 `latest_changed` when
   the branch moved since). `GET /api/v2/upgrade-report` (administrators) lists the publications and
   schedules with real runs that follow a branch, each with the commit it runs now, and in `unscoped`
-  the publications with no device scope.
+  the publications with no device scope, in `unusedValues` the values kept for inputs that are gone.
+  The answer of a save has the same `unusedValues` for the flows it changed, and in `stillOn` the
+  published operations that go on with an older commit of what it changed.
 - **Host outcomes**: in `GET /api/v2/runs/<id>/hosts` a host's `outcome` is one of the stable codes
   `changed`, `not changed`, `went well`, `failed`, `unreachable` (only when Ansible itself said so),
   `stopped` and `not reached`. A rollback (`rolledBack`), what is known after it (`recovery`) and a

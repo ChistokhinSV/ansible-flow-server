@@ -32,6 +32,11 @@ export interface RunPlan {
   /** The launch named those devices, fewer than it would run on: a run again keeps to them. */
   narrowed?: true;
   /**
+   * R6T7-1: whether the commit is the one its operation was published at then (absent: it was
+   * pinned to none). Kept for Run again, and not a fact: it is not in the fingerprint.
+   */
+  publication?: 'pinned' | 'other';
+  /**
    * AFS-463: the devices steps reach besides those: where a step has a target of its own, what it
    * delegates to, or why that is known only when it runs. Absent: no step does.
    */
@@ -102,6 +107,7 @@ export function planOf(launch: PreparedLaunch, form: LaunchForm): RunPlan {
     targets: [...launch.targets],
     ...(launch.devices ? { devices: [...launch.devices] } : {}),
     ...(launch.narrowed ? { narrowed: true as const } : {}),
+    ...(launch.publication ? { publication: launch.publication } : {}),
     ...(launch.controllerSteps ? { controllerSteps: true as const } : {}),
     ...(stepDevices.length ? { stepDevices } : {}),
     ...(launch.atMost?.length ? { atMost: launch.atMost } : {}),
@@ -144,7 +150,8 @@ export function canonical(value: unknown): string {
 }
 
 /** What a caller sends back as `expect`: `sha256:<hex>` of the plan's canonical JSON. */
-export const fingerprintOf = (plan: RunPlan): string => factsFingerprint(plan);
+export const fingerprintOf = ({ publication: _kept, ...facts }: RunPlan): string =>
+  factsFingerprint(facts);
 
 /** The same fingerprint of any facts (AFS-481: an operation's form). */
 export const factsFingerprint = (facts: unknown): string =>

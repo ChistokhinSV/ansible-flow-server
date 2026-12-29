@@ -1772,6 +1772,69 @@ export class Git {
   }
 
   /**
+   * R6T7-5: the commits between two that added something at a path (a file or a folder), newest
+   * first, each with the commit before it on its branch.
+   */
+  async addedIn(
+    projectId: string,
+    from: string,
+    to: string,
+    path: string,
+  ): Promise<{ commit: string; parent: string }[]> {
+    if (!COMMIT.test(from) || !COMMIT.test(to)) throw new GitError('Not a commit');
+    if (!path || path.startsWith('/') || path.includes('\0') || path.split('/').includes('..'))
+      throw new GitError('Not a path inside the repository');
+    const out = await this.run(
+      [
+        'log',
+        '--first-parent',
+        '-m',
+        '--no-renames',
+        '--diff-filter=A',
+        '--max-count=50',
+        '--format=%H %P',
+        `${from}..${to}`,
+        '--',
+        path,
+      ],
+      { cwd: this.mirror(projectId), timeoutMs: READ_TIMEOUT_MS },
+    );
+    return out
+      .toString('utf8')
+      .split('\n')
+      .flatMap((line) => {
+        const [commit = '', parent = ''] = line.trim().split(' ');
+        return commit && parent ? [{ commit, parent }] : [];
+      });
+  }
+
+  /** R6T7-5: the files moved between two commits; `same`: without a change of a byte. */
+  async moves(
+    projectId: string,
+    from: string,
+    to: string,
+  ): Promise<{ from: string; to: string; same: boolean }[]> {
+    if (!COMMIT.test(from) || !COMMIT.test(to)) throw new GitError('Not a commit');
+    const out = await this.run(
+      ['diff', '--name-status', '--find-renames', '--diff-filter=R', '-z', from, to, '--'],
+      {
+        cwd: this.mirror(projectId),
+        timeoutMs: READ_TIMEOUT_MS,
+        maxBytes: 16 * 1024 * 1024,
+      },
+    );
+    const parts = out.toString('utf8').split('\0');
+    const moves: { from: string; to: string; same: boolean }[] = [];
+    for (let i = 0; i + 2 < parts.length; i += 3)
+      moves.push({
+        same: parts[i] === 'R100',
+        from: parts[i + 1] as string,
+        to: parts[i + 2] as string,
+      });
+    return moves;
+  }
+
+  /**
    * AFS-75: the files that differ between two commits, each added, changed or removed (a rename
    * is a removal and an addition: a flow is known by its path).
    */

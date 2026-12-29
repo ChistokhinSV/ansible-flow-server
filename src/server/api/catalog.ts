@@ -600,7 +600,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     P,
   )(
-    'Save a change set as one commit on a branch: write (text or base64), delete, move (files or folders) and unpack (a zip or tar.gz into a folder); refused when the branch changed the same files since `base` (a change may name the commit it was made on itself, as its own `base`). Operations that run a flow it deletes or moves have their schedules turned off (`turnedOff`), unless `repoint` makes those of a moved flow run it from its new file (`repointed`)',
+    'Save a change set as one commit on a branch: write (text or base64), delete, move (files or folders) and unpack (a zip or tar.gz into a folder); refused when the branch changed the same files since `base` (a change may name the commit it was made on itself, as its own `base`). Operations that run a flow it deletes or moves have their schedules turned off (`turnedOff`), unless `repoint` makes those of a moved flow run it from its new file (`repointed`). `stillOn`: the published operations that read what changed and go on with an older commit; `unusedValues`: values kept for inputs the flows no longer have',
     { ...json(ANSWERS.filesSaved, 201), also: 200 },
   ),
   // AFS-225 (ADR-0040 §1): the inventory editor.
@@ -1072,7 +1072,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrators',
     'server',
   )(
-    'Publications and schedules with real runs that follow a branch, each with the commit it runs now. They keep working; pin them to run one commit',
+    'Publications and schedules with real runs that follow a branch, each with the commit it runs now. They keep working; pin them to run one commit. `unusedValues`: values kept for inputs flows no longer have, for which runs are refused',
     json(ANSWERS.upgradeReport),
   ),
   'DELETE /api/v1/operations/:id/publication': S(
@@ -2459,17 +2459,22 @@ const NEEDS: Record<string, Who> = {
   'GET /api/v1/projects/:id/script-fields': 'rw on the workspace',
   // AFS-240: another branch or commit than its configuration names, a dev run, and a debug run
   // need rw on the flow: checked by the handler.
-  'POST /api/v1/runs/:id/relaunch/check': 'operator',
-  'POST /api/v1/runs/:id/relaunch': 'operator',
+  // R6T7-1: and who was given its form to run, for a run of that form: checked by the handler.
+  'POST /api/v1/runs/:id/relaunch/check': 'ro',
+  'POST /api/v1/runs/:id/relaunch': 'ro',
   // An approver sees what they decide: approve counts as ro; deciding is checked by the handler
   // (the approve grant, the approval's approvers, self-approval).
   'GET /api/v1/runs/:id/approvals': 'ro',
   'POST /api/v1/runs/:id/approvals/:node': 'ro',
 };
+const RELAUNCHERS =
+  'operator on its flow, or ro and the published form it was started with; rw for a commit that neither the operation nor its publication ran';
 /** R4T6-21: who may, where the level a route asks for is not enough: its handler decides. */
 const WHO_SAYS: Record<string, string> = {
   'POST /api/v1/runs/:id/approvals/:node':
     'who may decide it (the approval names them, else those with Approve on the flow; administrators always), other than who launched the run unless the workspace allows that',
+  'POST /api/v1/runs/:id/relaunch/check': RELAUNCHERS,
+  'POST /api/v1/runs/:id/relaunch': RELAUNCHERS,
 };
 /**
  * AFS-253: a refusal in the words of who may, where the level alone would mislead: an operator
