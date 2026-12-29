@@ -21,7 +21,7 @@ const ROOTED = new RegExp(`^\\{\\{\\s*${REPO_ROOT_VAR}\\s*\\}\\}/(?<path>[^{}%]+
 function moduleFile(
   module: string,
   params: unknown,
-): { param: string; path: string; folder?: string } | undefined {
+): { param: string; path: string; folder?: string; asWritten?: true } | undefined {
   const plain = localFileOf(module, params);
   if (plain) return plain;
   const spec = LOCAL_FILES[shortName(module).replace(/^ansible\.windows\./, '')];
@@ -47,7 +47,9 @@ function normal(path: string): string | undefined {
 
 /**
  * Warnings for the steps whose repository file is not in `files` (the repository's paths), in
- * the words VS Code uses. A path that leaves the repository is not judged here.
+ * the words VS Code uses. A path that leaves the repository leads nowhere in a run's checkout; one
+ * Ansible takes from the generated code's folder (`asWritten`, designers after 2.0.0-rc.10) is not
+ * judged here.
  */
 export function repoFileFindings(doc: FlowDocument, files: ReadonlySet<string>): Finding[] {
   const out: Finding[] = [];
@@ -66,7 +68,22 @@ export function repoFileFindings(doc: FlowDocument, files: ReadonlySet<string>):
     // `configs/{{ inventory_hostname }}.cfg`: only the folder is known (designers after 2.0.0-rc.10).
     const folder = 'folder' in file ? file.folder : undefined;
     const at = normal(folder ?? file.path);
-    if (at === undefined || files.has(at)) continue;
+    if (at !== undefined && files.has(at)) continue;
+    if (at === undefined) {
+      if (('asWritten' in file && file.asWritten) || impl.kind !== 'module') continue;
+      const inside = file.path.replace(/^(\.\.\/)+/, '');
+      out.push({
+        code: FILE_MISSING,
+        severity: 'warning',
+        message: `"${node.title}" reads ${file.path}, which is outside the repository: a relative path is from the repository root when the flow runs`,
+        path: [...path, 'impl', 'params', file.param],
+        node: node.id,
+        ...(files.has(inside)
+          ? { fix: `Write the path from the repository root: ${inside}.` }
+          : {}),
+      } as Finding);
+      continue;
+    }
     if (folder && (!at || [...files].some((f) => f.startsWith(`${at}/`)))) continue;
     out.push({
       code: FILE_MISSING,
