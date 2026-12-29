@@ -359,10 +359,14 @@ export function redirectedTo(url: string, location: string): string {
   const repository = INFO_REFS.test(to.pathname);
   to.pathname = to.pathname.replace(INFO_REFS, '') || '/';
   const said = to.href.length > 300 ? `${to.href.slice(0, 300)}…` : to.href;
+  if (to.origin !== from.origin && !repository)
+    throw new GitError(
+      `The source redirects git to another host or port, ${said}, which is not a repository (it may be a sign-in page). The project's credential is not sent there, so nothing was read or pushed. Check the project's repository address, and that its credential reaches the repository`,
+    );
   if (to.origin !== from.origin)
     throw new GitError(
       to.protocol === 'https:' || from.protocol === 'http:'
-        ? `The source redirects to another host or port, ${said}. The project's credential is not sent there, so nothing was read or pushed. If that is where the repository is now and you trust it, set the project's repository address to it`
+        ? `The source redirects to another host or port, ${said}. The project's credential is not sent there, so nothing was read or pushed. If that is where the repository is now and you trust it, set the project's repository address to it, with a credential made for that server`
         : `The source redirects to ${said}, which is not https. The project's credential is not sent there, so nothing was read or pushed. Set the project's repository address to the one the repository has over https`,
     );
   if (!repository)
@@ -423,7 +427,18 @@ if [ -n "$AFS_REFUSED" ]; then printf 'afs: %s\\n' "$AFS_REFUSED" >&2; exit 1; f
 if [ -n "$AFS_UPSTREAM" ] && [ -n "$specs" ]; then
   # The new commits are readable here (git keeps them apart until the push is accepted), but
   # the mark that says so must not travel to a source on this machine: it would refuse.
-  if ! (unset GIT_QUARANTINE_PATH; git push --quiet --atomic $leases -- "$AFS_UPSTREAM" $specs); then
+  said=$( (unset GIT_QUARANTINE_PATH; git push --quiet --atomic $leases -- "$AFS_UPSTREAM" $specs) 2>&1 )
+  code=$?
+  if [ $code -ne 0 ]; then
+    # Reading went well before (the server looks), so the source redirects only a push.
+    case "$said" in
+      *"returned error: 30"[12378]*|*"; HTTP 30"[12378]*)
+        echo "afs: the project's source answers a push with a redirect, which is not followed, so nothing was pushed: check the project's repository address, or push to the source itself" >&2
+        exit 1 ;;
+    esac
+  fi
+  if [ -n "$said" ]; then printf '%s\\n' "$said" >&2; fi
+  if [ $code -ne 0 ]; then
     echo "afs: the project's repository did not accept the push" >&2; exit 1
   fi
 fi

@@ -269,6 +269,10 @@ describe('a source that redirects on its own origin', () => {
       'https://git.example.net/x.git',
     );
     expect(at('/sign-in?token=abc')).toThrow(/sign-in, which is not a repository/);
+    // On another host too: nobody is told to make a sign-in page the project's address.
+    const page = at('https://login.example.org/oauth/authorize?client=git');
+    expect(page).toThrow(/https:\/\/login\.example\.org\/oauth\/authorize, which is not a repo/);
+    expect(page).not.toThrow(/set the project's repository address to it/);
     expect(at('https://git.example.net:8443/net/edge.git/info/refs')).toThrow(
       /another host or port/,
     );
@@ -368,9 +372,13 @@ describe('a project whose source redirects', () => {
   it('says so as its state, and a push through the server is refused with the same words', async () => {
     const elsewhere = await host();
     let moved = '';
-    const source = await host((request, response) =>
-      moved ? to(() => moved)(request, response) : false,
-    );
+    let pushOnly = '';
+    const source = await host((request, response) => {
+      const push = request.method === pushOnly && request.url?.includes('git-receive-pack');
+      if (push)
+        return to(() => elsewhere.origin, pushOnly === 'GET' ? 301 : 307)(request, response);
+      return moved ? to(() => moved)(request, response) : false;
+    });
     const made = await createProject(
       database.db,
       workspace,
@@ -398,6 +406,20 @@ describe('a project whose source redirects', () => {
     const pushed = await client(dir, 'push', 'origin', 'HEAD:refs/heads/mine');
     expect(pushed.ok).toBe(false);
     expect(pushed.err).toMatch(/afs: The source redirects to another host or port/);
+    expect(elsewhere.seen).toEqual([]);
+
+    // Redirected for a push only, at its question or at its answer: said in words, not git's.
+    moved = '';
+    for (const only of ['GET', 'POST']) {
+      pushOnly = only;
+      const answered = await client(dir, 'push', 'origin', 'HEAD:refs/heads/mine');
+      expect(answered.ok, only).toBe(false);
+      expect(answered.err, only).toMatch(
+        /afs: the project's source answers a push with a redirect/,
+      );
+      expect(answered.err, only).not.toMatch(/returned error|RPC failed|did not accept/);
+    }
+    pushOnly = '';
     expect(elsewhere.seen).toEqual([]);
 
     // The same repository under a new name on the same host: the push goes through.
