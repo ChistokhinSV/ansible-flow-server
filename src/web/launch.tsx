@@ -656,13 +656,18 @@ function InputField({
   );
 }
 
-/** AFS-147: the key of the targets and the limit as typed: what a reading of the inventory is of. */
+/**
+ * AFS-147: the key of the targets and the limit as typed, and of the branch, commit or draft they
+ * are read at: what a reading of the inventory is of.
+ */
 function targetsKey(
   fields: readonly LaunchField[],
   texts: Record<string, string>,
   limit: string,
+  place: string,
 ): string {
   return JSON.stringify([
+    place,
     fields.filter((f) => f.targets).map((f) => (texts[f.name] ?? f.text).trim()),
     limit.trim(),
   ]);
@@ -1481,6 +1486,11 @@ export function LaunchConfigPage({
   const mode = draftRun ? ('check' as const) : modeChosen;
   /** The commit and branch the form was read at: what the inputs are of. */
   const [at, setAt] = useState({ ref: '', commit: draftRun?.commit ?? '' });
+  /** What a request names of where it is read: the draft, or the branch or commit. */
+  const placeOf = (ref: string, commit: string) =>
+    draftRun ? { dev: draftRun.dev } : { ...(ref ? { ref } : {}), ...(commit ? { commit } : {}) };
+  const readPlace = JSON.stringify(placeOf(at.ref, at.commit));
+  const typedPlace = JSON.stringify(placeOf(ref.trim(), commit.trim()));
   // AFS-152: asked for once the configuration is there, so one not there is asked for once.
   const form = useLoad(
     async () =>
@@ -1503,21 +1513,32 @@ export function LaunchConfigPage({
   // read, or for who may not launch.
   const needsNames = !!form.data?.fields.some((f) => f.type === 'host_list');
   const hostNames = useLoad(
-    async () => (needsNames ? api.configHosts(id).catch(() => undefined) : undefined),
-    [id, needsNames],
+    async () =>
+      needsNames ? api.configHosts(id, JSON.parse(readPlace)).catch(() => undefined) : undefined,
+    [id, needsNames, readPlace],
   );
   /** AFS-150: the inputs typed into (not a text the form changed by itself, on a new mode). */
   const [typed, setTyped] = useState<ReadonlySet<string>>(new Set());
-  // A newly read form starts from its own texts; what was typed into a field of the same name
-  // stays.
+  /**
+   * The inputs whose text is this person's: typed or filled from a run, also once kept as start
+   * values. A ref: a form that arrives while a letter is typed knows of it.
+   */
+  const own = useRef<ReadonlySet<string>>(new Set());
+  // A newly read form (another branch, settings saved) starts from its own texts; only what was
+  // typed into a field of the same name stays: a start value of the form before is not typing.
   useEffect(() => {
     const fields = form.data?.fields;
     if (!fields) return;
     // AFS-401: an input the launch form asks starts as the form has it (a host list empty, or
     // with the form's own hosts), not with the configuration's value.
     const asked = new Map((form.data?.launchForm?.fields ?? []).map((a) => [a.name, a.text]));
-    setTexts((typed) =>
-      Object.fromEntries(fields.map((f) => [f.name, typed[f.name] ?? asked.get(f.name) ?? f.text])),
+    setTexts((texts) =>
+      Object.fromEntries(
+        fields.map((f) => [
+          f.name,
+          (own.current.has(f.name) ? texts[f.name] : undefined) ?? asked.get(f.name) ?? f.text,
+        ]),
+      ),
     );
   }, [form.data]);
   const [problems, setProblems] = useState<Problem[]>([]);
@@ -1575,7 +1596,8 @@ export function LaunchConfigPage({
   const [liveError, setLiveError] = useState<{ key: string; why: string }>();
   // AFS-208: settings saved (another inventory, image or limit): what the inventory said is of the
   // old settings, so the groups and the targets' warning are read again.
-  const changedAt = config.data?.updatedAt;
+  // The same when the form is read at another branch or commit.
+  const changedAt = `${config.data?.updatedAt} ${readPlace}`;
   const [readAt, setReadAt] = useState(changedAt);
   if (changedAt !== readAt) {
     setReadAt(changedAt);
@@ -1590,16 +1612,22 @@ export function LaunchConfigPage({
   const formLimit = form.data?.limit ?? '';
   const mayRead =
     !!flowFile && (me.admin || (!!access && atLeast(flowLevel(access, flowFile), 'operator')));
+  /** The newest reading of the groups: an answer to one before is of another place. */
+  const groupsAsked = useRef<object>(undefined);
+  const formLoading = form.loading;
   useEffect(() => {
     if (
       (tab && tab !== 'launch') ||
       groups ||
+      formLoading ||
       !configId ||
       !mayRead ||
       !formFields?.some((f) => f.targets)
     )
       return;
     setGroups('reading');
+    const mine = {};
+    groupsAsked.current = mine;
     const fresh = rereading.current;
     rereading.current = false;
     const start = Object.fromEntries(
@@ -1608,32 +1636,37 @@ export function LaunchConfigPage({
     api
       .launchFacts(configId, {
         ...(mode ? { mode } : {}),
+        ...JSON.parse(readPlace),
         inputs: start,
         groups: true,
         ...(fresh ? { fresh: true } : {}),
       } as LaunchRequest)
       .then(
         (r) => {
+          if (groupsAsked.current !== mine) return;
           setInventoryReadAt(r.readAt);
           setGroups(r.groups ?? []);
           setGroupsWhy(r.groupsError);
           if (r.groupHosts) setGroupCounts(r.groupHosts);
           // The start values' targets and the configuration's limit: what the form shows first.
-          setLive({ key: targetsKey(formFields, start, formLimit), reply: r });
+          setLive({ key: targetsKey(formFields, start, formLimit, readPlace), reply: r });
         },
         (e) => {
+          if (groupsAsked.current !== mine) return;
           setGroups([]);
           setGroupsWhy(messageOf(e));
         },
       );
-  }, [tab, groups, configId, mayRead, formFields, mode, formLimit]);
+  }, [tab, groups, configId, mayRead, formFields, formLoading, mode, formLimit, readPlace]);
   const typedLimit = limit ?? formLimit;
-  const typedKey = formFields ? targetsKey(formFields, texts, typedLimit) : '';
+  const typedKey = formFields ? targetsKey(formFields, texts, typedLimit, typedPlace) : '';
   const hasTargets = !!formFields?.some((f) => f.targets);
   const liveKey = live?.key;
   useEffect(() => {
     if ((tab && tab !== 'launch') || !configId || !mayRead || !hasTargets || !formFields) return;
     if (groups === 'reading' || typedKey === liveKey) return;
+    // A branch or commit still being typed is read once the field is left, with the form.
+    if (formLoading || typedPlace !== readPlace) return;
     const timer = setTimeout(() => {
       const inputs = Object.fromEntries(
         formFields.filter((f) => !f.secret).map((f) => [f.name, texts[f.name] ?? f.text]),
@@ -1641,6 +1674,7 @@ export function LaunchConfigPage({
       api
         .launchFacts(configId, {
           ...(mode ? { mode } : {}),
+          ...JSON.parse(readPlace),
           inputs,
           ...(limit !== undefined ? { limit: limit.trim() } : {}),
         })
@@ -1659,7 +1693,10 @@ export function LaunchConfigPage({
     mayRead,
     hasTargets,
     formFields,
+    formLoading,
     groups,
+    typedPlace,
+    readPlace,
     typedKey,
     liveKey,
     texts,
@@ -1711,7 +1748,8 @@ export function LaunchConfigPage({
       ...(plan.limit !== undefined ? { limit: plan.limit.trim() } : {}),
     });
     setTexts((t) => ({ ...t, ...plan.texts }));
-    setTyped(new Set(Object.keys(plan.texts)));
+    own.current = new Set(Object.keys(plan.texts));
+    setTyped(own.current);
     if (plan.mode) setMode(plan.mode);
     if (plan.limit !== undefined) setLimit(plan.limit);
     if (plan.stepped) setStepped(true);
@@ -1744,6 +1782,20 @@ export function LaunchConfigPage({
       ),
     );
   const savedNote = useRef<HTMLParagraphElement>(null);
+  /** The texts now, and as Keep as start values sent them: typing meanwhile is not kept yet. */
+  const textsNow = useRef(texts);
+  textsNow.current = texts;
+  const sentTexts = useRef(texts);
+  const secretsOf = (names: ReadonlySet<string>) =>
+    new Set([...names].filter((n) => flowFields.some((f) => f.name === n && f.secret)));
+  const typedAfter = (names: ReadonlySet<string>) =>
+    new Set(
+      [...names].filter(
+        (n) =>
+          flowFields.some((f) => f.name === n && f.secret) ||
+          textsNow.current[n] !== sentTexts.current[n],
+      ),
+    );
   const keeping = useChangedSince({
     body: () => ({ inputs: typedInputs(texts) }),
     opened: { inputs: typedInputs(Object.fromEntries(flowFields.map((f) => [f.name, f.text]))) },
@@ -1752,13 +1804,11 @@ export function LaunchConfigPage({
     done: (changed, merged) => {
       setError(undefined);
       if (merged) startAgain();
+      if (merged) own.current = secretsOf(own.current);
       config.reload();
       // The kept values are the form's start values now: no longer unsaved.
       form.reload();
-      setTyped(
-        (names) =>
-          new Set([...names].filter((n) => flowFields.some((f) => f.name === n && f.secret))),
-      );
+      setTyped(merged ? secretsOf : typedAfter);
       setSaved(
         `Start values kept: ${Object.keys(changed.inputs).join(', ') || 'none'}. Secret inputs are stored one by one, with Store this value.`,
       );
@@ -1766,16 +1816,27 @@ export function LaunchConfigPage({
     drop: () => {
       setError(undefined);
       startAgain();
-      setTyped(
-        (names) =>
-          new Set([...names].filter((n) => flowFields.some((f) => f.name === n && f.secret))),
-      );
+      own.current = secretsOf(own.current);
+      setTyped(secretsOf);
       config.reload();
       form.reload();
     },
     labels: { inputs: 'Start values' },
     after: () => savedNote.current,
   });
+  // The settings change what the launch form starts with (its start values, its form): back from
+  // them, it is read again.
+  const tabBefore = useRef(tab);
+  const readAgain = [config.reload, form.reload] as const;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: on a change of the tab only
+  useEffect(() => {
+    if (tabBefore.current === 'settings' && tab !== 'settings') {
+      // Kept before, and maybe set anew there: only what is not saved stays.
+      own.current = typed;
+      for (const read of readAgain) read();
+    }
+    tabBefore.current = tab;
+  }, [tab]);
   const c = config.data;
   // AFS-152: a project or a configuration not there (or not shared): what was looked for, with a
   // way back to a page the person can open.
@@ -1806,12 +1867,7 @@ export function LaunchConfigPage({
   const request = () => ({
     ...(mode ? { mode } : {}),
     // AFS-403: a draft's run names its kept commit by its id, and no branch or commit.
-    ...(draftRun
-      ? { dev: draftRun.dev }
-      : {
-          ...(ref.trim() ? { ref: ref.trim() } : {}),
-          ...(commit.trim() ? { commit: commit.trim() } : {}),
-        }),
+    ...placeOf(ref.trim(), commit.trim()),
     ...(limit !== undefined ? { limit: limit.trim() } : {}),
     ...(readInventory ? { readInventory: true } : {}),
     ...(extraNow.length
@@ -1870,6 +1926,7 @@ export function LaunchConfigPage({
     );
   /** A field's value changed: kept, marked as typed, and its problem is no longer said. */
   const change = (name: string, text: string) => {
+    own.current = new Set([...own.current, name]);
     setTexts((t) => ({ ...t, [name]: text }));
     setTyped((names) => (names.has(name) ? names : new Set([...names, name])));
     settle(name);
@@ -1939,9 +1996,13 @@ export function LaunchConfigPage({
     // AFS-191: what the inventory says of the targets and the limit as they are now; read here
     // when Launch comes before the form read them.
     let facts = liveNow;
+    let unreadWhy: string | undefined;
     if (!facts && hasTargets && mayRead) {
       setBusy('launch');
-      facts = await api.launchFacts(c.id, request()).catch(() => undefined);
+      facts = await api.launchFacts(c.id, request()).catch((e) => {
+        unreadWhy = messageOf(e);
+        return undefined;
+      });
       setBusy(undefined);
     }
     const none = noHostWhy(facts);
@@ -2028,6 +2089,11 @@ export function LaunchConfigPage({
       const on = count
         ? ` on ${devicesWord(count)}${names.length ? ` (${namesLine(names, count, 10)})` : ''}`
         : '';
+      const why = unreadWhy ?? facts?.factsError;
+      const notKnown =
+        !none && count === undefined && why && !form.data?.dynamic
+          ? ` On which devices is not known: ${why.replace(/[.\s]+$/, '')}.`
+          : '';
       // AFS-205: and that it pauses, step by step.
       const pauses = debug
         ? ' It is a debug run: it pauses at your pause points and where a host fails, and shows the hosts’ variables there.'
@@ -2044,7 +2110,7 @@ export function LaunchConfigPage({
         .join('');
       if (
         !(await ask(
-          `Run ${form.data?.flow.name ?? c.name} for real${commitNow}${on}${where}? It changes the hosts it reaches.${stepsToo}${pauses}${skipped}`,
+          `Run ${form.data?.flow.name ?? c.name} for real${commitNow}${on}${where}? It changes the hosts it reaches.${notKnown}${stepsToo}${pauses}${skipped}`,
           { yes: 'Run for real', cancelFirst: true },
         ))
       )
@@ -2137,6 +2203,7 @@ export function LaunchConfigPage({
       back();
       return;
     }
+    sentTexts.current = texts;
     try {
       await keeping.save();
     } catch (e) {
@@ -2163,6 +2230,7 @@ export function LaunchConfigPage({
       await api.changeLaunchConfig(c.id, { storedInputs: { [name]: value } });
       // What was stored is not kept on the page either.
       setTexts((t) => Object.fromEntries(Object.entries(t).filter(([n]) => n !== name)));
+      own.current = new Set([...own.current].filter((n) => n !== name));
       setTyped((names) => new Set([...names].filter((n) => n !== name)));
       form.reload();
       landSecret(name);
@@ -2957,7 +3025,9 @@ export function LaunchConfigPage({
                         : undefined
                     : liveError?.key === typedKey
                       ? `Not known: ${liveError.why}`
-                      : undefined
+                      : typedPlace !== readPlace
+                        ? 'Not known yet: read at the branch or commit typed once you leave its field'
+                        : undefined
                 }
                 hasTargets={hasTargets}
                 config={c}

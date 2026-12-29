@@ -2418,4 +2418,95 @@ describe('a launch form is of one operation at one branch', () => {
       inputs: { devices: 'core-sw-01', retries: '3' },
     });
   });
+
+  it('a branch typed: its devices are read there, and none is named until then', async () => {
+    const elsewhere: string[] = [];
+    routes = {
+      ...common(dana),
+      'GET /operations/c1/form?ref=try%2Fidea': () => ({
+        body: formOf('core-sw-01', { ref: 'try/idea' }),
+      }),
+      'GET /operations/c1/form?mode=real&ref=try%2Fidea': () => ({
+        body: formOf('core-sw-01', { ref: 'try/idea', mode: 'real' }),
+      }),
+      'POST /operations/c1/facts': (body) => {
+        const { ref } = body as { ref?: string };
+        if (ref) elsewhere.push(ref);
+        return ref ? factsOf(['core-sw-01', 'core-sw-02', 'core-sw-03']) : factsOf(['fw-edge-01']);
+      },
+    };
+    const questions: string[] = [];
+    vi.stubGlobal('confirm', (text: string) => {
+      questions.push(text);
+      return false;
+    });
+    window.history.replaceState(null, '', '/w/net/core/launch/c1');
+    render(<App />);
+    await screen.findByRole('button', { name: 'Check 1 device' }, { timeout: 4_000 });
+    const branch = screen.getByLabelText('Branch');
+    fireEvent.change(branch, { target: { value: 'try/idea' } });
+    // Not read there yet: the devices of the operation's own branch are not said to be these.
+    expect(screen.getByRole('button', { name: LAUNCH }).textContent).toBe('Check the devices');
+    expect(elsewhere).toEqual([]);
+    fireEvent.blur(branch);
+    await screen.findByRole('button', { name: 'Check 3 devices' }, { timeout: 4_000 });
+    expect(new Set(elsewhere)).toEqual(new Set(['try/idea']));
+    // The branch's own start value, not the one of the branch before.
+    expect(textIn(/^devices/)).toBe('core-sw-01');
+    expect(asked.map((a) => a.key)).toContain('GET /operations/c1/hosts?ref=try%2Fidea');
+    fireEvent.change(screen.getByLabelText(/api_password/), { target: { value: 's3cret-value' } });
+    fireEvent.click(screen.getByLabelText(/^real run/i));
+    fireEvent.click(await screen.findByRole('button', { name: LAUNCH }));
+    await waitFor(() => expect(questions).toHaveLength(1));
+    expect(questions[0]).toContain('on 3 devices (core-sw-01, core-sw-02 and core-sw-03)');
+  });
+
+  it('devices that cannot be read are said to be not known where a real run is asked for', async () => {
+    routes = {
+      ...common(dana),
+      'POST /operations/c1/facts': () => ({
+        status: 503,
+        body: { error: 'busy', message: 'The inventory cannot be read now.' },
+      }),
+    };
+    const questions: string[] = [];
+    vi.stubGlobal('confirm', (text: string) => {
+      questions.push(text);
+      return false;
+    });
+    window.history.replaceState(null, '', '/w/net/core/launch/c1');
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText(/api_password/), {
+      target: { value: 's3cret-value' },
+    });
+    fireEvent.click(screen.getByLabelText(/^real run/i));
+    fireEvent.click(await screen.findByRole('button', { name: LAUNCH }));
+    await waitFor(() => expect(questions).toHaveLength(1));
+    expect(questions[0]).toContain(
+      'On which devices is not known: The inventory cannot be read now.',
+    );
+  });
+
+  it('a start value saved in Settings is what Launch starts with; typing stays', async () => {
+    let now = config;
+    let devices = 'fw-edge-01';
+    routes = {
+      ...common(dana),
+      'GET /operations/c1': () => ({ body: now }),
+      'GET /operations/c1/form?': () => ({ body: formOf(devices) }),
+      'GET /projects/p1/flows': () => ({ body: { flows: [{ ...flow, problems: [] }] } }),
+      'GET /workspaces/net/credentials': () => ({ body: [] }),
+      'GET /workspaces/net/environments': () => ({ body: [] }),
+    };
+    window.history.replaceState(null, '', '/w/net/core/launch/c1');
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText(/^retries/), { target: { value: '5' } });
+    fireEvent.click(within(screen.getByRole('main')).getByRole('link', { name: 'Settings' }));
+    await screen.findByLabelText('Name');
+    now = { ...config, updatedAt: '2026-11-13T11:00:00.000Z' };
+    devices = 'fw-edge-07';
+    fireEvent.click(within(screen.getByRole('main')).getByRole('link', { name: 'Launch' }));
+    await waitFor(() => expect(textIn(/^devices/)).toBe('fw-edge-07'));
+    expect(textIn(/^retries/)).toBe('5');
+  });
 });

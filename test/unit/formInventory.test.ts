@@ -64,6 +64,9 @@ describe('a launch form reads the operation’s workspace inventory (AFS-429)', 
     sync = new ProjectSync(db(), git, log);
     const queue = new RunQueue(db(), database.kind, key, { maxRuns: 50, perProject: 50 });
     source = testRepo({ 'hello.flow.yaml': FLOW, 'inventory/hosts.ini': IN_GIT });
+    source.branch('try/idea');
+    source.commit({ 'inventory/hosts.ini': '[core]\ncore-sw-01\n' });
+    source.checkout('main');
     const workspace = (await createWorkspace(db(), { key: 'net', name: 'Network' })).id;
     const project = (await sync.sync(
       (
@@ -134,6 +137,30 @@ describe('a launch form reads the operation’s workspace inventory (AFS-429)', 
       expect(hosts.body.inGroup).toEqual({ branch: ['sw-09', 'sw-10'] });
       expect(JSON.stringify(hosts.body)).not.toContain('sw-01');
     }
+  });
+
+  it('names the hosts of the branch asked, for who may launch there', async () => {
+    const other = (
+      await new LaunchConfigs(
+        db(),
+        new Git({ reposDir: join(root, 'repos'), allowLocal: true }),
+      ).create((await db().selectFrom('project').select('id').executeTakeFirstOrThrow()).id, {
+        name: 'From the repository',
+        flowFile: 'hello.flow.yaml',
+        inventory: 'inventory/hosts.ini',
+        mode: 'check',
+        inputs: { devices: ['sw-01'] },
+      })
+    ).id;
+    const own = await call('dana', 'GET', `/operations/${other}/hosts`);
+    expect(own.body.hosts).toContain('sw-01');
+    const there = await call('dana', 'GET', `/operations/${other}/hosts?ref=try%2Fidea`);
+    expect(there.status).toBe(200);
+    expect(there.body.hosts).toEqual(['core-sw-01']);
+    const none = await call('dana', 'GET', `/operations/${other}/hosts?dev=nosuch`);
+    expect(none.status).toBe(404);
+    const refused = await call('otto', 'GET', `/operations/${other}/hosts?ref=try%2Fidea`);
+    expect(refused.status).toBe(403);
   });
 
   it('a link, the launch check and the launch refuse a host of the repository’s group', async () => {

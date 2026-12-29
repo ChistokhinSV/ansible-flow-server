@@ -1010,8 +1010,14 @@ export const api = {
   actionHosts: (id: string) =>
     call<ActionHosts>('GET', `/operations/published/${encodeURIComponent(id)}/hosts`),
   /** AFS-401: the same names for the host lists of a configuration's Launch tab. */
-  configHosts: (id: string) =>
-    call<ActionHosts>('GET', `/operations/${encodeURIComponent(id)}/hosts`),
+  /** `at`: the branch, commit or kept draft the launch form is read at; without it, its own. */
+  configHosts: (id: string, at: { ref?: string; commit?: string; dev?: string } = {}) => {
+    const query = queryOf(at);
+    return call<ActionHosts>(
+      'GET',
+      `/operations/${encodeURIComponent(id)}/hosts${query ? `?${query}` : ''}`,
+    );
+  },
   runAction: (
     id: string,
     inputs: Record<string, string>,
