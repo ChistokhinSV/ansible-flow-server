@@ -588,6 +588,15 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
         tokenMayNot(request, reply, 'make someone an administrator')
       )
         return reply;
+      // Their password works again, and the right it gives outlives the token.
+      if (
+        change.disabled === false &&
+        before?.disabled &&
+        before.admin &&
+        change.admin !== false &&
+        tokenMayNot(request, reply, 'enable an administrator again')
+      )
+        return reply;
       refuseChanged('The account', was, was && before, [
         'name',
         'email',
