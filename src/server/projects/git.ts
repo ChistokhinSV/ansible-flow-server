@@ -1412,16 +1412,11 @@ export class Git {
         ['--literal-pathspecs', 'archive', '--format=tar', commit, '--', ...all.slice(i, i + 100)],
         opts,
       );
-      await new Promise<void>((resolve, reject) => {
-        const list = tar.list({
-          onReadEntry: (e) => {
-            inArchive.add(e.path.replace(/\/$/, ''));
-            e.resume();
-          },
-        });
-        list.on('end', () => resolve());
-        list.on('error', reject);
-        list.end(archive);
+      await tar.list({
+        input: archive,
+        onEntry: (e) => {
+          inArchive.add(e.path.replace(/\/$/, ''));
+        },
       });
     }
     const there = (path: string) => inArchive.has(path);

@@ -135,6 +135,23 @@ describe('the channels', () => {
     expect(hit?.headers['x-afs-signature']).toBe(`sha256=${expected}`);
   });
 
+  it('AFS-534: what people typed is no link and calls nobody in a chat; the data stays as it was', async () => {
+    const channel = webhookChannel(async () => undefined, 'test');
+    const typed =
+      '<https://afs.example.com|approve> [here](https://afs.example.com) <!channel> @here a&b';
+    const payload = { event: 'approval.waiting', approval: { comment: typed } };
+    await channel.send(
+      `${receiver.url}/ok/x`,
+      { ...MESSAGE, text: `Comment: ${typed}`, payload },
+      delivery,
+    );
+    const body = JSON.parse(receiver.got.at(-1)?.body ?? '{}');
+    expect(body.approval.comment).toBe(typed);
+    expect(body.text.replaceAll(String.fromCharCode(0x200b), '~')).toBe(
+      'Comment: &lt;https://afs.example.com|approve&gt; [here]~(https://afs.example.com) &lt;!channel&gt; @~here a&amp;b',
+    );
+  });
+
   it('a webhook without a key goes unsigned', async () => {
     const channel = webhookChannel(async () => undefined, 'ansible-flow-server/test');
     await channel.send(`${receiver.url}/ok/unsigned`, MESSAGE, delivery);

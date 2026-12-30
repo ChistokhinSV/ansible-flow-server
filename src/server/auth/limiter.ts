@@ -9,6 +9,8 @@ export interface LimiterOptions {
 
 export class FailureLimiter {
   private readonly failures = new Map<string, number[]>();
+  /** AFS-545: attempts being checked now, by key. */
+  private readonly checking = new Map<string, number>();
 
   constructor(private readonly options: LimiterOptions) {}
 
@@ -22,7 +24,9 @@ export class FailureLimiter {
   /** Seconds until `key` may try again; 0 when it may now. */
   retryAfter(key: string, now = Date.now()): number {
     const kept = this.recent(key, now);
-    if (kept.length < this.options.max) return 0;
+    if (kept.length < this.options.max)
+      // Those being checked may all fail: the next one waits for them, not for the whole window.
+      return kept.length + (this.checking.get(key) ?? 0) < this.options.max ? 0 : 1;
     return Math.ceil(((kept[0] as number) + this.options.windowMs - now) / 1000);
   }
 
@@ -30,6 +34,22 @@ export class FailureLimiter {
     this.failures.set(key, [...this.recent(key, now), now]);
     // A flood of made-up logins must not grow the map without end.
     if (this.failures.size > 10_000) for (const k of [...this.failures.keys()]) this.recent(k, now);
+  }
+
+  /**
+   * AFS-545: an attempt whose check takes a while. It counts from now until the returned function
+   * is called, so requests sent together cannot all pass the limit before the first has failed.
+   */
+  begin(key: string): () => void {
+    this.checking.set(key, (this.checking.get(key) ?? 0) + 1);
+    let open = true;
+    return () => {
+      if (!open) return;
+      open = false;
+      const left = (this.checking.get(key) ?? 1) - 1;
+      if (left > 0) this.checking.set(key, left);
+      else this.checking.delete(key);
+    };
   }
 
   /** A success: the count for `key` starts again. */

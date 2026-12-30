@@ -109,7 +109,10 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
       .header('retry-after', String(wait))
       .send({
         error: 'too_many_attempts',
-        message: `Too many wrong attempts: try again in ${Math.ceil(wait / 60)} minutes`,
+        message:
+          wait <= 1
+            ? 'Too many attempts at once: try again in a moment'
+            : `Too many wrong attempts: try again in ${Math.ceil(wait / 60)} minutes`,
         retryAfter: wait,
       });
     return true;
@@ -232,6 +235,7 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
       const address = `ip:${request.ip}`;
       if (tooMany(reply, byAddress.retryAfter(address))) return reply;
       const { code, ...input } = request.body;
+      const checked = byAddress.begin(address);
       try {
         const user = await createFirstAdmin(db, code, { ...input, name: input.name ?? '' });
         request.log.info({ login: user.login }, 'The first administrator was made');
@@ -241,13 +245,86 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
         // A wrong code counts as a wrong attempt: it must not be guessable.
         if (e instanceof UserError && /setup code/.test(e.message)) byAddress.fail(address);
         throw e;
+      } finally {
+        checked();
       }
     }),
   );
 
   // --- the session
 
-  app.post<{ Body: { login: string; password: string } }>(
+  type SignIn = { login: string; password: string };
+  /** Checks a login and its password, and signs the person in. */
+  const signInWith = async (
+    request: FastifyRequest<{ Body: SignIn }>,
+    reply: FastifyReply,
+    login: string,
+    keys: readonly [string, string],
+  ) => {
+    const account = await accountByLogin(db, login);
+    // AFS-31: a login with no password here is a directory's to check (local accounts first).
+    if (deps.ldap && !account?.password_hash) {
+      let found: { userId: string; login: string } | undefined;
+      try {
+        found = await deps.ldap.authenticate(request.body.login, request.body.password);
+      } catch (e) {
+        // AFS-495: a directory that cannot be asked has not said the password is wrong. It is
+        // not a wrong attempt either, or people stay locked out after it is back.
+        if (e instanceof DirectoryUnavailable) {
+          if (e.guessed) {
+            byLogin.fail(keys[0]);
+            byAddress.fail(keys[1]);
+          }
+          request.log.warn({ login, why: e.message }, 'Sign-in: a directory could not be asked');
+          return reply.code(503).send({
+            error: 'directory_unavailable',
+            message:
+              'The directory that checks your password could not be asked, so you are not signed in. This does not mean your password is wrong. Try again in a few minutes; if it goes on, tell an administrator',
+          });
+        }
+        if (!(e instanceof DirectoryRefused) && !(e instanceof ExternalError)) throw e;
+        request.log.warn({ login, why: (e as Error).message }, 'Sign-in refused by a directory');
+      }
+      if (found) {
+        byLogin.clear(keys[0]);
+        await signIn(request, reply, found.userId);
+        request.log.info({ login: found.login }, 'Signed in with a directory');
+        return getUser(db, found.userId);
+      }
+    }
+    const right = await verifyPassword(request.body.password, account?.password_hash ?? null);
+    if (!account || !right) {
+      byLogin.fail(keys[0]);
+      byAddress.fail(keys[1]);
+      request.log.warn({ login }, 'Sign-in refused');
+      // One answer for a wrong login and a wrong password.
+      return reply
+        .code(401)
+        .send({ error: 'invalid_credentials', message: 'The login or the password is wrong.' });
+    }
+    // AFS-134: only whoever knows the password learns the account is disabled, and whom to ask.
+    if (account.disabled === 1) {
+      request.log.warn({ login }, 'Sign-in refused: the account is disabled');
+      return reply.code(403).send({
+        error: 'disabled',
+        message: 'This account is disabled: ask an administrator to enable it',
+      });
+    }
+    byLogin.clear(keys[0]);
+    // AFS-30: when people sign in with a provider, passwords may be kept for administrators.
+    if (account.is_admin !== 1 && (await localSignIn(db)) === 'admins') {
+      request.log.warn({ login }, 'Sign-in with a password refused: providers only');
+      return reply.code(403).send({
+        error: 'provider_only',
+        message: 'Sign in with your organisation’s sign-in on this page, not with a password',
+      });
+    }
+    await signIn(request, reply, account.id);
+    request.log.info({ login }, 'Signed in');
+    return getUser(db, account.id);
+  };
+
+  app.post<{ Body: SignIn }>(
     '/api/v1/session',
     {
       schema: body(['login', 'password'], { login: text(64, 1), password: text(PASSWORD_MAX, 1) }),
@@ -256,67 +333,12 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
       const login = normalLogin(request.body.login);
       const keys = [`login:${login}`, `ip:${request.ip}`] as const;
       if (tooMany(reply, byLogin.retryAfter(keys[0]), byAddress.retryAfter(keys[1]))) return reply;
-      const account = await accountByLogin(db, login);
-      // AFS-31: a login with no password here is a directory's to check (local accounts first).
-      if (deps.ldap && !account?.password_hash) {
-        let found: { userId: string; login: string } | undefined;
-        try {
-          found = await deps.ldap.authenticate(request.body.login, request.body.password);
-        } catch (e) {
-          // AFS-495: a directory that cannot be asked has not said the password is wrong. It is
-          // not a wrong attempt either, or people stay locked out after it is back.
-          if (e instanceof DirectoryUnavailable) {
-            if (e.guessed) {
-              byLogin.fail(keys[0]);
-              byAddress.fail(keys[1]);
-            }
-            request.log.warn({ login, why: e.message }, 'Sign-in: a directory could not be asked');
-            return reply.code(503).send({
-              error: 'directory_unavailable',
-              message:
-                'The directory that checks your password could not be asked, so you are not signed in. This does not mean your password is wrong. Try again in a few minutes; if it goes on, tell an administrator',
-            });
-          }
-          if (!(e instanceof DirectoryRefused) && !(e instanceof ExternalError)) throw e;
-          request.log.warn({ login, why: (e as Error).message }, 'Sign-in refused by a directory');
-        }
-        if (found) {
-          byLogin.clear(keys[0]);
-          await signIn(request, reply, found.userId);
-          request.log.info({ login: found.login }, 'Signed in with a directory');
-          return getUser(db, found.userId);
-        }
+      const checked = [byLogin.begin(keys[0]), byAddress.begin(keys[1])];
+      try {
+        return await signInWith(request, reply, login, keys);
+      } finally {
+        for (const done of checked) done();
       }
-      const right = await verifyPassword(request.body.password, account?.password_hash ?? null);
-      if (!account || !right) {
-        byLogin.fail(keys[0]);
-        byAddress.fail(keys[1]);
-        request.log.warn({ login }, 'Sign-in refused');
-        // One answer for a wrong login and a wrong password.
-        return reply
-          .code(401)
-          .send({ error: 'invalid_credentials', message: 'The login or the password is wrong.' });
-      }
-      // AFS-134: only whoever knows the password learns the account is disabled, and whom to ask.
-      if (account.disabled === 1) {
-        request.log.warn({ login }, 'Sign-in refused: the account is disabled');
-        return reply.code(403).send({
-          error: 'disabled',
-          message: 'This account is disabled: ask an administrator to enable it',
-        });
-      }
-      byLogin.clear(keys[0]);
-      // AFS-30: when people sign in with a provider, passwords may be kept for administrators.
-      if (account.is_admin !== 1 && (await localSignIn(db)) === 'admins') {
-        request.log.warn({ login }, 'Sign-in with a password refused: providers only');
-        return reply.code(403).send({
-          error: 'provider_only',
-          message: 'Sign in with your organisation’s sign-in on this page, not with a password',
-        });
-      }
-      await signIn(request, reply, account.id);
-      request.log.info({ login }, 'Signed in');
-      return getUser(db, account.id);
     },
   );
 
@@ -377,9 +399,16 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
       if (!me) return reply;
       const key = `login:${me.login}`;
       if (tooMany(reply, byLogin.retryAfter(key))) return reply;
-      const account = await accountByLogin(db, me.login);
-      if (!(await verifyPassword(request.body.current, account?.password_hash ?? null))) {
-        byLogin.fail(key);
+      const checked = byLogin.begin(key);
+      let right = false;
+      try {
+        const account = await accountByLogin(db, me.login);
+        right = await verifyPassword(request.body.current, account?.password_hash ?? null);
+        if (!right) byLogin.fail(key);
+      } finally {
+        checked();
+      }
+      if (!right) {
         return reply
           .code(403)
           .send({ error: 'invalid_credentials', message: 'The current password is wrong' });

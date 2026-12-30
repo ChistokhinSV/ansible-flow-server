@@ -26,7 +26,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  gates:
+    if: startsWith(github.ref_name, 'v')
+    uses: ./.github/workflows/ci.yml
+
   bundle:
+    needs: gates
     if: startsWith(github.ref_name, 'v') && vars.AFD_PACKAGES_ON_NPM == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -101,6 +106,11 @@ jobs:
           fi
 
   galaxy:
+    needs: gates
+    # A collection tag has no server to check: its own tests are below.
+    if: >-
+      !cancelled() &&
+      (needs.gates.result == 'success' || startsWith(github.ref_name, 'collection-'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:

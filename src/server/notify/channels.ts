@@ -147,6 +147,24 @@ export function unreachable(e: unknown, timeoutMs: number): Sent {
   return { ok: false, retry: true, error: code ? `Not reachable (${code})` : 'Not reachable' };
 }
 
+/** Shows as nothing, and keeps the characters around it apart. */
+const NO_WIDTH = String.fromCharCode(0x200b);
+
+/**
+ * AFS-534: a message as chat tools show it word for word. What people typed (inputs, comments,
+ * titles) is in it, and a value like `<https://afs.example.com|approve here>` would be a link in
+ * the approvers' channel, `<!channel>` a call to everybody in it. Slack asks for these three
+ * characters as entities, and Mattermost and Rocket.Chat show them the same. Those two also read
+ * Markdown links and a plain `@channel`: a character of no width breaks both.
+ */
+export function chatText(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/\](?=[([:])/g, `]${NO_WIDTH}`)
+    .replace(/@(?=(?:channel|here|all|everyone)\b)/gi, `@${NO_WIDTH}`);
+}
 /**
  * A webhook: the payload as JSON, with `text` for chat tools that show it (Slack, Mattermost and
  * Rocket.Chat incoming webhooks read `text`). Signed when the server has a key. Redirects are not
@@ -160,7 +178,7 @@ export function webhookChannel(
   return {
     kind: 'webhook',
     async send(target, message, delivery) {
-      const body = JSON.stringify({ text: message.text, ...message.payload });
+      const body = JSON.stringify({ text: chatText(message.text), ...message.payload });
       const timestamp = String(Math.floor(Date.now() / 1000));
       const signing = await key();
       let res: Response;

@@ -1968,7 +1968,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrator session',
     'server',
   )(
-    "A new token for a worker, carried by its next heartbeat's answer; the old one works 10 minutes more (tokens also rotate every 30 days by themselves)",
+    "A new token for a worker, carried by its next heartbeat's answer; the old one works until 10 minutes after the new one is first used (tokens also rotate every 30 days by themselves)",
     one('Worker'),
   ),
   'POST /api/v1/workers/register': S(
