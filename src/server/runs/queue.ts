@@ -342,7 +342,7 @@ export interface RelaunchPlan {
   credentials: string[];
   /** null: not step by step. */
   step: StepAsked | null;
-  /** The hosts it runs on, written to its limit file; absent: as the old run's limit says. */
+  /** The hosts it runs on, written to its limit file; absent: as its targets and `limit` say. */
   limitHosts?: string[];
   relaunchOf: RelaunchOf;
 }
@@ -2721,16 +2721,13 @@ export class RunQueue {
                   ? old.ee_default
                   : 0
                 : null,
-              // The hosts' limit file takes the place of the old run's limit (ADR-0038 §2).
-              run_limit: plan.limitHosts ? null : (plan.limit ?? null),
+              run_limit: plan.limit ?? null,
               credentials_json: JSON.stringify(plan.credentials),
               ...(plan.shown ? { inputs_shown_json: JSON.stringify(plan.shown) } : {}),
               ...(plan.targets ? { targets_json: JSON.stringify(plan.targets) } : {}),
               relaunch_of_json: JSON.stringify(plan.relaunchOf),
-              // A run again of a run again of some hosts keeps to those hosts.
-              limit_hosts_json: plan.limitHosts
-                ? JSON.stringify(plan.limitHosts)
-                : old.limit_hosts_json,
+              // AFS-587: never the old run's: its devices may be others now.
+              limit_hosts_json: plan.limitHosts?.length ? JSON.stringify(plan.limitHosts) : null,
             }
           : {}),
         inputs_enc: seal(this.key, inputs, context(fresh)),
