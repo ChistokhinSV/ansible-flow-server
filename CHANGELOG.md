@@ -12,6 +12,7 @@ All notable changes to Ansible Flow Server.
 
 ### Added
 
+- A project kept by the server can move to an external Git repository and stay the same project: **Settings › Move to an external repository** pushes every branch to a new, empty repository, checks that they arrived, and follows it from then on. Its key, Git address on the server, operations, schedules and runs stay. A repository with other content is refused and never overwritten; when anything fails, the project stays on the server. Needs **Manage** on the workspace. The API has it too: `POST /api/v2/projects/{id}/move-to-source`.
 - **Paste Ansible tasks** while editing a flow: copy tasks, a block or a whole play from a playbook and press Ctrl+V on the canvas. Each task becomes a step bound to its module, wired in order; a play becomes one subflow. A message lists what to look at: relative paths, variables the tasks do not set, handlers that were not copied. Vaulted values are not copied.
 - An inventory variable can be encrypted on the pages: **Add variable** and **Replace** have **Encrypt with**, which takes a vault password of the workspace's credentials. The value is written as Ansible Vault text, in a project's inventory or a workspace's, and is never shown again. The API has it too: `POST /api/v2/credentials/{id}/encrypt`.
 - Approval evidence says when a device has another address, or other variables, than in the check.
@@ -247,6 +248,7 @@ All notable changes to Ansible Flow Server.
 
 ### Fixed
 
+- A project with a repository address such as `git@host:/srv/git/flows.git` (a path from the host's root) can be given its SSH key on the pages.
 - **Security, 1.3 is affected:** someone holding a leaked access token of an administrator could make an account with a password, or a new administrator, that stayed after the token was revoked. Look through the list of people for accounts nobody knows.
 - **Security, 1.3 is affected:** whoever could add an SSH key credential (an administrator, or a token of one) could run commands on the server through its user name when a project used it for git. Look at the user names of such credentials.
 - **Security, 1.3 is affected:** whoever could change a project's address (an administrator, or a token of one) could have its stored git token or password sent to a server of their own. It now goes only to the servers the credential names.

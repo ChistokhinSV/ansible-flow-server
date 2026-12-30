@@ -5,6 +5,7 @@
 //   /api/v1/workspaces/:id/projects
 //   /api/v1/workspaces/:id/projects/check            a source's address read before adding (AFS-171)
 //   /api/v1/projects/:id, /sync, /branches, /pushes, /hook
+//   /api/v1/projects/:id/move-to-source            a hosted project gets a source (AFS-526)
 //   /api/v1/projects/:id/branches                  list with commits, make, delete (AFS-59)
 //   /api/v1/projects/:id/flows, /flows/view?path=   the flows at the project's commit
 //   /api/v1/projects/:id/events, /changes, /flows/history   who changed which flow (AFS-75)
@@ -28,6 +29,7 @@ import { FLOW_FILE, FlowError, flowInventoryOf, ProjectFlows, withRepo } from '.
 import { type Git, GitError, gitUrlProblem, refProblem, sshHost, unlessClosed } from './git';
 import type { Library } from './library';
 import { WouldLose } from './lost';
+import { type MoveToSource, moveToSource } from './moveSource';
 import { missingFiles } from './notHeld';
 import {
   addSampleLaunchConfigs,
@@ -77,6 +79,8 @@ export interface ProjectDeps {
   masterKey?: MasterKey;
   /** AFS-58: an archive a project starts from unpacks to at most this (default 50 MB). */
   archiveMaxBytes?: number;
+  /** The address people use for the server (AFS_PUBLIC_URL). */
+  publicUrl?: string;
   /** AFS-79: the flow library, to say which library copies of a flow are behind. */
   library?: Library;
   /**
@@ -505,6 +509,40 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
         request.body.gitRef !== undefined ||
         request.body.gitCredential !== undefined;
       return moved ? ((await deps.sync.sync(changed.id)) ?? changed) : changed;
+    }),
+  );
+
+  /**
+   * AFS-526: a hosted project's branches are pushed to an external repository, which is its source
+   * from then on. A `gitUrl` in a change of the project stays refused: it would be set without the
+   * push.
+   */
+  app.post<WithId & { Body: MoveToSource }>(
+    '/api/v1/projects/:id/move-to-source',
+    {
+      schema: {
+        ...ID,
+        ...body(['gitUrl'], {
+          gitUrl: text(2000, 1),
+          gitCredential: text(64, 1),
+          pollSeconds: { type: 'integer', minimum: 0 },
+        }),
+      },
+    },
+    answering(async (request, reply) => {
+      const me = await manager(db, request, reply, { project: request.params.id });
+      if (!me) return reply;
+      const { project, branches, kept } = await moveToSource(
+        deps,
+        request.params.id,
+        request.body,
+        [request.host, deps.publicUrl ? new URL(deps.publicUrl).host : undefined],
+      );
+      request.log.info(
+        { by: me.login, project: project.key, source: project.gitUrl, branches, kept },
+        'Project moved to an external repository',
+      );
+      return (await deps.sync.sync(project.id)) ?? project;
     }),
   );
 

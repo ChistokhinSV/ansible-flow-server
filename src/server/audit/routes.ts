@@ -66,6 +66,7 @@ export const ACTIONS: Record<string, Action> = {
   },
   'PATCH /api/v1/projects/:id': { action: 'project.change', id: at() },
   'DELETE /api/v1/projects/:id': { action: 'project.delete', id: at() },
+  'POST /api/v1/projects/:id/move-to-source': { action: 'project.move-to-source', id: at() },
   'POST /api/v1/projects/:id/sync': { action: 'project.sync', id: at() },
   'POST /api/v1/projects/:id/host-key/forget': { action: 'project.host-key-forget', id: at() },
   'POST /api/v1/projects/:id/start': { action: 'project.start', id: at() },
