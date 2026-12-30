@@ -259,6 +259,12 @@ All notable changes to Ansible Flow Server.
 - **Security, 1.3 is affected:** someone signed in could learn that projects, runs and operations they may not see exist, and how large they are, but not what is in them.
 - **Security, 1.3 is affected:** an agent's tool that says it only checks could be made to start a real run, within what its token may do.
 - **Security, 1.3 is affected:** an archive made for it could stop the server when a project was started from it. An archive with a refused path, a link, too many or too large files, or damage is refused with the reason, and a zip that was cut off is refused as damaged.
+- **Security, 1.3 is affected:** many wrong passwords sent at the same moment were all checked, past the limit of five for a login. The limit now counts those being checked too. Look at the refused sign-ins in the server's log, and give weak passwords a new one.
+- **Security, 1.3 is affected:** a value or comment somebody typed could show as a link, or call a whole channel, in the approval messages a webhook posts to Slack, Mattermost or Rocket.Chat. The webhook's `text` now shows it as typed; the other fields are unchanged.
+- The server's archive and certificate libraries are new versions without known vulnerabilities.
+- Whoever stores or forgets a secret input of an operation, or removes its published form, no longer approves the runs of the schedules and signed links made before, as for its other settings.
+- A run that was asked to stop is stopped when its worker is revoked before it began. It went back to the queue, and another worker could start it. The same holds for a scenario check whose worker stops answering.
+- A worker that misses the answer with its new token and is out of contact for longer than 10 minutes is no longer locked out, and its runs go on. The token before works until 10 minutes after the new one is first used.
 - `secrets rotate` could leave the stored secrets sealed with a key that was never shown, when an old certificate key could not be opened. 1.3 is affected: do not change the master key before you upgrade.
 - Error texts of git, image pushes and connection tests no longer show single lines or other written forms of a credential. A secret in a URL is hidden in a run's output and records.
 - Variables of a credential such as `DOCKER_HOST` or `HTTPS_PROXY` changed how the server itself reached its container engine. They now reach the run only.
