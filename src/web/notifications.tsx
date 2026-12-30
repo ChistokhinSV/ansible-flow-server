@@ -310,9 +310,9 @@ function DeliveryLog({
       <h2 id="log" className="sr-only">
         Delivery log
       </h2>
-      <div className="filters">
-        <label className="inline" htmlFor={statusId}>
-          Status{' '}
+      <div className="filter-grid">
+        <label htmlFor={statusId}>
+          Status
           <select id={statusId} value={status} onChange={(e) => onStatus(e.target.value)}>
             <option value="">all</option>
             <option value="pending">being tried</option>

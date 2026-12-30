@@ -348,7 +348,7 @@ function ProviderForm({
           <legend>Workspaces that may use it</legend>
           {workspaces.length === 0 && <p className="muted">No workspace yet.</p>}
           {workspaces.map((w) => (
-            <label className="check" key={w.id}>
+            <label className="choice" key={w.id}>
               <input
                 type="checkbox"
                 checked={d.workspaces.includes(w.id)}
@@ -453,7 +453,12 @@ export function SecretProvidersPage() {
         lead="A value is read when a run starts, used for that run only and never kept."
       >
         {!editing && (
-          <button type="button" data-opens="new" onClick={() => setEditing({ ...EMPTY })}>
+          <button
+            type="button"
+            className="primary"
+            data-opens="new"
+            onClick={() => setEditing({ ...EMPTY })}
+          >
             Add a provider
           </button>
         )}
@@ -483,9 +488,47 @@ export function SecretProvidersPage() {
       {list.data?.length === 0 && !editing && <p className="empty">No secret provider yet.</p>}
       {list.data?.map((p) => (
         <article key={p.id} className="panel provider" aria-label={p.name}>
-          <h2>
-            {p.name} <span className="tag">{PROVIDER_KIND_NAME[p.kind]}</span>
-          </h2>
+          <div className="section-head">
+            <h2>
+              {p.name} <span className="tag">{PROVIDER_KIND_NAME[p.kind]}</span>
+            </h2>
+            <div className="actions">
+              <button
+                type="button"
+                data-opens={p.id}
+                aria-label={`Change ${p.name}`}
+                onClick={() => {
+                  if (editing?.id !== p.id) closeForm(editing, () => setEditing(draftOf(p)));
+                }}
+              >
+                Change
+              </button>
+              <button
+                type="button"
+                className="danger"
+                onClick={async () => {
+                  if (
+                    !(await ask(`Remove the secret provider ${p.name}? Its secret part goes too.`, {
+                      yes: 'Remove',
+                      danger: true,
+                    }))
+                  )
+                    return;
+                  setError(undefined);
+                  try {
+                    await api.deleteSecretProvider(p.id);
+                    list.reload();
+                    landing.back();
+                  } catch (e) {
+                    setError(messageOf(e));
+                  }
+                }}
+                aria-label={`Remove ${p.name}`}
+              >
+                Remove
+              </button>
+            </div>
+          </div>
           <dl className="facts">
             <dt>Key</dt>
             <dd>
@@ -531,42 +574,6 @@ export function SecretProvidersPage() {
             </dd>
           </dl>
           <TestBox provider={p} />
-          <div className="actions">
-            <button
-              type="button"
-              data-opens={p.id}
-              aria-label={`Change ${p.name}`}
-              onClick={() => {
-                if (editing?.id !== p.id) closeForm(editing, () => setEditing(draftOf(p)));
-              }}
-            >
-              Change
-            </button>
-            <button
-              type="button"
-              className="danger"
-              onClick={async () => {
-                if (
-                  !(await ask(`Remove the secret provider ${p.name}? Its secret part goes too.`, {
-                    yes: 'Remove',
-                    danger: true,
-                  }))
-                )
-                  return;
-                setError(undefined);
-                try {
-                  await api.deleteSecretProvider(p.id);
-                  list.reload();
-                  landing.back();
-                } catch (e) {
-                  setError(messageOf(e));
-                }
-              }}
-              aria-label={`Remove ${p.name}`}
-            >
-              Remove
-            </button>
-          </div>
         </article>
       ))}
     </>

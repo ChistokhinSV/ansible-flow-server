@@ -143,7 +143,7 @@ export function WorkspaceInventories({
       <div className="panel-head">
         <h2 id="inventories">Inventories</h2>
         {mayChange && !adding && (
-          <button type="button" onClick={() => setAdding(true)}>
+          <button type="button" className="primary" onClick={() => setAdding(true)}>
             Add inventory
           </button>
         )}
@@ -539,7 +539,7 @@ function YamlText({
     setBusy(false);
   };
   return (
-    <section className="panel" aria-label="YAML">
+    <section className="panel inv-yaml" aria-label="YAML">
       <p className="muted small">
         {dynamic
           ? 'The configuration of its inventory plugin, or a script starting with "#!". Put tokens in the credentials it reads with, not here. A saved change is read again at once.'
@@ -750,19 +750,21 @@ function Versions({
                   <td>
                     <Time at={v.at} />
                   </td>
-                  <td className="actions">
-                    <button
-                      type="button"
-                      aria-pressed={shown === v.version}
-                      onClick={() => setShown(shown === v.version ? undefined : v.version)}
-                    >
-                      {shown === v.version ? 'Hide' : 'Show'}
-                    </button>
-                    {mayChange && v.version !== inventory.version && (
-                      <button type="button" onClick={() => restore(v.version)}>
-                        Restore
+                  <td>
+                    <div className="actions">
+                      <button
+                        type="button"
+                        aria-pressed={shown === v.version}
+                        onClick={() => setShown(shown === v.version ? undefined : v.version)}
+                      >
+                        {shown === v.version ? 'Hide' : 'Show'}
                       </button>
-                    )}
+                      {mayChange && v.version !== inventory.version && (
+                        <button type="button" onClick={() => restore(v.version)}>
+                          Restore
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -835,7 +837,7 @@ function Reading({
     onChanged();
   };
   return (
-    <section className="panel" aria-label="Reading">
+    <section className="panel inv-reading" aria-label="Reading">
       <p role="status" className="inv-read">
         {d.reading ? (
           <>
@@ -913,7 +915,7 @@ function Reading({
               )}
             </Labelled>
           </div>
-          <fieldset className="choice">
+          <fieldset className="choices">
             <legend>Reads with</legend>
             {usable.data?.length === 0 && (
               <p className="muted small">

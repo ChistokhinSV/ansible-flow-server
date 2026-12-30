@@ -785,7 +785,7 @@ function CredentialForm({
 function UsedBy({ credential: c, workspace }: { credential: Credential; workspace: string }) {
   if (c.usedBy === 0) return <>nothing</>;
   if (!c.uses?.length) return <>{`${c.usedBy} ${c.usedBy === 1 ? 'use' : 'uses'}`}</>;
-  return (
+  const uses = (
     <ul className="plain">
       {c.uses.map((u) => (
         <li key={`${u.kind}-${u.id ?? u.project}`}>
@@ -819,6 +819,15 @@ function UsedBy({ credential: c, workspace }: { credential: Credential; workspac
       ))}
     </ul>
   );
+  // Many uses, one a line, made a row as tall as the page: their number, opened to read them.
+  return c.uses.length > 3 ? (
+    <details>
+      <summary>{c.usedBy} uses</summary>
+      {uses}
+    </details>
+  ) : (
+    uses
+  );
 }
 
 /**
@@ -848,7 +857,11 @@ export function WorkspaceCredentials({
       <div className="panel-head">
         <h2 id="credentials">Credentials</h2>
         {admin && open !== 'new' && (
-          <button type="button" onClick={() => closeForm(open, () => setOpen('new'))}>
+          <button
+            type="button"
+            className="primary"
+            onClick={() => closeForm(open, () => setOpen('new'))}
+          >
             Add credential
           </button>
         )}

@@ -1057,65 +1057,65 @@ export function WorkspaceAccess({
 
       <WorkspaceActions workspace={workspace} />
 
-      <h3>Approvals</h3>
-      <label className="choice">
-        <input
-          type="checkbox"
-          checked={self}
-          disabled={unknown}
-          onChange={(e) =>
-            void flip(
-              e.target.checked,
-              setSelf,
-              (on) => api.setSelfApprove(workspace, on),
-              'who launched a run may decide its approvals',
-              'selfApprove',
-            )
-          }
-        />
-        Who launched a run may decide its approvals
-      </label>
+      <fieldset className="choices access-rules">
+        <legend>Rules</legend>
+        <label className="choice">
+          <input
+            type="checkbox"
+            checked={self}
+            disabled={unknown}
+            onChange={(e) =>
+              void flip(
+                e.target.checked,
+                setSelf,
+                (on) => api.setSelfApprove(workspace, on),
+                'who launched a run may decide its approvals',
+                'selfApprove',
+              )
+            }
+          />
+          Who launched a run may decide its approvals
+        </label>
 
-      <h3>Debugging</h3>
-      <label className="choice">
-        <input
-          type="checkbox"
-          checked={debugging}
-          disabled={unknown}
-          data-operators-debug
-          onChange={(e) =>
-            void flip(
-              e.target.checked,
-              setDebugging,
-              (on) => api.setOperatorsDebug(workspace, on),
-              'operators may debug',
-              'operatorsDebug',
-            )
-          }
-        />
-        Operators may debug (inspect host variables at pauses)
-      </label>
+        <label className="choice">
+          <input
+            type="checkbox"
+            checked={debugging}
+            disabled={unknown}
+            data-operators-debug
+            onChange={(e) =>
+              void flip(
+                e.target.checked,
+                setDebugging,
+                (on) => api.setOperatorsDebug(workspace, on),
+                'operators may debug',
+                'operatorsDebug',
+              )
+            }
+          />
+          Operators may debug (inspect host variables at pauses)
+        </label>
 
-      <h3>Scenarios</h3>
-      <label className="choice">
-        <input
-          type="checkbox"
-          checked={requiring}
-          disabled={unknown}
-          data-require-scenarios
-          onChange={(e) =>
-            void flip(
-              e.target.checked,
-              setRequiring,
-              (on) => api.setRequireScenarios(workspace, on),
-              'new operations need passing scenarios',
-              'requireScenarios',
-            )
-          }
-        />
-        New operations start with "Real runs need passing scenarios" (the ones there are keep their
-        own choice)
-      </label>
+        <label className="choice">
+          <input
+            type="checkbox"
+            checked={requiring}
+            disabled={unknown}
+            data-require-scenarios
+            onChange={(e) =>
+              void flip(
+                e.target.checked,
+                setRequiring,
+                (on) => api.setRequireScenarios(workspace, on),
+                'new operations need passing scenarios',
+                'requireScenarios',
+              )
+            }
+          />
+          New operations start with "Real runs need passing scenarios" (the ones there are keep
+          their own choice)
+        </label>
+      </fieldset>
       <p
         className={switched ? `notice${switched.ok ? ' ok' : ' error'}` : 'sr-only'}
         role={switched?.ok === false ? 'alert' : 'status'}

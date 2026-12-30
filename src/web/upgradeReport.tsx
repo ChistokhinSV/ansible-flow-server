@@ -38,7 +38,12 @@ function Rows({ items, kind }: { items: UpgradeItem[]; kind: 'publication' | 'sc
               <td>
                 {kind === 'publication' ? i.title : i.name}
                 {i.chosen && <span className="muted"> (chosen)</span>}
-                {i.enabled === false && <span className="badge warn">off</span>}
+                {i.enabled === false && (
+                  <>
+                    {' '}
+                    <span className="badge warn">off</span>
+                  </>
+                )}
               </td>
               <td>
                 <Link to={settingsOf(i)}>

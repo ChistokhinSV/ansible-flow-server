@@ -93,7 +93,12 @@ export function TokensPanel({
       <div className="section-head">
         <h2 id="tokens">Access tokens</h2>
         {add && !adding && (
-          <button type="button" ref={makeButton} onClick={() => setAdding(true)}>
+          <button
+            type="button"
+            className="primary"
+            ref={makeButton}
+            onClick={() => setAdding(true)}
+          >
             Make a token
           </button>
         )}

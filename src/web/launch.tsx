@@ -284,7 +284,7 @@ export function LaunchConfigsSection({
         <h2 id="launch-configs">Operations</h2>
         {/* AFS-192: a project with no commit has no flow to launch yet. */}
         {mayAdd && project.commit && (
-          <Link to={`${base(workspace, project.key)}/launch/new`} className="button">
+          <Link to={`${base(workspace, project.key)}/launch/new`} className="button primary">
             Add an operation
           </Link>
         )}
@@ -1177,7 +1177,6 @@ function WillRun({
         <dd data-will-approvals>{approvalWords(approvals, real)}</dd>
       </dl>
       {real && nobody && <NobodyDecides of={nobody} launching />}
-      <OlderState lost={form.commitsLost} project={`/w/${workspace}/${project}`} />
       {form.inventoryProblem && (
         <p className="notice error" role="note" data-inventory-problem>
           A run will not start: {form.inventoryProblem}
@@ -3126,10 +3125,12 @@ export function LaunchConfigPage({
                     {saved}
                   </p>
                 )}
+                {/* Above the button at every width: "What will happen" is under the form on a phone. */}
+                <OlderState lost={form.data?.commitsLost} project={base(workspace, key)} />
                 {/* AFS-94: Launch is first and the only filled button. AFS-191: and the form's submit,
                   so Enter in a field launches (asking first as the button does); who may not launch
                   gets What would run. */}
-                <div className="actions">
+                <div className="actions launch-actions">
                   {mayLaunch && (
                     <button
                       type="submit"
@@ -3143,6 +3144,26 @@ export function LaunchConfigPage({
                       {busy === 'launch'
                         ? 'Launching…'
                         : launchWord(chosen === 'real', form.data?.dynamic ? undefined : hostCount)}
+                    </button>
+                  )}
+                  <button
+                    type={mayLaunch ? 'button' : 'submit'}
+                    ref={checkButton}
+                    onClick={mayLaunch ? () => void check() : undefined}
+                    disabled={!!busy || !form.data}
+                  >
+                    {busy === 'check' ? 'Looking…' : 'What would run'}
+                  </button>
+                  {mayManage && (
+                    // AFS-102: it changes the configuration: a button, not a link.
+                    <button
+                      type="button"
+                      className="quiet launch-keep"
+                      ref={keepButton}
+                      onClick={() => void keep()}
+                      disabled={!!busy || !form.data}
+                    >
+                      Keep as start values
                     </button>
                   )}
                   {/* AFS-179: Debug beside Launch: a debug run, for rw (or operator where the
@@ -3190,25 +3211,6 @@ export function LaunchConfigPage({
                         Pause before the first step
                       </label>
                     </span>
-                  )}
-                  <button
-                    type={mayLaunch ? 'button' : 'submit'}
-                    ref={checkButton}
-                    onClick={mayLaunch ? () => void check() : undefined}
-                    disabled={!!busy || !form.data}
-                  >
-                    {busy === 'check' ? 'Looking…' : 'What would run'}
-                  </button>
-                  {mayManage && (
-                    // AFS-102: it changes the configuration: a button, not a link.
-                    <button
-                      type="button"
-                      ref={keepButton}
-                      onClick={() => void keep()}
-                      disabled={!!busy || !form.data}
-                    >
-                      Keep as start values
-                    </button>
                   )}
                 </div>
                 {keeping.notice}
@@ -3815,26 +3817,28 @@ function ConfigFields({
       </div>
       {/* AFS-424: the workspace's inventories, offered when it has some. */}
       {!!keptInventories.data?.length && (
-        <Labelled
-          label="Hosts from"
-          hint="A workspace inventory, kept by this server, or an inventory of the repository."
-          problem={at('inventoryId')}
-        >
-          {(props) => (
-            <select
-              {...props}
-              value={input.inventoryId ?? ''}
-              onChange={(e) => set('inventoryId', e.target.value)}
-            >
-              <option value="">the repository</option>
-              {keptInventories.data?.map((i) => (
-                <option key={i.id} value={i.id}>
-                  {i.name} (workspace inventory)
-                </option>
-              ))}
-            </select>
-          )}
-        </Labelled>
+        <div className="pair">
+          <Labelled
+            label="Hosts from"
+            hint="A workspace inventory, kept by this server, or an inventory of the repository."
+            problem={at('inventoryId')}
+          >
+            {(props) => (
+              <select
+                {...props}
+                value={input.inventoryId ?? ''}
+                onChange={(e) => set('inventoryId', e.target.value)}
+              >
+                <option value="">the repository</option>
+                {keptInventories.data?.map((i) => (
+                  <option key={i.id} value={i.id}>
+                    {i.name} (workspace inventory)
+                  </option>
+                ))}
+              </select>
+            )}
+          </Labelled>
+        </div>
       )}
       <div className="pair">
         <Labelled

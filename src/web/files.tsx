@@ -1292,6 +1292,7 @@ function BranchFiles({
         </label>
         {canEdit && (
           <>
+            <p className="muted small">In {here ? <code>{here}/</code> : <code>/</code>}</p>
             <button type="button" onClick={() => setAsking('new')}>
               New file
             </button>{' '}
@@ -1320,7 +1321,6 @@ function BranchFiles({
               onChange={onArchive}
               aria-label="Archive to unpack"
             />
-            <p className="muted small">In {here ? <code>{here}/</code> : <code>/</code>}</p>
             {asking === 'folder' && (
               <PathForm
                 label="New folder"

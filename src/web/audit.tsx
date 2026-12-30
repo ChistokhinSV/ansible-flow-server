@@ -319,17 +319,21 @@ export function AuditPage() {
           Export JSON
         </a>
       </PageHead>
-      <form className="filters" onSubmit={apply} aria-label="Filter the audit log">
-        <label className="inline">
-          Who{' '}
+      <form
+        className="filter-grid audit-filters"
+        onSubmit={apply}
+        aria-label="Filter the audit log"
+      >
+        <label>
+          Who
           <input
             value={who}
             onChange={(e) => setWho(e.target.value)}
             placeholder="login or name, or part of one"
           />
         </label>
-        <label className="inline">
-          About{' '}
+        <label>
+          About
           <select value={choices.about} onChange={(e) => set('about', e.target.value)}>
             <option value="">everything</option>
             {Object.entries(OBJECTS).map(([value, label]) => (
@@ -339,8 +343,8 @@ export function AuditPage() {
             ))}
           </select>
         </label>
-        <label className="inline">
-          Result{' '}
+        <label>
+          Result
           <select value={choices.result} onChange={(e) => set('result', e.target.value)}>
             <option value="">all</option>
             <option value="ok">ok</option>
@@ -348,8 +352,8 @@ export function AuditPage() {
             <option value="failed">failed</option>
           </select>
         </label>
-        <label className="inline">
-          From{' '}
+        <label>
+          From
           <select value={choices.from} onChange={(e) => set('from', e.target.value)}>
             <option value="">anywhere</option>
             {Object.entries(SOURCE_LABEL).map(([value, label]) => (
@@ -361,11 +365,13 @@ export function AuditPage() {
         </label>
         {/* AFS-101: the dates of one range stay on one line when the row wraps. */}
         <span className="range">
-          <label className="inline">
-            Since <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+          <label>
+            Since
+            <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
           </label>
-          <label className="inline">
-            Until <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+          <label>
+            Until
+            <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
           </label>
         </span>
         <button type="submit">Show</button>

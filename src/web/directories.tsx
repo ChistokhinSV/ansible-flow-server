@@ -205,7 +205,7 @@ function DirectoryForm({
           pattern="[a-z0-9][a-z0-9\-]{0,39}"
         />
         {text('Address', 'url', 'ldaps://dc1.example.net:636; ldap:// only with StartTLS')}
-        <label className="check">
+        <label className="choice">
           <input
             type="checkbox"
             checked={!!d.startTls}
@@ -272,7 +272,7 @@ function DirectoryForm({
           </>
         )}
         {(ad || d.adDisabled) && (
-          <label className="check">
+          <label className="choice">
             <input
               type="checkbox"
               checked={!!d.adDisabled}
@@ -290,7 +290,7 @@ function DirectoryForm({
           onChange={(e) => set({ syncMinutes: Number(e.target.value) })}
           hint="Names, groups and administrator follow the directory; those it no longer has are disabled, signed in or not. 0: only at sign-in"
         />
-        <label className="check">
+        <label className="choice">
           <input
             type="checkbox"
             checked={!!d.enabled}
@@ -390,7 +390,12 @@ export function DirectoriesSection({ groups }: { groups: Group[] }) {
       <div className="section-head">
         <h2 id="directories">Directories (LDAP, Active Directory)</h2>
         {!editing && (
-          <button type="button" data-opens="new" onClick={() => setEditing({ ...EMPTY })}>
+          <button
+            type="button"
+            className="primary"
+            data-opens="new"
+            onClick={() => setEditing({ ...EMPTY })}
+          >
             Add a directory
           </button>
         )}
@@ -421,9 +426,58 @@ export function DirectoriesSection({ groups }: { groups: Group[] }) {
       {list.data?.length === 0 && <p className="muted">None yet.</p>}
       {list.data?.map((d) => (
         <article key={d.id} className="provider" aria-label={d.name}>
-          <h3>
-            {d.name} {!d.enabled && <span className="tag">off</span>}
-          </h3>
+          <div className="section-head">
+            <h3>
+              {d.name} {!d.enabled && <span className="tag">off</span>}
+            </h3>
+            <div className="actions">
+              <button
+                type="button"
+                data-opens={d.id}
+                aria-label={`Change ${d.name}`}
+                onClick={() => {
+                  if (editing?.id !== d.id) closeForm(editing, () => setEditing(draftOf(d)));
+                }}
+              >
+                Change
+              </button>
+              <button
+                type="button"
+                aria-label={`Sync ${d.name} now`}
+                onClick={async () => {
+                  setNote((n) => ({ ...n, [d.id]: 'Syncing…' }));
+                  const r = await api.syncDirectory(d.id).catch((e) => ({ message: messageOf(e) }));
+                  setNote((n) => ({ ...n, [d.id]: r.message }));
+                  list.reload();
+                }}
+              >
+                Sync now
+              </button>
+              <button
+                type="button"
+                className="danger"
+                onClick={async () => {
+                  if (
+                    !(await ask(
+                      `Remove ${d.name}? Its people stay; the groups, rights and disabling it gave go.`,
+                      { yes: 'Remove', danger: true },
+                    ))
+                  )
+                    return;
+                  try {
+                    await api.deleteDirectory(d.id);
+                    list.reload();
+                    landing.back();
+                  } catch (e) {
+                    setError(messageOf(e));
+                  }
+                }}
+                aria-label={`Remove ${d.name}`}
+              >
+                Remove
+              </button>
+            </div>
+          </div>
           <dl className="facts">
             <dt>Address</dt>
             <dd>
@@ -456,53 +510,6 @@ export function DirectoriesSection({ groups }: { groups: Group[] }) {
           </dl>
           <TestBox id={d.id} />
           {note[d.id] && <p aria-live="polite">{note[d.id]}</p>}
-          <div className="actions">
-            <button
-              type="button"
-              data-opens={d.id}
-              aria-label={`Change ${d.name}`}
-              onClick={() => {
-                if (editing?.id !== d.id) closeForm(editing, () => setEditing(draftOf(d)));
-              }}
-            >
-              Change
-            </button>
-            <button
-              type="button"
-              aria-label={`Sync ${d.name} now`}
-              onClick={async () => {
-                setNote((n) => ({ ...n, [d.id]: 'Syncing…' }));
-                const r = await api.syncDirectory(d.id).catch((e) => ({ message: messageOf(e) }));
-                setNote((n) => ({ ...n, [d.id]: r.message }));
-                list.reload();
-              }}
-            >
-              Sync now
-            </button>
-            <button
-              type="button"
-              className="danger"
-              onClick={async () => {
-                if (
-                  !(await ask(
-                    `Remove ${d.name}? Its people stay; the groups, rights and disabling it gave go.`,
-                    { yes: 'Remove', danger: true },
-                  ))
-                )
-                  return;
-                try {
-                  await api.deleteDirectory(d.id);
-                  list.reload();
-                  landing.back();
-                } catch (e) {
-                  setError(messageOf(e));
-                }
-              }}
-              aria-label={`Remove ${d.name}`}
-            >
-              Remove
-            </button>
-          </div>
         </article>
       ))}
     </section>
