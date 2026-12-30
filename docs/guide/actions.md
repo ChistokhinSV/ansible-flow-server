@@ -161,7 +161,8 @@ gone](runs.md#operations), which stop their runs.
 - **Favourites** come first: star an operation with its ☆ button (**Star** / **Unstar**). The server
   keeps your stars for you, on every device.
 - **Recent** lists the five operations you ran last, newest first.
-- Then every operation, by workspace and project.
+- Then every operation, by workspace and project. With one operation to show, its card is there once,
+  without Favourites and Recent.
 
 Each card has the title, the description, **For real · changes hosts** or **Check · shows what
 would change**, and **asks for approval** when a real run of it waits at an approval. When two operations

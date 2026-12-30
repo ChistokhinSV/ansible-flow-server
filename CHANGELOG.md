@@ -124,7 +124,7 @@ All notable changes to Ansible Flow Server.
 ### Changed
 
 - Pages are laid out alike: the same distances between fields, buttons and groups, **Add** buttons in one place and one look for tables. The audit log and the runs have their filters in one row with the name over each. A form has one main button, and a warning about it stands above it.
-- Long lists take less room: a credential used in more than three places shows the number and opens to the list, and the notice about a renamed host has one line for each operation.
+- Long lists take less room: a credential used in more than three places shows the number and opens to the list, and the notice about a renamed host has one line for each operation. With one operation to run, **Operations** shows it once, not under **Favourites** and **Recent** too, and a run lost with its worker says why once at the top.
 - The printed report of a run has no menus or buttons on it.
 - Moving a project to another git server needs a credential for that server. Add the server to the credential, with its secret again, or choose another credential. Projects of an upgraded server go on as they are. An API script that uses one new git credential on two servers names both in `servers`.
 - Changing the address of a secret provider, sign-in provider, directory, stream, mail server or credential to another server asks for its secret again.

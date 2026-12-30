@@ -112,16 +112,43 @@ const actionOnly = () => ({
 });
 
 describe('actions', () => {
+  it('one operation shows once, starred or not; a second brings Favourites and Recent back', async () => {
+    const ran = (actionOnly()['GET /operations/published']() as { body: object[] }).body[0];
+    let all: object[] = [ran as object];
+    routes = {
+      ...actionOnly(),
+      'GET /operations/published': () => ({ body: all }),
+      'PUT /operations/published/c1/favourite': () => ({ body: { favourites: ['c1'] } }),
+    };
+    window.history.replaceState(null, '', '/operations');
+    const page = render(<App />);
+    const star = await screen.findByRole('button', { name: 'Star Restart the edge switch' });
+    star.focus();
+    fireEvent.click(star);
+    // Starred: still its one card, and the star keeps the focus.
+    expect(document.activeElement).toBe(
+      screen.getByRole('button', { name: 'Unstar Restart the edge switch' }),
+    );
+    expect(screen.getAllByRole('link', { name: /Restart the edge switch/ })).toHaveLength(1);
+    expect(screen.queryByRole('heading', { name: 'Favourites' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Recent' })).toBeNull();
+    page.unmount();
+    all = [
+      { ...ran, favourite: true },
+      { ...card, id: 'c3', title: 'Back up the firewall' },
+    ];
+    render(<App />);
+    expect(await screen.findByRole('heading', { name: 'Favourites' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Recent' })).toBeTruthy();
+  });
+
   it('who has only actions lands on them: Actions is home and the whole menu', async () => {
     routes = actionOnly();
     window.history.replaceState(null, '', '/');
     render(<App />);
     expect(await screen.findByRole('heading', { name: 'Operations' })).toBeTruthy();
-    // AFS-409: run before, it is under Recent too.
-    const recent = (await screen.findByRole('heading', { name: 'Recent' })).closest(
-      'section',
-    ) as HTMLElement;
-    const link = within(recent).getByRole('link', { name: /Restart the edge switch/ });
+    // Run before, and the only one: its card once, not under Recent too.
+    const link = await screen.findByRole('link', { name: /Restart the edge switch/ });
     expect(link.getAttribute('href')).toBe('/operations/c1');
     expect(link.textContent).toMatch(/You ran it just now: went well/);
     // AFS-274: their Work group is Actions, and there is no Build or Govern.
