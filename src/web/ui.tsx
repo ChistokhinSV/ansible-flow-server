@@ -334,7 +334,8 @@ export function giveFocusBack(opener: Opener | undefined, within = 600): void {
   if (!opener) return;
   const until = Date.now() + within;
   const tryIt = () => {
-    if (!focusLost()) return;
+    // It outlives what closed, so also the page itself: a test's page is gone by then.
+    if (typeof document === 'undefined' || !focusLost()) return;
     let to: HTMLElement | undefined = opener.element.isConnected ? opener.element : undefined;
     if (!to) {
       const same = lookAlikes(opener.tag, opener.words);
