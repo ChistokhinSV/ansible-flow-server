@@ -14,6 +14,11 @@ export const SYSTEM_NAME: Record<ActionSystem, string> = { netbox: 'NetBox', zab
  * a Zabbix problem). Not an input: it never reaches the flow.
  */
 export const REPLY_PARAM = '_reply';
+/**
+ * The query name of a link that says which inputs are empty on purpose, by their names between
+ * commas. `count=` alone is NetBox's for a field without a value, and leaves the start value.
+ */
+export const EMPTY_PARAM = '_empty';
 
 /**
  * AFS-176: what a link's `_reply` names, by system: a NetBox object (`dcim.device:1`) or a Zabbix
@@ -79,9 +84,26 @@ export interface PublicationScope {
   max: number;
 }
 
+/**
+ * AFS-573: a count of devices only the run can check: its inventory is a dynamic one (or was not read
+ * whole), so a name given may be a group. It is counted on the inventory Ansible has read.
+ */
+export interface AtMost {
+  /** The input, as its form calls it. */
+  label: string;
+  names: string[];
+  max: number;
+}
+
 export const SCOPE_ENTRIES_MAX = 20;
 export const SCOPE_COUNT_MAX = 1000;
-const ENTRY = /^[A-Za-z0-9_.*?-]{1,200}$/;
+/**
+ * AFS-573: a name as an inventory may have it ("Zabbix servers", "Lab/F5"), or one with `*` and `?`.
+ * Not what Ansible reads as more than a name: a union, an exclusion, a range, a regular expression.
+ */
+const ENTRY = /^[\p{L}\p{N}_.*?](?:[\p{L}\p{M}\p{N}_.*?@+()#%/' -]{0,199})$/u;
+/** An IPv6 address as a host's name; `edge:core` is a union. */
+const isEntry = (a: string) => ENTRY.test(a) || (/^[\da-f:.]{3,60}$/i.test(a) && /:.*:/.test(a));
 
 /** A scope as given to the settings: checked; null clears it. */
 export function readScope(
@@ -99,7 +121,7 @@ export function readScope(
     return { error: 'Name at least one group or host the operation may run on', field: 'scope' };
   if (list.length > SCOPE_ENTRIES_MAX)
     return { error: `At most ${SCOPE_ENTRIES_MAX} groups or hosts in a scope`, field: 'scope' };
-  const bad = list.find((a) => !ENTRY.test(a) || a === 'all' || /^\*+$/.test(a));
+  const bad = list.find((a) => !isEntry(a) || a === 'all' || /^\*+$/.test(a));
   if (bad !== undefined)
     return {
       error: `${bad.slice(0, 60)} is not a group, host or pattern a scope can hold (not all, not *)`,
@@ -271,6 +293,8 @@ export interface ActionForm {
   /** AFS-481: for who may read the flow: the commit it runs, and its inventory. */
   commit?: string;
   inventory?: string;
+  /** AFS-568: it follows a branch that lost commits nobody has read of yet: it runs the older state. */
+  commitsLost?: { branch: string; count: number };
   /**
    * AFS-481: the fingerprint of what this form shows and would run (mode, commit, inventory,
    * fields, fixed values): a page sends it back with the run, which is refused when it moved.
@@ -316,6 +340,10 @@ export interface ActionHosts {
   sizes?: Record<string, number>;
   /** Why there are no names to pick. */
   why?: string;
+  /** Why a part of the inventory could not be read here: other names may be typed, the run checks them. */
+  unread?: string;
+  /** The file and line at which Ansible stops reading the inventory: a run will not start. */
+  stops?: string;
   /** AFS-447: the publication's scope; who is held to it is offered only names inside it. */
   scope?: { allow: string[]; max: number };
 }
@@ -398,6 +426,8 @@ export interface PublishedStanding {
   commit?: string;
   pinned?: string;
   unsaved?: boolean;
+  /** AFS-575: fields it asks for that the flow it runs has no input for: not on the form. */
+  gone?: { name: string; label: string }[];
 }
 
 /** "Published · follows main, now at 3f2a…" or "Published · pinned to 3f2a…". No version counter. */

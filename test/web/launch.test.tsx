@@ -1,8 +1,10 @@
 // The launch pages with the server played by the test: a project's configurations, the launch
 // form (secret inputs hidden, what would run, problems at their fields, Launch, start values),
 // and adding one. AFS-85: the configuration's page in tabs (Launch, Runs, Schedules, Settings).
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { givenTexts, runsWhenEmpty } from '../../src/server/launch/values';
+import { valueWords } from '../../src/web/actions';
 import type { Project, Run, User } from '../../src/web/api';
 import { App } from '../../src/web/app';
 import {
@@ -13,6 +15,7 @@ import {
   listSuggestions,
   toggleName,
 } from '../../src/web/launch';
+import { navigate } from '../../src/web/router';
 
 /** AFS-272: Launch names the run it starts. */
 const LAUNCH = /^(Check|Run on) (the devices|\d+ devices?)$/;
@@ -420,6 +423,39 @@ describe("an operation's tabs (AFS-85)", () => {
     expect(screen.queryByRole('heading', { name: 'What the flow needs' })).toBeNull();
   });
 
+  it('Launch: says that nobody is told by mail without a mail server (AFS-572)', async () => {
+    routes = {
+      ...common(dana),
+      'GET /operations/c1': () => ({ body: { ...config, noMail: true } }),
+    };
+    page('launch');
+    expect((await screen.findByText(/No mail server is set/)).closest('dd')?.textContent).toContain(
+      'ops, when a run fails',
+    );
+  });
+
+  it('Launch: says who of those it tells is gone, and who is told instead (AFS-572)', async () => {
+    const untold = [{ name: 'ops', why: 'has nobody in it who can be told' }];
+    routes = {
+      ...common(dana),
+      'GET /operations/c1': () => ({ body: { ...config, untold } }),
+    };
+    page('launch');
+    const tells = (await screen.findAllByText(/ops has nobody in it who can be told/))[0];
+    expect(tells?.textContent).toContain(
+      "instead, whose the run is is told, else the flow's operators, else the administrators",
+    );
+    cleanup();
+    const to = [...config.notify.to, 'dana'];
+    routes['GET /operations/c1'] = () => ({
+      body: { ...config, notify: { when: 'failed', to }, untold },
+    });
+    page('launch');
+    expect(
+      (await screen.findAllByText(/ops has nobody in it who can be told: not told/))[0],
+    ).toBeTruthy();
+  });
+
   it('Launch: a configuration with a limit shows it, the fold open', async () => {
     routes = {
       ...common(dana),
@@ -428,6 +464,30 @@ describe("an operation's tabs (AFS-85)", () => {
     page('launch');
     const limit = (await screen.findByDisplayValue('edge')) as HTMLInputElement;
     expect((limit.closest('details') as HTMLDetailsElement).open).toBe(true);
+  });
+
+  it('an older operation whose limit no launch takes says so (AFS-573)', async () => {
+    const message =
+      'A limit cannot take its hosts from a file (@): name the hosts or groups in the limit';
+    routes = {
+      ...common(dana),
+      'GET /operations/c1': () => ({ body: { ...config, limit: '@limits.txt' } }),
+      'GET /operations/c1/form?': () => ({
+        status: 422,
+        body: { error: 'not_ready', message, problems: [{ field: 'limit', message }] },
+      }),
+    };
+    const { unmount } = page('settings');
+    await waitFor(() =>
+      expect(document.querySelector('[data-limit-problem]')?.textContent).toMatch(
+        /^A limit cannot take its hosts from a file .*Nothing starts with the limit @limits.txt/,
+      ),
+    );
+    unmount();
+    // Said once there, in place of the form.
+    page('launch');
+    expect(await screen.findByText(/A limit cannot take its hosts from a file/)).toBeTruthy();
+    expect(document.querySelector('[data-limit-problem]')).toBeNull();
   });
 
   it('Runs: the runs of this configuration, asked of the server', async () => {
@@ -578,6 +638,54 @@ describe("an operation's tabs (AFS-85)", () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete this operation' }));
     await waitFor(() => expect(window.location.pathname).toBe('/w/net/core'));
     expect(asked.some((a) => a.key === 'DELETE /operations/c1')).toBe(true);
+  });
+
+  it('AFS-575: Settings saved over somebody else keeps the typing and their limit', async () => {
+    let now: Record<string, unknown> = { ...config, limit: undefined };
+    routes = {
+      ...common(dana),
+      'GET /operations/c1': () => ({ body: now }),
+      'GET /projects/p1/flows': () => ({ body: { flows: [{ ...flow, problems: [] }] } }),
+      'GET /workspaces/net/credentials': () => ({
+        body: [{ id: 'k1', name: 'lab key', kind: 'ssh_key' }],
+      }),
+      'GET /workspaces/net/environments': () => ({ body: [] }),
+      'PATCH /operations/c1': (body) => {
+        const { was, ...sent } = body as { was: Record<string, unknown> };
+        if ((was.limit ?? undefined) !== now.limit)
+          return {
+            status: 409,
+            body: {
+              error: 'changed_since',
+              message: 'The operation was changed by someone else',
+              now: { limit: now.limit, credentials: [] },
+            },
+          };
+        now = { ...now, ...sent };
+        return { body: now };
+      },
+    };
+    page('settings');
+    const name = () => screen.getByLabelText('Name') as HTMLInputElement;
+    await screen.findByLabelText('Name');
+    fireEvent.change(name(), { target: { value: 'Nightly' } });
+    now = { ...now, limit: 'fw-edge-01', credentials: [] };
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(document.querySelector('[data-changed-since]')?.textContent).toMatch(
+        /Credentials: lab key before, none now.*Limit: none before, fw-edge-01 now|Limit: none before, fw-edge-01 now.*Credentials: lab key before, none now/,
+      ),
+    );
+    expect(name().value).toBe('Nightly');
+    fireEvent.click(screen.getByRole('button', { name: 'Keep their changes and save mine' }));
+    expect((await screen.findByRole('status')).textContent).toBe('Saved.');
+    expect(now).toMatchObject({ name: 'Nightly', limit: 'fw-edge-01', credentials: [] });
+    // The form shows theirs now: a second save does not send the old limit again.
+    expect((screen.getByLabelText(/^Limit/) as HTMLInputElement).value).toBe('fw-edge-01');
+    fireEvent.change(name(), { target: { value: 'Nightly check' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(now.name).toBe('Nightly check'));
+    expect(now).toMatchObject({ limit: 'fw-edge-01', credentials: [] });
   });
 
   it('Settings: who may not change them reads them', async () => {
@@ -998,7 +1106,10 @@ describe('the launch form', () => {
     await screen.findByText(/Start values kept: devices, retries/);
     await waitFor(() => expect(document.activeElement).toBe(keep));
     const patch = asked.find((a) => a.key === 'PATCH /operations/c1');
-    expect(patch?.body).toEqual({ inputs: { devices: ['fw-edge-01'], retries: 5 } });
+    expect(patch?.body).toEqual({
+      inputs: { devices: ['fw-edge-01'], retries: 5 },
+      was: { inputs: { devices: ['fw-edge-01'] } },
+    });
 
     fireEvent.click(screen.getByRole('button', { name: LAUNCH }));
     await waitFor(() => expect(window.location.pathname).toBe('/runs/r9'));
@@ -1434,6 +1545,35 @@ describe('suggestions for a list of names (AFS-99)', () => {
     expect(toggleName('', 'web')).toBe('web');
     expect(toggleName('db,  web', 'web')).toBe('db');
     expect(toggleName('db', 'web')).toBe('db, web');
+    // AFD-564: a name with a blank stays one name, picked or taken out.
+    expect(toggleName('', 'core 01')).toBe('["core 01"]');
+    expect(toggleName('["core 01"]', 'web')).toBe('["core 01","web"]');
+    expect(toggleName('["core 01","web"]', 'core 01')).toBe('web');
+  });
+});
+
+describe('what a form gives a run (AFD-560)', () => {
+  it('a field emptied goes empty; one that started empty and stayed so is not given', () => {
+    const fields = [
+      { name: 'backup', text: '192.0.2.7' },
+      { name: 'note', text: '' },
+      { name: 'site', text: '' },
+    ];
+    expect(givenTexts({ backup: '', note: ' ', site: 'ams' }, fields)).toEqual({
+      backup: '',
+      site: 'ams',
+    });
+  });
+
+  it('an emptied number or yes or no says the value it runs with (AFS-571)', () => {
+    const count = { name: 'count', label: 'Count', type: 'integer', text: '5' };
+    expect(runsWhenEmpty(count, '')).toBe('5');
+    expect(runsWhenEmpty(count, '3')).toBeUndefined();
+    expect(runsWhenEmpty({ ...count, required: true }, '')).toBeUndefined();
+    expect(runsWhenEmpty({ ...count, type: 'string' }, '')).toBeUndefined();
+    // The question before an operation runs names it as well.
+    expect(valueWords(count as never, '')).toBe('5');
+    expect(valueWords({ ...count, text: '' } as never, '')).toBe('(none)');
   });
 });
 
@@ -1496,6 +1636,69 @@ describe('AFS-208: launching says what it is about', () => {
     // AFS-410: the question names the devices.
     expect(questions[0]).toMatch(
       /^Run Firewall upgrade for real on 2 devices \(fw-edge-01 and fw-edge-02\)\? It changes/,
+    );
+  });
+
+  it('R6T6: a mistyped branch keeps the fields; a real run elsewhere is asked about by branch and commit', async () => {
+    const LAB = 'b'.repeat(40);
+    const lab = { ...form, mode: 'real', commit: LAB, ref: 'lab' };
+    const questions: string[] = [];
+    vi.stubGlobal('confirm', (text: string) => {
+      questions.push(text);
+      return false;
+    });
+    routes = {
+      ...common(dana),
+      'GET /operations/c1/form?mode=real&ref=lab': () => ({ body: lab }),
+      'GET /operations/c1/form?mode=real&ref=lba': () => ({
+        status: 422,
+        body: { error: 'invalid', message: 'The project has no branch lba' },
+      }),
+      'POST /operations/c1/check': () => checkOf(lab),
+    };
+    window.history.replaceState(null, '', '/w/net/core/launch/c1');
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText(/^api_password/), {
+      target: { value: 'fictional' },
+    });
+    fireEvent.click(screen.getByRole('radio', { name: /^real run/i }));
+    const branch = screen.getByLabelText(/^Branch/);
+    fireEvent.change(branch, { target: { value: 'lba' } });
+    fireEvent.blur(branch);
+    expect(await screen.findByText(/has no branch lba/)).toBeTruthy();
+    // The fields stay, with what was typed, and nothing can run.
+    expect((screen.getByLabelText(/^api_password/) as HTMLInputElement).value).toBe('fictional');
+    expect(document.querySelector('[data-form-kept]')?.textContent).toContain('commit 9f2c1e7');
+    const go = () => document.querySelector('[data-launch]') as HTMLButtonElement;
+    expect(go().disabled).toBe(true);
+    fireEvent.change(branch, { target: { value: 'lab' } });
+    fireEvent.blur(branch);
+    await waitFor(() => expect(go().disabled).toBe(false));
+    expect(document.querySelector('[data-form-kept]')).toBeNull();
+    fireEvent.click(go());
+    await waitFor(() => expect(questions).toHaveLength(1));
+    expect(questions[0]).toMatch(/^Run Firewall upgrade for real at commit bbbbbbb of branch lab/);
+  });
+
+  it('AFS-575: the Launch tab says that the published form is stopped, though its own commit fits', async () => {
+    const OLD = 'c'.repeat(40);
+    const pinned = { ...form, published: { title: 'Upgrade', commit: OLD } };
+    routes = {
+      ...common(dana),
+      'GET /operations/c1/form?': () => ({ body: pinned }),
+      [`GET /operations/c1/form?commit=${COMMIT}`]: () => ({ body: pinned }),
+      [`GET /operations/c1/form?commit=${OLD}`]: () => ({
+        body: { ...pinned, commit: OLD, unused: [{ name: 'location', why: 'gone' }] },
+      }),
+      'GET /operations/c1/publication/update': () => ({
+        body: { pinned: OLD, latest: COMMIT, commits: [], files: [] },
+      }),
+    };
+    window.history.replaceState(null, '', '/w/net/core/launch/c1');
+    render(<App />);
+    expect(await screen.findByText(/^Its published form does not run/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Update to latest' }).getAttribute('href')).toBe(
+      '/w/net/core/launch/c1/settings#update-latest',
     );
   });
 
@@ -1636,7 +1839,16 @@ describe('AFS-272: what will run, and the run Launch starts', () => {
       }),
       'GET /operations/c1/form?': () => ({ body: { ...form, steps, approvals, happens } }),
       'GET /operations/c1/form?mode=real': () => ({
-        body: { ...form, mode: 'real', steps, approvals, happens },
+        body: {
+          ...form,
+          mode: 'real',
+          steps,
+          approvals: approvals.map((a) => ({
+            ...a,
+            nobodyDecides: { accessPage: '/w/net/-/access' },
+          })),
+          happens,
+        },
       }),
       'POST /operations/c1/facts': () => ({ body: facts }),
     };
@@ -1692,6 +1904,10 @@ describe('AFS-272: what will run, and the run Launch starts', () => {
         'It waits for change-board at Change approval',
       ),
     );
+    // AFS-571: nobody could decide it: said before the launch, with the way to the setting.
+    const nobody = (await summary()).querySelector('[data-nobody-decides]') as HTMLElement;
+    expect(nobody.textContent).toMatch(/it would wait without an answer/);
+    expect(within(nobody).getByRole('link').getAttribute('href')).toBe('/w/net/-/access');
     expect(
       [...(await summary()).querySelectorAll('[data-will-changes] .happens-line')].map(
         (l) => l.textContent,
@@ -1750,7 +1966,9 @@ describe('AFS-272: what will run, and the run Launch starts', () => {
   it('AFS-410: an empty required field turns Launch off, saying why; a dynamic inventory decides the devices', async () => {
     routes = {
       ...common(dana),
-      'GET /operations/c1/form?': () => ({ body: { ...form, dynamic: true, happens } }),
+      'GET /operations/c1/form?': () => ({
+        body: { ...form, dynamic: true, happens, inventoryProblem: 'sw-[01-04]: no range' },
+      }),
       'POST /operations/c1/facts': () => ({ body: facts }),
     };
     window.history.replaceState(null, '', '/w/net/core/launch/c1');
@@ -1760,6 +1978,10 @@ describe('AFS-272: what will run, and the run Launch starts', () => {
     ) as HTMLElement;
     expect(aside.querySelector('[data-will-hosts]')?.textContent).toBe(
       'The devices are decided when it runs',
+    );
+    // AFS-569: said before anything is started.
+    expect(aside.querySelector('[data-inventory-problem]')?.textContent).toBe(
+      'A run will not start: sw-[01-04]: no range',
     );
     // No number is guessed for a dynamic inventory.
     const launch = await screen.findByRole('button', { name: 'Check the devices' });
@@ -1864,8 +2086,119 @@ describe('the launch form refused for its scenarios (AFS-45)', () => {
     expect(asked.some((a) => a.key === 'POST /operations/c1/launch')).toBe(false);
   });
 
+  it('AFS-575: a newer commit refused it: Run scenarios checks that one, and its verdict is said', async () => {
+    const NEW = 'a6bb71f'.padEnd(40, '0');
+    const at = (commit: string, passed: boolean) => ({
+      body: {
+        flow: flow.file,
+        commit,
+        hasScenarios: true,
+        verdict: passed ? 'passed' : 'failed',
+        words: passed ? 'passed 2 of 2' : '1 of 2 failed',
+        names: ['a', 'b'],
+        check: { id: commit, commit, state: passed ? 'passed' : 'failed', at: '', scenarios: [] },
+      },
+    });
+    const scen = (commit: string) =>
+      `/projects/p1/scenarios?path=${encodeURIComponent(flow.file)}&commit=${commit}`;
+    let moved = false;
+    const why =
+      'Scenarios of Firewall upgrade at a6bb71f: being checked. Real runs of this operation need passing scenarios';
+    routes = {
+      ...common(dana),
+      'GET /operations/c1': () => ({ body: { ...config, requireScenarios: true } }),
+      'GET /operations/c1/form?': () => ({ body: moved ? { ...form, commit: NEW } : form }),
+      [`GET ${scen(COMMIT)}`]: () => at(COMMIT, true),
+      [`GET ${scen(NEW)}`]: () => at(NEW, false),
+      'POST /operations/c1/check': () => ({
+        status: 409,
+        body: {
+          error: 'scenarios_not_passed',
+          message: why,
+          problems: [{ field: 'scenarios', message: why }],
+        },
+      }),
+      'POST /projects/p1/scenarios/checks': (body) => ({
+        status: 200,
+        body: {
+          check: { id: 'k2', commit: (body as { commit: string }).commit, at: '', scenarios: [] },
+          words: '1 of 2 failed',
+        },
+      }),
+    };
+    window.history.replaceState(null, '', '/w/net/core/launch/c1');
+    render(<App />);
+    await screen.findByText('Scenarios at 9f2c1e7: passed 2 of 2');
+    moved = true;
+    fireEvent.click(await screen.findByRole('button', { name: 'What would run' }));
+    const refusal = (await screen.findByText(/a6bb71f: being checked/)).closest(
+      '[data-scenarios-refused]',
+    ) as HTMLElement;
+    // The check ended since the refusal: how, without a press.
+    expect(
+      await within(refusal).findByText('Now: scenarios at a6bb71f: 1 of 2 failed.'),
+    ).toBeTruthy();
+    expect(document.querySelector('[data-form-moved]')?.textContent).toMatch(
+      /^Nothing ran\. The project moved while this form was open: from commit 9f2c1e7 to a6bb71f/,
+    );
+    fireEvent.click(within(refusal).getByRole('button', { name: 'Run scenarios' }));
+    await waitFor(() =>
+      expect(asked.find((a) => a.key === 'POST /projects/p1/scenarios/checks')?.body).toEqual({
+        path: flow.file,
+        commit: NEW,
+      }),
+    );
+  });
+
+  it('AFS-575: an input taken out of the flow meanwhile is said, and the rest of the form stays', async () => {
+    const NEW = 'a6bb71f'.padEnd(40, '0');
+    let moved = false;
+    routes = {
+      ...common(dana),
+      'GET /operations/c1/form?': () => ({
+        body: moved
+          ? { ...form, commit: NEW, fields: form.fields.filter((f) => f.name !== 'retries') }
+          : form,
+      }),
+      'POST /operations/c1/check': () => ({
+        status: 422,
+        body: {
+          error: 'invalid',
+          message: 'The flow has no input retries',
+          problems: [{ field: 'retries', message: 'The flow has no input retries' }],
+        },
+      }),
+    };
+    window.history.replaceState(null, '', '/w/net/core/launch/c1');
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText(/^retries/), { target: { value: '7' } });
+    fireEvent.change(screen.getByLabelText(/^api_password/), { target: { value: 'fictional' } });
+    moved = true;
+    fireEvent.click(screen.getByRole('button', { name: 'What would run' }));
+    const said = await waitFor(() => {
+      const at = document.querySelector('[data-form-moved]');
+      if (!at) throw new Error('not said yet');
+      return at.textContent;
+    });
+    expect(said).toContain(
+      'The flow no longer has the input retries: what you typed there is not used.',
+    );
+    expect(screen.queryByLabelText(/^retries/)).toBeNull();
+    expect((screen.getByLabelText(/^api_password/) as HTMLInputElement).value).toBe('fictional');
+    // No field is left to correct, so none is said to be marked.
+    expect(screen.queryByText(/^Some fields need a look/)).toBeNull();
+  });
+
   it('says why, and Run scenarios checks the commit it would run', async () => {
     const SCEN = `/projects/p1/scenarios?path=${encodeURIComponent(flow.file)}&commit=${COMMIT}`;
+    const made = {
+      id: 'k1',
+      commit: COMMIT,
+      state: 'queued',
+      at: '2026-12-04T13:30:00.000Z',
+      scenarios: [],
+    };
+    let checked = '';
     routes = {
       ...common(dana),
       'GET /operations/c1': () => ({ body: { ...config, requireScenarios: true } }),
@@ -1877,6 +2210,8 @@ describe('the launch form refused for its scenarios (AFS-45)', () => {
           verdict: 'not-checked',
           words: 'not checked yet',
           names: ['Every host says hello'],
+          ...(checked ? { check: { ...made, state: checked } } : {}),
+          ...(checked === 'passed' ? { verdict: 'passed', words: 'passed 1 of 1' } : {}),
         },
       }),
       'POST /operations/c1/check': () => ({
@@ -1894,14 +2229,13 @@ describe('the launch form refused for its scenarios (AFS-45)', () => {
           ],
         },
       }),
-      'POST /projects/p1/scenarios/checks': () => ({
-        status: 201,
-        body: {
-          check: { commit: COMMIT, state: 'queued', scenarios: [] },
-          words: 'simulated only: 1 of 1 passed',
-          job: 'j1',
-        },
-      }),
+      'POST /projects/p1/scenarios/checks': () => {
+        checked = 'running';
+        return {
+          status: 201,
+          body: { check: made, words: 'simulated only: 1 of 1 passed', job: 'j1' },
+        };
+      },
     };
     window.history.replaceState(null, '', '/w/net/core/launch/c1');
     render(<App />);
@@ -1922,6 +2256,13 @@ describe('the launch form refused for its scenarios (AFS-45)', () => {
       path: flow.file,
       commit: COMMIT,
     });
+    // The note under the refusal says how it ended too: the page reads on while it is checked.
+    checked = 'passed';
+    expect(
+      await within(refusal).findByText('Scenarios at 9f2c1e7: passed 1 of 1.', undefined, {
+        timeout: 8_000,
+      }),
+    ).toBeTruthy();
   });
 });
 
@@ -2222,5 +2563,156 @@ describe('a launch runs the plan it was shown', () => {
       await screen.findByText(/Nothing ran: the devices changed since you confirmed/),
     ).toBeTruthy();
     expect(window.location.pathname).toBe('/w/net/core/launch/c1');
+  });
+});
+
+// Launch acts on what its form shows: the form is one operation's, at one branch or commit.
+describe('a launch form is of one operation at one branch', () => {
+  const second = {
+    ...config,
+    id: 'c2',
+    name: 'Core reboot',
+    inputs: { devices: ['core-sw-01'] },
+  };
+  const formOf = (devices: string, more: object = {}) => ({
+    ...form,
+    ...more,
+    fields: form.fields.map((f) => (f.name === 'devices' ? { ...f, text: devices } : f)),
+  });
+  const factsOf = (hosts: string[]) => ({
+    body: {
+      groups: [],
+      facts: {
+        sources: ['inventory/hosts.yaml'],
+        count: hosts.length,
+        hosts,
+        unknown: [],
+        uses: [],
+        prod: [],
+        vault: false,
+        environment: 'ee:1 (docker)',
+      },
+      environment: 'ee:1 (docker)',
+      commit: COMMIT,
+    },
+  });
+  const textIn = (label: RegExp) => (screen.getByLabelText(label) as HTMLInputElement).value;
+
+  it('another operation opened from one starts with its own values, and sends those', async () => {
+    routes = {
+      ...common(dana),
+      'GET /operations/c2': () => ({ body: second }),
+      'GET /operations/c2/form?': () => ({ body: formOf('core-sw-01') }),
+      'POST /operations/c2/check': () => checkOf(formOf('core-sw-01')),
+      'POST /operations/c2/launch': () => ({
+        status: 201,
+        body: { id: 'r9', number: 9, state: 'queued' },
+      }),
+    };
+    window.history.replaceState(null, '', '/w/net/core/launch/c1');
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText(/^devices/), { target: { value: 'fw-edge-02' } });
+    fireEvent.change(screen.getByLabelText(/^retries/), { target: { value: '5' } });
+    act(() => navigate('/w/net/core/launch/c2'));
+    await screen.findByRole('heading', { name: /Core reboot/ });
+    await waitFor(() => expect(textIn(/^devices/)).toBe('core-sw-01'));
+    expect(textIn(/^retries/)).toBe('3');
+    fireEvent.change(screen.getByLabelText(/api_password/), { target: { value: 's3cret-value' } });
+    fireEvent.click(screen.getByRole('button', { name: LAUNCH }));
+    await waitFor(() => expect(window.location.pathname).toBe('/runs/r9'));
+    expect(asked.find((a) => a.key === 'POST /operations/c2/launch')?.body).toMatchObject({
+      inputs: { devices: 'core-sw-01', retries: '3' },
+    });
+  });
+
+  it('a branch typed: its devices are read there, and none is named until then', async () => {
+    const elsewhere: string[] = [];
+    routes = {
+      ...common(dana),
+      'GET /operations/c1/form?ref=try%2Fidea': () => ({
+        body: formOf('core-sw-01', { ref: 'try/idea' }),
+      }),
+      'GET /operations/c1/form?mode=real&ref=try%2Fidea': () => ({
+        body: formOf('core-sw-01', { ref: 'try/idea', mode: 'real' }),
+      }),
+      'POST /operations/c1/facts': (body) => {
+        const { ref } = body as { ref?: string };
+        if (ref) elsewhere.push(ref);
+        return ref ? factsOf(['core-sw-01', 'core-sw-02', 'core-sw-03']) : factsOf(['fw-edge-01']);
+      },
+    };
+    const questions: string[] = [];
+    vi.stubGlobal('confirm', (text: string) => {
+      questions.push(text);
+      return false;
+    });
+    window.history.replaceState(null, '', '/w/net/core/launch/c1');
+    render(<App />);
+    await screen.findByRole('button', { name: 'Check 1 device' }, { timeout: 4_000 });
+    const branch = screen.getByLabelText('Branch');
+    fireEvent.change(branch, { target: { value: 'try/idea' } });
+    // Not read there yet: the devices of the operation's own branch are not said to be these.
+    expect(screen.getByRole('button', { name: LAUNCH }).textContent).toBe('Check the devices');
+    expect(elsewhere).toEqual([]);
+    fireEvent.blur(branch);
+    await screen.findByRole('button', { name: 'Check 3 devices' }, { timeout: 4_000 });
+    expect(new Set(elsewhere)).toEqual(new Set(['try/idea']));
+    // The branch's own start value, not the one of the branch before.
+    expect(textIn(/^devices/)).toBe('core-sw-01');
+    expect(asked.map((a) => a.key)).toContain('GET /operations/c1/hosts?ref=try%2Fidea');
+    fireEvent.change(screen.getByLabelText(/api_password/), { target: { value: 's3cret-value' } });
+    fireEvent.click(screen.getByLabelText(/^real run/i));
+    fireEvent.click(await screen.findByRole('button', { name: LAUNCH }));
+    await waitFor(() => expect(questions).toHaveLength(1));
+    expect(questions[0]).toContain('on 3 devices (core-sw-01, core-sw-02 and core-sw-03)');
+  });
+
+  it('devices that cannot be read are said to be not known where a real run is asked for', async () => {
+    routes = {
+      ...common(dana),
+      'POST /operations/c1/facts': () => ({
+        status: 503,
+        body: { error: 'busy', message: 'The inventory cannot be read now.' },
+      }),
+    };
+    const questions: string[] = [];
+    vi.stubGlobal('confirm', (text: string) => {
+      questions.push(text);
+      return false;
+    });
+    window.history.replaceState(null, '', '/w/net/core/launch/c1');
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText(/api_password/), {
+      target: { value: 's3cret-value' },
+    });
+    fireEvent.click(screen.getByLabelText(/^real run/i));
+    fireEvent.click(await screen.findByRole('button', { name: LAUNCH }));
+    await waitFor(() => expect(questions).toHaveLength(1));
+    expect(questions[0]).toContain(
+      'On which devices is not known: The inventory cannot be read now.',
+    );
+  });
+
+  it('a start value saved in Settings is what Launch starts with; typing stays', async () => {
+    let now = config;
+    let devices = 'fw-edge-01';
+    routes = {
+      ...common(dana),
+      'GET /operations/c1': () => ({ body: now }),
+      'GET /operations/c1/form?': () => ({ body: formOf(devices) }),
+      'GET /projects/p1/flows': () => ({ body: { flows: [{ ...flow, problems: [] }] } }),
+      'GET /workspaces/net/credentials': () => ({ body: [] }),
+      'GET /workspaces/net/environments': () => ({ body: [] }),
+    };
+    window.history.replaceState(null, '', '/w/net/core/launch/c1');
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText(/^retries/), { target: { value: '5' } });
+    fireEvent.click(within(screen.getByRole('main')).getByRole('link', { name: 'Settings' }));
+    await screen.findByLabelText('Name');
+    now = { ...config, updatedAt: '2026-11-13T11:00:00.000Z' };
+    devices = 'fw-edge-07';
+    fireEvent.click(within(screen.getByRole('main')).getByRole('link', { name: 'Launch' }));
+    await waitFor(() => expect(textIn(/^devices/)).toBe('fw-edge-07'));
+    expect(textIn(/^retries/)).toBe('5');
   });
 });

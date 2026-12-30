@@ -4,21 +4,23 @@
 // Opening it never runs anything: Run is a POST from the page (and an action set to run on open
 // makes that POST itself, and says so). And on the action's Settings: Copy link for NetBox and
 // Zabbix, and signed links for systems with no person.
-import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
+
+import { type FormEvent, useEffect, useId, useState } from 'react';
 import {
   ActionFormView,
   ActionRefused,
   actionAddress,
   linkWithValues,
   movedForm,
-  progressAddress,
   startAction,
   valueWords,
 } from './actions';
-import { type Action, type ActionLink, type ActionToken, ApiError, api } from './api';
+import { type Action, type ActionLink, type ActionToken, api } from './api';
 import { ask } from './confirm';
+import { OlderState } from './lostCommits';
 import { formChangedWords } from './planWords';
 import { Link, navigate } from './router';
+import { useHere } from './startHold';
 import { Fold, Labelled, Loading, messageOf, PageHead, Time, useLoad } from './ui';
 
 /** Where a link to an action opens. */
@@ -44,13 +46,14 @@ export function ActionLinkPage({ id }: { id: string }) {
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [change, setChange] = useState(false);
+  const here = useHere();
   const run = async () => {
     if (!l || busy) return;
     setBusy(true);
     setError(undefined);
     const from = { link: true as const, reply: l.reply };
     try {
-      navigate(await startAction(id, l.values, from, l.form));
+      navigate(await startAction(here(), id, l.values, from, l.form));
     } catch (e) {
       // AFS-481: the operation is another than this page showed: it is read again and shown.
       const now = movedForm(e);
@@ -159,6 +162,7 @@ export function ActionLinkPage({ id }: { id: string }) {
             </div>
           ))}
         </dl>
+        <OlderState lost={f.commitsLost} project={f.operationPage?.split('/launch/')[0]} />
         <div className="happens">
           <h2>What will happen</h2>
           <ul>

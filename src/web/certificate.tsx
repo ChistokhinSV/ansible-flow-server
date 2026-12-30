@@ -465,10 +465,10 @@ function Replace({
   return (
     <section aria-labelledby="replace">
       <h2 id="replace">Replace the certificate</h2>
-      <fieldset className="chips inset">
+      <fieldset className="choices ways">
         <legend className="sr-only">How</legend>
         {WAYS.map(([key, text]) => (
-          <label key={key} className={way === key ? 'chip on' : 'chip'}>
+          <label key={key} className="choice">
             <input
               type="radio"
               name="replace-way"

@@ -2,7 +2,9 @@
 // of a project the server hosts and of one with an external source, who may do which, and what
 // the server keeps of it.
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
 import {
   existsSync,
   mkdirSync,
@@ -12,9 +14,11 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import type { AddressInfo } from 'node:net';
+import { createServer, type IncomingMessage } from 'node:http';
+import { type AddressInfo, connect, createServer as createTcpServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createGunzip } from 'node:zlib';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../../src/server/app';
@@ -46,6 +50,8 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 let database: Database;
 let app: FastifyInstance;
 let git: Git;
+/** Why the server may change no repository; undefined: it may. */
+let notChanging: string | { unknown: string } | undefined;
 let sync: ProjectSync;
 let base: string;
 let lines: string[];
@@ -65,7 +71,12 @@ beforeEach(async () => {
   database = openDatabase({ kind: 'sqlite', file: ':memory:' });
   await migrate(database.db as never);
   const log = createLogger({ level: 'info', format: 'json', write: (l) => lines.push(l) });
-  git = new Git({ reposDir: join(work, 'repos'), allowLocal: true });
+  notChanging = undefined;
+  git = new Git({
+    reposDir: join(work, 'repos'),
+    allowLocal: true,
+    notChanging: async () => notChanging,
+  });
   sync = new ProjectSync(database.db, git, log);
   app = buildApp({
     log,
@@ -186,6 +197,51 @@ describe('a project the server hosts', () => {
     expect(await must(other, 'rev-parse', 'HEAD')).toBe(second);
   });
 
+  it('on a full disk it is still cloned, and a push is refused in plain words (R6T4)', async () => {
+    const project = await hosted();
+    const dir = await clone(project, admin, 'before');
+    await must(dir, 'checkout', '--quiet', '-B', 'main');
+    await commit(dir, { a: '1\n' });
+    await must(dir, 'push', '--quiet', 'origin', 'main');
+    const full = vi.spyOn(git, 'isFull').mockReturnValue(true);
+    const run = vi.spyOn(git as unknown as { run(args: string[]): Promise<Buffer> }, 'run');
+    await clone(project, admin, 'meanwhile');
+    expect(run.mock.calls.map(([args]) => args[0])).not.toContain('symbolic-ref');
+    const more = await commit(dir, { a: '2\n' });
+    const refused = await client(dir, 'push', 'origin', 'main');
+    expect(refused.ok).toBe(false);
+    expect(refused.err).toMatch(/remote: The disk of the server, .* is full, so this was not done/);
+    // A save from the pages: 503 with the same words, not a refusal of the source.
+    run.mockRejectedValue((git as unknown as { full(): Error }).full());
+    const saved = await app.inject({
+      method: 'POST',
+      url: `/api/v2/projects/${project.id}/files`,
+      headers: { authorization: `Bearer ${admin}` },
+      payload: { changes: [{ op: 'write', path: 'b', text: '1' }] },
+    });
+    run.mockRestore();
+    expect([saved.statusCode, saved.json().message]).toEqual([
+      503,
+      expect.stringContaining('The disk of the server'),
+    ]);
+    full.mockRestore();
+    await must(dir, 'push', '--quiet', 'origin', 'main');
+    expect((await getProject(database.db, project.id))?.commit).toBe(more);
+  });
+
+  it('says that its own disk is full, and not that the Git host has none (R6T4)', async () => {
+    const said = git as unknown as { noSpace(said: string): boolean };
+    const no = 'No space left on device';
+    expect(said.noSpace(`fatal: unable to write loose object file: ${no}`)).toBe(true);
+    expect(said.noSpace(`remote: fatal: write error: ${no}\nfatal: early EOF`)).toBe(false);
+    // Git does not always give the reason: then the disk is asked.
+    const lock = "error: couldn't close 'HEAD.lock'";
+    expect(said.noSpace(lock)).toBe(false);
+    vi.spyOn(git, 'isFull').mockReturnValue(true);
+    expect(said.noSpace(lock)).toBe(true);
+    expect(said.noSpace('fatal: not a valid object name')).toBe(false);
+  });
+
   it('keeps the history of the branch that runs; other branches are free', async () => {
     const project = await hosted();
     const dir = await clone(project, admin, 'work');
@@ -224,6 +280,101 @@ describe('a project the server hosts', () => {
     );
     expect(await git.branches(project.id)).toEqual(['main']);
     expect((await getProject(database.db, project.id))?.commit).toBe(second);
+  });
+
+  it('AFS-568: takes no push while another server has the work, and is read all the same', async () => {
+    const project = await hosted();
+    const dir = await clone(project, admin, 'other');
+    await must(dir, 'checkout', '--quiet', '-B', 'main');
+    await commit(dir, { 'site.flow.yaml': 'flow: {}\n' }, 'First flow');
+    notChanging = 'Nothing was changed: another server works on the database of this one';
+    const refused = await client(dir, 'push', '--quiet', 'origin', 'main');
+    expect(refused.ok).toBe(false);
+    expect(refused.err).toContain('503');
+    expect(await git.branches(project.id)).toEqual([]);
+    await clone(project, admin, 'read');
+    notChanging = undefined;
+    await must(dir, 'push', '--quiet', 'origin', 'main');
+    expect(await git.branches(project.id)).toEqual(['main']);
+  });
+
+  it('AFS-568: the work goes while a push is on its way: refused before a branch moves', async () => {
+    const project = await hosted();
+    const dir = await clone(project, admin, 'late');
+    await must(dir, 'checkout', '--quiet', '-B', 'main');
+    await commit(dir, { 'site.flow.yaml': 'flow: {}\n' }, 'First flow');
+    // After the server's first question, as the push begins.
+    const refs = git.refs.bind(git);
+    vi.spyOn(git, 'refs').mockImplementationOnce(async (id) => {
+      notChanging = 'Nothing was changed: another server works on the database of this one';
+      return refs(id);
+    });
+    const refused = await client(dir, 'push', '--quiet', 'origin', 'main');
+    expect(refused.ok).toBe(false);
+    expect(refused.err).toContain('another server works on the database');
+    expect(await git.branches(project.id)).toEqual([]);
+    expect(await listPushes(database.db, project.id)).toEqual([]);
+  });
+
+  it('AFS-568: the work goes in the moment a push moves the branch: git is not told that it went well', async () => {
+    const project = await hosted();
+    const dir = await clone(project, admin, 'moment');
+    await must(dir, 'checkout', '--quiet', '-B', 'main');
+    await commit(dir, { 'site.flow.yaml': 'flow: {}\n' }, 'First flow');
+    vi.spyOn(sync, 'pushed').mockResolvedValueOnce(false);
+    expect((await client(dir, 'push', '--quiet', 'origin', 'main')).ok).toBe(false);
+    expect((await listAudit(database.db, { action: 'git.push' })).entries).toEqual([]);
+  });
+
+  it('AFS-568: the database is silent as a push ends: the runs follow the branch by themselves', async () => {
+    const project = await hosted();
+    const dir = await clone(project, admin, 'silent');
+    await must(dir, 'checkout', '--quiet', '-B', 'main');
+    const first = await commit(dir, { 'site.flow.yaml': 'flow: {}\n' }, 'First flow');
+    const pushed = sync.pushed.bind(sync);
+    vi.spyOn(sync, 'pushed').mockImplementationOnce(async (...args) => {
+      notChanging = { unknown: 'Nothing was changed: the database does not answer' };
+      return pushed(...args);
+    });
+    await must(dir, 'push', '--quiet', 'origin', 'main');
+    expect((await getProject(database.db, project.id))?.commit).toBeUndefined();
+    notChanging = undefined;
+    await sync.tick();
+    expect((await getProject(database.db, project.id))?.commit).toBe(first);
+  });
+
+  it('AFS-568: a push given up while it waits for its turn holds nobody up', async () => {
+    const project = await hosted();
+    let go: () => void = () => {};
+    const before = sync.exclusive(project.id, () => new Promise<void>((done) => (go = done)));
+    // Half a push: the server waits for the rest of it.
+    const [host, port] = base.split(':');
+    const socket = connect(Number(port), host as string);
+    await once(socket, 'connect');
+    const waiting = vi.spyOn(sync, 'exclusive');
+    socket.write(
+      [
+        `POST ${project.gitPath}/git-receive-pack HTTP/1.1`,
+        `Host: ${base}`,
+        `Authorization: Basic ${Buffer.from(`git:${admin}`).toString('base64')}`,
+        'Content-Type: application/x-git-receive-pack-request',
+        'Content-Length: 5000',
+        '',
+        '00',
+      ].join('\r\n'),
+    );
+    await vi.waitFor(() => expect(waiting).toHaveBeenCalled(), { timeout: 20_000 });
+    const serving = vi.spyOn(git, 'serve');
+    socket.destroy();
+    await new Promise((done) => setTimeout(done, 300));
+    go();
+    await before;
+    // The next one has its turn at once: 10 minutes later before.
+    await Promise.race([
+      sync.exclusive(project.id, async () => undefined),
+      new Promise((_, no) => setTimeout(() => no(new Error('still locked')), 15_000)),
+    ]);
+    expect(serving).not.toHaveBeenCalled();
   });
 
   it('is put aside, not removed, when the project is deleted', async () => {
@@ -404,5 +555,128 @@ describe('a project with an external source', () => {
     const pushed = await client(dir, 'push', 'origin', 'main');
     expect(pushed.ok).toBe(false);
     expect(source.tip()).toBe(theirs);
+  });
+
+  /** The same source over http; while `silent` it takes a push and says nothing. */
+  async function silentSource(dir: string, at: 'GET' | 'POST' = 'GET') {
+    const held: { request: IncomingMessage; go: () => void }[] = [];
+    const state = { silent: false, held, url: '', close: () => {} };
+    const server = createServer((request, response) => {
+      const url = new URL(request.url ?? '/', 'http://x');
+      const get = request.method === 'GET';
+      const service = get ? url.searchParams.get('service') : url.pathname.split('/').at(-1);
+      const go = () => {
+        response.setHeader(
+          'content-type',
+          `application/x-${service}-${get ? 'advertisement' : 'result'}`,
+        );
+        const child = spawn(
+          'git',
+          [String(service).slice(4), '--stateless-rpc', ...(get ? ['--advertise-refs'] : []), dir],
+          { windowsHide: true },
+        );
+        child.stdin.on('error', () => undefined);
+        // A request that is cut off ends for the source as well.
+        request.once('close', () => child.stdin.end());
+        if (request.destroyed) child.stdin.end();
+        if (get) {
+          const line = `# service=${service}\n`;
+          response.write(`${(line.length + 4).toString(16).padStart(4, '0')}${line}0000`);
+          child.stdin.end();
+        } else if (request.headers['content-encoding'] === 'gzip')
+          request.pipe(createGunzip()).pipe(child.stdin);
+        else request.pipe(child.stdin);
+        child.stdout.pipe(response);
+      };
+      if (state.silent && service === 'git-receive-pack' && request.method === at)
+        held.push({ request, go });
+      else go();
+    });
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    state.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/edge.git`;
+    state.close = () => {
+      server.closeAllConnections();
+      server.close();
+    };
+    return state;
+  }
+  /** The source answers again: whoever still waits for it goes on, and has time to. */
+  const answersAgain = async (source: Awaited<ReturnType<typeof silentSource>>) => {
+    source.silent = false;
+    for (const { go } of source.held.splice(0)) go();
+    await new Promise((done) => setTimeout(done, 4_000));
+  };
+
+  it('AFS-568: a push the client gave up is not passed on to the source later', async () => {
+    const bare = bareSource();
+    const source = await silentSource(bare.dir);
+    const project = await external(source.url);
+    const dir = await clone(project, admin, 'mine');
+    const before = bare.tip();
+    await commit(dir, { 'site.flow.yaml': 'flow: { version: 5 }\n' });
+    // The way to the server, which the client loses.
+    const [host, port] = base.split(':');
+    const sockets: Socket[] = [];
+    const way = createTcpServer((from) => {
+      const on = connect(Number(port), host as string);
+      sockets.push(from, on);
+      for (const s of [from, on]) s.on('error', () => undefined);
+      from.pipe(on).pipe(from);
+    });
+    await new Promise<void>((done) => way.listen(0, '127.0.0.1', done));
+    const through = address(project, admin).replace(
+      base,
+      `127.0.0.1:${(way.address() as AddressInfo).port}`,
+    );
+    try {
+      source.silent = true;
+      const pushing = client(dir, 'push', '--quiet', through, 'main');
+      await vi.waitFor(() => expect(source.held).toHaveLength(1), { timeout: 20_000 });
+      for (const s of sockets) s.destroy();
+      expect((await pushing).ok).toBe(false);
+      // The server lets go of the source, and the project is free again.
+      await vi.waitFor(() => expect(source.held[0]?.request.socket.destroyed).toBe(true), {
+        timeout: 10_000,
+      });
+      await sync.exclusive(project.id, async () => undefined);
+      await answersAgain(source);
+      expect(bare.tip()).toBe(before);
+      // Nothing is left behind that a push made again would stumble on.
+      await must(dir, 'push', '--quiet', 'origin', 'main');
+      expect(bare.tip()).not.toBe(before);
+    } finally {
+      way.close();
+      source.close();
+    }
+  });
+
+  it('AFS-568: a save given up while it was being sent does not reach the source later', async () => {
+    const bare = bareSource();
+    const source = await silentSource(bare.dir, 'POST');
+    const project = await external(source.url);
+    const dir = await clone(project, admin, 'mine');
+    const before = bare.tip();
+    // More than the connection holds by itself: the source has a part of it only.
+    writeFileSync(join(dir, 'image.bin'), randomBytes(24 * 1024 * 1024));
+    const mine = await commit(dir, { 'site.flow.yaml': 'flow: { version: 6 }\n' });
+    execFileSync('git', ['fetch', '--quiet', dir, 'main'], { cwd: git.mirror(project.id) });
+    // The two minutes a push may take, made short.
+    type Run = (args: string[], options: { timeoutMs: number }) => Promise<Buffer>;
+    const inside = git as unknown as { run: Run };
+    const run = inside.run.bind(git);
+    vi.spyOn(inside, 'run').mockImplementation((args, options) =>
+      run(args, args[0] === 'push' ? { ...options, timeoutMs: 6_000 } : options),
+    );
+    try {
+      source.silent = true;
+      await expect(
+        git.publish(project.id, 'main', before, mine, { url: source.url }),
+      ).rejects.toThrow('did not finish in 6 seconds');
+      expect(source.held).toHaveLength(1);
+      await answersAgain(source);
+      expect(bare.tip()).toBe(before);
+    } finally {
+      source.close();
+    }
   });
 });

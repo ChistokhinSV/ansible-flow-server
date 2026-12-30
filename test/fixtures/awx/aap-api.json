@@ -169,7 +169,7 @@
       "rrule": "DTSTART;TZID=Europe/Berlin:20261201T020000 RRULE:INTERVAL=1;FREQ=DAILY",
       "unified_job_template": 7,
       "enabled": true,
-      "extra_data": { "dry_run": true, "enable_secret": "x" },
+      "extra_data": { "dry_run": true, "enable_secret": "x", "ntp_server": "192.0.2.9" },
       "limit": "fw-01"
     },
     {

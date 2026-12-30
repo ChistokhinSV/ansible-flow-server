@@ -9,17 +9,24 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../../src/server/app';
 import { listAudit } from '../../src/server/audit/store';
+import { createToken } from '../../src/server/auth/tokens';
 import { createUser } from '../../src/server/auth/users';
 import type { Config } from '../../src/server/config';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
+import { setSetting } from '../../src/server/db/settings';
 import type { PreparedLaunch } from '../../src/server/launch/prepare';
 import { createLogger } from '../../src/server/log';
 import { Git } from '../../src/server/projects/git';
 import { createProject, createWorkspace, type Project } from '../../src/server/projects/store';
 import { ProjectSync } from '../../src/server/projects/sync';
 import { type QueueLimits, RunQueue } from '../../src/server/runs/queue';
-import { DEFAULT_SETTINGS, resolveTargets, type TargetSpec } from '../../src/server/runs/targets';
+import {
+  DEFAULT_SETTINGS,
+  minutesOf,
+  resolveTargets,
+  type TargetSpec,
+} from '../../src/server/runs/targets';
 import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
 import { WorkerRegistry } from '../../src/server/workers/registry';
 import { emptyPeople, emptyWorkspaces } from './helpers/clean';
@@ -34,6 +41,10 @@ const T0 = new Date('2026-12-05T09:00:00.000Z');
 const min = (m: number) => new Date(T0.getTime() + m * 60_000);
 const DANA = { id: 'u-dana', login: 'dana' };
 const WORKERS = [{ id: 'server', name: 'server' }];
+
+it('says a time limit in words', () => {
+  expect([60_000, 90 * 60_000].map(minutesOf)).toEqual(['1 minute', '90 minutes']);
+});
 
 describe('resolving targets', () => {
   it('a configuration with none: the default tags, then the last resort', () => {
@@ -90,8 +101,18 @@ for (const [name, config] of databases) {
     let b: string;
     const db = () => database.db;
     const limits: QueueLimits = { maxRuns: 2, perProject: 5 };
-    const queue = (wait = 60) =>
-      new RunQueue(db(), database.kind, key, limits, { version: VERSION, queueWaitMinutes: wait });
+    /** `watched`: a server looked all the time, whatever time a test leaves out. */
+    const queue = (wait = 60, watched = true) => {
+      const settings = { version: VERSION, queueWaitMinutes: wait };
+      const q = new RunQueue(db(), database.kind, key, limits, settings);
+      const advance = q.advance.bind(q);
+      if (watched)
+        q.advance = async (now = new Date()) => {
+          await setSetting(db(), 'queue.looked', new Date(now.getTime() - 15_000).toISOString());
+          return advance(now);
+        };
+      return q;
+    };
 
     const addWorker = async (
       id: string,
@@ -225,6 +246,33 @@ for (const [name, config] of databases) {
         .execute();
       expect((await q.claim('server:test', min(1)))?.run.id).toBe(old.id);
     });
+
+    it('runs queued while the clock was a day ahead do not wait behind later ones (AFS-571)', async () => {
+      const q = queue();
+      const day = 24 * 60;
+      const before = await q.enqueue(launchOf('none'), {}, DANA, undefined, T0);
+      const ahead = await q.enqueue(launchOf('none'), {}, DANA, undefined, min(day));
+      const ahead2 = await q.enqueue(launchOf('none'), {}, DANA, undefined, min(day + 1));
+      // The clock is right again.
+      await q.advance(min(3));
+      const after = await q.enqueue(launchOf('none'), {}, DANA, undefined, min(4));
+      const waits = await q.queueView(undefined, min(5));
+      expect(waits.map((w) => w.run.id)).toEqual([before, ahead, ahead2, after].map((r) => r.id));
+      expect(waits.map((w) => w.waitingSince)).toEqual(
+        [T0, min(2), min(3), min(4)].map((t) => t.toISOString()),
+      );
+    });
+
+    /** Looks once a minute, as the ticker does (more often), and what came of them. */
+    const looks = async (q: RunQueue, from: number, to: number) => {
+      const sum = { moved: 0, failed: 0 };
+      for (let m = from; m <= to; m++) {
+        const n = await q.advance(min(m));
+        sum.moved += n.moved;
+        sum.failed += n.failed;
+      }
+      return sum;
+    };
 
     it('moves to the next target once its condition held for its wait, and records the move', async () => {
       await addWorker('dc-east-1', ['site-a']);
@@ -411,6 +459,187 @@ for (const [name, config] of databases) {
       expect(await q.claim('server:test', T0)).toBeDefined();
       expect(await q.advance(min(600))).toEqual({ moved: 0, failed: 0 });
       expect((await q.get(waiting.id))?.state).toBe('queued');
+    });
+
+    it('AFS-571: time in which no server looked counts for no wait, however often it was off', async () => {
+      await addWorker('dc-east-1', ['site-a'], { seen: T0, slots: 1 });
+      await addConfig('waits', [{ worker: 'dc-east-1' }], 'none');
+      await addConfig('moves', [{ worker: 'dc-east-1' }]);
+      const q = queue(60, false);
+      await setSetting(db(), 'queue.looked', T0.toISOString());
+      await q.enqueue(launchOf('waits', b), {}, DANA, undefined, T0);
+      expect(await q.claim('afs-worker', T0, 'dc-east-1')).toBeDefined();
+      const waits = await q.enqueue(launchOf('waits'), {}, DANA, undefined, T0);
+      const moves = await q.enqueue(launchOf('moves'), {}, DANA, undefined, T0);
+      // The worker is not heard of from the start: the move's wait of 5 minutes begins.
+      expect(await looks(q, 1, 3)).toEqual({ moved: 0, failed: 0 });
+      // Off for 62 minutes, and then for a day; another process each time.
+      expect(await queue(60, false).advance(min(65))).toEqual({ moved: 0, failed: 0 });
+      expect(await looks(queue(60, false), 66, 66)).toEqual({ moved: 0, failed: 0 });
+      const later = 66 + 24 * 60;
+      const again = queue(60, false);
+      expect(await looks(again, later, later + 1)).toEqual({ moved: 0, failed: 0 });
+      // The worker was missed for 5 minutes in all now, and waited for for 60 at the end.
+      expect(await looks(again, later + 2, later + 2)).toEqual({ moved: 1, failed: 0 });
+      expect((await again.get(moves.id))?.targetReached).toBe(1);
+      await again.cancel(moves.id, 'dana', min(later + 2));
+      expect(await looks(again, later + 3, later + 55)).toEqual({ moved: 0, failed: 0 });
+      expect(await looks(again, later + 56, later + 56)).toEqual({ moved: 0, failed: 1 });
+      expect((await again.get(waits.id))?.error).toMatch(/^No target took it in 60 minutes/);
+      // A clock set back in between makes nothing fail either.
+      const next = await again.enqueue(launchOf('waits'), {}, DANA, undefined, min(later + 60));
+      expect(await looks(again, 10, 12)).toEqual({ moved: 0, failed: 0 });
+      expect((await again.get(next.id))?.state).toBe('queued');
+    });
+
+    /** A run that worker took at that moment. */
+    const running = async (q: RunQueue, configId: string, at: Date, worker = 'dc-east-1') => {
+      const run = await q.enqueue(launchOf(configId), {}, DANA, undefined, at);
+      const job = await q.claim('afs-worker', at, worker);
+      expect(job?.run.id).toBe(run.id);
+      return { id: run.id, token: job?.token as string };
+    };
+
+    it("AFS-571: waiting for the project's place alone is no wait for a worker", async () => {
+      limits.perProject = 1;
+      await addWorker('dc-east-1', ['site-a'], { seen: T0, slots: 1 });
+      await addConfig('main', [{ worker: 'dc-east-1' }], 'none');
+      const q = queue(60);
+      const first = await running(q, 'main', T0);
+      const second = await q.enqueue(launchOf('main'), {}, DANA, undefined, min(1));
+      const tick = async (m: number, online = true) => {
+        if (online) await seen('dc-east-1', min(m));
+        return q.advance(min(m));
+      };
+      expect(await tick(2)).toEqual({ moved: 0, failed: 0 });
+      expect(await tick(180)).toEqual({ moved: 0, failed: 0 });
+      expect((await q.get(second.id))?.state).toBe('queued');
+      // The worker went away: from here on it waits for one, and the queue wait counts.
+      expect(await tick(200, false)).toEqual({ moved: 0, failed: 0 });
+      expect((await q.queueView(undefined, min(200)))[0]?.reason).toBe(
+        'the project Edge runs 1 of 1 at once (AFS_MAX_RUNS_PER_PROJECT); dc-east-1 is offline',
+      );
+      expect(await tick(259, false)).toEqual({ moved: 0, failed: 0 });
+      expect(await tick(260, false)).toEqual({ moved: 0, failed: 1 });
+      expect((await q.get(second.id))?.error).toBe(
+        'No target took it in 60 minutes: dc-east-1 (offline)',
+      );
+      expect((await q.get(first.id))?.state).toBe('running');
+    });
+
+    it('AFS-571: a place that comes free, or a worker that let it go, begins the wait anew', async () => {
+      limits.perProject = 1;
+      await addWorker('dc-east-1', ['site-a'], { seen: T0, slots: 2 });
+      await addConfig('main', [{ worker: 'dc-east-1' }], 'none');
+      const q = queue(60);
+      const first = await running(q, 'main', T0);
+      const second = await q.enqueue(launchOf('main'), {}, DANA, undefined, min(1));
+      await seen('dc-east-1', min(100));
+      await q.advance(min(100));
+      await db()
+        .updateTable('run')
+        .set({ state: 'succeeded', ended_at: min(100.1).toISOString() })
+        .where('id', '=', first.id)
+        .execute();
+      await seen('dc-east-1', min(100.2));
+      expect(await q.advance(min(100.2))).toEqual({ moved: 0, failed: 0 });
+      // Taken near the end of its wait, and never started: given again, not failed at once.
+      await seen('dc-east-1', min(160));
+      expect((await q.claim('afs-worker', min(160), 'dc-east-1'))?.run.id).toBe(second.id);
+      expect((await q.expire(min(165))).requeued).toBe(1);
+      expect(await q.advance(min(166))).toEqual({ moved: 0, failed: 0 });
+      expect(await q.advance(min(225))).toEqual({ moved: 0, failed: 1 });
+    });
+
+    it('AFS-571: a run approved half-way waits for its place too, and says what ran when it ends', async () => {
+      limits.perProject = 1;
+      await addWorker('dc-east-1', ['site-a'], { seen: T0 });
+      await addConfig('main', [{ worker: 'dc-east-1' }], 'none');
+      const q = queue(1);
+      const half = await running(q, 'main', T0);
+      await q.start(half.id, half.token, T0);
+      await q.wait(half.id, half.token, min(0.1));
+      await running(q, 'main', min(0.2));
+      await q.resume(half.id, min(0.3));
+      await q.advance(min(0.4));
+      await seen('dc-east-1', min(30));
+      expect(await q.advance(min(30))).toEqual({ moved: 0, failed: 0 });
+      await q.advance(min(40));
+      expect(await q.advance(min(41))).toEqual({ moved: 0, failed: 1 });
+      expect((await q.get(half.id))?.error).toBe(
+        'No target took it in 1 minute: dc-east-1 (offline). Its steps before the approval had run, none after it did',
+      );
+    });
+
+    it('AFS-571: a remote worker that never started brings no queue wait to the built-in one', async () => {
+      limits.maxRuns = 1;
+      await addConfig('there', [{ worker: 'dc-new-1' }], 'none');
+      await addWorker('dc-new-1', ['site-a'], { state: 'waiting' });
+      await db()
+        .updateTable('worker')
+        .set({ last_seen_at: null })
+        .where('id', '=', 'dc-new-1')
+        .execute();
+      const q = queue(60);
+      await running(q, 'none', T0, 'server');
+      const waiting = await q.enqueue(launchOf('none'), {}, DANA, undefined, min(1));
+      const nowhere = await q.enqueue(launchOf('there'), {}, DANA, undefined, min(1));
+      expect(await q.advance(min(60))).toEqual({ moved: 0, failed: 0 });
+      // What names that worker alone still ends.
+      expect(await q.advance(min(61))).toEqual({ moved: 0, failed: 1 });
+      expect((await q.get(nowhere.id))?.state).toBe('failed');
+      expect(await q.advance(min(600))).toEqual({ moved: 0, failed: 0 });
+      expect((await q.get(waiting.id))?.state).toBe('queued');
+      // Once it is in use, the wait counts from then.
+      await seen('dc-new-1', min(601));
+      expect(await q.advance(min(601))).toEqual({ moved: 0, failed: 0 });
+      expect(await q.advance(min(661))).toEqual({ moved: 0, failed: 1 });
+      expect((await q.get(waiting.id))?.error).toMatch(
+        /^No target took it in 60 minutes: `server` \(busy\)/,
+      );
+    });
+
+    it('AFS-571: however many runs wait for a worker, the ones behind them run, move and are shown', async () => {
+      await addWorker('dc-east-1', ['site-a']);
+      await addConfig('away', [{ worker: 'dc-east-1' }], 'none');
+      await addConfig('moves', [{ worker: 'dc-east-1' }], null, b);
+      const q = queue(60);
+      const model = await q.enqueue(launchOf('away'), {}, DANA, undefined, T0);
+      const row = await db()
+        .selectFrom('run')
+        .selectAll()
+        .where('id', '=', model.id)
+        .executeTakeFirstOrThrow();
+      // Many made in the same millisecond: a page may end in the middle of them.
+      const many = Array.from({ length: 1_100 }, (_, i) => ({
+        ...row,
+        id: `r-${String(i).padStart(5, '0')}`,
+        number: i + 2,
+        created_at: min(i < 300 ? 0 : 1).toISOString(),
+      }));
+      for (let i = 0; i < many.length; i += 100)
+        await db()
+          .insertInto('run')
+          .values(many.slice(i, i + 100))
+          .execute();
+      const free = await q.enqueue(launchOf('none', b), {}, DANA, undefined, min(2));
+      const mover = await q.enqueue(launchOf('moves', b), {}, DANA, undefined, min(3));
+      const only = { workspaces: [], flows: [[b, 'ping.flow.yaml']] as [string, string][] };
+      expect((await q.queueView(only, min(3))).map((r) => r.run.id)).toEqual([free.id, mover.id]);
+      expect((await q.queueView(undefined, min(3), mover.id))[0]?.reason).toContain(
+        'dc-east-1 is offline',
+      );
+      expect(await q.queueView(undefined, min(3))).toHaveLength(500);
+      expect(await q.queuedCount()).toBe(1_103);
+      expect((await q.claim('server:test', min(3)))?.run.id).toBe(free.id);
+      expect(await q.claim('server:test', min(3))).toBeUndefined();
+      await q.advance(min(3));
+      expect(await q.advance(min(8))).toEqual({ moved: 1, failed: 0 });
+      expect((await q.claim('server:test', min(8)))?.run.id).toBe(mover.id);
+      // They all end when their wait is up, some hundreds at a time.
+      let failed = 0;
+      for (let i = 0; i < 4; i++) failed += (await q.advance(min(62))).failed;
+      expect(failed).toBe(1_101);
     });
 
     it('a remote worker is never given an image built on the server only; the built-in is', async () => {
@@ -832,6 +1061,29 @@ describe.skipIf(!databases[0]?.[1])('targets over HTTP', () => {
       name: 'server',
       builtIn: true,
     });
+
+    // A token made for one workspace: its runs only, and not the server's workers.
+    const lab = await createWorkspace(db(), { key: 'lab', name: 'Lab' });
+    const boss = await createUser(db(), { login: 'boss', name: 'Boss', admin: true });
+    const kim = await createUser(db(), { login: 'kim', name: 'Kim' });
+    for (const key of ['net', 'lab']) await grant(db(), key, 'kim', 'ro');
+    for (const user of [boss, kim]) {
+      const get = async (workspace: string, path: string) => {
+        const { token } = await createToken(db(), user.id, { name: workspace, workspace });
+        const headers = { authorization: `Bearer ${token}` };
+        return (await app.inject({ method: 'GET', url: `/api/v2${path}`, headers })).json();
+      };
+      const net = await get(project.workspace, '/queue');
+      expect(net.runs.map((r: { run: { id: string } }) => r.run.id)).toContain(launched.json().id);
+      expect(net.workers).toBeUndefined();
+      expect(await get(lab.id, '/queue')).toEqual({ runs: [] });
+      if (user === kim)
+        expect(
+          (await get(lab.id, '/session/access')).workspaces.map(
+            (w: { workspace: { key: string } }) => w.workspace.key,
+          ),
+        ).toEqual(['lab']);
+    }
   });
 
   // AFS-337: Stop is offered on the queue page to who may stop a run; the launch's audit entry

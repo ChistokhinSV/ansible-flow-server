@@ -10,7 +10,15 @@ import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import type { ScenarioHostResult } from '@ansible-flow/core/protocol';
 import { readonlyChip, readonlyRows } from '@ansible-flow/core/scenario/authoring';
 import type { ScenarioCheck } from '@ansible-flow/core/scenario/live';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FlowScenarios } from '../../src/web/api';
 import {
@@ -22,6 +30,8 @@ import {
   LaunchScenarios,
   reusedCheck,
   runCheck,
+  SCENARIO_POLL_MS,
+  usePollWhile,
   verdictLine,
   verdictMark,
 } from '../../src/web/scenarios';
@@ -181,6 +191,11 @@ describe('verdict words', () => {
     );
     // Another commit's reading says nothing of this check.
     expect(checkWords(said, { ...failedAtTip, commit: OLD })).toBe(said.words);
+    // Nor does the commit's earlier check, read before this one was made; a later one does.
+    const at = (check: { id: string; at: string }) => checkWords({ ...said, check }, failedAtTip);
+    expect(at({ id: 'k2', at: '2026-12-04T14:00:00.000Z' })).toBe(said.words);
+    expect(at({ id: 'k1', at: '2026-12-04T13:30:00.000Z' })).toContain('1 of 2 failed');
+    expect(at({ id: 'k0', at: '2026-12-04T13:00:00.000Z' })).toContain('1 of 2 failed');
   });
 
   it('wait for the check of a commit that came while the page was open (AFS-359 R1E4-3)', () => {
@@ -440,66 +455,134 @@ describe('the launch form', () => {
     expect(screen.queryByText(/real runs are refused/)).toBeNull();
   });
 
+  /** The check asked here, made after the one the page read first. */
+  const asking = {
+    ...failedAtTip.check,
+    id: 'k2',
+    state: 'queued',
+    verdict: 'simulated',
+    at: '2026-12-04T14:00:00.000Z',
+    endedAt: undefined,
+  };
+  const simulated = { verdict: 'simulated', words: 'simulated only: 2 of 2 passed' };
+  const GOING =
+    'Scenarios at a1b2c3d: simulated only: 2 of 2 passed; being checked in Ansible now.';
+  const line = () => (
+    <dl>
+      <LaunchScenarios
+        project="p1"
+        flow={FLOW}
+        commit={TIP}
+        flowAddress="/f"
+        required
+        mayRun
+        onBlocked={(b) => blocked.push(b)}
+      />
+    </dl>
+  );
+  let blocked: boolean[];
+  beforeEach(() => {
+    blocked = [];
+  });
+
   it('says the verdict once the check ends, and keeps the focus (AFS-358 R1E3-5, R1E3-6)', async () => {
-    let reads = 0;
-    const waiting = {
+    // What the server has, moved by the test: not by how often or how soon the page asks.
+    let has: object = {
       ...failedAtTip,
-      verdict: 'simulated',
-      words: 'simulated only: 2 of 2 passed',
+      ...simulated,
       check: { ...failedAtTip.check, state: 'error' },
     };
     routes = {
-      [`GET /projects/p1/scenarios?path=${encodeURIComponent(FLOW)}&commit=${TIP}`]: () => {
-        reads += 1;
-        return {
-          body:
-            reads === 1
-              ? waiting
-              : reads === 2
-                ? { ...waiting, check: { ...waiting.check, state: 'running' } }
-                : { ...failedAtTip, verdict: 'passed', words: 'passed 2 of 2' },
-        };
-      },
-      'POST /projects/p1/scenarios/checks': () => ({
-        status: 201,
-        body: {
-          check: { ...failedAtTip.check, state: 'queued' },
-          words: 'simulated only: 2 of 2 passed',
-          job: 'j1',
-        },
+      [`GET /projects/p1/scenarios?path=${encodeURIComponent(FLOW)}&commit=${TIP}`]: () => ({
+        body: has,
       }),
+      'POST /projects/p1/scenarios/checks': () => {
+        has = { ...failedAtTip, ...simulated, check: { ...asking, state: 'running' } };
+        return { status: 201, body: { check: asking, words: simulated.words, job: 'j1' } };
+      },
     };
-    const blocked: boolean[] = [];
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
-      render(
-        <dl>
-          <LaunchScenarios
-            project="p1"
-            flow={FLOW}
-            commit={TIP}
-            flowAddress="/f"
-            required
-            mayRun
-            onBlocked={(b) => blocked.push(b)}
-          />
-        </dl>,
-      );
+      render(line());
       const run = await screen.findByRole('button', { name: 'Run scenarios' });
       run.focus();
       fireEvent.click(run);
       const status = await screen.findByRole('status');
-      expect(status.textContent).toBe(
-        'Scenarios at a1b2c3d: simulated only: 2 of 2 passed; being checked in Ansible now.',
-      );
+      expect(status.textContent).toBe(GOING);
       // The button went (the check waits): the focus is on what it said, not on the page's body.
       await waitFor(() => expect(document.activeElement).toBe(status));
+      expect(screen.getByRole('status').textContent).toBe(GOING);
+      has = {
+        ...failedAtTip,
+        verdict: 'passed',
+        words: 'passed 2 of 2',
+        check: { ...asking, state: 'passed', endedAt: '2026-12-04T14:01:00.000Z' },
+      };
       await vi.advanceTimersByTimeAsync(3100);
       await waitFor(() =>
         expect(screen.getByRole('status').textContent).toBe('Scenarios at a1b2c3d: passed 2 of 2.'),
       );
+      // The page hears of it after the line shows it.
+      await waitFor(() => expect(blocked.at(-1)).toBe(false));
       expect(blocked.at(0)).toBe(true);
-      expect(blocked.at(-1)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never says the commit's earlier verdict as what came of the check just asked", async () => {
+    const earlier = { ...failedAtTip, verdict: 'failed', words: '1 of 2 failed' };
+    let answer: (body: unknown) => void = () => undefined;
+    let body: unknown = earlier;
+    routes = {
+      [`GET /projects/p1/scenarios?path=${encodeURIComponent(FLOW)}&commit=${TIP}`]: () => ({
+        body,
+      }),
+      'POST /projects/p1/scenarios/checks': () => {
+        // The reading after it takes its time: until it comes the page has the earlier check.
+        body = new Promise((done) => {
+          answer = done;
+        });
+        return { status: 201, body: { check: asking, words: simulated.words, job: 'j1' } };
+      },
+    };
+    render(line());
+    fireEvent.click(await screen.findByRole('button', { name: 'Run scenarios' }));
+    expect((await screen.findByRole('status')).textContent).toBe(GOING);
+    answer({ ...earlier, ...simulated, check: { ...asking, state: 'running' } });
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Run scenarios' })).toBeNull());
+    expect(screen.getByRole('status').textContent).toBe(GOING);
+  });
+
+  it('still says how a check ended when the reading after it was asked failed', async () => {
+    let failing = false;
+    let has: object = failedAtTip;
+    routes = {
+      [`GET /projects/p1/scenarios?path=${encodeURIComponent(FLOW)}&commit=${TIP}`]: () =>
+        failing ? { status: 503, body: { error: 'busy', message: 'Busy' } } : { body: has },
+      'POST /projects/p1/scenarios/checks': () => {
+        failing = true;
+        return { status: 201, body: { check: asking, words: simulated.words, job: 'j1' } };
+      },
+    };
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      render(line());
+      fireEvent.click(await screen.findByRole('button', { name: 'Run scenarios' }));
+      expect((await screen.findByRole('status')).textContent).toBe(GOING);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(screen.getByRole('status').textContent).toBe(GOING);
+      failing = false;
+      has = {
+        ...failedAtTip,
+        verdict: 'passed',
+        words: 'passed 2 of 2',
+        check: { ...asking, state: 'passed', endedAt: '2026-12-04T14:01:00.000Z' },
+      };
+      await vi.advanceTimersByTimeAsync(16_000);
+      await waitFor(() =>
+        expect(screen.getByRole('status').textContent).toBe('Scenarios at a1b2c3d: passed 2 of 2.'),
+      );
     } finally {
       vi.useRealTimers();
     }
@@ -693,14 +776,14 @@ describe("the flow's page", () => {
     'POST /projects/p1/scenarios/checks': () => ({
       status: 201,
       body: {
-        check: { ...failedAtTip.check, state: 'queued' },
+        check: { ...failedAtTip.check, id: 'k2', at: '2026-12-04T14:00:00.000Z', state: 'queued' },
         words: 'simulated only: 2 of 2 passed',
         job: 'j1',
       },
     }),
   });
-  const show = async (level: string) => {
-    routes = page(level);
+  const show = async (level: string, more: typeof routes = {}) => {
+    routes = { ...page(level), ...more };
     const { FlowPage } = await import('../../src/web/flow');
     render(
       <FlowPage me={{ login: 'dana' }} workspace="net" project="core" file={FLOW} theme="dark" />,
@@ -738,6 +821,41 @@ describe("the flow's page", () => {
         'Scenarios at a1b2c3d: simulated only: 2 of 2 passed; being checked in Ansible now.',
       ),
     ).toBeTruthy();
+  });
+
+  it("says how the check asked on the canvas ended, not the commit's earlier verdict", async () => {
+    let body: unknown = { ...failedAtTip, verdict: 'passed', words: 'passed 2 of 2' };
+    const reading = `GET /projects/p1/scenarios?path=${encodeURIComponent(FLOW)}&commit=${TIP}`;
+    const made = { ...failedAtTip.check, id: 'k2', at: '2026-12-04T14:00:00.000Z' };
+    const { frame } = await show('operator', {
+      [reading]: () => ({ body }),
+      'POST /projects/p1/scenarios/checks': () => {
+        body = {
+          ...failedAtTip,
+          verdict: 'simulated',
+          words: 'simulated only: 2 of 2 passed',
+          check: { ...made, state: 'running' },
+        };
+        return {
+          status: 201,
+          body: {
+            check: { ...made, state: 'queued' },
+            words: 'simulated only: 2 of 2 passed',
+            job: 'j1',
+          },
+        };
+      },
+    });
+    fromCanvas(frame, { type: 'afs-run-scenarios' });
+    await screen.findByText(/being checked in Ansible now/);
+    // The new check fails: the earlier "passed" must not stand as its verdict.
+    body = { ...failedAtTip, check: made };
+    expect(
+      await screen.findByText(/^Scenarios at a1b2c3d: 1 of 2 failed/, undefined, {
+        timeout: 8_000,
+      }),
+    ).toBeTruthy();
+    expect(screen.queryByText('Scenarios at a1b2c3d: passed 2 of 2.')).toBeNull();
   });
 
   it('says a flow has no scenarios yet to who may add them (AFS-357 R1E2-9, AFS-350)', async () => {
@@ -809,5 +927,27 @@ describe("the flow's page", () => {
     fromCanvas(frame, { type: 'afs-run-scenarios' });
     expect(await screen.findByText('Checking scenarios needs operator on this flow.')).toBeTruthy();
     expect(asked.some((a) => a.startsWith('POST'))).toBe(false);
+  });
+});
+
+describe('AFS-575: a check that goes is read again', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('also on a page that redraws more often than it reads, and stops with the check', () => {
+    vi.useFakeTimers();
+    const read = vi.fn();
+    const page = renderHook(({ going }) => usePollWhile(going, () => read()), {
+      initialProps: { going: true },
+    });
+    const redraw = (going: boolean) => {
+      for (let t = 0; t < SCENARIO_POLL_MS * 2; t += 100) {
+        page.rerender({ going });
+        vi.advanceTimersByTime(100);
+      }
+    };
+    redraw(true);
+    expect(read).toHaveBeenCalledTimes(2);
+    redraw(false);
+    expect(read).toHaveBeenCalledTimes(2);
   });
 });

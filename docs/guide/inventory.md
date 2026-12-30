@@ -16,11 +16,15 @@ then the inventories the project's operations run with ("used by Edge lab hosts"
 the files that look like inventories: `hosts`, `inventory.*` at the top of the repository, the files
 and folders under `inventory/` or `inventories/`, and any other INI or YAML file at the top of the
 repository that reads as an inventory, such as `lab.ini` (a playbook, a `tox.ini` or a variables
-file does not). The tab starts at the one `ansible.cfg` names, else one an operation uses,
-else the first.
+file does not). When `ansible.cfg` names several, the first choice is all of them together, as a run
+reads them: of a variable written in two, it shows the value of the last. The tab starts at what
+`ansible.cfg` names, else the one an operation uses, else the first.
 
-A folder is read as Ansible reads a directory inventory: every file in it, with `host_vars/` and
-`group_vars/` beside it.
+A folder is read as Ansible reads a directory inventory: every file in it, `.ini` files too, with
+`host_vars/` and `group_vars/` beside it. Notes, backups and `.cfg` files are skipped, or what
+`inventory_ignore_extensions` in `ansible.cfg` says. A file that is no inventory (a README, a
+Makefile, a template) stops no run: Ansible gives up on it and goes on, and so does the check before
+a launch.
 
 A project with no inventory offers **New inventory**: an empty YAML inventory at
 `inventories/hosts.yml`, or at a path you type. It is a commit of its own.
@@ -35,10 +39,23 @@ A project with no inventory offers **New inventory**: an empty YAML inventory at
   - its groups (for a host), or its children and hosts (for a group);
   - its variables: name, value, and where each is written. A variable can be written in the
     inventory file, in `host_vars/` or in `group_vars/` (a file, or a file in a folder named after
-    the host or group).
+    the host or group). Written in several of them, it has a row for each, and the last row is the
+    value a run uses.
 
-Problems Ansible would refuse in the files (a host written in two forms, a group name Ansible warns
-about) are listed above the tree, with the file and line.
+A host has the name Ansible gives it: `sw-01:2222` and `"sw-01"` in a file are the device `sw-01`,
+and `[2001:db8::2]:22` is `2001:db8::2`. Use that name in a launch, a limit and a published
+operation; a rename keeps the port that is written with it. A name YAML reads as a number, a date or
+yes and no (`10:`) needs quotes (`"10":`): Ansible refuses a file with one, so a launch and a
+workspace inventory refuse it too and name the line.
+
+Problems Ansible would refuse in the files (a host written in two forms, a range it cannot read such
+as `sw[01-04]` for `sw[01:04]`, a group name Ansible warns
+about) are listed above the tree, with the file and line. So are variables files Ansible does not
+read, such as `group_vars/core.yml` beside a folder `group_vars/core/`, and files too large to read
+here. What Ansible refuses and what it only reads another way are two lists. A name written twice in one
+YAML file is of the second kind: the last one counts, as in a run, and the file is not changed here
+until the others are taken out. Where a refused line makes Ansible stop reading (a `; comment` behind a host in an INI file too), the
+launch page says that a run will not start, with the file and line.
 
 ### What cannot be changed here, and why
 
@@ -49,6 +66,7 @@ The tab says why on the row:
 | A host of a range, `sw-edge-[01:04]`        | From a range in `inventories/lab.ini`: its line is not edited; its variables still go to `host_vars/` |
 | A dynamic source (`netbox.yml`, a script)   | Dynamic source `inventories/netbox.yml` (an inventory plugin): its hosts are known when a run starts  |
 | A vaulted file, `group_vars/edge/vault.yml` | A vaulted file: its variables are listed by name and never changed here                               |
+| A file that could not be read here          | Why: encrypted with Ansible Vault, over 1 MB, or a link that leads out of the repository              |
 | A YAML anchor or alias, a TOML inventory    | The reason, in the designer's words                                                                   |
 
 Static YAML and INI inventories are changed here. Dynamic sources are read-only: their hosts are
@@ -107,8 +125,15 @@ With `rw` on the workspace:
 
 - **Add host** (into a group) and **Add group** (at the top level, or under a group).
 - On a host: **Move to group…**, **Add to group…**, **Rename**, **Remove**. On a group: **Rename**
-  and **Remove** (its hosts stay in their other groups). Renaming a host or group that has a
-  `host_vars/` or `group_vars/` file renames that file too.
+  and **Remove** (its hosts stay in their other groups; the question names those that are in no
+  other group and so leave the inventory). Renaming a host or group that has a `host_vars/` or
+  `group_vars/` file renames that file too.
+- **What still uses a name**: before you save a change that renames or removes a group or host, and
+  after it, the tab lists the operations (limit, start values, allowed devices), forms and schedules
+  that still use the old name, each a link to where you change it. A
+  published operation that runs an older commit is marked: change its limit, start values and allowed
+  devices with its next **Update to latest**, not before. Playbooks and flow steps that
+  write the name are not looked through.
 - Change a value in place: type in its box and press Enter. Values are typed as in YAML: `120` is a
   number, `true` a yes or no, `[a, b]` a list, `{k: v}` a map, anything else text. A value that is
   text stays text whatever you type over it: `0600` changed to `0644`, or to `120`. To make it a
@@ -119,7 +144,8 @@ With `rw` on the workspace:
   inventory line holds simple values only: in an INI inventory a list or map "next to the others"
   goes to `host_vars/` (or `group_vars/`), and the form says so; with the inventory file picked,
   the form says why and **Add** waits.
-- The **×** on a variable's row removes it.
+- The **×** on a variable's row removes it. A row's value and its **×** change the file the row
+  names, and no other.
 
 A name Ansible refuses ("bad name!"), or a host or group the inventory has already, is said under
 the form and never joins the change set: **Add** waits until the name is right. The same goes for
@@ -189,14 +215,16 @@ An inventory's page has three tabs:
 - **Hosts and groups**: the same tree, details and change set as a project's Inventory tab. A
   workspace inventory is one YAML file, so every variable is written in it: there is no
   `host_vars/` or `group_vars/`, and **Add variable** does not ask where.
-- **YAML**: the whole inventory as text. **Check** says what the text changes (hosts and groups
-  added or removed) or why Ansible refuses it; **Save as a new version** saves it. Secrets show
+- **YAML**: the whole inventory as text. **Check** names every host, group and value the
+  text changes (a secret by its name only), first what it undoes of a colleague's newer version, or
+  says why Ansible refuses it; **Save as a new version** saves it. Secrets show
   as `(hidden: the name looks like a secret)`, `(vaulted)`, `(hidden: a value in it looks like a
   secret)` or, in a comment, `(hidden: comment 1)`. Leave them as they are and the values are kept:
   each goes back to the same host or group and the same name, wherever you move that host. Where
   that is not certain (another host or name, a changed list item, a host with several different
   values) the save is refused and says which value, of which host and on which line: type it again,
-  or set it on **Hosts and groups** with **Replace**.
+  or set it on **Hosts and groups** with **Replace**. When somebody else saves a version while you
+  type, your text stays and the page says so: go on from the newest version with it, or take it back.
 - **Versions**: every save, newest first, with its note, who and when. **Show** gives a version's
   text (masked), **Restore** saves it again as the newest version.
 
@@ -255,11 +283,14 @@ on a range such as `sw-[01:03]`, it is that of every host of the range.
 
 A host that has credentials named for it uses **only those**: no key or password of an outer group
 or of the operation is offered to it. So name everything it needs: with only a login or an SSH key
-named, it gets no become password, and the run's output says for how many hosts that is so. Three
-things to know:
+named, it gets no become password, and the run's output says for how many hosts that is so. Things
+to know:
 
 - A host or group that names only a become password still connects as it would without it: with the
   key or login of an outer group, else the operation's.
+- How to become is one credential, whole: its password, method and user. One without a method or a
+  user takes neither from another credential. The step's own `become_method` and `become_user`
+  then count, or what the inventory itself says, else Ansible's defaults (`sudo` to `root`).
 - An SSH key without a user name signs in as the user the host would have otherwise: the
   inventory's `ansible_user`, or that of an outer credential or of the operation.
 - When the operation's SSH key has a passphrase, it is held by an ssh-agent for the whole run, and
@@ -268,6 +299,10 @@ things to know:
 What you write in the inventory yourself, such as `ansible_user` on the same host or group, wins
 over a named credential. An empty list (`afs_credential: []`) means the operation's own
 credentials, also for a host in a group that names others.
+
+`afs_credential` works in workspace inventories only. In an inventory file of the repository, or in
+its `group_vars/` and `host_vars/`, it does nothing: the project's **Inventory** page and the run's
+output say so, with the file and the line.
 
 A save is refused when a name is not a credential of the workspace, is not one of those three
 kinds, or names two to connect (or two to become) with. A credential an inventory names cannot be
@@ -302,9 +337,13 @@ The server reads it with `ansible-inventory` in a container on its own engine:
   image.
 - **Reads with**: env and NetBox credentials of the workspace. An env credential's variables are
   given to the plugin as they are; a NetBox credential gives `NETBOX_API` and `NETBOX_TOKEN`. Keep
-  tokens there, not in the configuration.
+  tokens there, not in the configuration. Give the address the source itself answers at: the plugin
+  signs in, not the server, and NetBox's follows a redirect with the token.
 - **How often**: every hour by default, from every 15 minutes to every day, or only when asked.
   **Read now** reads it at once, and a saved change of its configuration or settings is read soon.
+- **How long**: a read that takes longer than 5 minutes is stopped, with its container, and counts as
+  failed. Up to four inventories are read at once on their schedule, so a source that does not answer
+  does not hold up the others.
 
 The answer is kept: **Hosts and groups** shows it (read-only: change hosts at their source), with
 when it was read. Launches and the launch form use the newest good answer, and a run keeps the

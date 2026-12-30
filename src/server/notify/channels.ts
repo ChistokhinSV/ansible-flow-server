@@ -3,6 +3,7 @@
 // (AFS-41, AFS-42) will be channels of their own on the same interface.
 import { createHmac } from 'node:crypto';
 import nodemailer from 'nodemailer';
+import { hideSaid } from '../secrets/said';
 import type { ChannelKind, SmtpSecurity } from './types';
 
 /** What is sent: the same for every channel, each uses what it can. */
@@ -13,6 +14,8 @@ export interface Message {
   text: string;
   /** The event as data, for programs: a webhook's body. Never a secret value. */
   payload: Record<string, unknown>;
+  /** AFS-572: why it goes to somebody it was not for; in the text already, here for the log. */
+  why?: string;
 }
 
 export type Sent = { ok: true } | { ok: false; retry: boolean; error: string };
@@ -36,11 +39,12 @@ export interface SmtpRelay {
 }
 
 /** Errors of the network or a busy relay are worth trying again; a refusal (5xx) is not. */
-function mailError(e: unknown): Sent {
+function mailError(e: unknown, password?: string): Sent {
   const err = e as { code?: string; responseCode?: number; message?: string };
   const code = err.responseCode;
   const retry = code === undefined || code < 500;
-  return { ok: false, retry, error: short(`${code ? `${code} ` : ''}${err.message ?? String(e)}`) };
+  const said = hideSaid(err.message ?? String(e), [password]);
+  return { ok: false, retry, error: short(`${code ? `${code} ` : ''}${said}`) };
 }
 
 /**
@@ -81,7 +85,7 @@ export function emailChannel(relay: () => Promise<SmtpRelay | undefined>): Chann
         });
         return { ok: true };
       } catch (e) {
-        return mailError(e);
+        return mailError(e, smtp.password);
       } finally {
         transport.close();
       }

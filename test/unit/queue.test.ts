@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../../src/server/app';
 import { createToken } from '../../src/server/auth/tokens';
 import { createUser } from '../../src/server/auth/users';
@@ -30,6 +30,7 @@ import {
   MAX_ATTEMPTS,
   RunQueue,
 } from '../../src/server/runs/queue';
+import { seenNow } from '../../src/server/runs/targets';
 import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
 import { emptyPeople, emptyWorkspaces } from './helpers/clean';
 import { grant } from './helpers/grant';
@@ -90,6 +91,70 @@ for (const [name, config] of databases) {
       const workspace = (await createWorkspace(db(), { key: 'net', name: 'Network' })).id;
       a = (await createProject(db(), workspace, { key: 'edge', name: 'Edge' }, false)).id;
       b = (await createProject(db(), workspace, { key: 'core', name: 'Core' }, false)).id;
+    });
+
+    it('an end the database took but could not say so is told once, and not written twice', async () => {
+      const q = queue();
+      const told: string[] = [];
+      q.onEnded = (id) => void told.push(id);
+      const [run] = await fill(q, [a]);
+      const job = await q.claim('afs-1', at(10));
+      const [id, token] = [run?.id as string, job?.token as string];
+      await q.start(id, token, at(11));
+      // The commit went through; its answer did not.
+      const inner = q as unknown as { locked: (w: unknown) => Promise<unknown> };
+      const locked = inner.locked;
+      inner.locked = async (work) => {
+        await locked.call(q, work);
+        throw new Error('Connection terminated unexpectedly');
+      };
+      await expect(q.finish(id, token, 'succeeded', undefined, at(12))).rejects.toThrow();
+      inner.locked = locked;
+      expect(told).toEqual([]);
+      expect(await q.finish(id, token, 'succeeded', undefined, at(5_000))).toBe(true);
+      expect(told).toEqual([id]);
+      expect((await q.get(id))?.endedAt).toBe(at(12).toISOString());
+      // Said once: another report under that lease is refused, as ever.
+      expect(await q.finish(id, token, 'succeeded', undefined, at(6_000))).toBe(false);
+      expect(told).toEqual([id]);
+    });
+
+    it('a stop over a kept secret names the secrets of the run, never a value (AFD-557)', async () => {
+      const q = queue();
+      const said =
+        'The run stops before the approval: "Upgrade" reads what holds the text of a secret';
+      const end = async (inputs: object, shown: object, error: string) => {
+        const run = await q.enqueue(
+          launchOf(a, inputs as never),
+          shown as never,
+          DANA,
+          'Nightly',
+          T0,
+        );
+        const token = (await q.claim('afs-1', at(10)))?.token as string;
+        await q.start(run.id, token, at(11));
+        await q.finish(run.id, token, 'failed', error, at(12));
+        return (await q.get(run.id))?.error;
+      };
+      const [inputs, shown] = [
+        { vendor: 'Fict-Token-9', vlan: 7 },
+        { vendor: '***', vlan: 7 },
+      ];
+      expect(await end(inputs, shown, said)).toBe(
+        `${said}. The secrets this run was given: the input vendor. A vaulted file or the inventory can hold others`,
+      );
+      expect(await end({}, {}, said)).toContain('look for the secret in vaulted files');
+      expect(await end(inputs, shown, 'failed at Upgrade')).toBe('failed at Upgrade');
+    });
+
+    it('a server beside another one on its database gives no run out, to any worker', async () => {
+      const q = queue();
+      await fill(q, [a]);
+      q.mayTake = () => false;
+      expect(await q.claim('afs-1', at(10))).toBeUndefined();
+      expect(await q.claim('dc-east-1', at(10), 'w-east')).toBeUndefined();
+      q.mayTake = () => true;
+      expect(await q.claim('afs-1', at(10))).toBeDefined();
     });
 
     it("a scenario check before the first run leaves it #1, and is not a flow's last run (AFS-343)", async () => {
@@ -229,6 +294,100 @@ for (const [name, config] of databases) {
       expect(await q.finish('nothing', job.token, 'failed')).toBe(false);
     });
 
+    describe('a clock that jumps', () => {
+      const HOUR = 3_600_000;
+      /** A queue whose wall clock and steady clock go together until one of them jumps. */
+      const clocks = (runTimeoutMinutes = 30) => {
+        const q = new RunQueue(
+          db(),
+          database.kind,
+          key,
+          { maxRuns: 4, perProject: 4 },
+          { runTimeoutMinutes },
+        );
+        let steady = 1_000;
+        q.clock = () => steady;
+        const pass = (ms: number, jump = 0) => {
+          steady += ms;
+          vi.setSystemTime(Date.now() + ms + jump);
+        };
+        return { q, pass };
+      };
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['Date'], now: T0 });
+      });
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+      /** A run that goes on a worker elsewhere, which the server heard of just now. */
+      const elsewhere = async (q: RunQueue) => {
+        const [run] = await fill(q, [a]);
+        const job = await q.claim('w1');
+        const token = job?.token as string;
+        await q.start(run?.id as string, token);
+        await db()
+          .updateTable('run')
+          .set({ worker_id: 'w-east', worker_name: 'dc-east-1', events_seq: 0 })
+          .where('id', '=', run?.id as string)
+          .execute();
+        return { id: run?.id as string, token };
+      };
+      const stateNow = async (q: RunQueue, id: string) => (await q.get(id))?.state;
+
+      it('ahead past the contact limit: a run whose worker is heard goes on (AFS-571)', async () => {
+        const { q, pass } = clocks();
+        const { id, token } = await elsewhere(q);
+        await q.expire();
+        pass(15_000, 2 * HOUR);
+        expect(await q.expire()).toMatchObject({ lost: 0, outOfContact: 0 });
+        pass(15_000);
+        await q.heartbeat(id, token);
+        for (let i = 0; i < 8; i++) {
+          pass(15_000);
+          expect(await q.expire()).toMatchObject({ lost: 0, outOfContact: 0 });
+          await q.heartbeat(id, token);
+        }
+      });
+
+      it('ahead: one whose worker is gone is still lost, at its limit by the time that passed (AFS-571)', async () => {
+        const { q, pass } = clocks();
+        const { id } = await elsewhere(q);
+        await q.expire();
+        pass(15_000, 2 * HOUR);
+        await q.expire();
+        pass(60_000);
+        expect(await q.expire()).toMatchObject({ lost: 0, outOfContact: 1 });
+        pass(43 * 60_000);
+        expect(await q.expire()).toMatchObject({ lost: 0 });
+        pass(60_000);
+        expect(await q.expire()).toMatchObject({ lost: 1 });
+        expect(await stateNow(q, id)).toBe('lost');
+      });
+
+      it('set back: a run of a server that was killed is lost a lease later, not an hour (AFS-571)', async () => {
+        const { q, pass } = clocks();
+        const [run] = await fill(q, [a]);
+        const job = await q.claim('server');
+        await q.start(run?.id as string, job?.token as string);
+        pass(1_000, -HOUR);
+        const next = clocks();
+        await next.q.expire();
+        next.pass(LEASE_MS - 1);
+        expect(await next.q.expire()).toMatchObject({ lost: 0 });
+        next.pass(1);
+        expect(await next.q.expire()).toMatchObject({ lost: 1 });
+        const lost = await q.get(run?.id as string);
+        expect(Date.parse(lost?.lost?.lastContact as string)).toBeLessThanOrEqual(Date.now());
+      });
+
+      it('set back: a worker last heard in the future is not in contact (AFS-571)', () => {
+        const now = new Date(T0);
+        expect(seenNow(T0.getTime() + HOUR, now)).toBe(false);
+        expect(seenNow(T0.getTime() - 10_000, now)).toBe(true);
+        expect(seenNow(T0.getTime() - HOUR, now)).toBe(false);
+      });
+    });
+
     it('a worker that goes away: its run is given out again before it started, lost after', async () => {
       const q = queue({ maxRuns: 4, perProject: 4 });
       const [fresh, started] = await fill(q, [a, a]);
@@ -366,12 +525,41 @@ for (const [name, config] of databases) {
       const again = await q.claim('w3', at(22));
       expect(again?.run).toMatchObject({
         id: gate?.id,
-        attempts: 2,
+        // The part after the decision counts its own (AFS-571).
+        attempts: 1,
         startedAt: at(11).toISOString(),
       });
       // Waiting runs can be cancelled at once.
       await q.wait(gate?.id as string, again?.token as string, at(23));
       expect((await q.cancel(gate?.id as string, 'dana', at(24)))?.state).toBe('cancelled');
+    });
+
+    it('AFS-571: each part of a run is given to a worker up to three times, whatever ran before', async () => {
+      const q = queue();
+      const run = await q.enqueue(launchOf(a), {}, DANA, 'Nightly', T0);
+      for (let part = 0; part < 2; part++) {
+        const job = await q.claim('w1', at(part * 100 + 10));
+        await q.start(run.id, job?.token as string, at(part * 100 + 11));
+        await q.wait(run.id, job?.token as string, at(part * 100 + 12));
+        await q.resume(run.id, at(part * 100 + 13));
+      }
+      let now = 1_000;
+      for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+        expect((await q.get(run.id))?.state).toBe('queued');
+        await db()
+          .updateTable('run')
+          // A remote worker's: a part of it that never started is given again.
+          .set({ worker_id: 'dc-east-1' })
+          .where('id', '=', (await q.claim('w2', at(now)))?.run.id as string)
+          .execute();
+        now += LEASE_MS;
+        await q.expire(at(now));
+      }
+      expect(await q.get(run.id)).toMatchObject({
+        state: 'lost',
+        error:
+          'Given to a worker 3 times, and no worker started its next part: what the parts before it did stands',
+      });
     });
 
     it('many workers asking at once get no more than the limits allow', async () => {
@@ -423,6 +611,11 @@ for (const [name, config] of databases) {
       expect(await idsOf({ q: 'oma' })).toEqual([two.id]);
       expect(await idsOf({ q: `#${three.number}`, project: b })).toEqual([three.id]);
       expect(await idsOf({ q: '%' })).toEqual([]);
+      // AFS-575: letters outside ASCII, in any case.
+      const north = await q.enqueue(launchOf(a), {}, DANA, 'VLAN Østfold', at(3));
+      for (const words of ['Østfold', 'østfold', 'VLAN ØST'])
+        expect(await idsOf({ q: words })).toEqual([north.id]);
+      expect(await idsOf({ q: 'ostfold' })).toEqual([]);
       // AFS-170: a path is matched as typed: "../" names no run here.
       expect(await idsOf({ q: '../' })).toEqual([]);
       expect(await idsOf({ q: '..' })).toEqual([]);
@@ -650,6 +843,15 @@ describe('launching over HTTP', () => {
     expect((await since(new Date(Date.now() - 60_000).toISOString())).json()).toHaveLength(1);
     expect((await since(new Date(Date.now() + 60_000).toISOString())).json()).toEqual([]);
     expect((await since('yesterday')).statusCode).toBe(400);
+    // AFS-566: `before` is held to a time as well, whatever its offset.
+    const older = (at: string) =>
+      call('GET', `/api/v2/runs?before=${encodeURIComponent(at)}`, { cookie: member });
+    const offset = (ms: number) =>
+      new Date(Date.now() + ms + 2 * 3_600_000).toISOString().replace('Z', '+02:00');
+    expect((await older(offset(60_000))).json()).toHaveLength(1);
+    expect((await older(offset(-60_000))).json()).toEqual([]);
+    for (const no of ['garbage', 'garbage,1,x', '2026-13-40T00:00:00Z'])
+      expect((await older(no)).statusCode).toBe(400);
     expect((await call('GET', '/api/v2/runs/nothing', { cookie: member })).statusCode).toBe(404);
     expect((await call('GET', '/api/v2/runs?state=sleeping', { cookie: member })).statusCode).toBe(
       400,

@@ -6,6 +6,7 @@ import type { FlowDocument, FlowNode } from '@ansible-flow/core/flow/types';
 import type { RunView } from '@ansible-flow/core/protocol';
 import type { Gate } from '../approvals/types';
 import { valueText } from '../launch/values';
+import { devicesOnly } from '../runs/controller';
 import type { Run } from '../runs/queue';
 import { failedWhy, stoppedBy } from '../runs/words';
 import type { Action, ActionInput, ActionProgress, ActionRunLine, StepState } from './types';
@@ -211,7 +212,10 @@ export function progressOf(p: ProgressInput): ActionProgress {
   } else if (run.state === 'failed' || run.state === 'lost')
     failed = withoutCodes(
       view?.summary && doc
-        ? failedWhy(view, doc.nodes, view.rc, view.error ?? run.error)
+        ? // AFS-569: devices its inventory lacked are in the run's own words, with what failed.
+          (view as { notInInventory?: string[] }).notInInventory?.length && run.error
+          ? run.error
+          : failedWhy(view, doc.nodes, view.rc, view.error ?? run.error)
         : (run.error ?? 'It stopped on an error'),
     );
 
@@ -221,7 +225,7 @@ export function progressOf(p: ProgressInput): ActionProgress {
     run.state === 'running' && step >= 0
       ? { at: step + 1, of: total, title: steps[step]?.title ?? '' }
       : undefined;
-  const devices = summary?.hosts?.length;
+  const devices = devicesOnly(view, run.controllerSteps)?.summary?.hosts?.length;
   const notChecked = (view as { notChecked?: string[] } | undefined)?.notChecked?.length ?? 0;
   const headline = ((): string => {
     switch (run.state) {
@@ -243,7 +247,7 @@ export function progressOf(p: ProgressInput): ActionProgress {
       case 'succeeded':
         if (notChecked)
           // AFS-509: a check that skipped a device's every task is no word that it is fine.
-          return `Done, but this check says nothing about ${notChecked === 1 ? '1 device' : `${notChecked} devices`}: a check skips every task the playbook has for ${notChecked === 1 ? 'it' : 'them'} (commands, shells and scripts).`;
+          return `Done, but this check says nothing about ${notChecked === 1 ? '1 device' : `${notChecked} devices`}: a check skips every task there is for ${notChecked === 1 ? 'it' : 'them'} (commands, shells and scripts).`;
         return run.mode === 'check'
           ? // AFS-439: a check reports what would change where a step supports it; steps set to run in a check ran for real.
             'Done: the check went well. It reports what would change, where a step supports it; it did not change the devices, except steps set to run even in a check.'

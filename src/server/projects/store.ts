@@ -2,7 +2,9 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { Kysely } from 'kysely';
 import type { Schema, SyncState } from '../db/schema';
+import { lostCommitsKey, topNumberKey } from '../db/settings';
 import { open, seal } from '../secrets/crypto';
+import { elsewhereProblem } from '../secrets/gitBinding';
 import type { MasterKey } from '../secrets/masterKey';
 import { gitUrlProblem, refProblem } from './git';
 
@@ -205,6 +207,21 @@ export async function deleteWorkspace(db: Db, id: string): Promise<void> {
         'not_empty',
         'The workspace still has execution environments: delete them first',
       );
+    // AFS-566: a secret is not deleted by the way: which ones there are is said.
+    const credentials = await trx
+      .selectFrom('credential')
+      .select('name')
+      .where('workspace_id', '=', id)
+      .orderBy('name')
+      .execute();
+    if (credentials.length) {
+      const names = credentials.slice(0, 5).map((c) => c.name);
+      const more = credentials.length - names.length;
+      throw new ProjectError(
+        'not_empty',
+        `The workspace still has credentials: ${names.join(', ')}${more ? ` and ${more} more` : ''}. Delete them first`,
+      );
+    }
     // AFS-424: its inventories and their versions go with it (no project can use them now).
     const inventories = trx
       .selectFrom('workspace_inventory')
@@ -370,7 +387,7 @@ export async function credentialProblem(
     return 'An ssh source is signed in to with an SSH key credential';
   if (!ssh && credential.kind !== 'git_token' && credential.kind !== 'login')
     return 'An https source is signed in to with a git token or a login, not another kind of credential';
-  return undefined;
+  return elsewhereProblem(db, credentialId, gitUrl);
 }
 
 export interface ProjectChange {
@@ -395,7 +412,7 @@ export async function updateProject(
   id: string,
   change: ProjectChange,
   allowLocal: boolean,
-  /** AFS-498: says why the project cannot take the branch it is given, once all else is in order. */
+  /** AFS-498: says why the project cannot take its new branch or address, once all else is in order. */
   branchProblem?: (next: Project) => Promise<string | undefined>,
 ): Promise<Project> {
   // AFS-150: each problem with the field it is about, for the Settings form to show it there.
@@ -438,7 +455,13 @@ export async function updateProject(
     change.gitCredential === undefined &&
     change.gitUrl !== undefined &&
     https(change.gitUrl) !== https(current.gitUrl);
-  if (change.gitRef !== undefined && branchProblem) {
+  // The credential stays: it goes to the new address only where it was given for that server.
+  const stays = change.gitCredential === undefined && !dropped ? current.gitCredential : undefined;
+  if (stays && change.gitUrl !== undefined && change.gitUrl.trim() !== current.gitUrl) {
+    const why = await elsewhereProblem(db, stays, change.gitUrl.trim());
+    if (why) throw new ProjectError('invalid', why, 'gitUrl');
+  }
+  if ((change.gitRef !== undefined || change.gitUrl !== undefined) && branchProblem) {
     const { gitCredential: before, ...rest } = current;
     const gitCredential = dropped
       ? undefined
@@ -447,7 +470,7 @@ export async function updateProject(
         : (change.gitCredential ?? undefined);
     const why = await branchProblem({
       ...rest,
-      gitRef: change.gitRef.trim(),
+      gitRef: change.gitRef?.trim() ?? current.gitRef,
       ...(change.gitUrl !== undefined ? { gitUrl: change.gitUrl.trim() } : {}),
       ...(gitCredential ? { gitCredential } : {}),
     });
@@ -507,6 +530,10 @@ export async function deleteProject(db: Db, id: string): Promise<void> {
       .where('run_id', 'in', (eb) => eb.selectFrom('run').select('id').where('project_id', '=', id))
       .execute();
     await trx.deleteFrom('run').where('project_id', '=', id).execute();
+    await trx
+      .deleteFrom('setting')
+      .where('name', 'in', [topNumberKey(id), lostCommitsKey(id)])
+      .execute();
     await trx.deleteFrom('scenario_check').where('project_id', '=', id).execute();
     // AFS-46: its AWX imports (what they made is in git and in its configurations).
     await trx.deleteFrom('awx_import').where('project_id', '=', id).execute();
@@ -555,6 +582,21 @@ export async function recordSync(
           { sync_state: 'error', sync_error: result.error.slice(0, 500), synced_at: now() },
     )
     .where('id', '=', id)
+    .execute();
+}
+
+/**
+ * AFS-568: the commit the server's copy of a source is at, without a word on the source: it was not
+ * asked. Only while the project still names that source and branch.
+ */
+export async function recordCommit(db: Db, project: Project, commit: string): Promise<void> {
+  await db
+    .updateTable('project')
+    .set({ commit_id: commit })
+    .where('id', '=', project.id)
+    .where('git_url', '=', project.gitUrl ?? '')
+    .where('git_ref', '=', project.gitRef)
+    .where('commit_id', 'is not', null)
     .execute();
 }
 

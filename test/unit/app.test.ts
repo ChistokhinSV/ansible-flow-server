@@ -154,7 +154,7 @@ describe('the HTTP server', () => {
   });
 
   it('a failure inside is a 500 that says nothing of what failed', async () => {
-    app.get('/boom', async () => {
+    app.get('/boom', { config: { open: 'test' } }, async () => {
       throw new Error('secret detail: /var/lib/flows/afs.db is locked');
     });
     const reply = await app.inject({ method: 'GET', url: '/boom' });
@@ -178,9 +178,13 @@ describe('the HTTP server', () => {
       net: Object.assign(new Error('getaddrinfo ENOTFOUND db.example.net'), { code: 'ENOTFOUND' }),
       full: Object.assign(new Error('database or disk is full'), { errcode: 13 }),
     };
-    app.get<{ Params: { what: string } }>('/fails/:what', async (request) => {
-      throw errors[request.params.what];
-    });
+    app.get<{ Params: { what: string } }>(
+      '/fails/:what',
+      { config: { open: 'test' } },
+      async (request) => {
+        throw errors[request.params.what];
+      },
+    );
     const ask = (what: string) => app.inject({ method: 'GET', url: `/fails/${what}` });
     try {
       for (const what of ['pg', 'net']) {
@@ -199,7 +203,7 @@ describe('the HTTP server', () => {
   });
 
   it('a request that is wrong is a 4xx with its reason', async () => {
-    app.post('/echo', async (request) => request.body);
+    app.post('/echo', { config: { open: 'test' } }, async (request) => request.body);
     const reply = await app.inject({
       method: 'POST',
       url: '/echo',
@@ -214,6 +218,7 @@ describe('the HTTP server', () => {
     app.post(
       '/named',
       {
+        config: { open: 'test' },
         schema: {
           body: {
             type: 'object',
@@ -263,7 +268,7 @@ describe('the HTTP server', () => {
       entered = resolve;
     });
     let finish: () => void = () => undefined;
-    app.get('/slow', async () => {
+    app.get('/slow', { config: { open: 'test' } }, async () => {
       entered();
       await new Promise<void>((resolve) => {
         finish = resolve;

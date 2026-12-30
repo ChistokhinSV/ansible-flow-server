@@ -12,8 +12,11 @@ export const EVENTS = [
   'worker.offline',
   // AFS-332: a run's remote worker fell silent (who launched it and the flow's operators, once).
   'run.out-of-contact',
-  // AFS-45: a schedule's real run was refused for scenarios that did not pass (its owner).
+  // A schedule launched nothing at its time; a signed link's caller was refused.
   'schedule.refused',
+  'link.refused',
+  // AFS-568: a project's source no longer has commits it had (its managers, who saved them here).
+  'project.commits-lost',
   'test',
 ] as const;
 export type EventKind = (typeof EVENTS)[number];
@@ -22,6 +25,12 @@ export const CHANNELS = ['email', 'webhook'] as const;
 /** AFS-176: the systems a run started from their link tells how it ended (not for tests). */
 export const REPLY_CHANNELS = ['netbox', 'zabbix'] as const;
 export type ChannelKind = (typeof CHANNELS)[number] | (typeof REPLY_CHANNELS)[number];
+
+/** AFS-572: a login or a group nobody is told through now, and why: "ed2", "is disabled". */
+export interface Untold {
+  name: string;
+  why: string;
+}
 
 export type DeliveryStatus = 'pending' | 'sent' | 'failed';
 
@@ -35,6 +44,8 @@ export interface Delivery {
   /** Where to: the email address, or the webhook's address without its path (it can hold a secret). */
   target: string;
   subject: string;
+  /** AFS-572: why this one is told, when those it was for cannot be. */
+  why?: string;
   run?: string;
   status: DeliveryStatus;
   attempts: number;
@@ -52,6 +63,12 @@ export interface RunNotify {
   /** Logins and group names. */
   to: string[];
 }
+
+/**
+ * What `before` takes to ask for the messages after this one in the delivery log: `createdAt,id`.
+ */
+export const deliveryCursor = (d: Pick<Delivery, 'createdAt' | 'id'>): string =>
+  `${d.createdAt},${d.id}`;
 
 export type SmtpSecurity = 'tls' | 'starttls' | 'none';
 
@@ -75,3 +92,10 @@ export interface NotifySettings {
   /** Where links point; absent: messages carry no links (AFS_PUBLIC_URL is not set). */
   publicUrl?: string;
 }
+
+/**
+ * AFS-574: the mail server a password is sent to, as an address to compare with another; the
+ * security counts as its scheme, and an unset port is the one it means.
+ */
+export const smtpAddress = (s: { host: string; port?: number; security: SmtpSecurity }): string =>
+  `${s.security}://${s.host.trim()}:${s.port ?? (s.security === 'tls' ? 465 : 587)}`;

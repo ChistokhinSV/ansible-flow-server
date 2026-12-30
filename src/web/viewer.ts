@@ -19,6 +19,7 @@
 // Run opens the designer's launch dialog over an operation (AFS-67, viewerLaunch.ts).
 // When someone changes the flow on the branch, a bar says so (AFS-75, viewerChanges.ts).
 import '@ansible-flow/designer/index.css';
+import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import type { HostMessage, WebviewMessage } from '@ansible-flow/core/protocol';
 import {
   type FailureFilters,
@@ -33,8 +34,11 @@ import { answerWords } from './answer';
 import type { FlowScenarios } from './api';
 import { LiveStream } from './liveStream';
 import { followPageColours, pageColours } from './palette';
+import { personFetch, personOfFrame } from './person';
 import { isSaveKey, SAVE_KEY } from './saveKey';
+import { onStarting } from './startOnce';
 import { typingInField } from './typing';
+import { decideShown } from './viewerApprove';
 import { answerCatalog } from './viewerCatalog';
 import { followFlow } from './viewerChanges';
 import { editDraft, NO_CODE_SYNC, openWebLink } from './viewerDraft';
@@ -44,10 +48,13 @@ import { watchRefused } from './viewerRefused';
 import {
   followRunPoints,
   going,
+  notDrawnWords,
   pastRunOf,
   type RunRecord,
+  runFits,
   runnerOf,
   runToShow,
+  stepAsk,
   stepTitle,
   watchesOnly,
   whoDebugs,
@@ -56,6 +63,8 @@ import {
 import { scenarioMessages, showScenarioMessage, simulationShown } from './viewerScenarios';
 import { canvasStopper } from './viewerStop';
 import { filesAddress, flowInventory, openCodeIn, projectKeys, repoVars } from './viewerVars';
+
+personOfFrame();
 
 const params = new URLSearchParams(window.location.search);
 const project = params.get('project') ?? '';
@@ -69,6 +78,10 @@ const fed = params.get('feed') === '1' && window.parent !== window;
 const tellPage = (message: { type: string } & Record<string, unknown>) => {
   if (window.parent !== window) window.parent.postMessage(message, window.location.origin);
 };
+// AFS-575: a run asked for here waits for its answer: the page asks before it is left.
+const starting = (going: boolean) => tellPage({ type: 'afs-starting', going });
+onStarting(starting);
+window.addEventListener('pagehide', () => starting(false));
 /**
  * AFS-286: the page hears when the canvas shows a dialog (Edit Pause Point…, Add Node) and when it
  * closes, so the debug toolbar floating over the frame does not lie over the dialog.
@@ -166,7 +179,7 @@ function say(text: string): void {
 }
 
 const get = (url: string) =>
-  fetch(url, { credentials: 'same-origin' }).then(async (reply) => ({
+  personFetch(url, { credentials: 'same-origin' }).then(async (reply) => ({
     ok: reply.ok,
     status: reply.status,
     data: await reply.json().catch(() => undefined),
@@ -219,7 +232,12 @@ export function withPoint(
 /** What a run's view says, as far as this page reads it. */
 type RunViewSeen = {
   summary?: { running?: string };
-  step?: { debug?: boolean; points?: string[]; settings?: PausePoint[] };
+  step?: {
+    debug?: boolean;
+    points?: string[];
+    settings?: PausePoint[];
+    paused?: { id: string };
+  };
   approvals?: Record<string, { status: string; mayDecide?: boolean }>;
 } & Record<string, unknown>;
 
@@ -424,6 +442,8 @@ async function start(): Promise<void> {
   let shown = runId;
   /** AFS-185: the step it was last seen in, for Stop's question. */
   let lastRunning: string | undefined;
+  /** The pause of the run on the canvas, as last drawn: Step, Continue and Retry there answer it. */
+  let pausedShown: string | undefined;
   /** AFS-314: the shown run's record as its events last said, for Stop's question at once. */
   let heard: { id: string; record: RunRecord | undefined } | undefined;
   let stream: LiveStream | undefined;
@@ -439,9 +459,52 @@ async function start(): Promise<void> {
   let feeding:
     | { id: string; on: (kind: 'run' | 'view' | 'end', data: unknown) => void }
     | undefined;
+  /** AFS-575: the flow as the canvas shows it, which a run must have run to be drawn on it. */
+  let here = { commit: flow.data.commit as string, doc: flow.data.snapshot.doc as FlowDocument };
+  const fitsHere = runFits(async (at) => {
+    const reply = await get(
+      `/api/v2/projects/${encodeURIComponent(project)}/flows/view?path=${encodeURIComponent(path)}&commit=${encodeURIComponent(at)}`,
+    );
+    return reply.ok ? (reply.data?.snapshot?.doc as FlowDocument | undefined) : undefined;
+  });
+  /** A run's own page has the flow at the run's commit. */
+  const drawable = async (record: RunRecord | undefined) => (runId ? true : fitsHere(record, here));
+  const runBar = document.createElement('div');
+  runBar.className = 'viewer-bar viewer-run-bar';
+  runBar.setAttribute('role', 'status');
+  runBar.hidden = true;
+  document.body.prepend(runBar);
+  /** The run said not to be drawn: once for each time it is picked. */
+  let notDrawnRun: string | undefined;
+  const notDrawn = (id: string, record: RunRecord | undefined, known: boolean) => {
+    if (notDrawnRun === id) return;
+    notDrawnRun = id;
+    send({ type: 'run', run: null });
+    const words = document.createElement('span');
+    words.textContent = notDrawnWords(record, known);
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.textContent = 'Open the run';
+    open.addEventListener('click', () => go(`/runs/${encodeURIComponent(id)}`));
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'viewer-bar-close';
+    close.textContent = '×';
+    close.setAttribute('aria-label', 'Dismiss');
+    close.title = 'Dismiss';
+    close.addEventListener('click', () => {
+      runBar.hidden = true;
+    });
+    runBar.replaceChildren(words, open, close);
+    runBar.hidden = false;
+  };
+
   /** Shows a run on the canvas: live while it goes, from its record once it ended. */
   const showRun = (id: string, past: boolean) => {
     shown = id;
+    notDrawnRun = undefined;
+    runBar.hidden = true;
+    pausedShown = undefined;
     stream?.close();
     stream = undefined;
     runPointsNow.reset();
@@ -463,7 +526,8 @@ async function start(): Promise<void> {
     const followPoints = async (step: RunViewSeen['step']) => {
       const me = runId ? undefined : await meAsked;
       const drives = runId ? stepping : !!me && record?.requestedBy?.login === me.login;
-      if (shown !== id || ended) return;
+      // Points of steps this flow does not have are not shown on it.
+      if (!(await drawable(record)) || shown !== id || ended) return;
       const now = runPointsNow.next(
         record,
         step?.points
@@ -500,7 +564,17 @@ async function start(): Promise<void> {
             : whoGoesOn(record)
           : undefined;
       const view = who ? { ...seen, step: { ...seen.step, who } } : seen;
-      void decidable(id, view).then((approvals) =>
+      void Promise.all([decidable(id, view), drawable(record)]).then(([approvals, fits]) => {
+        // AFS-575: another version of the flow: it would say of these steps what others did.
+        if (!fits) {
+          if (shown === id) notDrawn(id, record, fits === false);
+          return;
+        }
+        if (shown === id) {
+          notDrawnRun = undefined;
+          runBar.hidden = true;
+        }
+        if (shown === id) pausedShown = seen?.step?.paused?.id;
         // Named by the server's run id, as the run list names it, so the canvas knows it there.
         send({
           type: 'run',
@@ -511,8 +585,8 @@ async function start(): Promise<void> {
             ...(approvals ? { approvals } : {}),
             ...(past ? { past: true } : {}),
           },
-        } as HostMessage),
-      );
+        } as HostMessage);
+      });
     };
     const onEnd = () => {
       // AFS-139: a run that ended while shown: the run list and the page's Latest runs say how.
@@ -570,8 +644,11 @@ async function start(): Promise<void> {
       mayDecide: boolean;
       why?: string;
       deciders?: string[];
+      nobodyDecides?: object;
       hosts?: string[];
+      notHere?: { name: string; words: string; reason?: string }[];
       next?: Record<string, string>;
+      evidence?: object;
     };
     const told = new Map((gates.data as Told[]).map((g) => [g.node.id, g]));
     return Object.fromEntries(
@@ -587,9 +664,18 @@ async function start(): Promise<void> {
             ...(g.mayDecide ? { mayDecide: true } : {}),
             // AFS-193: why this person does not decide it (a designer after 1.0.2-rc.3 says it).
             ...(!g.mayDecide && g.why ? { why: g.why } : {}),
-            ...(g.deciders ? { deciders: g.deciders } : {}),
+            // AFS-571: the canvas says "<deciders> decides it".
+            ...(g.nobodyDecides
+              ? { deciders: ['Nobody on this server'] }
+              : g.deciders
+                ? { deciders: g.deciders }
+                : {}),
             ...(g.hosts?.length ? { hosts: g.hosts } : {}),
+            // AFS-571: said by a designer that knows it; an older one leaves it out.
+            ...(g.notHere?.length ? { notHere: g.notHere } : {}),
             ...(g.next ? { next: g.next } : {}),
+            // The check it compares with, and its version, which the decision sends back.
+            ...(g.evidence ? { evidence: g.evidence } : {}),
           },
         ];
       }),
@@ -739,12 +825,15 @@ async function start(): Promise<void> {
       tellPage({ type: 'afs-run-scenarios', ...(names?.length ? { names } : {}) });
       return;
     }
-    const reply = await fetch(`/api/v2/projects/${encodeURIComponent(project)}/scenarios/checks`, {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ path, commit: flow.data.commit }),
-    }).catch(() => undefined);
+    const reply = await personFetch(
+      `/api/v2/projects/${encodeURIComponent(project)}/scenarios/checks`,
+      {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ path, commit: flow.data.commit }),
+      },
+    ).catch(() => undefined);
     if (!reply?.ok) {
       const why = reply ? (await reply.json().catch(() => undefined))?.message : undefined;
       send({
@@ -907,7 +996,14 @@ async function start(): Promise<void> {
     send,
     bar,
     live: !commit,
-    onCommit: (c) => vars.at(c),
+    onCommit: (c, doc) => {
+      vars.at(c);
+      const other = doc !== here.doc;
+      here = { commit: c, doc };
+      // The run drawn was of the version before: it is looked at again.
+      if (other && shown && !runId)
+        showRun(shown, !going(known.find((r) => r.id === shown)?.state));
+    },
   });
 
   /**
@@ -927,7 +1023,7 @@ async function start(): Promise<void> {
       send({ type: 'notify', level: 'error', text });
     };
     const toRun = (id: string) =>
-      fetch(`/api/v2/runs/${encodeURIComponent(id)}/step`, {
+      personFetch(`/api/v2/runs/${encodeURIComponent(id)}/step`, {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'content-type': 'application/json' },
@@ -946,7 +1042,7 @@ async function start(): Promise<void> {
       );
       return;
     }
-    void fetch(
+    void personFetch(
       `/api/v2/projects/${encodeURIComponent(project)}/pause-points?path=${encodeURIComponent(path)}`,
       {
         method: 'PUT',
@@ -990,7 +1086,7 @@ async function start(): Promise<void> {
     focusAsked: () =>
       document.querySelector<HTMLButtonElement>('.afs-ask .afd-modal-actions button')?.focus(),
     cancel: async (id) => {
-      const reply = await fetch(`/api/v2/runs/${encodeURIComponent(id)}/cancel`, {
+      const reply = await personFetch(`/api/v2/runs/${encodeURIComponent(id)}/cancel`, {
         method: 'POST',
         credentials: 'same-origin',
       });
@@ -1060,11 +1156,16 @@ async function start(): Promise<void> {
             // AFS-177: Step, Continue, Pause, Stop of the step-by-step run on the canvas.
             const id = shown;
             if (!id) return;
-            void fetch(`/api/v2/runs/${encodeURIComponent(id)}/step`, {
+            const asked = stepAsk(message.command, pausedShown);
+            if ('error' in asked) {
+              send({ type: 'notify', level: 'error', text: asked.error });
+              return;
+            }
+            void personFetch(`/api/v2/runs/${encodeURIComponent(id)}/step`, {
               method: 'POST',
               credentials: 'same-origin',
               headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ command: message.command }),
+              body: JSON.stringify(asked),
             }).then(
               async (reply) => {
                 if (reply.ok) return;
@@ -1165,29 +1266,14 @@ async function start(): Promise<void> {
             void stopShown(shown);
             return;
           case 'approve': {
-            if (!shown) return;
-            const { node, decision, comment } = message;
-            void fetch(
-              `/api/v2/runs/${encodeURIComponent(shown)}/approvals/${encodeURIComponent(node)}`,
-              {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ decision, ...(comment ? { comment } : {}) }),
-              },
-            ).then(async (reply) => {
-              if (reply.ok) {
-                // AFS-146: the page around the frame counts what waits again at once (its
-                // Approvals badge) and reads the run's approvals again.
-                if (window.parent !== window)
-                  window.parent.postMessage(
-                    { type: 'afs-approvals-changed' },
-                    window.location.origin,
-                  );
-                return;
-              }
-              const why = (await reply.json().catch(() => undefined))?.message;
-              send({ type: 'notify', level: 'error', text: why ?? 'The decision was not taken' });
+            void decideShown(message, shown, send, () => {
+              // AFS-146: the page around the frame counts what waits again at once (its
+              // Approvals badge) and reads the run's approvals again.
+              if (window.parent !== window)
+                window.parent.postMessage(
+                  { type: 'afs-approvals-changed' },
+                  window.location.origin,
+                );
             });
             return;
           }

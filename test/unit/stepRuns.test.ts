@@ -26,7 +26,7 @@ import { createProject, createWorkspace, type Project } from '../../src/server/p
 import { ProjectSync } from '../../src/server/projects/sync';
 import { Executor } from '../../src/server/runs/executor';
 import { RunQueue } from '../../src/server/runs/queue';
-import { refusalFor, type Stepper, stepAsked } from '../../src/server/runs/stepping';
+import { pauseRefusal, refusalFor, type Stepper, stepAsked } from '../../src/server/runs/stepping';
 import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
 import { type TestRepo, testRepo } from './helpers/repo';
 
@@ -50,12 +50,14 @@ let url: string;
 const tokens: Record<string, string> = {};
 const ids: Record<string, string> = {};
 /** What the test's executor answers for runs "going here". */
-const driving = new Map<string, { paused: boolean; sent: string[] }>();
+const driving = new Map<string, { paused: boolean; sent: string[]; at?: string }>();
 const stepper: Stepper = {
   async drive(run, ask) {
     const going = driving.get(run);
     if (!going) return undefined;
-    const refused = ask.command ? refusalFor(ask.command, going.paused) : undefined;
+    const refused =
+      (going.at ? pauseRefusal(ask.command, ask.pause, { id: going.at }) : undefined) ??
+      (ask.command ? refusalFor(ask.command, going.paused) : undefined);
     if (refused) return { error: refused };
     if (ask.command) going.sent.push(ask.command);
     if (ask.points) going.sent.push(`points:${ask.points.join(',')}`);
@@ -181,6 +183,21 @@ describe('what a launch asks for', () => {
   });
 });
 
+describe('AFD-559: the pause a command was given for', () => {
+  it('Step, Continue and Retry go only there; none named: the current one; Stop and Pause always', () => {
+    const now = { id: 't-2', play: '[reload] Reload the firewall', kind: 'failure' as const };
+    for (const c of ['step', 'continue', 'retry'] as StepCommand[]) {
+      expect(pauseRefusal(c, 't-2', now)).toBeUndefined();
+      expect(pauseRefusal(c, undefined, now)).toBeUndefined();
+      expect(pauseRefusal(c, 't-1', now)).toContain('another pause now, after Reload the firewall');
+      expect(pauseRefusal(c, 't-1', undefined)).toContain('the run went on');
+    }
+    for (const c of ['stop', 'pause'] as StepCommand[])
+      expect(pauseRefusal(c, 't-1', now)).toBeUndefined();
+    expect(pauseRefusal(undefined, 't-1', now)).toBeUndefined();
+  });
+});
+
 describe('the API', () => {
   it('launches step by step for an operator, with the server setting as the longest pause', async () => {
     const made = await launch('omar', { step: { every: true, points: [FACTS] } });
@@ -216,6 +233,11 @@ describe('the API', () => {
     // AFS-205: the reply to Step does not say the run is paused (its record says so a moment
     // later): the page's bar does not stay "Paused before".
     await db().updateTable('run').set({ step_paused: 'Push' }).where('id', '=', run.id).execute();
+    // AFD-559: pressed for a pause that is over: refused.
+    driving.set(run.id, { paused: true, sent: ['step'], at: 't-2' });
+    const late = await step('omar', run.id, { command: 'continue', pause: 't-1' });
+    expect(late.statusCode).toBe(409);
+    expect(late.json().message).toContain('another pause now');
     driving.set(run.id, { paused: true, sent: ['step'] });
     const again = await step('omar', run.id, { command: 'continue' });
     expect(again.json().pausedBefore).toBeUndefined();
@@ -239,6 +261,7 @@ describe('the API', () => {
       ['dana', 'refused', 'pause'],
       ['dana', 'ok', 'points'],
       ['omar', 'ok', 'continue'],
+      ['omar', 'refused', 'continue'],
       ['omar', 'ok', 'step'],
       // Refused before the route reads the body: the entry has no command.
       ['rita', 'refused', undefined],
@@ -434,6 +457,35 @@ describe('MCP', () => {
     const yes = await call(drives, 'run_step', { run, command: 'continue' });
     expect(yes).toEqual({ isError: false, text: expect.stringContaining('continue sent') });
     expect(driving.get(run)?.sent).toEqual(['continue']);
+    // AFD-559: an agent is told the pause's id, asked to name it, and refused at another one.
+    expect(yes.text).toContain('No pause was named');
+    await queue.saveView(run, {
+      state: 'running',
+      step: {
+        paused: {
+          id: 't-2',
+          node: FACTS,
+          play: '[facts] Read a few facts',
+          kind: 'failure',
+          hosts: ['fw-01', 'fw-02'],
+          failed: [{ host: 'fw-02', task: 'Read', msg: 'boom' }],
+        },
+      },
+    });
+    expect(JSON.parse((await call(drives, 'run_status', { run })).text).pause).toEqual({
+      id: 't-2',
+      after: 'Read a few facts',
+      hosts: ['fw-01', 'fw-02'],
+      failed: ['fw-02'],
+    });
+    driving.set(run, { paused: true, sent: [], at: 't-2' });
+    const late = await call(drives, 'run_step', { run, command: 'step', pause: 't-1' });
+    expect(late).toEqual({ isError: true, text: expect.stringContaining('another pause now') });
+    expect(await call(drives, 'run_step', { run, command: 'step', pause: 't-2' })).toEqual({
+      isError: false,
+      text: expect.stringMatching(/step sent$/),
+    });
+    expect(driving.get(run)?.sent).toEqual(['step']);
     expect((await listAudit(db(), { action: 'run.step' })).entries[0]).toMatchObject({
       source: 'mcp',
       actor: { login: 'omar' },

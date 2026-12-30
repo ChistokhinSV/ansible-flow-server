@@ -133,6 +133,40 @@ describe('the HTTPS settings', () => {
   });
 });
 
+describe('an address with a user or a password', () => {
+  it('is refused in every address setting, and never said back with them', () => {
+    const secret = 's3cr3t-hub';
+    const settings: [string, string][] = [
+      ['AFS_GALAXY_URL', `https://dana:${secret}@hub.example.com/api/galaxy/`],
+      ['AFS_GALAXY_URL', `https://${secret}@hub.example.com`],
+      ['AFS_GALAXY_URL', `dana:${secret}@hub.example.com`],
+      ['AFS_PUBLIC_URL', `https://dana:${secret}@flows.example.net`],
+      ['AFS_PUBLIC_URL', `https://flows.example.net/?token=${secret}`],
+      ['AFS_RUN_URL', `https://dana:${secret}@flows.example.net`],
+      ['AFS_EE_IMAGE', `dana:${secret}@registry.example.com/net/ee:1`],
+      ['AFS_DATABASE_URL', `mysql://dana:${secret}@db.example.net/flows`],
+    ];
+    for (const [name, value] of settings) {
+      let error: unknown;
+      try {
+        loadConfig({ [name]: value });
+      } catch (e) {
+        error = e;
+      }
+      expect(error, `${name}=${value}`).toBeInstanceOf(ConfigError);
+      expect((error as ConfigError).message).toContain(name);
+      expect((error as ConfigError).message).not.toContain(secret);
+    }
+  });
+
+  it('leaves addresses without one alone', () => {
+    const hub = 'https://hub.example.com/api/galaxy';
+    expect(loadConfig({ AFS_GALAXY_URL: `${hub}/` }).galaxyUrl).toBe(hub);
+    const image = `registry.example.com:5000/net/ee@sha256:${'a'.repeat(64)}`;
+    expect(loadConfig({ AFS_EE_IMAGE: image }).eeImage).toBe(image);
+  });
+});
+
 describe('withoutPassword', () => {
   it('keeps the address and hides the password', () => {
     expect(withoutPassword('postgres://flows:s3cret@db.example.net:5432/flows')).toBe(

@@ -10,8 +10,10 @@ workspaces, projects, credentials, operations, schedules and grants as code.
 ansible-galaxy collection install chistokhinsv.ansible_flow
 ```
 
-The collection's version goes with the server's: 2.0 needs a server of 2.0 or newer, and stops before it
-changes anything on an older one. With a 1.3 server, install 1.3.1.
+The collection's version goes with the server's, so **upgrade both together**: 2.0 needs a server of 2.0
+or newer, and stops before it changes anything on an older one. With a 1.3 server, install 1.3.1. Against a
+2.0 server, 1.3.1 can only start and read runs (`run`, `run_info`); its other modules and its lookup end
+with `410 gone` ([Upgrading from 1.3](upgrading.md#the-ansible-collection)).
 
 ```yaml
 - hosts: localhost
@@ -33,6 +35,13 @@ changes anything on an older one. With a 1.3 server, install 1.3.1.
 `run` and `run_relaunch` ask the server what would run right before they start it, and start only that:
 when the commit, the inventory or the devices change in between, the task fails and nothing runs.
 
+While they wait (`wait: true`), a server that is away for a moment is asked again until `wait_timeout`.
+Without an answer by then the task fails with `state: unknown` and names the run: it may have gone
+well, so look at it before you roll anything back.
+
+`url` is the server's own address. The token is not sent to another host or port the address redirects
+to: the task fails and names it. From `http` to `https` on the same host, only reads go on.
+
 ## Built into every run
 
 Every container run automatically mounts the server's bundled `chistokhinsv.ansible_flow` collection
@@ -45,6 +54,11 @@ configured). A flow step can therefore orchestrate child flows with zero connect
 - If a flow calls `run` with `wait: true` on another flow in the _same_ project while
   `AFS_MAX_RUNS_PER_PROJECT` is `1`, it fails immediately with a clear explanation instead of
   deadlocking — place child flows in a separate project or raise the per-project limit.
+- A run that waits for a child (`wait: true`) keeps its worker's slot. When such runs hold **every**
+  slot their children could use, the children cannot start and all of them stand still until
+  `wait_timeout`. The server does not see this coming: keep more slots than runs that wait for a
+  child at once (`AFS_MAX_RUNS` or the worker's slots), or give the child flow's operation another
+  worker as its target.
 
 ## Returning flow outputs
 

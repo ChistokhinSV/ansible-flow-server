@@ -14,6 +14,8 @@ import type { ApprovalFields } from '@ansible-flow/core/flow/types';
 import type { RunApproval } from '@ansible-flow/core/protocol';
 import type { Kysely } from 'kysely';
 import type { Access } from '../access/grants';
+import { recordAudit } from '../audit/store';
+import { isOutage } from '../db/outage';
 import type { Schema } from '../db/schema';
 import { hostsChanged } from '../inventories/store';
 import { SUMMARY_MAX } from '../runs/summaries';
@@ -101,12 +103,16 @@ function keptOf(json: string | null): GateEvidence | undefined {
 }
 
 export interface NewGate {
+  /** Its id, when the caller must be able to find it again; else one is made. */
+  id?: string;
   run: string;
   node: { id: string; key: string; title: string };
   segment: string;
   /** The host sets the segment carried: what the next segment starts with. */
   carried: Record<string, unknown>;
   deadline?: Date;
+  /** AFS-571: how long to wait for a decision, counted from when the gate opens here. */
+  timeoutSeconds?: number;
   approval?: ApprovalFields;
   /** AFS-146: where each decision sends the waiting hosts, by the next step's title. */
   next?: Gate['next'];
@@ -126,10 +132,24 @@ export interface NewGate {
   evidence?: GateEvidence;
 }
 
-/** A run reached an approval: the gate waits. */
+/** Longer than this (100 years) is no time limit, and no date either. */
+const LONGEST_SECONDS = 100 * 366 * 86_400;
+
+/**
+ * A run reached an approval: the gate waits. Its time to decide counts by this server's clock from
+ * now (AFS-571): a worker reaches it earlier when it is cut off, and its clock may be wrong. A run
+ * waits at one approval at a time: a gate left open by a report cut short before the run waited
+ * gives way to the one its report sent again opens.
+ */
 export async function openGate(db: Db, input: NewGate, now = new Date()): Promise<Gate> {
+  await closeGates(db, input.run);
+  const seconds = input.timeoutSeconds;
+  const deadline =
+    seconds !== undefined && seconds > 0 && seconds <= LONGEST_SECONDS
+      ? new Date(now.getTime() + seconds * 1000)
+      : input.deadline;
   const row: Row = {
-    id: randomUUID(),
+    id: input.id ?? randomUUID(),
     run_id: input.run,
     node_id: input.node.id,
     node_key: input.node.key,
@@ -137,7 +157,7 @@ export async function openGate(db: Db, input: NewGate, now = new Date()): Promis
     segment: input.segment,
     status: 'waiting',
     carried_json: JSON.stringify(input.carried),
-    deadline: input.deadline ? input.deadline.toISOString() : null,
+    deadline: deadline ? deadline.toISOString() : null,
     approval_json:
       input.approval ||
       input.next ||
@@ -554,7 +574,9 @@ export async function gateEvidence(
     );
     if (!found) return undefined;
     return stamped({ ...found, state: found.checkRun ? 'recorded' : 'none', recordedAt });
-  } catch {
+  } catch (e) {
+    // Nothing can be said while the database is away: whoever opens the gate asks again.
+    if (isOutage(e)) throw e;
     return stamped({
       state: 'unverifiable',
       why: 'The earlier check could not be compared when the approval opened',
@@ -733,8 +755,26 @@ export async function decidersOf(
   const ids = except.map((e) => e.id);
   if (gate.approvers.length) {
     const names = await namesOf(db, gate.approvers);
+    // AFS-571: one who is deleted or disabled since does not decide it.
+    const wanted = gate.approvers.map((a) => a.toLowerCase());
+    const [people, groups] = await Promise.all([
+      db
+        .selectFrom('user_account')
+        .select('login')
+        .where('login', 'in', wanted)
+        .where('disabled', '=', 0)
+        .execute(),
+      db.selectFrom('user_group').select('name').execute(),
+    ]);
+    const there = new Set([
+      ...people.map((p) => p.login),
+      ...groups.map((g) => g.name.toLowerCase()),
+    ]);
     for (const a of gate.approvers)
-      if (!except.some((e) => e.login.toLowerCase() === a.toLowerCase()))
+      if (
+        there.has(a.toLowerCase()) &&
+        !except.some((e) => e.login.toLowerCase() === a.toLowerCase())
+      )
         out.push(names.get(a.toLowerCase()) ?? a);
     return apartFrom(db, out, ids);
   }
@@ -871,6 +911,97 @@ export async function wouldDecide(
   return !!held;
 }
 
+/**
+ * AFS-571: nobody on the server may decide this approval now, administrators counted in: then its
+ * run waits without an answer. The rule of `whyNot`, asked of everyone who can sign in. `except`:
+ * who launched the run and who shaped it, where the workspace does not let them decide.
+ */
+export async function nobodyDecides(
+  db: Db,
+  approvers: readonly string[],
+  place: { workspace: string; project: string; flowFile: string },
+  except: readonly string[],
+): Promise<boolean> {
+  const people = (
+    await db
+      .selectFrom('user_account')
+      .select(['id', 'login', 'is_admin'])
+      .where('disabled', '=', 0)
+      .execute()
+  ).filter((p) => !except.includes(p.id));
+  if (people.some((p) => p.is_admin === 1)) return false;
+  return !(await grantedDecides(db, approvers, place, except));
+}
+
+/**
+ * AFS-571: whether anybody who can sign in may decide it by a grant, not only as an administrator:
+ * without one the administrators are asked, who are told of no other approval.
+ */
+export async function grantedDecides(
+  db: Db,
+  approvers: readonly string[],
+  place: { workspace: string; project: string; flowFile: string },
+  except: readonly string[],
+): Promise<boolean> {
+  const people = (
+    await db.selectFrom('user_account').select(['id', 'login']).where('disabled', '=', 0).execute()
+  ).filter((p) => !except.includes(p.id));
+  const grants = await db
+    .selectFrom('access_grant')
+    .select('principal_id')
+    .where('level', '=', 'approve')
+    .where('workspace_id', '=', place.workspace)
+    .where((eb) =>
+      eb.or([
+        eb('project_id', 'is', null),
+        eb.and([eb('project_id', '=', place.project), eb('flow_file', '=', place.flowFile)]),
+      ]),
+    )
+    .execute();
+  const holders = new Set(grants.map((g) => g.principal_id));
+  const wanted = new Set(approvers.map((a) => a.toLowerCase()));
+  const members = await db
+    .selectFrom('group_member')
+    .innerJoin('user_group', 'user_group.id', 'group_member.group_id')
+    .select(['group_member.user_id as user', 'user_group.id', 'user_group.name'])
+    .execute();
+  return people.some((p) => {
+    const groups = members.filter((m) => m.user === p.id);
+    return (
+      (holders.has(p.id) || groups.some((g) => holders.has(g.id))) &&
+      (!wanted.size ||
+        wanted.has(p.login.toLowerCase()) ||
+        groups.some((g) => wanted.has(g.name.toLowerCase())))
+    );
+  });
+}
+
+/** Where an approval of a flow is decided, and whether who launches a run may decide it. */
+export async function approvalPlace(
+  db: Db,
+  project: { id: string; workspace: string },
+  flowFile: string,
+): Promise<{
+  workspace: string;
+  project: string;
+  flowFile: string;
+  key: string;
+  selfApprove: boolean;
+}> {
+  const row = await db
+    .selectFrom('workspace')
+    .select(['key', 'self_approve'])
+    .where('id', '=', project.workspace)
+    .executeTakeFirstOrThrow();
+  return {
+    workspace: project.workspace,
+    project: project.id,
+    flowFile,
+    key: row.key,
+    selfApprove: row.self_approve === 1,
+  };
+}
+
 /** Why this person may not decide this gate; undefined when they may. */
 export function whyNot(
   who: Decider,
@@ -962,6 +1093,25 @@ export const timeOutGate = (queue: GateQueue, gate: Gate, now = new Date()): Pro
     now,
   );
 
+/** AFS-570: the audit log has who decided every other approval: that nobody did is there too. */
+export async function timeOutSaid(db: Db, gate: Gate, now = new Date()): Promise<void> {
+  const run = await db
+    .selectFrom('run')
+    .select(['number', 'flow_name'])
+    .where('id', '=', gate.run)
+    .executeTakeFirst();
+  if (!run) return;
+  await recordAudit(db, {
+    at: now.toISOString(),
+    actor: null,
+    source: 'server',
+    action: 'approval.time-out',
+    object: { type: 'run', id: gate.run, name: `${run.flow_name} #${run.number}` },
+    result: 'ok',
+    detail: { approval: gate.node.title, decision: 'timed out' },
+  }).catch(() => undefined);
+}
+
 /**
  * Gates whose time ran out time out: the server decides them so, and their runs go on, the
  * waiting hosts through the approval's timeout port. Resolves with the runs that went on.
@@ -976,6 +1126,7 @@ export async function timeOutDue(
   const went: string[] = [];
   for (const gate of await dueGates(db, now)) {
     if (!(await timeOutGate(queue, gate, now))) continue;
+    await timeOutSaid(db, gate, now);
     went.push(gate.run);
     timedOut?.(gate.run, gate.id);
   }

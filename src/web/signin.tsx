@@ -1,13 +1,17 @@
 // Sign-in with OIDC providers in the pages (AFS-30): the providers' buttons on the sign-in page,
 // and the administrators' page that sets them up, with what their groups claim means here and
 // who may still sign in with a password.
+
 import { type ReactNode, useState } from 'react';
 import type { Mapping, Provider, ProviderInput, SignInMethods } from '../server/auth/oidc/types';
 import type { Group } from '../server/auth/users';
-import { api } from './api';
+import { AGAIN_HINT, sameServer } from '../server/secrets/sameServer';
+import { answerLost, api } from './api';
+import { useChangedSince, wasOf } from './changedSince';
 import { ask } from './confirm';
 import { DirectoriesSection } from './directories';
 import { followKey } from './flowFiles';
+import { closeForm } from './router';
 import {
   Copyable,
   Field,
@@ -86,6 +90,30 @@ const draftOf = (p: Provider): Draft => ({
   secretNew: '',
   replaceSecret: !p.hasSecret,
 });
+
+const PROVIDER_LABELS: Record<string, string> = {
+  key: 'Key',
+  name: 'Name',
+  issuer: 'Issuer',
+  clientId: 'Client ID',
+  scopes: 'Scopes',
+  groupsClaim: 'Groups claim',
+  loginClaim: 'Login claim',
+  enabled: 'Enabled',
+  mappings: 'Groups and administrators',
+};
+
+/** AFS-575: what the groups of a sign-in mean here, in words: "net-admins: administrator". */
+export const mappingWords = (value: unknown, groups: readonly Group[]): string =>
+  ((value ?? []) as { value: string; group?: string; admin?: boolean }[])
+    .map(
+      (m) =>
+        `${m.value}: ${[
+          ...(m.admin ? ['administrator'] : []),
+          ...(m.group ? [groups.find((g) => g.id === m.group)?.name ?? m.group] : []),
+        ].join(' and ')}`,
+    )
+    .join('; ') || 'none';
 
 export function MappingRows({
   mappings,
@@ -179,26 +207,39 @@ function ProviderForm({
 }) {
   const [d, setD] = useState(draft);
   const set = (change: Partial<Draft>) => setD((x) => ({ ...x, ...change }));
+  // AFS-574: the client secret was given for one issuer: another asks for it again.
+  const moved = !!draft.id && !draft.replaceSecret && !sameServer(draft.issuer, d.issuer);
+  const body = (): Partial<ProviderInput> => ({
+    key: d.key,
+    name: d.name,
+    issuer: d.issuer,
+    clientId: d.clientId,
+    scopes: d.scopes,
+    groupsClaim: d.groupsClaim,
+    loginClaim: d.loginClaim,
+    enabled: d.enabled,
+    mappings: d.mappings?.filter((m) => m.value.trim()),
+    ...(d.replaceSecret || (moved && d.secretNew) ? { clientSecret: d.secretNew || null } : {}),
+  });
+  const [opened] = useState(() => ({ ...body(), clientSecret: null }));
+  const changed = useChangedSince({
+    body,
+    opened,
+    was: wasOf(draft, Object.keys(PROVIDER_LABELS)),
+    send: (b) => api.changeOidcProvider(d.id as string, b),
+    done: onDone,
+    drop: onDone,
+    labels: PROVIDER_LABELS,
+    words: (field, value) => (field === 'mappings' ? mappingWords(value, groups) : undefined),
+  });
   return (
     <section className="panel sheet" aria-label={d.id ? `Change ${d.name}` : 'Add a provider'}>
       <Form
         submit={d.id ? 'Save' : 'Add'}
         onCancel={onCancel}
         onSubmit={async () => {
-          const input: Partial<ProviderInput> = {
-            key: d.key,
-            name: d.name,
-            issuer: d.issuer,
-            clientId: d.clientId,
-            scopes: d.scopes,
-            groupsClaim: d.groupsClaim,
-            loginClaim: d.loginClaim,
-            enabled: d.enabled,
-            mappings: d.mappings?.filter((m) => m.value.trim()),
-            ...(d.replaceSecret ? { clientSecret: d.secretNew || null } : {}),
-          };
-          if (d.id) await api.changeOidcProvider(d.id, input);
-          else await api.addOidcProvider(input as ProviderInput);
+          if (d.id) return changed.save();
+          await api.addOidcProvider(body() as ProviderInput);
           onDone();
         }}
       >
@@ -254,14 +295,17 @@ function ProviderForm({
           onChange={(e) => set({ clientId: e.target.value })}
           required
         />
-        {d.replaceSecret ? (
+        {d.replaceSecret || moved ? (
           <Field
             label="Client secret"
+            name="clientSecret"
             type="password"
             autoComplete="off"
             value={d.secretNew}
             onChange={(e) => set({ secretNew: e.target.value })}
-            hint="Kept sealed and never shown again; empty for a public client"
+            hint={
+              moved ? AGAIN_HINT : 'Kept sealed and never shown again; empty for a public client'
+            }
           />
         ) : (
           <p>
@@ -291,7 +335,7 @@ function ProviderForm({
           required
           hint="A new person's login comes from it (else the email, else the subject)"
         />
-        <label className="check">
+        <label className="choice">
           <input
             type="checkbox"
             checked={!!d.enabled}
@@ -309,6 +353,7 @@ function ProviderForm({
           groups={groups}
           onChange={(mappings) => set({ mappings })}
         />
+        {changed.notice}
       </Form>
     </section>
   );
@@ -341,13 +386,19 @@ export function SignInPage() {
         <div className="section-head">
           <h2 id="providers">Providers</h2>
           {!editing && (
-            <button type="button" data-opens="new" onClick={() => setEditing({ ...EMPTY })}>
+            <button
+              type="button"
+              className="primary"
+              data-opens="new"
+              onClick={() => setEditing({ ...EMPTY })}
+            >
               Add a provider
             </button>
           )}
         </div>
         {editing && (
           <ProviderForm
+            key={editing.id ?? 'new'}
             draft={editing}
             groups={groups.data ?? []}
             onCancel={() => {
@@ -367,9 +418,66 @@ export function SignInPage() {
         )}
         {providers.data?.map((p) => (
           <article key={p.id} className="provider" aria-label={p.name}>
-            <h3>
-              {p.name} {!p.enabled && <span className="tag">off</span>}
-            </h3>
+            <div className="section-head">
+              <h3>
+                {p.name} {!p.enabled && <span className="tag">off</span>}
+              </h3>
+              <div className="actions">
+                <button
+                  type="button"
+                  data-opens={p.id}
+                  aria-label={`Change ${p.name}`}
+                  onClick={() => {
+                    if (editing?.id !== p.id) closeForm(editing, () => setEditing(draftOf(p)));
+                  }}
+                >
+                  Change
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Test ${p.name}`}
+                  onClick={async () => {
+                    setNote((n) => ({ ...n, [p.id]: 'Asking the provider…' }));
+                    const t = await api
+                      .testOidcProvider(p.id)
+                      .catch((e) => ({ ok: false, message: messageOf(e) }));
+                    setNote((n) => ({
+                      ...n,
+                      // AFS-307: Test reads the issuer's discovery only: it says so, and does not
+                      // pass a wrong client id or secret as working.
+                      [p.id]: t.ok
+                        ? `The issuer answers: ${'issuer' in t ? t.issuer : ''}${'pkce' in t && !t.pkce ? ' (it does not say it supports PKCE)' : ''}. Only its discovery was read: the client ID and secret are first checked when someone signs in.`
+                        : (t.message ?? 'It does not answer'),
+                    }));
+                  }}
+                >
+                  Test
+                </button>
+                <button
+                  type="button"
+                  className="danger"
+                  onClick={async () => {
+                    if (
+                      !(await ask(
+                        `Remove ${p.name}? Its people stay; the groups and administrator rights it gave go.`,
+                        { yes: 'Remove', danger: true },
+                      ))
+                    )
+                      return;
+                    try {
+                      await api.deleteOidcProvider(p.id);
+                      providers.reload();
+                      landing.back();
+                    } catch (e) {
+                      setError(messageOf(e));
+                    }
+                  }}
+                  aria-label={`Remove ${p.name}`}
+                >
+                  Remove
+                </button>
+              </div>
+            </div>
             <dl className="facts">
               <dt>Issuer</dt>
               <dd>
@@ -398,59 +506,6 @@ export function SignInPage() {
               </dd>
             </dl>
             {note[p.id] && <p aria-live="polite">{note[p.id]}</p>}
-            <div className="actions">
-              <button
-                type="button"
-                data-opens={p.id}
-                aria-label={`Change ${p.name}`}
-                onClick={() => setEditing(draftOf(p))}
-              >
-                Change
-              </button>
-              <button
-                type="button"
-                aria-label={`Test ${p.name}`}
-                onClick={async () => {
-                  setNote((n) => ({ ...n, [p.id]: 'Asking the provider…' }));
-                  const t = await api
-                    .testOidcProvider(p.id)
-                    .catch((e) => ({ ok: false, message: messageOf(e) }));
-                  setNote((n) => ({
-                    ...n,
-                    // AFS-307: Test reads the issuer's discovery only: it says so, and does not
-                    // pass a wrong client id or secret as working.
-                    [p.id]: t.ok
-                      ? `The issuer answers: ${'issuer' in t ? t.issuer : ''}${'pkce' in t && !t.pkce ? ' (it does not say it supports PKCE)' : ''}. Only its discovery was read: the client ID and secret are first checked when someone signs in.`
-                      : (t.message ?? 'It does not answer'),
-                  }));
-                }}
-              >
-                Test
-              </button>
-              <button
-                type="button"
-                className="danger"
-                onClick={async () => {
-                  if (
-                    !(await ask(
-                      `Remove ${p.name}? Its people stay; the groups and administrator rights it gave go.`,
-                      { yes: 'Remove', danger: true },
-                    ))
-                  )
-                    return;
-                  try {
-                    await api.deleteOidcProvider(p.id);
-                    providers.reload();
-                    landing.back();
-                  } catch (e) {
-                    setError(messageOf(e));
-                  }
-                }}
-                aria-label={`Remove ${p.name}`}
-              >
-                Remove
-              </button>
-            </div>
           </article>
         ))}
       </section>
@@ -462,7 +517,7 @@ export function SignInPage() {
           <fieldset>
             <legend>Who may sign in with a password</legend>
             {(['all', 'admins'] as const).map((v) => (
-              <label key={v} className="check">
+              <label key={v} className="choice">
                 <input
                   type="radio"
                   name="local"
@@ -496,6 +551,7 @@ export function SignInPage() {
                       local.reload();
                     } catch (e) {
                       setPasswordsSaid(messageOf(e));
+                      if (answerLost(e)) local.reload();
                     }
                   }}
                 />{' '}

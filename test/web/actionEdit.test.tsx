@@ -2,12 +2,12 @@
 // Launch form: its settings, the full link with values (checked by the link's own question, which
 // runs nothing), and who may run it. The address these settings had (/operations/<id>/edit, AFS-201)
 // goes on to that section; a runner copies a link with the values they filled in.
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ActionEditPage, LaunchFormSection } from '../../src/web/actionEdit';
 import { linkWithValues } from '../../src/web/actions';
 import { App } from '../../src/web/app';
-import { Link } from '../../src/web/router';
+import { holdUnsaved, Link } from '../../src/web/router';
 
 const wanda = { id: 'u1', login: 'wanda', name: 'Wanda Rossi', admin: false, groups: [] };
 const action = {
@@ -122,6 +122,46 @@ const section = () => {
 };
 
 describe("an action's launch form", () => {
+  it("AFS-575: a person's full name, as the list shows it, gives it to their login", async () => {
+    const given: unknown[] = [];
+    const users = [
+      { id: 'u7', login: 'omar', name: 'Omar Haddad' },
+      { id: 'u8', login: 'ana', name: 'Ana Lind' },
+      { id: 'u9', login: 'ana2', name: 'Ana Lind' },
+    ];
+    routes = {
+      ...pageRoutes(true),
+      'GET /operations/published/c1/link': () => ({ body: linkAnswer('') }),
+      'GET /operations/c1/publication': () => ({
+        body: {
+          publication: action,
+          place,
+          mayManage: true,
+          grants: [],
+          tokens: [],
+          people: { users, groups: [] },
+        },
+      }),
+      'POST /operations/c1/publication/grants': (body) => {
+        given.push(body);
+        return {
+          status: 201,
+          body: { id: 'g1', principal: { type: 'user', name: 'Omar Haddad' } },
+        };
+      },
+    };
+    section();
+    const press = async (who: string) => {
+      fireEvent.change(await screen.findByLabelText('Login'), { target: { value: who } });
+      fireEvent.click(screen.getByRole('button', { name: 'Let them run it' }));
+    };
+    await press('Omar Haddad');
+    expect(await screen.findByText(/Omar Haddad may run/)).toBeTruthy();
+    // Two people of one name: never a guess, the server says it knows no such login.
+    await press('Ana Lind');
+    await waitFor(() => expect(given).toEqual([{ user: 'omar' }, { user: 'Ana Lind' }]));
+  });
+
   it('shows its settings, the values it runs with, the links and who may run it', async () => {
     routes = {
       ...pageRoutes(true),
@@ -202,7 +242,12 @@ describe("an action's launch form", () => {
     fireEvent.change(wait, { target: { value: '45' } });
     fireEvent.click(save);
     await vi.waitFor(() =>
-      expect(patched).toEqual([{ inputs: { wait_s: '45', devices: 'sw-core-09' } }]),
+      expect(patched).toEqual([
+        {
+          inputs: { wait_s: '45', devices: 'sw-core-09' },
+          was: { inputs: { wait_s: 30, devices: 'sw-core-09' } },
+        },
+      ]),
     );
     expect(await screen.findByText(/Saved: the operation and its form/)).toBeTruthy();
     // A value refused is said at its field.
@@ -395,15 +440,155 @@ describe('a pinned publication', () => {
     expect(
       await screen.findByText(/main has moved on to bbbbbbbbbbbb \(1 newer commit\)/),
     ).toBeTruthy();
+    screen.getByRole('button', { name: 'Update to latest' }).focus();
     fireEvent.click(screen.getByRole('button', { name: 'Update to latest' }));
+    // The button goes: the focus is on the one that does it, not at the top of the page.
+    await waitFor(() => expect(document.activeElement?.hasAttribute('data-update-to')).toBe(true));
     expect(screen.getByText(/Wait longer for sw-edge-01/)).toBeTruthy();
     expect(screen.getByText(/Files it changes: restart\.flow\.yaml \(changed\)/)).toBeTruthy();
+    const forms = () => asked.filter((a) => a.key.startsWith('GET /operations/c1/form')).length;
+    const before = forms();
     fireEvent.click(screen.getByRole('button', { name: 'Update to bbbbbbbbbbbb' }));
     await waitFor(() =>
       expect(asked.find((a) => a.key === 'POST /operations/c1/publication/update')?.body).toEqual({
         to: LATEST,
       }),
     );
+    // What is beside it on the page (the start values and whether they fit) is read again too.
+    await waitFor(() => expect(forms()).toBeGreaterThan(before));
+  });
+
+  it('AFS-575: the link beside the start values opens what the update brings, and Cancel closes it', async () => {
+    routes = {
+      ...pageRoutes(true),
+      'GET /operations/c1/publication': () => ({
+        body: {
+          publication: { ...action, commit: PINNED, follow: false },
+          place,
+          mayManage: true,
+          grants: [],
+          tokens: [],
+          people: { users: [], groups: [] },
+        },
+      }),
+      'GET /operations/c1/publication/update': () => ({
+        body: { pinned: PINNED, branch: 'main', latest: LATEST, commits: [], files: [] },
+      }),
+    };
+    window.history.replaceState(null, '', '/w/net/core/launch/c1/settings#update-latest');
+    render(<LaunchFormSection config="c1" />);
+    expect(await screen.findByRole('button', { name: 'Update to bbbbbbbbbbbb' })).toBeTruthy();
+    const preview = document.querySelector('[data-update-preview]') as HTMLElement;
+    fireEvent.click(within(preview).getByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByRole('button', { name: 'Update to latest' })).toBeTruthy();
+    expect(window.location.hash).toBe('');
+    window.history.replaceState(null, '', '/');
+  });
+});
+
+// AFS-575: an input renamed in the flow took its field off the form without a word.
+describe('a field the flow has no input for any more', () => {
+  it('is said before the update that loses it, and on the form that lost it', async () => {
+    const pinned = { ...action, commit: 'a'.repeat(40), follow: false };
+    const standing = (gone?: unknown) => ({ runners: 1, ...(gone ? { gone } : {}) });
+    let lost = false;
+    routes = {
+      ...pageRoutes(true),
+      'GET /operations/c1/publication': () => ({
+        body: {
+          publication: pinned,
+          place,
+          mayManage: true,
+          grants: [],
+          tokens: [],
+          standing: standing(lost ? [{ name: 'reason', label: 'Why' }] : undefined),
+        },
+      }),
+      'GET /operations/c1/publication/update': () => ({
+        body: {
+          pinned: 'a'.repeat(40),
+          branch: 'main',
+          latest: 'b'.repeat(40),
+          commits: [],
+          files: [],
+          gone: [{ name: 'reason', label: 'Why' }],
+          added: ['ticket'],
+          unused: ['reason'],
+        },
+      }),
+      'POST /operations/c1/publication/update': () => {
+        lost = true;
+        return { body: { ...pinned, commit: 'b'.repeat(40) } };
+      },
+    };
+    section();
+    fireEvent.click(await screen.findByRole('button', { name: 'Update to latest' }));
+    expect(document.querySelector('[data-form-loses]')?.textContent).toMatch(
+      /stops asking for Why \(reason\).*bbbbbbbbbbbb.*its new inputs: ticket/,
+    );
+    expect(document.querySelector('[data-unused-values]')?.textContent).toMatch(/reason/);
+    expect(document.querySelector('[data-gone-fields]')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Update to bbbbbbbbbbbb' }));
+    await waitFor(() =>
+      expect(document.querySelector('[data-gone-fields]')?.textContent).toMatch(
+        /Not on the form: Why/,
+      ),
+    );
+  });
+});
+
+// AFS-575: the later save put back the scope and On that somebody else had just changed.
+describe('a form somebody else saved meanwhile', () => {
+  it('keeps what is typed, says what they changed, and saves it on theirs', async () => {
+    const scope = { allow: ['edge'], max: 1 };
+    let saved: Record<string, unknown> = action;
+    const puts: Record<string, unknown>[] = [];
+    routes = {
+      ...pageRoutes(true),
+      'GET /operations/c1/publication': () => ({
+        body: { publication: saved, place, mayManage: true, grants: [], tokens: [] },
+      }),
+      'PUT /operations/c1/publication': (body) => {
+        const { was, ...sent } = body as { was: Record<string, unknown> };
+        puts.push(body as Record<string, unknown>);
+        if (was.enabled !== saved.enabled)
+          return {
+            status: 409,
+            body: {
+              error: 'changed_since',
+              message: 'It was changed by someone else',
+              now: { enabled: false, scope },
+            },
+          };
+        saved = { ...saved, ...sent };
+        return { body: saved };
+      },
+    };
+    section();
+    fireEvent.click(await screen.findByRole('button', { name: 'Change the form' }));
+    const title = () => screen.getByRole('textbox', { name: /Title/ }) as HTMLInputElement;
+    fireEvent.change(title(), { target: { value: 'Restart one switch' } });
+    saved = { ...action, enabled: false, scope };
+    fireEvent.click(screen.getByRole('button', { name: 'Save the form' }));
+    const notice = await waitFor(() => {
+      const at = document.querySelector<HTMLElement>('[data-changed-since]');
+      if (!at) throw new Error('no notice yet');
+      return at;
+    });
+    expect(title().value).toBe('Restart one switch');
+    expect(notice.textContent).toMatch(/Enabled: on before, off now/);
+    expect(notice.textContent).toMatch(/Device scope: none before, edge, at most one device now/);
+    // Saved again as it is: refused again, never over theirs.
+    fireEvent.click(screen.getByRole('button', { name: 'Save the form' }));
+    await waitFor(() => expect(puts).toHaveLength(2));
+    fireEvent.click(screen.getByRole('button', { name: 'Keep their changes and save mine' }));
+    expect(await screen.findByText('The published operation is changed.')).toBeTruthy();
+    expect(saved).toMatchObject({
+      title: 'Restart one switch',
+      enabled: false,
+      scope,
+      asked: action.asked,
+    });
   });
 });
 
@@ -470,6 +655,40 @@ describe("an operation's Settings", () => {
     );
   });
 
+  it('AFS-575: published, and the person stays for typing elsewhere: it is shown published', async () => {
+    let publication: object | null = null;
+    vi.stubGlobal('confirm', () => false);
+    routes = {
+      ...pageRoutes(true),
+      'GET /operations/c1/publication': () => ({
+        body: { publication, place, mayManage: true, grants: [], tokens: [] },
+      }),
+      'PUT /operations/c1/publication': () => {
+        publication = action;
+        return { body: action };
+      },
+    };
+    section();
+    const limit = {};
+    holdUnsaved(limit, true);
+    try {
+      fireEvent.click(await screen.findByRole('button', { name: 'Publish it' }));
+      fireEvent.change(screen.getByRole('textbox', { name: /^Title/ }), {
+        target: { value: action.title },
+      });
+      fireEvent.change(screen.getByRole('textbox', { name: /^What it does/ }), {
+        target: { value: action.summary },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Publish it' }));
+      expect(await screen.findByText('It is published now.')).toBeTruthy();
+      expect(await screen.findByRole('button', { name: 'Change the form' })).toBeTruthy();
+      expect(screen.queryByText(/^Not published/)).toBeNull();
+      expect(window.location.pathname).toBe(SETTINGS);
+    } finally {
+      holdUnsaved(limit, false);
+    }
+  });
+
   it('say nothing of a launch form to who may not make one', async () => {
     routes = {
       ...pageRoutes(false),
@@ -508,6 +727,7 @@ describe('a runner', () => {
           fields: [
             { name: 'reason', label: 'Why', type: 'string', required: true, text: '' },
             { name: 'site', label: 'Site', type: 'string', required: false, text: '' },
+            { name: 'note', label: 'Note', type: 'string', required: false, text: 'n' },
           ],
           happens: [],
           ask: [],
@@ -520,13 +740,21 @@ describe('a runner', () => {
     fireEvent.change(await screen.findByRole('textbox', { name: /Why/ }), {
       target: { value: 'CHG 1042 & more' },
     });
+    fireEvent.change(screen.getByRole('textbox', { name: /Note/ }), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Copy a link with these values' }));
     expect(await screen.findByText(/Copied: the link opens this operation/)).toBeTruthy();
-    expect(copied).toEqual([`${window.location.origin}/a/c1?reason=CHG+1042+%26+more`]);
+    expect(copied).toEqual([`${window.location.origin}/a/c1?reason=CHG+1042+%26+more&_empty=note`]);
     // Who may change it finds its page from the form.
     expect(screen.getByRole('link', { name: 'Change this operation' }).getAttribute('href')).toBe(
       '/operations/c1/edit',
     );
+  });
+
+  it('a link says which start values were emptied', () => {
+    const starts = { note: 'n', ntp: '192.0.2.1', site: '' };
+    expect(
+      linkWithValues('https://afs.example.net', 'c1', { note: '', ntp: ' ', site: '' }, starts),
+    ).toBe('https://afs.example.net/a/c1?_empty=note%2Cntp');
   });
 
   it('a link leaves out the empty values and has no query when none is given', () => {

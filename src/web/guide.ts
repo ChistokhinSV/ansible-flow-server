@@ -149,6 +149,11 @@ export const GUIDE_PAGES: { title: string; page: string; about: string }[][] = [
       about: 'Health checks, Prometheus metrics, backup and restore, upgrades',
     },
     {
+      title: 'Upgrading from 1.3',
+      page: 'upgrading.md',
+      about: 'The steps in order, what stops working, and the security faults to look after',
+    },
+    {
       title: 'Workers',
       page: 'workers.md',
       about: 'Register workers, their tokens, drain, revoke, health and alerts',

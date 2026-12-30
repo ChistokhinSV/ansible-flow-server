@@ -4,12 +4,16 @@
 //   syslog: no acknowledgement, so rows written on a socket stay `inflight` until the connection
 //           stayed up for the window (3 s) with its buffer drained; when it is lost first, they
 //           are written again on the next one. Receivers remove the repeats by audit id.
-//   OTLP:   one POST per batch; 2xx sent, 408/429/5xx and network errors later, others dropped.
+//   OTLP:   one POST per batch; 2xx sent. A batch refused in a way that may be about what is in it
+//           (400, 413, 422, 500) is sent in parts until the rows refused stand alone; a row is
+//           dropped only while the collector takes others. Anything else is the destination's
+//           fault (an expired token, a wrong path, down): every row waits.
 // Retries never give up while the backlog is within its bounds; past them the oldest rows go,
 // counted. A destination failing for 15 minutes is told to the administrators (stream.failing).
 // AFS-248: a destination that cannot take anything waits as a whole (5 s doubling to a minute),
 // its rows stay due: when it works again, or an administrator changes it or a test reaches it,
 // what waits goes at once, oldest first, in batches of 500.
+// AFS-571: each destination has a lane of its own: one that hangs holds back no other.
 import { hostname } from 'node:os';
 import type { Kysely } from 'kysely';
 import { auditEntries, recordAudit } from '../audit/store';
@@ -30,6 +34,7 @@ import {
 import {
   claimDroppedNotice,
   claimFailingNotice,
+  countDropped,
   type DeliveryKind,
   enforceBounds,
   enqueueDeliveries,
@@ -79,6 +84,15 @@ export const FAILING_AFTER_MS = 15 * 60_000;
  */
 const STALE_INFLIGHT_MS = 2 * 60_000;
 const BOUNDS_EVERY_MS = 60_000;
+/** The most requests one batch may take, while the rows refused are looked for. */
+const MOST_PARTS = 200;
+/**
+ * A row answered with 500 on its own, while others were taken, is tried again after these times,
+ * then dropped: a 500 may also be a moment of the collector's.
+ */
+const ALONE_AGAIN_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000];
+/** Rows named in the audit entry about rows dropped. */
+const NAMED_DROPPED = 20;
 
 export interface StreamerOptions {
   db: Db;
@@ -97,7 +111,18 @@ export interface StreamerOptions {
   /** Opens a syslog connection (a test gives its own); `signal` aborts it. */
   dial?: (s: SyslogSettings, signal?: AbortSignal) => Promise<Wire>;
   hostname?: string;
+  /** How long a syslog receiver may take nothing (tests: shorter). */
+  takesNothingMs?: number;
 }
+
+/** A destination's passes: the one going on, and the one asked for meanwhile. */
+interface Lane {
+  now: Promise<void>;
+  next?: Promise<void>;
+}
+
+/** How long a stop waits for what is being sent before it cuts it off. */
+const STOP_MS = 5_000;
 
 interface Batch {
   keys: Key[];
@@ -118,7 +143,8 @@ interface SyslogState {
 export class Streamer {
   private timer: NodeJS.Timeout | undefined;
   private soon: NodeJS.Timeout | undefined;
-  private going: Promise<void> = Promise.resolve();
+  private going: Promise<unknown> = Promise.resolve();
+  private readonly lanes = new Map<string, Lane>();
   private stopped = false;
   private readonly links = new Map<string, SyslogState>();
   private readonly boundsAt = new Map<string, number>();
@@ -126,6 +152,11 @@ export class Streamer {
   private readonly sending = new Map<string, AbortController>();
   /** When each destination was last changed: a round that read it before skips it. */
   private readonly changedAt = new Map<string, number>();
+  /**
+   * Rows refused on their own, by destination: how often while others were taken, and when last.
+   * In memory: after a restart they get their tries again.
+   */
+  private readonly refusedAlone = new Map<string, Map<string, { times: number; at: number }>>();
   private readonly host: string;
 
   constructor(private readonly o: StreamerOptions) {
@@ -143,6 +174,21 @@ export class Streamer {
     clearInterval(this.timer);
     clearTimeout(this.soon);
     await this.going;
+    const sent = Promise.all([...this.lanes.values()].map((l) => l.next ?? l.now));
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(true), STOP_MS);
+    });
+    // A receiver that takes nothing must not hold the server's end: its rows wait, due.
+    if (await Promise.race([sent.then(() => false), late])) {
+      for (const a of this.sending.values()) a.abort();
+      for (const { link } of this.links.values()) {
+        link.onLost = undefined;
+        link.close();
+      }
+      await sent;
+    }
+    clearTimeout(timer);
     // AFS-248: rows written and not yet counted sent are given back, to go first after a restart
     // (a receiver may get them twice and removes the repeats by audit id), not minutes later.
     for (const [id, state] of this.links) {
@@ -176,6 +222,7 @@ export class Streamer {
    */
   changed(id: string): void {
     this.changedAt.set(id, Date.now());
+    this.refusedAlone.delete(id);
     this.sending.get(id)?.abort();
     const state = this.links.get(id);
     if (state) {
@@ -209,12 +256,51 @@ export class Streamer {
     );
   }
 
-  /** One round over the destinations, after the one going on now (for tests: resolves when done). */
-  round(): Promise<void> {
-    this.going = this.going
-      .then(() => this.sendAll())
-      .catch((e) => this.o.log.error({ err: e }, 'Event streaming failed'));
-    return this.going;
+  /**
+   * One pass of each destination, after the one going on there now (for tests: resolves when all
+   * are done). Asked for again while it waits, it is the same pass.
+   */
+  async round(): Promise<void> {
+    const started = this.going.then(() => this.startAll());
+    this.going = started.catch(() => undefined);
+    await started.then(
+      (passes) => Promise.all(passes),
+      (e) => this.o.log.error({ err: e }, 'Event streaming failed'),
+    );
+  }
+
+  /** Starts a destination's pass, or asks for one more after the one going on. */
+  private pass(sink: SinkForSending, read: number): Promise<void> {
+    const lane = this.lanes.get(sink.id);
+    if (lane) {
+      // What was read of it is old by then: how the pass before it ended is in it.
+      const once = async () => {
+        const at = Date.now();
+        const again = this.stopped
+          ? undefined
+          : (await sinksForSending(this.o.db, this.o.key)).find((s) => s.id === sink.id);
+        if (again) await this.sendOne(again, at);
+      };
+      lane.next ??= lane.now.then(once).catch(this.couldNot(sink.id));
+      return lane.next;
+    }
+    return this.follow(sink.id, this.sendOne(sink, read));
+  }
+
+  private couldNot(sink: string) {
+    return (e: unknown) => this.o.log.error({ err: e, sink }, 'An event stream could not send');
+  }
+
+  /** Keeps a pass as the destination's lane until it and the one asked for meanwhile ended. */
+  private follow(id: string, pass: Promise<void>): Promise<void> {
+    const now = pass.catch(this.couldNot(id));
+    const lane: Lane = { now };
+    this.lanes.set(id, lane);
+    void now.then(() => {
+      if (lane.next) this.follow(id, lane.next);
+      else this.lanes.delete(id);
+    });
+    return now;
   }
 
   /** Removes rows sent or dropped more than a day ago. */
@@ -222,8 +308,9 @@ export class Streamer {
     return pruneStreamDeliveries(this.o.db, 1);
   }
 
-  private async sendAll(): Promise<void> {
-    if (this.stopped) return;
+  /** Starts a pass of every destination; the passes are not waited for. */
+  private async startAll(): Promise<Promise<void>[]> {
+    if (this.stopped) return [];
     const read = Date.now();
     const sinks = await sinksForSending(this.o.db, this.o.key);
     // Destinations removed or turned off: their connections close.
@@ -232,43 +319,44 @@ export class Streamer {
         state.link.close();
         this.links.delete(id);
       }
+    return sinks.map((sink) => this.pass(sink, read));
+  }
+
+  private async sendOne(sink: SinkForSending, read: number): Promise<void> {
+    // Changed since it was read: the next round has its new settings.
+    if (this.stopped || (this.changedAt.get(sink.id) ?? 0) >= read) return;
     let more = false;
-    for (const sink of sinks) {
-      if (this.stopped) return;
-      // Changed since it was read: the next round has its new settings.
-      if ((this.changedAt.get(sink.id) ?? 0) >= read) continue;
-      const aborting = new AbortController();
-      this.sending.set(sink.id, aborting);
-      try {
-        await this.bounds(sink);
-        // A failing destination waits as a whole until its next try.
-        const waiting = !!sink.status.nextTryAt && Date.parse(sink.status.nextTryAt) > Date.now();
-        if (!waiting) {
-          const signal = aborting.signal;
-          if (sink.syslog) more = (await this.sendSyslog(sink, sink.syslog, signal)) || more;
-          else if (sink.otlp) more = (await this.sendOtlp(sink, signal)) || more;
-        }
-        if (aborting.signal.aborted) continue;
-        const since = await claimFailingNotice(this.o.db, sink.id, FAILING_AFTER_MS);
-        if (since) {
-          const row = await this.o.db
-            .selectFrom('stream_sink')
-            .select('last_error')
-            .where('id', '=', sink.id)
-            .executeTakeFirst();
-          this.o.log.warn({ sink: sink.id, since }, 'An event stream has failed for 15 minutes');
-          this.o.failing?.({
-            id: sink.id,
-            name: sink.name,
-            since,
-            ...(row?.last_error ? { error: row.last_error } : {}),
-          });
-        }
-      } catch (e) {
-        this.o.log.error({ err: e, sink: sink.id }, 'An event stream could not send');
-      } finally {
-        if (this.sending.get(sink.id) === aborting) this.sending.delete(sink.id);
+    const aborting = new AbortController();
+    this.sending.set(sink.id, aborting);
+    try {
+      await this.bounds(sink);
+      // A failing destination waits as a whole until its next try.
+      const waiting = !!sink.status.nextTryAt && Date.parse(sink.status.nextTryAt) > Date.now();
+      if (!waiting) {
+        const signal = aborting.signal;
+        if (sink.syslog) more = (await this.sendSyslog(sink, sink.syslog, signal)) || more;
+        else if (sink.otlp) more = (await this.sendOtlp(sink, signal)) || more;
       }
+      if (aborting.signal.aborted) return;
+      const since = await claimFailingNotice(this.o.db, sink.id, FAILING_AFTER_MS);
+      if (since) {
+        const row = await this.o.db
+          .selectFrom('stream_sink')
+          .select('last_error')
+          .where('id', '=', sink.id)
+          .executeTakeFirst();
+        this.o.log.warn({ sink: sink.id, since }, 'An event stream has failed for 15 minutes');
+        this.o.failing?.({
+          id: sink.id,
+          name: sink.name,
+          since,
+          ...(row?.last_error ? { error: row.last_error } : {}),
+        });
+      }
+    } catch (e) {
+      this.couldNot(sink.id)(e);
+    } finally {
+      if (this.sending.get(sink.id) === aborting) this.sending.delete(sink.id);
     }
     // A backlog bigger than a round: the next round now, not in 2 s.
     if (more) this.wake();
@@ -304,8 +392,9 @@ export class Streamer {
     const had = this.links.get(sink.id);
     if (had && had.settings === settings) return had;
     had?.link.close();
-    const link = new SyslogLink((signal) =>
-      this.o.dial ? this.o.dial(s, signal) : dial(s, undefined, signal),
+    const link = new SyslogLink(
+      (signal) => (this.o.dial ? this.o.dial(s, signal) : dial(s, undefined, signal)),
+      this.o.takesNothingMs,
     );
     const state: SyslogState = { link, settings, inflight: [], givingBack: Promise.resolve() };
     link.onLost = (generation, error) => {
@@ -333,6 +422,7 @@ export class Streamer {
     const now = Date.now();
     const keep: Batch[] = [];
     const sent: Key[] = [];
+    state.link.closeIfStuck();
     for (const b of state.inflight) {
       if (now - b.at >= windowMs && state.link.settled(b.generation)) sent.push(...b.keys);
       else keep.push(b);
@@ -566,21 +656,26 @@ export class Streamer {
         const gone = logs.filter((t) => !found.has(t.ref));
         if (gone.length) await markDropped(db, sink.id, gone, 'What it was about is gone');
         const keys = logs.filter((t) => found.has(t.ref));
-        if (entries.length) {
-          const sent = await post(
+        const byId = new Map(entries.map((e) => [e.id, e]));
+        const send = (part: Taken[]) =>
+          post(
             o.endpoint,
             '/v1/logs',
             logsPayload(
-              entries.map((e) => auditRecord(e)),
+              part.flatMap((t) => {
+                const entry = byId.get(t.ref);
+                return entry ? [auditRecord(entry)] : [];
+              }),
               resource,
             ),
             options,
           );
-          if (!(await this.posted(sink, keys, sent, signal))) {
-            // The traces taken with them wait too, due.
-            await markRetry(db, sink.id, traces, undefined, 0);
-            return false;
-          }
+        // An entry about dropped rows that is dropped itself makes no other: that would not end.
+        const quiet = (t: Taken) => byId.get(t.ref)?.action === 'stream.dropped';
+        if (keys.length && !(await this.sendRows(sink, keys, send, signal, quiet))) {
+          // The traces taken with them wait too, due.
+          await markRetry(db, sink.id, traces, undefined, 0);
+          return false;
         }
       }
       if (traces.length) {
@@ -588,31 +683,27 @@ export class Streamer {
         const found = new Set(runs.map((r) => r.id));
         const gone = traces.filter((t) => !found.has(t.ref));
         if (gone.length) await markDropped(db, sink.id, gone, 'What it was about is gone');
-        const spans = [];
+        const spans = new Map<string, unknown[]>();
         for (const run of runs)
-          spans.push(
-            ...runSpans(run, await this.steps(run), {
+          spans.set(
+            run.id,
+            runSpans(run, await this.steps(run), {
               hostNames: o.hostNames,
               maxHostEvents: o.maxHostEvents,
             }),
           );
-        if (spans.length) {
-          const sent = await post(
+        const send = (part: Taken[]) =>
+          post(
             o.endpoint,
             '/v1/traces',
-            tracesPayload(spans, resource),
+            tracesPayload(
+              part.flatMap((t) => spans.get(t.ref) ?? []),
+              resource,
+            ),
             options,
           );
-          if (
-            !(await this.posted(
-              sink,
-              traces.filter((t) => found.has(t.ref)),
-              sent,
-              signal,
-            ))
-          )
-            return false;
-        }
+        const keys = traces.filter((t) => found.has(t.ref));
+        if (keys.length && !(await this.sendRows(sink, keys, send, signal))) return false;
       }
       if (logs.length < AUDIT_BATCH && traces.length < RUN_BATCH) return false;
     }
@@ -626,38 +717,153 @@ export class Streamer {
       .catch(() => ({}));
   }
 
-  /** Marks the rows by how the POST went; false when the destination failed. */
-  private async posted(
+  /**
+   * Sends rows in one request; refused in a way that may be about one of them, in halves, until
+   * the rows refused stand alone. False when the destination takes nothing now: its rows wait.
+   *
+   * A refusal alone does not say whose fault it is (a proxy may answer 400 or 500 to all), so a
+   * row is held against only when the collector took another one since. Until then it waits like
+   * the rest; the next entry that comes settles it, so a bad one cannot hold the queue for ever.
+   */
+  private async sendRows(
     sink: SinkForSending,
-    taken: Taken[],
-    sent: Awaited<ReturnType<typeof post>>,
+    rows: Taken[],
+    send: (part: Taken[]) => ReturnType<typeof post>,
     signal: AbortSignal,
+    quiet: (t: Taken) => boolean = () => false,
   ): Promise<boolean> {
     const db = this.o.db;
-    const keys = taken.map((t) => ({ kind: t.kind, ref: t.ref }));
-    if (sent.ok) {
-      await markSent(db, sink.id, keys);
+    const alone =
+      this.refusedAlone.get(sink.id) ?? new Map<string, { times: number; at: number }>();
+    const keyOf = (t: Taken) => `${t.kind}:${t.ref}`;
+    const refused: { row: Taken; error: string; status?: number }[] = [];
+    // What is still to be sent, the oldest last.
+    const parts: Taken[][] = [rows];
+    let took = false;
+    let requests = 0;
+    const one = async (part: Taken[]) => {
+      requests++;
+      const sent = await send(part);
+      if (!sent.ok) return sent;
+      took = true;
+      for (const t of part) alone.delete(keyOf(t));
+      await markSent(db, sink.id, part);
       await sinkSucceeded(db, sink.id);
-      if (sent.rejected)
-        this.o.log.warn(
-          { sink: sink.id, rejected: sent.rejected },
-          'A collector refused part of a batch',
-        );
-      return true;
+      if (sent.rejected) await this.partlyRefused(sink, sent.rejected, sent.rejectedCount ?? 1);
+      return sent;
+    };
+    /** The destination takes nothing: these rows and all others wait. */
+    const wait = async (error: string) => {
+      const left = [...refused.map((r) => r.row), ...parts.flat()];
+      await this.failed(sink.id, left, error, signal);
+      return false;
+    };
+    while (parts.length && requests < MOST_PARTS) {
+      const part = parts.pop() as Taken[];
+      const sent = await one(part);
+      if (sent.ok) continue;
+      const error = sent.error ?? 'Not sent';
+      if (sent.retry || signal.aborted) {
+        parts.push(part);
+        return wait(error);
+      }
+      if (part.length > 1) {
+        const half = Math.ceil(part.length / 2);
+        parts.push(part.slice(half), part.slice(0, half));
+        continue;
+      }
+      refused.push({
+        row: part[0] as Taken,
+        error,
+        ...(sent.status ? { status: sent.status } : {}),
+      });
+      const newest = parts[0]?.at(-1);
+      if (took || !newest) continue;
+      // Nothing was taken yet: does it take anything? The newest row says, in one request.
+      const probe = await one([newest]);
+      if (!probe.ok) return wait(probe.error ?? error);
+      parts[0] = (parts[0] as Taken[]).slice(0, -1);
+      if (!parts[0].length) parts.shift();
     }
-    const error = sent.error ?? 'Not sent';
-    if (sent.retry || signal.aborted) await this.failed(sink.id, keys, error, signal);
-    else {
-      // A payload the collector refuses is refused again: a bug of ours, kept in the log.
+    // Too many requests for one batch: the rest goes next time.
+    if (parts.length) await markRetry(db, sink.id, parts.flat(), undefined, 0);
+
+    const drop: typeof refused = [];
+    let waits: string | undefined;
+    for (const r of refused) {
+      const key = keyOf(r.row);
+      const before = alone.get(key);
+      const tookSince =
+        took || (!!before && Date.parse(sink.status.lastSuccessAt ?? '') > before.at);
+      const times = (before?.times ?? 0) + (tookSince ? 1 : 0);
+      alone.set(key, { times, at: Date.now() });
+      if (!tookSince) {
+        await markRetry(db, sink.id, [r.row], r.error, 0);
+        waits = r.error;
+      } else if (r.status !== 500 || times > ALONE_AGAIN_MS.length) {
+        alone.delete(key);
+        drop.push(r);
+      } else await markRetry(db, sink.id, [r.row], r.error, ALONE_AGAIN_MS[times - 1] as number);
+    }
+    if (alone.size) this.refusedAlone.set(sink.id, alone);
+    else this.refusedAlone.delete(sink.id);
+    if (drop.length) await this.refusedRows(sink, drop, quiet);
+    if (waits) {
+      await sinkFailed(db, sink.id, waits);
+      return false;
+    }
+    // Its last error, but no failing spell: it takes the others.
+    const last = refused.at(-1);
+    if (last) await sinkFailed(db, sink.id, last.error, new Date(), false, false);
+    return true;
+  }
+
+  /** Rows the collector refuses while it takes others: dropped, counted, and in the audit log. */
+  private async refusedRows(
+    sink: SinkForSending,
+    rows: { row: Taken; error: string; status?: number }[],
+    quiet: (t: Taken) => boolean,
+  ): Promise<void> {
+    for (const { row, error } of rows) {
       this.o.log.error(
-        { sink: sink.id, status: sent.status, why: error },
-        'A collector refused a batch',
+        { sink: sink.id, kind: row.kind, ref: row.ref, why: error },
+        'A collector refused a row: it is dropped',
       );
-      await markDropped(db, sink.id, keys, error);
-      // The collector answers: the rest is tried now, not after a wait.
-      await sinkFailed(db, sink.id, error, new Date(), false);
+      await markDropped(this.o.db, sink.id, [row], error);
     }
-    return false;
+    const told = rows.filter((r) => !quiet(r.row));
+    if (!told.length) return;
+    const refs = (audit: boolean) =>
+      told.filter((r) => (r.row.kind === 'audit') === audit).map((r) => r.row.ref);
+    const [entries, runs] = [refs(true), refs(false)];
+    await recordAudit(this.o.db, {
+      actor: null,
+      source: 'server',
+      action: 'stream.dropped',
+      object: { type: 'stream', id: sink.id, name: sink.name },
+      result: 'failed',
+      detail: {
+        dropped: told.length,
+        why: told.at(-1)?.error ?? '',
+        ...(entries.length ? { entries: entries.slice(0, NAMED_DROPPED) } : {}),
+        ...(runs.length ? { runs: runs.slice(0, NAMED_DROPPED) } : {}),
+      },
+    });
+  }
+
+  /** It took the request and refused some of it, without saying which: counted, and said hourly. */
+  private async partlyRefused(sink: SinkForSending, why: string, dropped: number): Promise<void> {
+    this.o.log.warn({ sink: sink.id, rejected: why }, 'A collector refused part of a batch');
+    await countDropped(this.o.db, sink.id, dropped);
+    if (await claimDroppedNotice(this.o.db, sink.id))
+      await recordAudit(this.o.db, {
+        actor: null,
+        source: 'server',
+        action: 'stream.dropped',
+        object: { type: 'stream', id: sink.id, name: sink.name },
+        result: 'failed',
+        detail: { dropped, why },
+      });
   }
 
   // --- a test from the page

@@ -10,10 +10,10 @@ import type { Schema, WorkspaceInventoryTable } from '../db/schema';
 import { hiddenValues } from '../inventory/mask';
 import type { Logger } from '../log';
 import { revealAll } from '../runs/credentials';
-import { hide } from '../runs/hide';
 import type { Revealed } from '../secrets/credentials';
 import type { MasterKey } from '../secrets/masterKey';
 import { SecretResolver } from '../secrets/providers/resolver';
+import { hideSaid, secretShower } from '../secrets/said';
 import { ANSWER_FORM, answerText } from './answer';
 import { readProblem, sourceFile } from './source';
 import { neededByRuns } from './store';
@@ -30,6 +30,8 @@ class Moved extends Error {}
 
 /** How often the schedule is looked at. */
 const TICK_MS = 60_000;
+/** Reads of the schedule at once: a source that does not answer holds one place, not the others. */
+export const READS_AT_ONCE = 4;
 /** An answer is at most this large. */
 export const ANSWER_MAX_BYTES = 32 * 1024 * 1024;
 
@@ -105,7 +107,10 @@ export class InventoryReads {
     string,
     { now: Promise<ReadOutcome>; next?: Promise<ReadOutcome> }
   >();
-  private ticking = false;
+  /** Those the schedule reads now or next, and what waits for a place. */
+  private readonly taken = new Set<string>();
+  private free = READS_AT_ONCE;
+  private readonly waiting: (() => void)[] = [];
 
   constructor(private readonly deps: ReaderDeps) {}
 
@@ -165,24 +170,38 @@ export class InventoryReads {
     return this.reading.has(id);
   }
 
-  /** Reads the inventories whose time came, one after another. */
+  /** Reads the inventories whose time came, a few at once; a tick before may still be reading. */
   async tick(): Promise<void> {
-    if (this.ticking) return;
-    this.ticking = true;
     try {
       const due = await this.deps.db
         .selectFrom('workspace_inventory')
-        .select('id')
+        .select(['id', 'failed_at'])
         .where('kind', '=', 'dynamic')
         .where('next_read_at', 'is not', null)
         .where('next_read_at', '<=', this.now().toISOString())
         .orderBy('next_read_at')
         .execute();
-      for (const { id } of due) await this.read(id);
+      // Those that failed last time come last: many of them would take every place first.
+      due.sort((a, b) => Number(a.failed_at !== null) - Number(b.failed_at !== null));
+      const more = due.filter(({ id }) => !this.taken.has(id));
+      for (const { id } of more) this.taken.add(id);
+      await Promise.all(more.map(({ id }) => this.inPlace(id)));
     } catch (e) {
       this.deps.log.warn({ err: (e as Error).message }, 'inventory schedule');
+    }
+  }
+
+  /** Reads it when one of the schedule's places is free. */
+  private async inPlace(id: string): Promise<void> {
+    if (this.free > 0) this.free--;
+    else await new Promise<void>((r) => this.waiting.push(r));
+    try {
+      await this.read(id);
     } finally {
-      this.ticking = false;
+      this.taken.delete(id);
+      const next = this.waiting.shift();
+      if (next) next();
+      else this.free++;
     }
   }
 
@@ -239,6 +258,7 @@ export class InventoryReads {
     const every = row.every_minutes ?? 0;
     const next = every > 0 ? new Date(started.getTime() + every * 60_000).toISOString() : null;
     let secrets: string[] = [];
+    let given: string[] = [];
     try {
       const { image, why } = await this.deps.imageFor(row.environment_id);
       if (!image) throw new Error(why ?? 'No image to read it in');
@@ -253,7 +273,8 @@ export class InventoryReads {
         });
         try {
           credentials = await revealAll(db, this.deps.key, ids, resolver);
-          secrets = resolver.hidden();
+          given = resolver.hidden();
+          secrets = [...given];
         } finally {
           await resolver.close();
         }
@@ -266,7 +287,12 @@ export class InventoryReads {
       const out = await this.deps.read({ image, file, text: row.text, script, env });
       if (Buffer.byteLength(out) > ANSWER_MAX_BYTES)
         throw new Error('The answer is larger than 32 MiB');
-      const answer = answerText(out);
+      // The values the credentials keep secret, not an address: a source may give one back as a
+      // variable whose name does not say so. A run gets it; the pages do not show it.
+      const answer = answerText(
+        out,
+        secretShower([...given, ...credentials.flatMap((c) => Object.values(c.secret))]),
+      );
       const kept = await this.keep(row, answer, next, started);
       return { ok: true, ...kept, hosts: answer.hosts, groups: answer.groups };
     } catch (e) {
@@ -274,10 +300,7 @@ export class InventoryReads {
       // Hidden before it is cut: half a secret is one too. AFS-488: those of its text as well.
       const error = shortError(
         readProblem(
-          hide(
-            (e as Error).message,
-            [...secrets, ...hiddenValues(row.text)].filter((v) => v.length >= 4),
-          ),
+          hideSaid((e as Error).message, [...secrets, ...hiddenValues(row.text)]),
           row.text,
         ),
       );

@@ -423,6 +423,17 @@ export async function deleteGroup(db: Db, id: string): Promise<void> {
 }
 
 /** Makes the group's members exactly these people (by id). */
+/** The logins of these people; an id nobody has is left as it is. */
+export async function loginsOf(db: Db, ids: string[]): Promise<string[]> {
+  const rows = await db
+    .selectFrom('user_account')
+    .select(['id', 'login'])
+    .where('id', 'in', ids)
+    .execute();
+  const by = new Map(rows.map((r) => [r.id, r.login]));
+  return [...new Set(ids)].map((id) => by.get(id) ?? id);
+}
+
 export async function setMembers(db: Db, groupId: string, userIds: string[]): Promise<Group> {
   return db.transaction().execute(async (trx) => {
     if (!(await getGroup(trx, groupId))) throw new UserError('not_found', 'No such group');

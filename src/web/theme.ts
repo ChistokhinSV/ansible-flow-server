@@ -36,6 +36,25 @@ export function applyTheme(choice: ThemeChoice): ThemeKind {
   return kindOf(choice);
 }
 
+/** AFS-575: paper is white, so a page is printed in the light colours, whichever it shows. */
+export function lightOnPaper(): void {
+  const root = document.documentElement;
+  let before: string | undefined;
+  let printing = false;
+  window.addEventListener('beforeprint', () => {
+    // Twice in a row: the first one has the page's own.
+    if (!printing) before = root.dataset.theme;
+    printing = true;
+    root.dataset.theme = 'light';
+  });
+  window.addEventListener('afterprint', () => {
+    if (!printing) return;
+    printing = false;
+    if (before === undefined) delete root.dataset.theme;
+    else root.dataset.theme = before;
+  });
+}
+
 /** The next choice when the theme button is pressed: dark, light, as the device, dark. */
 export const nextTheme = (choice: ThemeChoice): ThemeChoice =>
   choice === 'dark' ? 'light' : choice === 'light' ? 'system' : 'dark';

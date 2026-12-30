@@ -7,14 +7,19 @@ import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import { launchFields, parseInput } from '@ansible-flow/core/run/launch';
 import type { Kysely, Selectable } from 'kysely';
 import { changedSettings, forgetChanges, inputSettings, noteChanges } from '../approvals/shapers';
+import { changedKeys } from '../audit/changes';
+import { laterThan, Moved, onNewest, refuseChanged, type Was } from '../changedSince';
 import type { Schema } from '../db/schema';
 import { environmentImage } from '../environments/image';
 import { errorsSentence, type FlowError } from '../flowErrors';
 import { checkFlow } from '../flows';
+import { INVENTORY_FILE, inventoryForLaunch, inventoryFs } from '../inventories/store';
+import { namesIndex } from '../inventory/ansibleNames';
 import { namesWithoutAccess, unknownNames } from '../notify/recipients';
-import type { RunNotify } from '../notify/types';
-import { type Git, refProblem } from '../projects/git';
+import type { RunNotify, Untold } from '../notify/types';
+import { type Git, refProblem, unlessClosed } from '../projects/git';
 import { getProject, getWorkspace, type Project } from '../projects/store';
+import { VarIndexes } from '../projects/vars';
 import type { LastRun } from '../runs/cursor';
 import type { WhereNow } from '../runs/targets';
 import {
@@ -28,7 +33,9 @@ import {
 } from '../runs/targets';
 import type { CredentialKind } from '../secrets/credentials';
 import { KIND_NAME } from '../secrets/kinds';
-import { valueText } from './values';
+import { limitProblem, readHostList, wholeLimit } from './hostNames';
+import { ROUNDED, rounded } from './numbers';
+import { emptyValue, valueText } from './values';
 
 export type RunMode = 'check' | 'real';
 
@@ -112,9 +119,18 @@ export interface LaunchConfig {
    * the image a launch gets now, or why it gets none.
    */
   credentialNames?: string[];
+  /** AFS-572: read by id only: this server has no mail server, so nobody is told by mail. */
+  noMail?: true;
+  /**
+   * AFS-572: read by id only: of `notify.to`, those nobody is told through now, and why. When it is
+   * all of them, whose the run is is told, else the flow's operators, else the administrators.
+   */
+  untold?: Untold[];
   environmentInfo?: { name: string; image?: string; why?: string };
   /** AFS-147: in the list and read by id: the flow is not in the repository any more. */
   flowGone?: string;
+  /** AFS-570: with `flowGone`: the commit its pinned form goes on with, which has the flow. */
+  formGoesOn?: string;
   /** AFS-338: read by id only: where its runs go now, with its targets' workers as they stand. */
   where?: WhereNow;
 }
@@ -159,9 +175,43 @@ export interface LaunchConfigInput {
   controllerPlays?: boolean;
 }
 
+/** What a change can set, all of it: `was` is compared by these. */
+const SETTINGS = Object.keys({
+  name: 1,
+  description: 1,
+  flowFile: 1,
+  gitRef: 1,
+  commit: 1,
+  inventory: 1,
+  inventoryId: 1,
+  eeImage: 1,
+  environment: 1,
+  mode: 1,
+  limit: 1,
+  inputs: 1,
+  credentials: 1,
+  notify: 1,
+  targets: 1,
+  lastResort: 1,
+  requireScenarios: 1,
+  controllerPlays: 1,
+} satisfies Record<keyof LaunchConfigInput, 1>);
+
 type Db = Kysely<Schema>;
 type Row = Selectable<Schema['launch_config']>;
 const now = () => new Date().toISOString();
+/** AFS-572: a change that only turns something off: its flow, broken or gone, has no say in it. */
+function onlyOff(change: Partial<LaunchConfigInput>, current: LaunchConfig): boolean {
+  const changed = changedKeys(change, current, change);
+  return (
+    changed.length > 0 &&
+    changed.every((k) =>
+      k === 'notify'
+        ? change.notify === null
+        : (k === 'requireScenarios' || k === 'controllerPlays') && change[k] === false,
+    )
+  );
+}
 const invalid = (message: string, field?: string, errors?: FlowError[]) =>
   new LaunchError('invalid', message, field, errors);
 export const COMMIT = /^[0-9a-f]{40}$/;
@@ -180,7 +230,7 @@ export async function fullCommit(
   const asked = typed.trim().toLowerCase();
   if (!SHORT_COMMIT.test(asked))
     return { problem: 'A commit is its id: 7 to 40 hex digits, like c300821e56a6.' };
-  const commit = await git.commitOf(projectId, asked).catch(() => undefined);
+  const commit = await git.commitOf(projectId, asked).catch(unlessClosed(undefined));
   // A branch named like the digits is not taken for the commit.
   if (!commit || !COMMIT.test(commit) || !commit.startsWith(asked))
     return { problem: `The repository has no commit ${asked.slice(0, 12)}.` };
@@ -205,6 +255,10 @@ export function pathProblem(path: string): string | undefined {
     : undefined;
 }
 
+/** AFS-568: the server's own copy of the repository cannot give a commit its database names. */
+export const commitGone = (commit: string) =>
+  `This server cannot read commit ${commit.slice(0, 12)}, which its database names: the project's repository on the server lacks it, or cannot be read. That is a fault of the server, not of the flow. The project goes on from the newest commit that is there once a file is saved in it, or its source is looked at`;
+
 /** The flow in a file at a commit, when it is one the server can run; else why not. */
 export async function flowAt(
   git: Git,
@@ -222,7 +276,9 @@ export async function flowAt(
 > {
   if (pathProblem(file) || !/\.flow\.ya?ml$/i.test(file))
     return { problem: 'A flow is a file named *.flow.yaml in the repository' };
-  const bytes = await git.read(projectId, commit, file).catch(() => undefined);
+  const bytes = await git.read(projectId, commit, file).catch(unlessClosed(undefined));
+  // AFS-568: nothing is known of the flow then: it must not read as deleted.
+  if (!bytes && !(await git.hasCommit(projectId, commit))) return { problem: commitGone(commit) };
   if (!bytes) return { problem: `There is no flow ${file} at commit ${commit.slice(0, 12)}` };
   const { summary, doc, errors } = checkFlow(file, bytes.toString('utf8'));
   if (!summary.ok || !doc) return { problem: summary.problem ?? 'Not a flow file' };
@@ -357,6 +413,25 @@ export class LaunchConfigs {
     return project.commit;
   }
 
+  /** Why a limit with a blank or a colon may be one device or more: the inventory says which. */
+  private async limitUnread(
+    limit: string,
+    project: Project,
+    commit: string,
+    of: { inventory?: string; inventoryId?: string },
+  ): Promise<string | undefined> {
+    if (!/[\s:]/.test(limit)) return undefined;
+    const kept = of.inventoryId
+      ? await inventoryForLaunch(this.db, of.inventoryId, project.workspace)
+      : undefined;
+    const names = await (kept
+      ? namesIndex(inventoryFs(kept.text), { inventory: INVENTORY_FILE })
+      : new VarIndexes(this.git).index(project.id, commit, { inventory: of.inventory ?? '' })
+    ).catch(() => undefined);
+    const whole = wholeLimit(limit, names);
+    return 'error' in whole ? whole.error : undefined;
+  }
+
   /**
    * Everything a configuration says, checked against the project as it is now. An environment
    * picked here must have an image, or a build going that will give it one (AFS-170): the launch
@@ -453,8 +528,14 @@ export class LaunchConfigs {
     const mode = input.mode ?? 'check';
     if (mode !== 'check' && mode !== 'real') throw invalid('A run is check or real', 'mode');
     const limit = input.limit?.trim() || undefined;
-    if (limit && (limit.length > 500 || /[\n\r\0]/.test(limit)))
-      throw invalid('A limit is one line of at most 500 characters', 'limit');
+    // As a launch asks. One an earlier version saved stays while nobody changes it: a rename is
+    // not refused for it, its launches and schedules are, and its page says why.
+    if (limit && limit !== current?.limit) {
+      const problem =
+        limitProblem(limit) ??
+        (await this.limitUnread(limit, project, at, { inventory, inventoryId }));
+      if (problem) throw invalid(problem, 'limit');
+    }
 
     // Start values only for inputs the flow has, of the kind the input is, and never a secret.
     const inputs = input.inputs ?? {};
@@ -463,13 +544,27 @@ export class LaunchConfigs {
     );
     for (const [key, value] of doc ? Object.entries(inputs) : []) {
       const field = fields.get(key);
+      // AFS-571: one kept from before the flow changed does not stop a change of the other
+      // settings: its launches are, and its page takes it away or moves it.
+      if (
+        (!field || field.secret) &&
+        flowFile === current?.flowFile &&
+        key in current.inputs &&
+        JSON.stringify(current.inputs[key]) === JSON.stringify(value)
+      )
+        continue;
       if (!field) throw invalid(`The flow has no input ${key.slice(0, 60)}`, key);
       if (field.secret)
         throw invalid(
           `${key} is a secret input: it is not kept as a start value. Store it on the launch form (Store this value), use a credential, or give it at launch`,
           key,
         );
-      const read = parseInput(field.type, valueText(value));
+      if (rounded(value)) throw invalid(`${key}: ${ROUNDED}`, key);
+      const text = valueText(value, field.type);
+      // An empty start value is one: its launches are given it empty.
+      if (!text.trim() && emptyValue(field.type) !== undefined) continue;
+      const read =
+        field.type === 'host_list' ? readHostList(text, undefined) : parseInput(field.type, text);
       if ('error' in read) throw invalid(`${key}: ${read.error}`, key);
     }
 
@@ -503,15 +598,23 @@ export class LaunchConfigs {
       if (input.notify.when !== 'failed' && input.notify.when !== 'ended')
         throw invalid('Runs tell when they fail, or whenever they end', 'notify');
       if (to.length > 20) throw invalid('At most 20 people or groups are told', 'notify');
-      const unknown = await unknownNames(this.db, to);
+      // AFS-572: one it told already and that is gone since does not stop a change of the other
+      // settings: the pages say so beside the name, and who is told in their place.
+      const kept = new Set(current?.notify?.to.map((n) => n.toLowerCase()));
+      const added = to.filter((n) => !kept.has(n.toLowerCase()));
+      const unknown = await unknownNames(this.db, added);
       if (unknown.length)
         throw invalid(`No user or group ${unknown.slice(0, 3).join(', ')}`, 'notify');
       // AFS-145: a run's message says what it did: only to who may see the flow's runs.
-      const outside = await namesWithoutAccess(this.db, to, {
-        workspace: project.workspace,
-        project: project.id,
-        flowFile,
-      });
+      const outside = await namesWithoutAccess(
+        this.db,
+        flowFile === current?.flowFile ? added : to,
+        {
+          workspace: project.workspace,
+          project: project.id,
+          flowFile,
+        },
+      );
       if (outside.length)
         throw invalid(
           `${outside.slice(0, 3).join(', ')}${outside.length > 3 ? ' and others' : ''} ${outside.length === 1 ? 'has' : 'have'} no access to this flow: give a grant first, or leave them out`,
@@ -658,9 +761,39 @@ export class LaunchConfigs {
     change: Partial<LaunchConfigInput>,
     /** AFS-493: who changes it: they do not approve what it then runs unattended. */
     by?: { id: string; login: string },
+    /** AFS-575: the settings the change was made on: refused when one is another by now. */
+    was?: Was,
+  ): Promise<LaunchConfig> {
+    return onNewest(() => this.updateNow(id, change, by, was));
+  }
+
+  /** The whole row is written, so it must still be the one read: else `Moved`, and once more. */
+  private async updateNow(
+    id: string,
+    change: Partial<LaunchConfigInput>,
+    by?: { id: string; login: string },
+    seen?: Was,
   ): Promise<LaunchConfig> {
     const current = await this.get(id);
     if (!current) throw new LaunchError('not_found', 'No such operation');
+    refuseChanged(
+      'The operation',
+      seen,
+      current,
+      SETTINGS,
+      (field, value) =>
+        field === 'targets' && Array.isArray(value)
+          ? value.map((t) => ({ ...t, workerName: undefined }))
+          : value,
+      // Naming one kind of inventory lets go of the other (below).
+      {
+        ...change,
+        ...(change.inventoryId && change.inventory === undefined ? { inventory: null } : {}),
+        ...(change.inventory?.trim() && change.inventoryId === undefined
+          ? { inventoryId: null }
+          : {}),
+      },
+    );
     const project = await getProject(this.db, current.project);
     if (!project) throw new LaunchError('not_found', 'No such project');
     const merged: LaunchConfigInput = {
@@ -697,12 +830,19 @@ export class LaunchConfigs {
       requireScenarios: change.requireScenarios ?? !!current.requireScenarios,
       controllerPlays: change.controllerPlays ?? !!current.controllerPlays,
     };
-    const { credentials, ...columns } = await this.checked(
-      project,
-      merged,
-      current.environment,
-      current,
-    );
+    const {
+      credentials,
+      ...columns
+    }: Partial<Awaited<ReturnType<LaunchConfigs['checked']>>> & {
+      credentials: string[];
+    } = onlyOff(change, current)
+      ? {
+          credentials: current.credentials,
+          ...(change.requireScenarios === false ? { require_scenarios: 0 } : {}),
+          ...(change.controllerPlays === false ? { controller_plays: 0 } : {}),
+          ...(change.notify === null ? { notify_json: null } : {}),
+        }
+      : await this.checked(project, merged, current.environment, current);
     try {
       await this.db.transaction().execute(async (trx) => {
         const was = await trx
@@ -710,11 +850,13 @@ export class LaunchConfigs {
           .selectAll()
           .where('id', '=', id)
           .executeTakeFirst();
-        await trx
+        const done = await trx
           .updateTable('launch_config')
-          .set({ ...columns, updated_at: now() })
+          .set({ ...columns, updated_at: laterThan(current.updatedAt) })
           .where('id', '=', id)
-          .execute();
+          .where('updated_at', '=', current.updatedAt)
+          .executeTakeFirst();
+        if (was && Number(done.numUpdatedRows) !== 1) throw new Moved();
         await this.write(id, credentials, trx);
         const { name: _name, description: _said, notify_json: _told, ...runs } = columns;
         const { inputs_json, ...rest } = runs;
@@ -725,10 +867,14 @@ export class LaunchConfigs {
             changedSettings(
               {
                 ...Object.fromEntries(Object.keys(rest).map((k) => [k, was[k as keyof Row]])),
-                ...inputSettings(was.inputs_json),
+                ...(inputs_json === undefined ? {} : inputSettings(was.inputs_json)),
                 credentials: current.credentials,
               },
-              { ...rest, ...inputSettings(inputs_json), credentials },
+              {
+                ...rest,
+                ...(inputs_json === undefined ? {} : inputSettings(inputs_json)),
+                credentials,
+              },
             ),
             by,
           );

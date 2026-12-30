@@ -14,7 +14,11 @@ import { createToken } from '../../src/server/auth/tokens';
 import { createUser } from '../../src/server/auth/users';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
-import { restoreMasked, WorkspaceInventories } from '../../src/server/inventories/store';
+import {
+  modelOfText,
+  restoreMasked,
+  WorkspaceInventories,
+} from '../../src/server/inventories/store';
 import { LaunchConfigs } from '../../src/server/launch/configs';
 import { createLogger } from '../../src/server/log';
 import { Git } from '../../src/server/projects/git';
@@ -172,6 +176,63 @@ describe('workspace inventories', () => {
     );
   });
 
+  it('AFS-569: a text over a colleague’s version: Check and the note say what it undoes', async () => {
+    const lab = (address: string) => `all:\n  hosts:\n    fw-01: { ansible_host: ${address} }\n`;
+    const made = await call('POST', `/workspaces/${workspace}/inventories`, {
+      name: 'Undone',
+      text: lab('192.0.2.10'),
+    });
+    const at = `/inventories/${made.json.id}`;
+    const theirs = await call('POST', `${at}/changes`, { base: 1, text: lab('192.0.2.77') });
+    expect(theirs.json.lines).toEqual([
+      'Change ansible_host of fw-01 from 192.0.2.10 to 192.0.2.77.',
+    ]);
+    const mine = { base: 2, begun: 1, text: `${lab('192.0.2.10')}    fw-02: {}\n` };
+    const undoes =
+      'Change ansible_host of fw-01 from 192.0.2.77 to 192.0.2.10: this undoes what was saved after version 1.';
+    const checked = await call('POST', `${at}/changes`, { ...mine, preview: true });
+    expect(checked.json.lines).toEqual([undoes, 'Add host fw-02.']);
+    const saved = await call('POST', `${at}/changes`, mine);
+    expect(saved.json.lines).toEqual([undoes, 'Add host fw-02.']);
+    expect((await call('GET', `${at}/versions`)).json[0].note).toBe(`${undoes} Add host fw-02.`);
+  });
+
+  it('AFS-575: the same change once more, its answer lost, is saved; another one is refused', async () => {
+    const lab = 'all:\n  hosts:\n    fw-01: { ansible_password: fictional-one }\n';
+    const made = await call('POST', `/workspaces/${workspace}/inventories`, {
+      name: 'Lost answer',
+      text: lab,
+    });
+    const at = `/inventories/${made.json.id}`;
+    // With a hidden value kept, and one typed.
+    const shown = (await call('GET', at)).json.text as string;
+    const text = `${shown}    fw-02: { ansible_password: fictional-two }\n`;
+    expect((await call('POST', `${at}/changes`, { base: 1, text })).status).toBe(201);
+    const again = await call('POST', `${at}/changes`, { base: 1, text });
+    expect([again.status, again.json.unchanged, again.json.inventory?.version]).toEqual([
+      200,
+      true,
+      2,
+    ]);
+    const asked = await call('POST', `${at}/changes`, { base: 1, text, preview: true });
+    expect([asked.status, asked.json.base, asked.json.lines]).toEqual([200, 2, []]);
+    const other = text.replace('fictional-two', 'fictional-three');
+    expect((await call('POST', `${at}/changes`, { base: 1, text: other })).status).toBe(409);
+
+    const ops = [{ op: 'add_host', host: 'fw-03', group: 'edge' }];
+    const grown = [{ op: 'add_group', group: 'edge' }, ...ops];
+    expect((await call('POST', `${at}/changes`, { base: 2, ops: grown })).status).toBe(201);
+    const once = await call('POST', `${at}/changes`, { base: 2, ops: grown });
+    expect([once.status, once.json.inventory?.version]).toEqual([200, 3]);
+    expect((await call('POST', `${at}/changes`, { base: 2, ops })).status).toBe(409);
+
+    const { updatedAt } = (await call('GET', at)).json.inventory;
+    const name = { name: 'Lost answers', updatedAt };
+    expect((await call('PATCH', at, name)).status).toBe(200);
+    expect((await call('PATCH', at, name)).status).toBe(200);
+    expect((await call('PATCH', at, { ...name, description: 'Mine' })).status).toBe(409);
+  });
+
   it('saves text shown masked without losing the hidden value', async () => {
     const shown = (await call('GET', `/inventories/${inventory}`)).json.text as string;
     const edited = shown.replace('fw-01: {}', 'fw-01: {}\n        fw-02: {}');
@@ -261,6 +322,23 @@ describe('workspace inventories', () => {
     said.push(JSON.stringify(audit));
     expect(said.filter((t) => t.includes('leak'))).toEqual([]);
     expect((await call('DELETE', `/inventories/${id}`)).status).toBe(200);
+  });
+
+  it('AFS-569: a large inventory is read once per version, not for each request', async () => {
+    const text = (n: number) =>
+      `all:\n  hosts:\n${Array.from({ length: n }, (_, i) => `    sw-${i}:\n      site: a\n`).join('')}`;
+    const store = new WorkspaceInventories(db());
+    const made = await store.create(workspace, { name: 'Large', text: text(3000) }, 'dana');
+    const reads = [await store.read(made.id), await store.read(made.id)];
+    expect(reads.map((r) => [r.model.hosts.length, r.inventory.hosts])).toEqual([
+      [3000, 3000],
+      [3000, 3000],
+    ]);
+    // The very list of the first request: nothing was parsed again.
+    expect(reads[1]?.model.hosts).toBe(reads[0]?.model.hosts);
+    await store.save(made.id, { base: 1, text: text(5) }, 'dana');
+    expect((await store.read(made.id)).model.hosts).toHaveLength(5);
+    await store.delete(made.id);
   });
 
   it('shows a script only to who may change it', async () => {

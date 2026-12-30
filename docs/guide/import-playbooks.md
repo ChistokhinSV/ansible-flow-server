@@ -56,6 +56,9 @@ A playbook or role file that is not UTF-8 text is refused by name when the flow 
 lose characters, here and everywhere a flow is made of it (an empty flow's start, **Expand into
 Subflow**, the AWX import): save the file as UTF-8 first.
 
+A playbook with a `vars_prompt` that has no default needs a flow input of that name: nobody can
+answer a prompt in a run, so a launch without a value for it is refused and names the prompt.
+
 Runs search the repository's top-level `roles/` and `collections/` folders, so a standard layout
 needs no `ansible.cfg` for them; an `ansible.cfg` that names its own paths still wins.
 
@@ -94,8 +97,8 @@ operation, and after the branch moved, works this out again:
   of the playbook on other hosts skips them. None left: the launch is refused.
 - **A pick that only partly survives** (a name the inventory does not have, a device outside the
   limit) is named, and you confirm: "Run on 1 device: fw-01? Not on fw-07 (not in hosts.yml)."
-  Through the API, send `devices` with exactly the devices that remain. A schedule or a signed link
-  has nobody to confirm, so it is refused.
+  Through the API, send `devices` with the devices that remain (or fewer of them). A schedule or a
+  signed link has nobody to confirm, so it is refused.
 - **The controller is a separate permission.** A play on `localhost`, a task delegated to it or a
   `local_action` runs only when the operation's **Its playbooks may work on the controller** is on;
   otherwise the launch is refused and names the file and line. Work on the controller is never
@@ -176,8 +179,13 @@ four steps:
    - **Start values** from the extra variables; secret-looking names are left out and listed.
    - **Image**: the workspace's environment with AWX's execution environment image, else that image
      by name.
-   - **Schedules**: "every Saturday at 02:00, Europe/Berlin", made **turned off**. A rule the
-     server's schedules cannot say ("every second Tuesday") is not imported, and is listed.
+   - **Schedules**: "every Saturday at 02:00, Europe/Berlin", made **turned off**, with the
+     variables AWX gives them that are inputs of the flow. A schedule with a limit of its own gets
+     an operation of its own with that limit, and one AWX runs as a check gets one that stays in
+     Check. One that runs only some tags, or on another inventory or branch than its template, is
+     not made but listed: a schedule here would run the whole flow. Secret-looking variables, those the flow has no input
+     for, and a rule the server's schedules cannot say ("every second Tuesday") are left out and
+     listed.
    - **Into a new branch**: `awx-import-<date>` (`awx-import-<date>-2` and on when that branch
      exists), made from the project's branch. You can change its name; it is never the project's
      branch, and a name that is a branch already, one git does not allow (`bad name..`), or none,

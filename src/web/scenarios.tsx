@@ -114,11 +114,15 @@ export function VerdictTag({
 
 /** Reads `reload` again while `going`, every few seconds: a check's results come as they end. */
 export function usePollWhile(going: boolean, reload: () => void, ms = SCENARIO_POLL_MS) {
+  // The timer outlives a redraw: started anew at each one, a page that redraws more often than
+  // `ms` never read again, and kept saying "being checked" (AFS-575).
+  const latest = useRef(reload);
+  latest.current = reload;
   useEffect(() => {
     if (!going) return;
-    const timer = setTimeout(reload, ms);
-    return () => clearTimeout(timer);
-  });
+    const timer = setInterval(() => latest.current(), ms);
+    return () => clearInterval(timer);
+  }, [going, ms]);
 }
 
 /** How long a commit that came while the page was open is read again for its check to show. */
@@ -156,6 +160,7 @@ export async function runCheck(
     return {
       ok: true,
       commit: done.check.commit,
+      check: { id: done.check.id, at: done.check.at },
       ...(done.job ? { job: done.job } : {}),
       // AFS-359 R1E4-7: a check that reuses a verdict ends at once: said so, else nothing seemed
       // to happen.
@@ -174,6 +179,8 @@ export interface CheckSaid {
   words: string;
   /** The commit checked. */
   commit?: string;
+  /** The check asked, and when it was made: a reading of an earlier one says nothing of it. */
+  check?: { id: string; at: string };
   /** The job that checks it in Ansible: the words go stale once it ends. */
   job?: string;
 }
@@ -181,13 +188,16 @@ export interface CheckSaid {
 /**
  * The words about a check asked here, as they stand now: "being checked in Ansible now" gives way
  * to the verdict once the check ended (AFS-358 R1E3-5: the line kept saying it after the link
- * beside it read "passed 2 of 2").
+ * beside it read "passed 2 of 2"). A reading from before this check was made still has the commit's
+ * earlier check, with that one's verdict: it is not what came of this one.
  */
 export function checkWords(
   said: CheckSaid,
   now: Pick<FlowScenarios, 'commit' | 'words' | 'check'> | undefined,
 ): string {
   if (!said.job || !now?.check || now.commit !== said.commit || checking(now.check.state))
+    return said.words;
+  if (said.check && now.check.id !== said.check.id && !(now.check.at > said.check.at))
     return said.words;
   return `Scenarios at ${now.commit.slice(0, 7)}: ${now.words}.`;
 }
@@ -490,6 +500,7 @@ export function LaunchScenarios({
   mayRun,
   changed = 0,
   onBlocked,
+  onRead,
 }: {
   project: string;
   flow: string;
@@ -505,12 +516,16 @@ export function LaunchScenarios({
    * changes, so the form need not ask "Run … for real?" to be refused after.
    */
   onBlocked?(blocked: boolean): void;
+  /** Each reading: what the page says elsewhere of a check it asked follows it. */
+  onRead?(now: FlowScenarios): void;
 }) {
-  const [asked, setAsked] = useState(0);
-  const now = useLoad(
-    () => api.scenarios(project, flow, { commit }),
-    [project, flow, commit, asked, changed],
-  );
+  const now = useLoad(() => api.scenarios(project, flow, { commit }), [project, flow, commit]);
+  // Read again as the same thing: a reading that fails then keeps the line and is asked again, else
+  // the page would miss how the check ended.
+  const { reload } = now;
+  useEffect(() => {
+    if (changed) reload();
+  }, [changed, reload]);
   usePollWhile(checking(now.data?.check?.state), now.poll);
   const [said, setSaid] = useState<CheckSaid>();
   const [busy, setBusy] = useState(false);
@@ -518,6 +533,11 @@ export function LaunchScenarios({
   const blockedNow = required && !!now.data && now.data.verdict !== 'passed';
   const tell = useRef(onBlocked);
   tell.current = onBlocked;
+  const read = useRef(onRead);
+  read.current = onRead;
+  useEffect(() => {
+    if (now.data) read.current?.(now.data);
+  }, [now.data]);
   useEffect(() => {
     if (now.data) tell.current?.(blockedNow);
   }, [blockedNow, now.data]);
@@ -560,7 +580,7 @@ export function LaunchScenarios({
                 const done = await runCheck(project, flow, commit);
                 setBusy(false);
                 setSaid(done);
-                setAsked((n) => n + 1);
+                reload();
               }}
             >
               {busy ? 'Checking…' : 'Run scenarios'}

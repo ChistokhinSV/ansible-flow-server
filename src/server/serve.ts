@@ -11,16 +11,20 @@ import { fileURLToPath } from 'node:url';
 import { buildModel } from '@ansible-flow/core/flow/model';
 import { buildApp } from './app';
 import { resumeDecided, timeOutDue } from './approvals/gates';
+import { notHere } from './approvals/notHere';
 import { auditStream, pruneAudit, recordAudit } from './audit/store';
 import { DirectorySync, LdapSignIn } from './auth/ldap/ldap';
 import { sweepSessions } from './auth/sessions';
 import { setupAddress, setupCode } from './auth/setup';
 import { sweepTokens } from './auth/tokens';
 import { prunePreviews } from './awx/imports';
+import { checkStartBefore, wrongKey } from './beforeUpgrade';
 import { type Config, publicHost, withoutPassword } from './config';
 import { openDatabase, SERVER_NAME } from './db/database';
 import { migrate } from './db/migrations';
+import { atLeisure } from './db/queryWatch';
 import { instanceId } from './db/settings';
+import { WorkHold } from './db/workHold';
 import { Environments } from './environments/environments';
 import { type Galaxy, galaxyClient } from './environments/galaxy';
 import { serverDefault } from './environments/serverDefault';
@@ -37,6 +41,8 @@ import { smtpForSending, webhookKey } from './notify/settings';
 import { Metrics } from './ops/metrics';
 import { settleRestored, unfinishedRestore } from './ops/restored';
 import { Git } from './projects/git';
+import { Packer } from './projects/pack';
+import { listProjects } from './projects/store';
 import { ProjectSync } from './projects/sync';
 import { lostReportOf } from './runs/contactRoutes';
 import { Executor, outputFileOf } from './runs/executor';
@@ -49,6 +55,7 @@ import { ScenarioChecks } from './scenarios/checks';
 import { Schedules } from './schedules/schedules';
 import { checkKey, gitAuthOf, reveal } from './secrets/credentials';
 import { SealError } from './secrets/crypto';
+import { bindUsed } from './secrets/gitBinding';
 import { loadMasterKey, type MasterKey } from './secrets/masterKey';
 import { SecretResolver } from './secrets/providers/resolver';
 import { type Env, ServerSettings, type StartProbe } from './settings/settings';
@@ -230,11 +237,18 @@ async function startHeld(
 
   // AFS-200: the database before the rest, for the settings saved in the pages: they apply over
   // the environment's defaults (the environment wins), and those saved for a restart apply now.
-  const database = openDatabase(given.database, SERVER_NAME);
+  const database = openDatabase(given.database, SERVER_NAME, {});
   let settings: ServerSettings;
   try {
     await database.ping();
-    const applied = await migrate(database.db as never);
+    const applied = await atLeisure(() =>
+      migrate(database.db as never, {
+        waiting: () =>
+          log.info('Another server or command is changing the database: waiting until it is done'),
+        before: (db, applied) =>
+          checkStartBefore(given, options.env ?? {}, db as never, applied, startProbe),
+      }),
+    );
     log.info(
       {
         kind: database.kind,
@@ -247,7 +261,7 @@ async function startHeld(
       'Database ready',
     );
     // AFS-474: before anything takes work from the database: after a restore, the backup's is held.
-    await settleRestored(database.db, log);
+    await atLeisure(() => settleRestored(database.db, log));
     settings = await ServerSettings.start({
       db: database.db,
       env: options.env ?? {},
@@ -306,6 +320,11 @@ async function startHeld(
     warnOfExpiry();
   }
 
+  // A PostgreSQL database can be reached by a second server; a SQLite file is in the data folder.
+  const work =
+    database.kind === 'postgres' ? new WorkHold(database.db, given.dataDir, log) : undefined;
+  const holds = () => work?.holds !== false;
+  let takingOver: Promise<void> | undefined;
   let app: ReturnType<typeof buildApp> | undefined;
   let redirect: Server | undefined;
   let unwatch: (() => void) | undefined;
@@ -319,6 +338,7 @@ async function startHeld(
   let inventoryReads: InventoryReads | undefined;
   let metrics: Metrics | undefined;
   let retention: NodeJS.Timeout | undefined;
+  let packer: Packer | undefined;
   let stopPruning: () => Promise<unknown> = async () => undefined;
   const hub = new RunHub();
   let projects: ProjectSync | undefined;
@@ -327,6 +347,7 @@ async function startHeld(
       reposDir: join(config.dataDir, 'repos'),
       workDir: join(config.dataDir, 'work'),
       allowLocal: config.gitLocal,
+      ...(work ? { notChanging: () => work.notChanging() } : {}),
       // With authorities of the network's own (AFS_CA_FILE), git is given all the server trusts.
       ...(config.caFile ? { caBundle: tls.getCACertificates('default').join('\n') } : {}),
       // AFS-60: an SSH host seen for the first time is trusted (its key kept): said and audited.
@@ -349,12 +370,11 @@ async function startHeld(
     try {
       await checkKey(database.db, masterKey);
     } catch (e) {
-      if (e instanceof SealError)
-        throw new Error(
-          `The master key is not the one this database's secrets were sealed with. ${e.message}. Give the server the right key (AFS_MASTER_KEY or AFS_MASTER_KEY_FILE).`,
-        );
+      if (e instanceof SealError) throw new Error(wrongKey(e));
       throw e;
     }
+    const bound = await bindUsed(database.db);
+    if (bound) log.info({ credentials: bound }, 'Git credentials are bound to their servers');
     // AFS-200: secret settings saved in the pages (the metrics token) open with the key.
     settings.openSecrets(masterKey);
     if (masterKey.source === 'generated')
@@ -560,6 +580,7 @@ async function startHeld(
           : {}),
       };
     };
+    notify.notHere = async (gate) => (await notHere({ git, queue: runs }, gate)) ?? [];
     runs.onLost = (id, why, by) => {
       const at = new Date().toISOString().slice(11, 16);
       said(
@@ -583,6 +604,7 @@ async function startHeld(
     if (served) notify.certificate(served.info);
     // A worker that stops answering lets its runs go: back to the queue, or lost (runs/queue.ts).
     leases = setInterval(() => {
+      if (!holds()) return;
       // AFS-28: approvals whose time ran out time out, and their runs go on.
       void timeOutDue(database.db, runs, new Date(), (run, gate) =>
         notify.approvalDecided(run, gate),
@@ -630,10 +652,6 @@ async function startHeld(
       );
     }, 15_000);
     leases.unref();
-    // AFS-517: lost runs an earlier version counted without the devices nobody heard of.
-    void recountLost({ db, git, queue: runs }).catch((e) =>
-      log.warn({ err: e }, 'The hosts of earlier lost runs were not counted again'),
-    );
     projects = new ProjectSync(db, git, log, async (project) => {
       if (!project.gitCredential) return undefined;
       // AFS-241: a part taken from a secret provider is read for this fetch only; what the
@@ -647,6 +665,7 @@ async function startHeld(
         await resolver.close();
       }
     });
+    projects.lost.onLost = (project, lost, waits) => notify.commitsLost(project, lost, waits);
     projects.onNewCommit = (project, commit) => scenarios.onNewCommit(project, commit);
     schedules = new Schedules({
       db,
@@ -654,9 +673,9 @@ async function startHeld(
       sync: projects,
       queue: runs,
       log,
+      mayFire: holds,
       scenarios,
-      scenariosRefused: (schedule, why, commit, page) =>
-        notify.scheduleRefused(schedule, why, commit, page),
+      notLaunched: (told) => notify.notLaunched(told),
     });
     // AFS-37: what Prometheus reads; the certificate in use changes when one is installed.
     metrics = new Metrics({
@@ -740,6 +759,7 @@ async function startHeld(
       readiness: {
         dataDir: config.dataDir,
         engine: () => executor?.engineName,
+        works: holds,
         get minFreeBytes() {
           return (config.minFreeMb ?? 1024) * 1024 * 1024;
         },
@@ -888,7 +908,8 @@ async function startHeld(
         },
       },
     );
-    runs.builtInWaits = () => executor?.notTaking;
+    runs.builtInWaits = () => work?.notTaking ?? executor?.notTaking;
+    runs.mayTake = holds;
     // AFS-31: directories bring their people in step on their own schedule (and disable those
     // they no longer have, signed in or not).
     directories = new DirectorySync(
@@ -905,7 +926,8 @@ async function startHeld(
       void work.finally(() => pruning.delete(work));
     };
     stopPruning = () => Promise.allSettled([...pruning]);
-    const prune = () => {
+    const pruneAll = () => {
+      if (!holds()) return;
       track(
         pruneAudit(database.db, config.auditKeepDays).then(
           (n) => {
@@ -971,8 +993,25 @@ async function startHeld(
         ),
       );
     };
-    prune();
-    retention = setInterval(prune, 60 * 60 * 1000);
+    const prune = () => atLeisure(async () => pruneAll());
+    // AFS-568: repositories grow by some small files a save.
+    packer = projects && new Packer(git, projects, log);
+    let packing: Promise<unknown> | undefined;
+    const pack = () => {
+      packing ??= listProjects(database.db)
+        .then((all) => packer?.tidy(all))
+        .catch((e) => log.error({ err: e }, 'Packing the repositories failed'))
+        .finally(() => {
+          packing = undefined;
+        });
+    };
+    retention = setInterval(
+      () => {
+        void prune();
+        pack();
+      },
+      60 * 60 * 1000,
+    );
     retention.unref();
 
     let reloadCertificate: (() => boolean) | undefined;
@@ -1032,17 +1071,36 @@ async function startHeld(
     // AFS-512: work is taken last, after all that can stop this start (a port that is taken, a
     // folder that cannot be read): a start that fails must not use up a waiting run or a schedule,
     // and with a restart policy one after the other.
-    await environments.start();
-    // From now on the projects' sources are looked at when they are due.
-    projects.start();
-    // Runs are taken when a container engine answers.
-    await executor.start();
-    // AFS-34: schedules fire from here: due ones are looked for every half minute.
-    schedules.start();
-    inventoryReads.start();
-    directories.start();
-
     let stopping: Promise<void> | undefined;
+    const parts = { environments, projects, executor, schedules, inventoryReads, directories };
+    const takeWork = async () => {
+      // AFS-517: lost runs an earlier version counted without the devices nobody heard of.
+      void atLeisure(() => recountLost({ db, git, queue: runs })).catch((e) =>
+        log.warn({ err: e }, 'The hosts of earlier lost runs were not counted again'),
+      );
+      void prune();
+      await parts.environments.start();
+      // From now on the projects' sources are looked at when they are due.
+      parts.projects.start();
+      // Runs are taken when a container engine answers.
+      await parts.executor.start();
+      if (stopping) return;
+      // AFS-34: schedules fire from here: due ones are looked for every half minute.
+      parts.schedules.start();
+      parts.inventoryReads.start();
+      parts.directories.start();
+    };
+    await work?.start();
+    if (holds()) await takeWork();
+    else if (work)
+      work.onHeld = () => {
+        // Once: what is started stays, and takes nothing while the work is not this server's.
+        if (stopping || takingOver) return;
+        takingOver = takeWork().catch((e) =>
+          log.error({ err: e }, 'Taking over the work of the database failed: restart this server'),
+        );
+      };
+
     return {
       url,
       ...(redirectUrl ? { redirectUrl } : {}),
@@ -1057,8 +1115,10 @@ async function startHeld(
           clearInterval(sweep);
           clearInterval(leases);
           clearInterval(retention);
+          packer?.stop();
           redirect?.close();
           redirect?.closeAllConnections();
+          await takingOver;
           // A fetch that is going is waited for: a mirror is not left half written.
           directories?.stop();
           await schedules?.stop();
@@ -1071,6 +1131,7 @@ async function startHeld(
           // Messages being written or sent are finished; the rest wait in the outbox.
           await notifier?.stop();
           await streamer?.stop();
+          await work?.stop();
           await database.close();
           log.info('Stopped');
         })();
@@ -1083,6 +1144,7 @@ async function startHeld(
     clearInterval(sweep);
     clearInterval(leases);
     clearInterval(retention);
+    packer?.stop();
     redirect?.close();
     directories?.stop();
     await schedules?.stop().catch(() => undefined);
@@ -1093,6 +1155,7 @@ async function startHeld(
     await stopPruning();
     await notifier?.stop().catch(() => undefined);
     await streamer?.stop().catch(() => undefined);
+    await work?.stop();
     await database.close().catch(() => undefined);
     throw e;
   }

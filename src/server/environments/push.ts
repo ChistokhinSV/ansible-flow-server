@@ -6,6 +6,7 @@
 import { mkdir, rm } from 'node:fs/promises';
 import type { Engine } from '../runs/executor';
 import { loginArgs, registryHost, withSignInFolder } from '../runs/registry';
+import { hideSaid } from '../secrets/said';
 import type { Runner } from './environments';
 
 export interface PushSignIn {
@@ -79,8 +80,7 @@ export type PushResult = { image: string; digest?: string } | { image: string; e
 /** Tags and pushes the image. Never throws for what the engine or registry said: the result does. */
 export async function pushImage(o: PushOptions): Promise<PushResult> {
   const target = pushedName(o.registry, o.image);
-  const secret = o.signIn?.password;
-  const mask = (text: string) => (secret ? text.split(secret).join('***') : text);
+  const mask = (text: string) => hideSaid(text, [o.signIn?.password]);
   const log = (text: string) => o.log(mask(text));
   const failed = (why: string) => {
     const error = mask(why);

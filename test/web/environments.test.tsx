@@ -251,6 +251,32 @@ describe('execution environments', () => {
     vi.restoreAllMocks();
   });
 
+  it('an image named only: the first pull has none before it, and Delete leaves the image (AFS-575)', async () => {
+    const image = 'quay.io/example/ee:1';
+    const pulling = { ...env.latest, state: 'building', image: undefined, endedAt: undefined };
+    routes = {
+      'GET /session': () => ({ body: rita }),
+      'GET /workspaces/net': () => ({ body: { ...net, level: 'rw' } }),
+      'GET /environments/e1': () => ({
+        body: {
+          ...env,
+          kind: 'image',
+          image,
+          current: image,
+          spec: undefined,
+          latest: pulling,
+        } as object,
+      }),
+      'GET /environments/e1/builds': () => ({ body: [pulling] }),
+    };
+    open('/w/net/environments/e1');
+    expect((await screen.findByText(/^Pull 1 is pulling/)).textContent).toContain(
+      'A run that starts before it is done pulls the image itself.',
+    );
+    expect(screen.getByText(/the image stays where it is/)).toBeTruthy();
+    expect(screen.queryByText(/their images go with it/)).toBeNull();
+  });
+
   it('ro reads and changes nothing', async () => {
     routes = {
       'GET /session': () => ({ body: rita }),

@@ -65,10 +65,11 @@ MCP, the Ansible collection, certificates, the audit log and operations.
 ## Versions
 
 The server is built on the designer's packages (`@ansible-flow/*`) of one version and serves the
-designer's canvas of that version. The major versions go together: server 1.x reads and runs the
-flows of designer 1.x. `GET /api/v1/meta` says which designer the server carries (see
+designer's canvas of that version. The major versions go together: server 2.x goes with
+designer 2.x. `GET /api/meta` says which designer the server carries (see
 [Compatibility with the designer](docs/guide/install.md#compatibility-with-the-designer)).
-What changed in each release is in the [changelog](CHANGELOG.md).
+What changed in each release is in the [changelog](CHANGELOG.md). Coming from 1.3, follow
+[Upgrading from 1.3](docs/guide/upgrading.md).
 
 ## Development
 

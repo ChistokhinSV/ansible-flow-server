@@ -40,6 +40,7 @@ const deliveryOf = (row: Row): Delivery => {
     recipient: row.recipient,
     target: shownTarget(row.channel, row.target),
     subject: message.subject,
+    ...(message.why ? { why: message.why } : {}),
     ...(row.run_id ? { run: row.run_id } : {}),
     status: row.status as DeliveryStatus,
     attempts: row.attempts,
@@ -63,7 +64,14 @@ export interface Outgoing {
  */
 export async function enqueue(
   db: Db,
-  event: { kind: EventKind; message: Message; run?: string; dedupe?: string },
+  event: {
+    kind: EventKind;
+    message: Message;
+    run?: string;
+    dedupe?: string;
+    /** AFS-572: nobody can be told: kept in the log as not sent, with why. */
+    untold?: string;
+  },
   to: Outgoing[],
   now = new Date(),
 ): Promise<string[]> {
@@ -83,10 +91,10 @@ export async function enqueue(
         message_json: JSON.stringify(event.message),
         run_id: event.run ?? null,
         dedupe: event.dedupe ? `${event.dedupe}|${place.channel}|${place.target}` : null,
-        status: 'pending',
+        status: event.untold ? 'failed' : 'pending',
         attempts: 0,
         next_at: now.toISOString(),
-        last_error: null,
+        last_error: event.untold?.slice(0, 500) ?? null,
         created_at: now.toISOString(),
         sent_at: null,
       })
@@ -215,6 +223,8 @@ export async function retryNow(db: Db, id: string, now = new Date()): Promise<bo
     .set({ status: 'pending', attempts: 0, next_at: now.toISOString() })
     .where('id', '=', id)
     .where('status', '=', 'failed')
+    // One nobody could be told of has nowhere to go.
+    .where('target', '!=', '')
     .executeTakeFirst();
   return Number(done.numUpdatedRows) > 0;
 }
@@ -223,7 +233,7 @@ export interface DeliveryFilter {
   status?: DeliveryStatus;
   event?: EventKind;
   run?: string;
-  /** Newer first; made before this time: the next page. */
+  /** Newer first; the messages after the one a cursor names (`deliveryCursor`), or made before a time. */
   before?: string;
   limit?: number;
 }
@@ -233,7 +243,23 @@ export async function listDeliveries(db: Db, filter: DeliveryFilter = {}): Promi
   if (filter.status) query = query.where('status', '=', filter.status);
   if (filter.event) query = query.where('event', '=', filter.event);
   if (filter.run) query = query.where('run_id', '=', filter.run);
-  if (filter.before) query = query.where('created_at', '<', filter.before);
+  if (filter.before) {
+    // All messages of one event are of one time: a time alone cannot say where a page ended.
+    const comma = filter.before.indexOf(',');
+    const at = comma < 0 ? filter.before : filter.before.slice(0, comma);
+    query =
+      comma < 0
+        ? query.where('created_at', '<', at)
+        : query.where((eb) =>
+            eb.or([
+              eb('created_at', '<', at),
+              eb.and([
+                eb('created_at', '=', at),
+                eb('id', '<', (filter.before as string).slice(comma + 1)),
+              ]),
+            ]),
+          );
+  }
   const rows = await query
     .orderBy('created_at', 'desc')
     .orderBy('id', 'desc')

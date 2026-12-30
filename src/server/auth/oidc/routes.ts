@@ -5,9 +5,11 @@
 //   /api/v1/admin/oidc-providers[/:id]         administrators: list, add, change, remove
 //   POST /api/v1/admin/oidc-providers/:id/test whether the provider answers its discovery
 //   GET/PUT /api/v1/admin/sign-in              who may sign in with a password here
+
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
 import { recordAudit } from '../../audit/store';
+import { refuseChanged, WAS, type Was } from '../../changedSince';
 import type { Schema } from '../../db/schema';
 import { getSetting, setSetting } from '../../db/settings';
 import type { Logger } from '../../log';
@@ -242,19 +244,30 @@ export function registerOidc(
     }),
   );
 
-  app.patch<{ Params: { id: string }; Body: Partial<ProviderInput> }>(
+  app.patch<{ Params: { id: string }; Body: Partial<ProviderInput> & { was?: Was } }>(
     '/api/v1/admin/oidc-providers/:id',
     {
       schema: {
         ...ID,
-        body: { type: 'object', additionalProperties: false, properties: PROVIDER },
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { ...PROVIDER, was: WAS },
+        },
       },
     },
     answering(async (request, reply) => {
       if (!inSession(request, reply, true)) return reply;
-      return withRedirect(request)(
-        await updateProvider(db, deps.key, request.params.id, request.body),
+      const { was, ...change } = request.body;
+      refuseChanged(
+        'The provider',
+        was,
+        was && (await getProvider(db, request.params.id)),
+        Object.keys(PROVIDER).map((k) => (k === 'clientSecret' ? 'hasSecret' : k)),
+        undefined,
+        change,
       );
+      return withRedirect(request)(await updateProvider(db, deps.key, request.params.id, change));
     }),
   );
 

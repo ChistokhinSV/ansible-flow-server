@@ -12,6 +12,8 @@ import type { Kysely } from 'kysely';
 import type { Schema, WorkerTable } from '../db/schema';
 import { contactOf } from '../runs/contact';
 import { LEASE_MS } from '../runs/queue';
+import { JumpWatch } from '../runs/silence';
+import { ONLINE_MS, seenNow } from '../runs/targets';
 import { copiedWords, heardFrom, type Instances } from './instances';
 import { MAX_TAGS, tagProblem } from './tags';
 import type {
@@ -33,8 +35,6 @@ export const REGISTRATION_PREFIX = 'afsr_';
 export const WORKER_TOKEN_PREFIX = 'afsw_';
 /** A registration not spent within the hour stops working. */
 export const REGISTRATION_MS = 60 * 60 * 1000;
-/** Online: a heartbeat in the last 45 seconds (three missed at 15 s). */
-export const ONLINE_MS = 45_000;
 export const HEARTBEAT_SEC = 15;
 /** A worker offline this long is told to the administrators, once per outage. */
 export const OFFLINE_ALERT_MS = 10 * 60 * 1000;
@@ -162,6 +162,7 @@ export interface RegistryOptions {
 
 export class WorkerRegistry {
   private builtIn: Promise<void> | undefined;
+  private readonly jumps = new JumpWatch();
 
   constructor(
     private readonly db: Db,
@@ -220,7 +221,7 @@ export class WorkerRegistry {
     if (row.state === 'revoked') return 'revoked';
     if (row.state === 'waiting') return 'waiting';
     const seen = row.last_seen_at ? Date.parse(row.last_seen_at) : 0;
-    if (now.getTime() - seen > ONLINE_MS) return 'offline';
+    if (!seenNow(seen, now)) return 'offline';
     if (row.version !== this.options.version) return 'update-needed';
     if (row.state === 'draining') return used > 0 ? 'draining' : 'drained';
     return 'online';
@@ -611,39 +612,58 @@ export class WorkerRegistry {
   async jobs(id: string, recent = 10): Promise<WorkerJobs | undefined> {
     const row = await this.row(id);
     if (!row) return undefined;
+    const columns = [
+      'id',
+      'number',
+      'flow_name',
+      'config_name',
+      'mode',
+      'state',
+      'events_seq',
+      'step_json',
+      'step_paused',
+      'contact_lost_at',
+      'claimed_at',
+      'started_at',
+      'ended_at',
+      'error',
+      'late_report_json',
+      'host_count',
+      'failed_count',
+      'kind',
+    ] as const;
     const mine = this.db
       .selectFrom('run')
-      .select([
-        'id',
-        'number',
-        'flow_name',
-        'config_name',
-        'mode',
-        'state',
-        'events_seq',
-        'step_json',
-        'step_paused',
-        'contact_lost_at',
-        'claimed_at',
-        'started_at',
-        'ended_at',
-        'error',
-        'late_report_json',
-        'host_count',
-        'failed_count',
-        'kind',
-      ])
       .where((eb) =>
         row.built_in
           ? eb.or([eb('worker_id', '=', id), eb('worker_id', 'is', null)])
           : eb('worker_id', '=', id),
       );
-    const running = await mine.where('state', '=', 'running').orderBy('claimed_at').execute();
-    const ended = await mine
+    const running = await mine
+      .select(columns)
+      .where('state', '=', 'running')
+      .orderBy('claimed_at')
+      .execute();
+    // Which ones first, from the index alone, and then those: a run's view may be of megabytes,
+    // and in SQLite the newer columns stand behind it (AFS-567).
+    const last = await mine
+      .select('id')
       .where('state', 'in', ['succeeded', 'failed', 'cancelled', 'lost'])
       .orderBy('ended_at', 'desc')
       .limit(Math.min(Math.max(recent, 1), 50))
       .execute();
+    const ended = last.length
+      ? await this.db
+          .selectFrom('run')
+          .select(columns)
+          .where(
+            'id',
+            'in',
+            last.map((r) => r.id),
+          )
+          .orderBy('ended_at', 'desc')
+          .execute()
+      : [];
     const of = (r: (typeof running)[number]): WorkerJobRow => {
       let debug = false;
       try {
@@ -915,7 +935,10 @@ export class WorkerRegistry {
    * The workers offline for 10 minutes whose outage nobody was told of yet: marked told, so each
    * outage is told once (a heartbeat clears the mark).
    */
-  async offlineDue(now = new Date()): Promise<WorkerInfo[]> {
+  async offlineDue(at?: Date): Promise<WorkerInfo[]> {
+    const now = at ?? new Date();
+    // Just after a jump of the clock every worker looks long gone, until it is heard again.
+    if (!at && this.jumps.jumped(now.getTime(), performance.now(), 2 * ONLINE_MS)) return [];
     const before = new Date(now.getTime() - OFFLINE_ALERT_MS).toISOString();
     const rows = await this.db
       .selectFrom('worker')

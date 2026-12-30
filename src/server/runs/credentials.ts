@@ -258,6 +258,8 @@ export async function credentialsFor(
     if (value) result.secrets.push(value);
     return value;
   };
+  // What the engine masks as well: a step can print an environment variable as it prints any value.
+  const masked = new Set(external);
   for (const c of revealed) {
     const { fields, secret: s } = c;
     const notes = result.notes.length;
@@ -327,6 +329,7 @@ export async function credentialsFor(
           result.options.push('-e', name);
           result.processEnv[name] = value;
           secret(value);
+          if (value.length >= 4) masked.add(value);
         }
         {
           const names = Object.keys(s);
@@ -390,15 +393,16 @@ export async function credentialsFor(
       result.inventoryFile = `${CREDENTIAL_DIR}/${RUN_INVENTORY}`;
     }
   }
-  // AFS-241: values read from secret providers (and each value inside a JSON one) go to a file
+  // AFS-241: values read from secret providers (and each value inside a JSON one), and those of
+  // environment credentials, go to a file
   // of their own in the run's credential folder, named by AFD_EXTERNAL_SECRETS_FILE: the engine
   // masks them as "external" in every event. Not AFD_SECRETS_FILE, which is also given to Ansible
   // as extra variables.
-  if (external.length) {
+  if (masked.size) {
     await mkdir(secretsDir, { recursive: true, mode: 0o700 });
     await chmod(secretsDir, 0o700);
     const file = join(secretsDir, EXTERNAL_FILE);
-    await writeFile(file, JSON.stringify(external), { mode: 0o600 });
+    await writeFile(file, JSON.stringify([...masked]), { mode: 0o600 });
     await chmod(file, 0o600);
     if (owner) {
       await chown(secretsDir, owner.uid, owner.gid);

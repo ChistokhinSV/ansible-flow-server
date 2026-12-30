@@ -20,6 +20,12 @@ export const MAX_WAIT_MINUTES = 1440;
 export const BUILT_IN = 'server';
 /** As the worker registry says it: online with a heartbeat in the last 45 seconds. */
 export const ONLINE_MS = 45_000;
+/**
+ * Whether a worker last heard at `seen` is in contact. A time well ahead of now is one of a clock
+ * that was set back since: a worker that lives says another within seconds.
+ */
+export const seenNow = (seen: number, now: Date): boolean =>
+  Math.abs(now.getTime() - seen) <= ONLINE_MS;
 /** A tag, as the worker registry takes them. */
 export const TAG = /^[a-z0-9][a-z0-9._:-]{0,39}$/;
 export const MAX_TAGS = 16;
@@ -91,6 +97,8 @@ export interface WorkerSnap {
   online: boolean;
   draining: boolean;
   updateNeeded: boolean;
+  /** AFS-571: it has been heard from: one only added on the Workers page is not in use. */
+  heard?: boolean;
   /** AFS-464: online, and takes no run now: why, as words after its name. */
   waits?: string;
   /** AFS-473: heard from, but it can run nothing now: why. `online` is false then. */
@@ -164,7 +172,15 @@ export function conditionsOf(t: RunTarget, workers: WorkerSnap[], job: JobFacts)
 }
 
 /** May this worker take the job now: it is in a target the run reached, and can run it. */
-export function mayTake(
+export const mayTake = (
+  w: WorkerSnap,
+  targets: RunTarget[],
+  reached: number,
+  job: JobFacts,
+): boolean => w.used < w.slots && takesJobsOf(w, targets, reached, job);
+
+/** The same with its slots left out: it would take the job once it has a free one. */
+export function takesJobsOf(
   w: WorkerSnap,
   targets: RunTarget[],
   reached: number,
@@ -175,7 +191,6 @@ export function mayTake(
     w.online &&
     !w.draining &&
     !w.updateNeeded &&
-    w.used < w.slots &&
     imageOk(w, job) &&
     mayRunWorkspace(w, job.workspace) &&
     targets.slice(0, reached + 1).some((t) => inTarget(w, t))
@@ -196,6 +211,8 @@ const WAS: Record<Condition, string> = {
 };
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/** A time limit in words: `1 minute`, `90 minutes`. */
+export const minutesOf = (ms: number): string => plural(Math.round(ms / 60_000), 'minute');
 
 /** The last resort setting read: a worker by its name, tags, or none. */
 export function parseLastResort(text: string): { worker: string } | { tags: string[] } | undefined {
@@ -343,8 +360,11 @@ export interface WaitContext {
   workers: WorkerSnap[];
   job: JobFacts;
   now: Date;
-  /** Set when the run's project runs as many runs as it may: it waits where it is. */
-  projectFull?: { name: string; limit: number };
+  /**
+   * Set when the run's project runs as many runs as it may: it waits where it is. `checks`: it is
+   * a scenario check, and the project checks one at a time.
+   */
+  projectFull?: { name: string; limit: number; checks?: true };
 }
 
 /** Why a queued run waits, in one line (the queue view and the run's page say it). */
@@ -354,7 +374,13 @@ export function waitReason(c: WaitContext): string {
   const waiting = taking.length ? '' : takers.map((w) => `${w.name} ${w.waits}`).join('; ');
   if (c.projectFull) {
     const n = c.projectFull.limit;
-    const full = `the project ${c.projectFull.name} runs ${n} of ${n} at once (AFS_MAX_RUNS_PER_PROJECT)`;
+    const full = c.projectFull.checks
+      ? `the project ${c.projectFull.name} checks one flow's scenarios at a time`
+      : `the project ${c.projectFull.name} runs ${n} of ${n} at once (AFS_MAX_RUNS_PER_PROJECT)`;
+    // AFS-571: with no worker for it either, its queue wait counts, so that is said too.
+    const target = c.targets[c.reached];
+    if (target && !c.workers.some((w) => takesJobsOf(w, c.targets, c.reached, c.job)))
+      return `${full}; ${stateWords(target, c.workers, c.job)}`;
     // AFS-464: a free place in the project alone would not start it.
     return waiting ? `${full}; ${waiting}` : full;
   }
@@ -405,13 +431,16 @@ export function queueWaitFailure(
   reached: number,
   workers: WorkerSnap[],
   job: JobFacts,
+  /** AFS-571: its first part ran, before an approval. */
+  begun = false,
 ): string {
   const each = targets.map((t, i) => {
     if (i > reached) return `${labelOf(t)} (not reached)`;
     const holds = conditionsOf(t, workers, job);
     return `${labelOf(t)} (${holds[0] ? WAS[holds[0]] : 'online'})`;
   });
-  return `No target took it in ${plural(minutes, 'minute')}: ${each.join(', ')}`;
+  const all = `No target took it in ${plural(minutes, 'minute')}: ${each.join(', ')}`;
+  return begun ? `${all}. Its steps before the approval had run, none after it did` : all;
 }
 
 /**

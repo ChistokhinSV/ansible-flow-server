@@ -8,9 +8,10 @@ import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { draftReasons } from '../server/awx/draftWords';
 import { refProblem } from '../server/projects/refName';
 import { atLeast, useProjectAccess } from './access';
-import { api, call, type User } from './api';
+import { api, call, create, type User } from './api';
 import { firstCheckOffer } from './firstCheck';
 import { Link, navigate } from './router';
+import { useHere } from './startHold';
 import {
   Breadcrumb,
   Loading,
@@ -75,6 +76,12 @@ export interface PreviewItem {
     onceAt?: string;
     timezone?: string;
     unsupported?: string;
+    limit?: string;
+    check?: boolean;
+    leftSettings?: string[];
+    vars?: string[];
+    secretVars?: string[];
+    notInputs?: string[];
   }[];
   before?: string;
 }
@@ -136,6 +143,30 @@ export function notesOnce(notes: readonly string[]): string[] {
     return q.length > 1 ? `${q.slice(0, -1).join(', ')} and ${q.at(-1)}` : (q[0] ?? '');
   };
   return [...own, ...[...shared].map(([rest, steps]) => `${quoted(steps)}: ${rest}`)];
+}
+
+/** AFS-569: what a schedule has of its own in AWX, and what becomes of it. */
+export function scheduleOwnWords(s: PreviewItem['schedules'][number], limit?: string): string {
+  const own = s.limit && s.limit !== limit;
+  const said = s.unsupported
+    ? [
+        ...(s.limit ? [`its limit is ${s.limit}`] : []),
+        ...(s.check ? ['it is a check'] : []),
+        ...(s.vars?.length ? [`it sets ${s.vars.join(', ')}`] : []),
+      ]
+    : [
+        ...(own || s.check
+          ? [
+              `on an operation of its own${s.check ? ', in mode Check as in AWX' : ''}${own ? `, limited to ${s.limit}` : ''}`,
+            ]
+          : []),
+        ...(s.vars?.length ? [`with ${s.vars.join(', ')}`] : []),
+      ];
+  if (s.secretVars?.length) said.push(`${s.secretVars.join(', ')} left out (looks like a secret)`);
+  if (s.notInputs?.length)
+    said.push(`${s.notInputs.join(', ')} left out (not an input of the flow)`);
+  if (s.leftSettings?.length) said.push(`${s.leftSettings.join(', ')} left out`);
+  return said.join('; ');
 }
 
 export function scheduleWords(s: PreviewItem['schedules'][number]): string {
@@ -323,6 +354,7 @@ export function AwxImportPage({
   const credentialId = credential || creds.data?.[0]?.id || '';
   const base = `/w/${encodeURIComponent(workspace)}/${encodeURIComponent(key)}`;
 
+  const here = useHere();
   const act = async (what: () => Promise<void>) => {
     setBusy(true);
     setProblem(undefined);
@@ -398,27 +430,23 @@ export function AwxImportPage({
   const runImport = () =>
     act(async () => {
       if (!preview) return;
-      const made = await call<Imported>(
-        'POST',
-        `/awx-imports/${encodeURIComponent(preview.id)}/import`,
-        {
-          branch,
-          // The configuration names the inventory shown picked, ansible.cfg's too.
-          inventories: Object.fromEntries(
-            Object.entries(inventories).map(([awx, v]) => [
-              awx,
-              inventoryValue(v, repo?.cfgInventory),
-            ]),
-          ),
-          credentials: Object.fromEntries(Object.entries(credMap).filter(([, v]) => v)),
-        },
-      );
+      const made = await create<Imported>(`/awx-imports/${encodeURIComponent(preview.id)}/import`, {
+        branch,
+        // The configuration names the inventory shown picked, ansible.cfg's too.
+        inventories: Object.fromEntries(
+          Object.entries(inventories).map(([awx, v]) => [
+            awx,
+            inventoryValue(v, repo?.cfgInventory),
+          ]),
+        ),
+        credentials: Object.fromEntries(Object.entries(credMap).filter(([, v]) => v)),
+      });
       setDone(made);
       setStep(3);
     });
   const checkRun = (config: string) =>
     act(async () => {
-      const run = await api.launch(config, { mode: 'check' });
+      const run = await api.launch(config, { mode: 'check' }, here());
       navigate(`/runs/${encodeURIComponent(run.id)}`);
     });
 
@@ -603,7 +631,7 @@ export function AwxImportPage({
         </div>
         {/* AFS-303: a Scroll, so on a phone each template is a block (no sideways box), and the
             pick box sits in the template's cell: a column of its own was an empty strip there. */}
-        <Scroll className="awx-table-box">
+        <Scroll className="awx-table-box plain">
           <table className="awx-table awx-templates">
             <thead>
               <tr>
@@ -925,7 +953,10 @@ export function AwxImportPage({
                       .filter((s) => !s.unsupported)
                       .map((s) => (
                         <span key={s.name}>
-                          “{s.name}”: {scheduleWords(s)} <span className="badge">made off</span>
+                          “{s.name}”: {scheduleWords(s)}
+                          {scheduleOwnWords(s, item.limit) &&
+                            `; ${scheduleOwnWords(s, item.limit)}`}{' '}
+                          <span className="badge">made off</span>
                         </span>
                       ))}
                   </dd>
@@ -946,7 +977,8 @@ export function AwxImportPage({
               .filter((s) => s.unsupported)
               .map((s) => (
                 <p key={s.name} className="notice error awx-unsupported">
-                  Schedule “{s.name}” is not imported: {s.unsupported}. Add it by hand.
+                  Schedule “{s.name}” is not imported: {s.unsupported}. Add it by hand
+                  {scheduleOwnWords(s) && ` (${scheduleOwnWords(s)})`}.
                 </p>
               ))}
           </article>

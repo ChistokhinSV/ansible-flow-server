@@ -78,6 +78,20 @@ export interface UserReach {
    * may name approvers too; those are not counted here.
    */
   approves?: boolean;
+  /** AFS-572: a person's page only: what depends on them; absent when nothing does. */
+  leaving?: Leaving;
+}
+
+/** AFS-572: what stops, or whom nobody tells, once a person cannot sign in: by name. */
+export interface Leaving {
+  /** Operations that tell them how runs end, themselves or through a group with nobody else. */
+  tells?: string[];
+  /** Schedules that run as theirs. */
+  schedules?: string[];
+  /** Signed links they made. */
+  links?: string[];
+  /** Approvals waiting now that they may decide. */
+  approvals?: string[];
 }
 
 /** AFS-152: one's own access (GET /session/access), with who gives access: the administrators. */

@@ -1,0 +1,311 @@
+// AFS-569: a run whose inventory Ansible cannot read to its end does not start, and one for a device
+// Ansible does not have is no success, in the real engine with the designer's probe as installed.
+// AFS_TEST_STEP_IMAGE=afd-ee:2.19 npx vitest run test/unit/inventoryCheckDocker.test.ts (and
+// 2.20, 2.21). Skipped otherwise.
+import { chmodSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { RunView } from '@ansible-flow/core/protocol';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { type Database, openDatabase } from '../../src/server/db/database';
+import { migrate } from '../../src/server/db/migrations';
+import { wrappedFlowText } from '../../src/server/firstCheck/wrap';
+import { LaunchConfigs } from '../../src/server/launch/configs';
+import { planOf } from '../../src/server/launch/plan';
+import { prepareLaunch, withoutSecrets } from '../../src/server/launch/prepare';
+import { createLogger } from '../../src/server/log';
+import { Git } from '../../src/server/projects/git';
+import { createProject, createWorkspace, type Project } from '../../src/server/projects/store';
+import { ProjectSync } from '../../src/server/projects/sync';
+import { VarIndexes } from '../../src/server/projects/vars';
+import { Executor } from '../../src/server/runs/executor';
+import { RunQueue } from '../../src/server/runs/queue';
+import { runWanted } from '../../src/server/runs/runDevices';
+import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
+import { type TestRepo, testRepo } from './helpers/repo';
+
+const image = process.env.AFS_TEST_STEP_IMAGE;
+const bytes = newKey();
+const key: MasterKey = { key: bytes, id: keyId(bytes), source: 'env' };
+const LOCAL = '{ansible_connection: local}';
+const hosts = (...names: string[]) =>
+  `all:\n  children:\n    access:\n      hosts:\n${names.map((n) => `        ${n}: ${LOCAL}\n`).join('')}`;
+/** Files beside an inventory that are none, as Ansible tries to read them. */
+const PAPERS: Record<string, string> = {
+  README: 'Inventory of the Oslo site\n\nEdit hosts.yml and push. Ask Dana.\n',
+  LICENSE: 'MIT License\n\nPermission is hereby granted, free of charge\n',
+  Makefile: 'all:\n\tansible-inventory -i . --graph\n',
+  'hosts.j2': '[access]\n{% for h in access %}\n{{ h }}\n{% endfor %}\n',
+  'export.csv': 'name;address;rack one\nsw-edge-01;192.0.2.1;row two\n',
+  'hosts.example': '[access]\nsw-old-01 here goes the address\n',
+  'hosts.yml.orig': 'all: [unclosed\n',
+  'hosts.yml~': 'all: [unclosed\n',
+  'last.retry': 'sw old 01\n',
+  '.gitkeep': '',
+  '.notes/hosts': 'one two three\n',
+  keep: '',
+  notes: 'Racks in Oslo\nAsk Dana for the key of room two.\n',
+};
+const HELLO = readFileSync(join(__dirname, '../fixtures/hello.flow.yaml'), 'utf8');
+
+describe.skipIf(!image)('the inventory of a run in the engine (AFS-569)', () => {
+  const root = mkdtempSync(join(tmpdir(), 'afs-inventory-docker-'));
+  let database: Database;
+  let sync: ProjectSync;
+  let queue: RunQueue;
+  let source: TestRepo;
+  let ex: Executor;
+  let git: Git;
+  let project: Project;
+  let count = 0;
+
+  beforeAll(async () => {
+    database = openDatabase({ kind: 'sqlite', file: ':memory:' });
+    await migrate(database.db as never);
+    const db = database.db;
+    const log = createLogger({ level: 'error', format: 'json', write: () => undefined });
+    git = new Git({ reposDir: join(root, 'repos'), allowLocal: true });
+    sync = new ProjectSync(db, git, log);
+    queue = new RunQueue(db, 'sqlite', key, { maxRuns: 2, perProject: 2 });
+    source = testRepo({
+      'typo.yml': hosts('sw-edge-01', 'sw-[01-04]', 'sw-edge-03'),
+      // AFS-569: a comment INI does not have behind a host: the group's variables are after it.
+      'half.ini':
+        '[web]\nsw-edge-01 ansible_connection=local\nsw-edge-02 ansible_connection=local ; spare\n\n[web:vars]\nchange=safe\n',
+      // AFS-569: groups without a host in them, and one that holds only such.
+      'empty.yml': `${hosts('sw-edge-01')}    spare:\n    later:\n      children:\n        spare:\n`,
+      'lab/a.yml': hosts('sw-edge-01', 'sw-[01:02]'),
+      'lab/README.md': 'Our lab: the hosts live here\n',
+      'lab/requirements.yml': '- name: community.general\n',
+      'flows/hello.flow.yaml': HELLO,
+      // AFS-569: a folder as teams keep it. The server's reader takes words of these for hosts.
+      'site/hosts.yml': hosts('sw-edge-01', 'sw-edge-02'),
+      ...Object.fromEntries(Object.entries(PAPERS).map(([name, text]) => [`site/${name}`, text])),
+      // A program that is no inventory: run by Ansible, and its answer is none.
+      'half/refresh.tool': '#!/bin/sh\necho done\n',
+      'flat/00_vars.yml': 'all: {vars: {ansible_connection: local}}\n',
+      'flat/switches': 'sw-01 rack=A1\nsw-02 rack A2\nsw-03 rack=A3\n',
+      'named/hosts': 'sw-01\nsw-02 ; spare\n',
+      'named/hosts.tmpl': 'sw-03 rack A3\n',
+      'tool/hosts.yml': hosts('sw-edge-01'),
+      'tool/cmdb.py': '#!/bin/sh\n# --list\necho "no answer"\nexit 1\n',
+      'half/hosts.yml': hosts('sw-edge-01'),
+      'half/hosts.j2': '[core]\n{% for h in core %}\n{{ h }}\n{% endfor %}\n',
+      'flows/all.flow.yaml': await wrappedFlowText({ playbook: 'pb/all.yml' }, 'All', 'all'),
+      'pb/all.yml':
+        '- hosts: all\n  gather_facts: false\n  tasks:\n    - ansible.builtin.debug: {msg: hi}\n',
+      'ign/hosts.yml': hosts('sw-edge-01'),
+      // AFS-573: groups only Ansible finds.
+      'grown/hosts.yml': hosts('sw-edge-01', 'sw-edge-02', 'sw-edge-03'),
+      'grown/more.yml':
+        'plugin: ansible.builtin.constructed\ngroups:\n  found: "true"\n  lone: inventory_hostname == "sw-edge-02"\n',
+      'ign/broken.yml': 'all: [unclosed\n',
+    });
+    for (const program of ['tool/cmdb.py', 'half/refresh.tool'])
+      chmodSync(join(source.dir, program), 0o755);
+    source.commit({});
+    const vars = new VarIndexes(git);
+    queue.wantedOf = (r, limitHosts) => runWanted({ db, vars }, r, limitHosts);
+    const workspace = (await createWorkspace(db, { key: 'net', name: 'Network' })).id;
+    project = (await sync.sync(
+      (
+        await createProject(
+          db,
+          workspace,
+          { key: 'edge', name: 'Edge', gitUrl: source.dir, pollSeconds: 0 },
+          true,
+        )
+      ).id,
+    )) as Project;
+    ex = new Executor(
+      { db, git, sync, queue, key, log },
+      {
+        dataDir: join(root, 'data'),
+        engine: 'docker',
+        image: image as string,
+        worker: 'inventory-test',
+        slots: 1,
+        timeoutMs: 10 * 60_000,
+        heartbeatMs: 1000,
+        pollMs: 200,
+        collectionDir: join(root, 'no-collection'),
+      },
+    );
+    await ex.start();
+  });
+  afterAll(async () => {
+    await ex?.stop();
+    await sync?.stop();
+    await database?.close();
+    source?.remove();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  const run = async (
+    inventory: string,
+    devices: string,
+    limit?: string,
+    flowFile = 'flows/hello.flow.yaml',
+    max?: number,
+  ) => {
+    const c = await new LaunchConfigs(database.db, git).create(project.id, {
+      name: `${inventory} ${devices} ${limit ?? ''} ${flowFile} ${++count}`,
+      flowFile,
+      inventory,
+      inputs: { devices },
+      ...(limit ? { limit } : {}),
+    });
+    const prepared = await prepareLaunch({ db: database.db, git, sync }, c, { mode: 'check' });
+    if (!prepared.ok) throw new Error(JSON.stringify(prepared.problems));
+    if (max) prepared.launch.atMost = [{ label: 'Switch', names: devices.split(/, */), max }];
+    const queued = await queue.enqueue(
+      prepared.launch,
+      withoutSecrets(prepared.launch, prepared.form.fields).inputs,
+      { id: 'u1', login: 'mia' },
+      'Edge',
+      new Date(),
+      undefined,
+      planOf(prepared.launch, prepared.form),
+    );
+    await ex.fill();
+    const end = Date.now() + 240_000;
+    while (Date.now() < end) {
+      const r = await queue.get(queued.id);
+      if (r && r.state !== 'queued' && r.state !== 'running') {
+        const view = (await queue.view(queued.id)) as RunView | undefined;
+        return { run: r, summary: view?.summary };
+      }
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    throw new Error('The run did not end');
+  };
+
+  it('does not start when a range stops Ansible half-way, whatever was picked', async () => {
+    for (const devices of ['access', 'sw-edge-01']) {
+      const { run: r, summary } = await run('typo.yml', devices);
+      expect(r.state).toBe('failed');
+      expect(r.error).toMatch(
+        /^Not started: Ansible could not read the inventory typo\.yml to its/,
+      );
+      expect(summary?.hosts ?? []).toEqual([]);
+    }
+  }, 300_000);
+
+  it('does not start on a group whose INI file is read half-way, its variables lost', async () => {
+    for (const devices of ['web', 'sw-edge-01']) {
+      const { run: r, summary } = await run('half.ini', devices);
+      expect(r.state).toBe('failed');
+      expect(r.error).toMatch(
+        /^Not started: Ansible could not read the inventory half\.ini to its end.*after a host only # starts a comment, not ;/,
+      );
+      expect(summary?.hosts ?? []).toEqual([]);
+    }
+  }, 300_000);
+
+  it('runs on a folder with a README and a requirements file, and on a limit', async () => {
+    const all = await run('lab', 'access');
+    expect(all.run.state, all.run.error ?? '').toBe('succeeded');
+    expect([...(all.summary?.hosts ?? [])].sort()).toEqual(['sw-01', 'sw-02', 'sw-edge-01']);
+    const one = await run('lab', 'access', 'sw-01');
+    expect(one.run.state, one.run.error ?? '').toBe('succeeded');
+  }, 300_000);
+
+  it('counts the hosts of an input that takes a number of them, and starts nothing (AFS-573)', async () => {
+    const counted = (devices: string, max: number) =>
+      run('grown', devices, undefined, undefined, max);
+    for (const [devices, max, why] of [
+      ['found', 1, 'Switch takes one host, and found is a group of 3'],
+      ['lone', 1, 'Switch takes one host, and lone is a group of 1'],
+      ['found', 2, 'Switch takes at most 2 hosts, and this is 3'],
+      ['sw-edge-01, sw-edge-03, lone', 2, 'Switch takes at most 2 hosts, and this is 3'],
+    ] as const) {
+      const { run: r, summary } = await counted(devices, max);
+      expect(r.error, devices).toBe(`Not started: ${why}`);
+      expect(summary?.hosts ?? []).toEqual([]);
+    }
+    for (const [devices, max, hosts] of [
+      ['found', 3, 3],
+      ['lone, sw-edge-02', 2, 1],
+      ['sw-edge-01', 1, 1],
+    ] as const) {
+      const { run: r, summary } = await counted(devices, max);
+      expect(r.state, `${devices}: ${r.error}`).toBe('succeeded');
+      expect(summary?.hosts).toHaveLength(hosts);
+    }
+  }, 300_000);
+
+  it('is no success when a device it was for is not there, and names it', async () => {
+    const { run: r, summary } = await run('lab', 'sw-01, sw-07');
+    expect(summary?.hosts).toEqual(['sw-01']);
+    expect(r.state).toBe('failed');
+    expect(r.error).toBe('Not in the inventory Ansible read, so nothing ran there: sw-07');
+  }, 300_000);
+
+  it('goes well beside a group without hosts, and not on one alone (AFS-569)', async () => {
+    for (const devices of ['access, spare', 'access, later', 'access:spare', 'access:!spare']) {
+      const { run: r, summary } = await run('empty.yml', devices);
+      expect(r.state, `${devices}: ${r.error}`).toBe('succeeded');
+      expect(summary?.hosts).toEqual(['sw-edge-01']);
+    }
+    for (const alone of ['spare', 'later']) {
+      const { run: r } = await run('empty.yml', alone);
+      expect(r.state).toBe('failed');
+      expect(r.error).toBe(`No host ran: ${alone} has no hosts in the inventory empty.yml`);
+    }
+    for (const devices of ['access, spare, sw-ghost', 'access:sw-ghost']) {
+      const { run: r } = await run('empty.yml', devices);
+      expect(r.state, devices).toBe('failed');
+      expect(r.error).toBe('Not in the inventory Ansible read, so nothing ran there: sw-ghost');
+    }
+  }, 900_000);
+
+  it('goes well beside files that are no inventory, on all, a group and a playbook (AFS-569)', async () => {
+    for (const [devices, flow] of [
+      ['all', undefined],
+      ['access', undefined],
+      ['all', 'flows/all.flow.yaml'],
+    ] as const) {
+      const { run: r, summary } = await run('site', devices, undefined, flow);
+      expect(r.state, `${devices}: ${r.error}`).toBe('succeeded');
+      expect([...(summary?.hosts ?? [])].sort()).toEqual(['sw-edge-01', 'sw-edge-02']);
+    }
+    // A name of a person's own is another matter, whatever the server read.
+    const { run: r } = await run('site', 'sw-edge-01, Inventory');
+    expect(r.error).toBe('Not in the inventory Ansible read, so nothing ran there: Inventory');
+    // With a template beside it that Ansible reads the first line of, and a tool it runs.
+    const { run: t } = await run('half', 'all');
+    expect(t.state, t.error ?? '').toBe('succeeded');
+  }, 600_000);
+
+  it('does not start beside a flat list with a mistake, or a program that fails', async () => {
+    for (const [inventory, file] of [
+      ['flat', 'flat/switches'],
+      ['tool', 'tool/cmdb.py'],
+      ['ign', 'ign/broken.yml'],
+    ] as const) {
+      const { run: r } = await run(inventory, 'all');
+      expect(r.state).toBe('failed');
+      expect(r.error).toContain(`Not started: Ansible could not read the inventory ${file}`);
+      // The way out, as the server's check or the designer's says it.
+      expect(r.error).toMatch(/inventory_ignore_patterns|an ending Ansible skips/);
+    }
+  }, 600_000);
+
+  it('says why of the file itself, not of one beside it whose name begins the same', async () => {
+    const { run: r } = await run('named', 'all');
+    expect(r.error).toContain('after a host only # starts a comment, not ;');
+  }, 600_000);
+
+  it('follows what ansible.cfg says of files to pass over', async () => {
+    source.commit({
+      'ansible.cfg':
+        '[defaults]\ninventory_ignore_extensions = .pyc\ninventory_ignore_patterns = ^broken\n',
+      'site/README.md': 'Inventory of the Oslo site\n',
+    });
+    await sync.sync(project.id);
+    for (const inventory of ['site', 'ign']) {
+      const { run: r } = await run(inventory, 'all');
+      expect(r.state, `${inventory}: ${r.error}`).toBe('succeeded');
+    }
+  }, 600_000);
+});

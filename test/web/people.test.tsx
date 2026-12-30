@@ -332,6 +332,46 @@ describe('People and groups', () => {
     // AFS-366 (R3E1-5): the question names the person, with the login people sign in with.
     expect(questions[0]).toMatch(/^Delete Omar Haddad \(omar\)\?/);
     expect(window.location.pathname).toBe('/admin/people');
+    // AFS-572: nothing depends on them that was read: said, not passed over.
+    expect(questions[0]).toContain('What depends on them could not be read.');
+
+    // What stops or goes unheard with them is in the question; the rest is not.
+    routes['GET /users/u2/access'] = () => ({
+      body: {
+        admin: false,
+        workspaces: [],
+        leaving: {
+          tells: ['Backup', 'Patch', 'Reboot', 'Upgrade', 'VLANs'],
+          schedules: ['Nightly'],
+          approvals: ['Approve the change of Patch #7'],
+        },
+      },
+    });
+    open('/admin/people/u2');
+    fireEvent.click(await screen.findByRole('button', { name: 'Disable' }));
+    await waitFor(() => expect(questions).toHaveLength(2));
+    expect(questions[1]).toContain(
+      'Operations that tell them of runs: Backup, Patch, Reboot and 2 more. Schedules of theirs, which stop: Nightly. Approvals that wait for them: Approve the change of Patch #7.',
+    );
+    expect(questions[1]).not.toContain('Signed links');
+  });
+
+  it('AFS-575: Disable whose answer is lost shows what the server says of them after', async () => {
+    let disabled = false;
+    routes = {
+      'GET /session': () => ({ body: dana }),
+      'GET /users/u2': () => ({ body: { ...omar, disabled } }),
+      'GET /workspaces': () => ({ body: [] }),
+      'PATCH /users/u2': () => {
+        disabled = true;
+        throw new TypeError('Failed to fetch');
+      },
+    };
+    open('/admin/people/u2');
+    fireEvent.click(await screen.findByRole('button', { name: 'Disable' }));
+    expect(await screen.findByText(/^Disabled: cannot sign in/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Enable' })).toBeTruthy();
+    expect(sent('PATCH /users/u2')).toHaveLength(1);
   });
 
   it('a service account gets its tokens here, shown once; it has no password', async () => {
@@ -432,7 +472,7 @@ describe('People and groups', () => {
     fireEvent.change(find, { target: { value: '' } });
     fireEvent.click(within(members).getByRole('button', { name: 'Save members' }));
     await within(members).findByText('Saved.');
-    expect(sent('PUT /groups/g1/members')).toEqual([{ users: ['u1'] }]);
+    expect(sent('PUT /groups/g1/members')).toEqual([{ users: ['u1'], was: { members: ['omar'] } }]);
     expect(heading.textContent).toBe('Members (1)');
 
     // The group's grants, each leading to its workspace.
@@ -456,7 +496,46 @@ describe('People and groups', () => {
     fireEvent.change(screen.getByLabelText('Group name'), { target: { value: 'net-ops' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByRole('heading', { name: 'net-ops', level: 1 });
-    expect(sent('PATCH /groups/g1')).toEqual([{ name: 'net-ops', email: null, webhookUrl: null }]);
+    expect(sent('PATCH /groups/g1')).toMatchObject([
+      { name: 'net-ops', email: null, webhookUrl: null, was: { email: null } },
+    ]);
+  });
+
+  it('saved on top of a change of somebody else: the refusal goes, the focus stays in the form', async () => {
+    let g: Record<string, unknown> = { ...netops, email: 'net@example.com' };
+    routes = {
+      'GET /session': () => ({ body: dana }),
+      'GET /groups/g1': () => ({ body: g }),
+      'GET /users': () => ({ body: [dana, omar] }),
+      'GET /groups/g1/grants': () => ({ body: [] }),
+      'GET /groups/g1/operation-grants': () => ({ body: [] }),
+      'PATCH /groups/g1': (body) => {
+        const { was, ...now } = body as { was: Record<string, unknown> };
+        if (was.email !== g.email)
+          return {
+            status: 409,
+            body: {
+              error: 'changed_since',
+              message: 'The group was changed by someone else, so nothing was saved',
+              now: { email: g.email },
+            },
+          };
+        g = { ...g, ...now };
+        return { body: g };
+      },
+    };
+    open('/admin/groups/g1');
+    fireEvent.change(await screen.findByLabelText('Group name'), { target: { value: 'net-ops' } });
+    g = { ...g, email: 'ops@example.com' };
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('nothing was saved');
+    const keep = screen.getByRole('button', { name: 'Keep their changes and save mine' });
+    keep.focus();
+    fireEvent.click(keep);
+    await screen.findByText('Saved.');
+    expect(g).toMatchObject({ name: 'net-ops', email: 'ops@example.com' });
+    expect(screen.queryByRole('alert')).toBeNull();
+    await waitFor(() => expect(document.activeElement?.textContent).toBe('Save'));
   });
 
   it('is not there for someone who is not an administrator', async () => {

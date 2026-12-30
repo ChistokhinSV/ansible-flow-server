@@ -30,7 +30,7 @@ import { LaunchConfigs, LaunchError } from '../launch/configs';
 import type { PrepareDeps } from '../launch/prepare';
 import { BranchRefused, createBranch, deleteBranch } from '../projects/branches';
 import { FilesRefused } from '../projects/files';
-import { GitError, refProblem } from '../projects/git';
+import { GitError, refProblem, unlessClosed } from '../projects/git';
 import { getProject, type Project, ProjectError } from '../projects/store';
 import { ScheduleError, type Schedules } from '../schedules/schedules';
 import { reveal } from '../secrets/credentials';
@@ -155,7 +155,7 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
               : 422;
       return reply.code(status).send({ error: e.code, message: e.message });
     }
-    if (e instanceof GitError)
+    if (e instanceof GitError && !e.code)
       return reply.code(422).send({ error: 'invalid', message: e.message });
     throw e;
   };
@@ -366,7 +366,7 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
           body.branch?.trim() ||
           freeBranch(
             `awx-import-${new Date().toISOString().slice(0, 10)}`,
-            await git.branches(project.id).catch(() => []),
+            await git.branches(project.id).catch(unlessClosed([])),
           );
         const problem = refProblem(branch);
         if (problem) throw new StartFromError('refused', problem);
@@ -389,7 +389,7 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
               'A template of an export file is named by its name',
             );
         }
-        const commit = await git.resolve(project.id, project.gitRef).catch(() => undefined);
+        const commit = await git.resolve(project.id, project.gitRef).catch(unlessClosed(undefined));
         if (!commit)
           throw new StartFromError(
             'not_found',
@@ -525,7 +525,7 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
         // AFS-313: a configuration without an inventory runs with what ansible.cfg names; with no
         // ansible.cfg inventory it would run with none, so an inventory is picked before anything
         // is made. A repository with no inventory at all is imported, and Left to do says so.
-        const base = await git.resolve(project.id, project.gitRef).catch(() => undefined);
+        const base = await git.resolve(project.id, project.gitRef).catch(unlessClosed(undefined));
         const repoInv = base
           ? await repoInventories(
               git,
@@ -615,13 +615,11 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
                 `${item.name}: add a credential for AWX's "${c.name}"${c.type ? ` (${c.type})` : ''}`,
               );
           try {
-            const config = await configs.create(project.id, {
-              name,
+            const settings = {
               flowFile: item.flow.file,
               gitRef: branch,
-              mode: 'check',
+              mode: 'check' as const,
               ...(inventory ? { inventory } : {}),
-              ...(item.limit ? { limit: item.limit } : {}),
               ...(item.image?.environment
                 ? { environment: item.image.environment.id }
                 : item.image
@@ -629,24 +627,48 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
                   : {}),
               inputs,
               credentials: [...new Set(creds)],
-            });
-            names.add(config.name);
-            out.operationId = config.id;
-            configsMade.push({ id: config.id, name: config.name, flow: item.flow.file });
-            await recordAudit(db, {
-              actor: { id: me.id, login: me.login },
-              source: me.token ? 'api' : 'ui',
-              action: 'operation.create',
-              object: { type: 'operation', id: config.id, name: config.name },
-              result: 'ok',
-              request: request.id,
-              detail: { project: project.id, from: 'AWX import', import: preview.id },
-            });
+            };
+            const operation = async (named: string, limit?: string) => {
+              const config = await configs.create(project.id, {
+                ...settings,
+                name: named,
+                ...(limit ? { limit } : {}),
+              });
+              names.add(config.name);
+              configsMade.push({ id: config.id, name: config.name, flow: item.flow.file });
+              await recordAudit(db, {
+                actor: { id: me.id, login: me.login },
+                source: me.token ? 'api' : 'ui',
+                action: 'operation.create',
+                object: { type: 'operation', id: config.id, name: config.name },
+                result: 'ok',
+                request: request.id,
+                detail: { project: project.id, from: 'AWX import', import: preview.id },
+              });
+              return config;
+            };
+            const base = await operation(name, item.limit);
+            out.operationId = base.id;
             out.scheduleIds = [];
-            for (const s of item.schedules) {
+            for (const [i, s] of item.schedules.entries()) {
+              const lost = [
+                ...(s.secretVars?.length
+                  ? [`${s.secretVars.join(', ')} (secret-looking: store them on the operation)`]
+                  : []),
+                ...(s.notInputs?.length
+                  ? [`${s.notInputs.join(', ')} (not inputs of the flow)`]
+                  : []),
+              ];
               if (s.unsupported) {
+                const own = [
+                  ...(s.limit ? [`limit ${s.limit}`] : []),
+                  ...(s.check ? ['job type check'] : []),
+                  ...(s.leftSettings ?? []),
+                  ...(s.vars?.length ? [`variables ${s.vars.join(', ')}`] : []),
+                  ...lost,
+                ];
                 left.push(
-                  `${item.name}: the schedule "${s.name}" is not imported (${s.unsupported}): add it by hand`,
+                  `${item.name}: the schedule "${s.name}" is not imported (${s.unsupported}): add it by hand${own.length ? `, with its ${own.join('; ')}` : ''}`,
                 );
                 continue;
               }
@@ -656,7 +678,29 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
                 );
                 continue;
               }
+              if (lost.length)
+                left.push(
+                  `${item.name}: the schedule "${s.name}" had variables in AWX that are left out: ${lost.join('; ')}`,
+                );
+              if (s.leftSettings?.length)
+                left.push(
+                  `${item.name}: the schedule "${s.name}" had settings in AWX that are left out: ${s.leftSettings.join(', ')}`,
+                );
               try {
+                // AFS-569: a schedule has no limit here, and on the template's operation it would run
+                // on more hosts than AWX did. So it gets an operation that has its limit. The same
+                // for one AWX runs as a check (AFS-569): the template's operation may be set to Real.
+                const config =
+                  (s.limit && s.limit !== item.limit) || s.check
+                    ? await operation(
+                        nextConfigName(`${item.name.slice(0, 50)} (${s.name.slice(0, 40)})`, names),
+                        s.limit ?? item.limit,
+                      )
+                    : base;
+                if (s.check)
+                  left.push(
+                    `${item.name}: AWX runs the schedule "${s.name}" as a check: leave its operation "${config.name}" in mode Check`,
+                  );
                 const at = s.onceAt && s.timezone ? zonedToUtc(s.onceAt, s.timezone) : undefined;
                 const made = await deps.schedules.create(
                   config,
@@ -666,6 +710,7 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
                     ...(s.cron ? { cron: s.cron } : {}),
                     ...(at ? { onceAt: at } : {}),
                     ...(s.timezone ? { timezone: s.timezone } : {}),
+                    inputs: item.scheduleValues?.[i] ?? {},
                     // Turned off: a schedule that ran real changes from an unreviewed branch
                     // would be the worst surprise an import can make.
                     enabled: false,
@@ -684,7 +729,7 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
                   detail: { operation: config.id, from: 'AWX import', enabled: false },
                 });
               } catch (e) {
-                if (!(e instanceof ScheduleError)) throw e;
+                if (!(e instanceof ScheduleError || e instanceof LaunchError)) throw e;
                 left.push(`${item.name}: the schedule "${s.name}" is not made: ${e.message}`);
               }
             }

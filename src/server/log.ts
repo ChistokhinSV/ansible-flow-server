@@ -69,7 +69,12 @@ function plain(key: string, value: unknown, depth = 0): unknown {
   if (typeof value !== 'object') return value;
   const o = value as Record<string, unknown>;
   if (key === 'req' && typeof o.method === 'string')
-    return { method: o.method, url: String(o.url ?? '').split('?')[0], from: o.ip };
+    // AFS-567: the address as asked: `url` is the one it was looked up as (/api/v2 as /api/v1).
+    return {
+      method: o.method,
+      url: String(o.originalUrl ?? o.url ?? '').split('?')[0],
+      from: o.ip,
+    };
   if (key === 'res' && typeof o.statusCode === 'number') return { status: o.statusCode };
   if (depth >= 3) return '[...]';
   if (Array.isArray(value)) return value.slice(0, 20).map((v) => plain(key, v, depth + 1));

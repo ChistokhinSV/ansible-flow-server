@@ -39,11 +39,11 @@ Operations name the workers and tags their runs go to (see
 
 | Worker     | State                                                              | Tags     | Workspaces | Jobs   | Version | Last seen |
 | ---------- | ------------------------------------------------------------------ | -------- | ---------- | ------ | ------- | --------- |
-| server     | online                                                             | server   | all        | 1 of 4 | 1.4.1   | now       |
-| fw-01      | online                                                             | site-a   | Network    | 2 of 2 | 1.4.1   | 4 s ago   |
-| sw-edge-01 | offline, last seen 6 min ago                                       | site-a   | Network    | –      | 1.4.1   | 6 min ago |
-| dmz-1      | update needed: the server is 1.4.1. It takes no job until updated. | zone-dmz | all        | 0 of 2 | 1.4.0   | 9 s ago   |
-| lab-1      | draining: ends its 1 job, takes no new one.                        | lab      | Lab        | 1 of 3 | 1.4.1   | 2 s ago   |
+| server     | online                                                             | server   | all        | 1 of 4 | 2.0.1   | now       |
+| fw-01      | online                                                             | site-a   | Network    | 2 of 2 | 2.0.1   | 4 s ago   |
+| sw-edge-01 | offline, last seen 6 min ago                                       | site-a   | Network    | –      | 2.0.1   | 6 min ago |
+| dmz-1      | update needed: the server is 2.0.1. It takes no job until updated. | zone-dmz | all        | 0 of 2 | 2.0.0   | 9 s ago   |
+| lab-1      | draining: ends its 1 job, takes no new one.                        | lab      | Lab        | 1 of 3 | 2.0.1   | 2 s ago   |
 
 Each state is a word beside a mark, never a colour alone. A worker that is offline is also named in
 a note above the list. The page reads the list again every 15 seconds.
@@ -55,7 +55,7 @@ least one ticked) and its slots. **Register** then shows
 the command that starts it, for Docker or Podman, with the registration token inside it:
 
 ```sh
-docker run -d --name afs-worker --restart unless-stopped   -v /var/run/docker.sock:/var/run/docker.sock   -v afs-worker:/data   -e AFS_SERVER_URL=https://flows.example.com:8443   -e AFS_REGISTRATION_TOKEN=afsr_…   -e AFS_SERVER_FINGERPRINT=sha256:4F:9A:0C:…:21:7E   ghcr.io/chistokhinsv/ansible-flow-server:1.4.1 worker
+docker run -d --name afs-worker --restart unless-stopped   -v /var/run/docker.sock:/var/run/docker.sock   -v afs-worker:/data   -e AFS_SERVER_URL=https://flows.example.com:8443   -e AFS_REGISTRATION_TOKEN=afsr_…   -e AFS_SERVER_FINGERPRINT=sha256:4F:9A:0C:…:21:7E   ghcr.io/chistokhinsv/ansible-flow-server:2.0.1 worker
 ```
 
 - The server's address is its public address (`AFS_PUBLIC_URL`), so a worker on another machine
@@ -78,6 +78,9 @@ that name it) and the images it holds, with its snapshot cache. It also lists:
 - **Recent jobs:** the last 10 runs it ended, how they ended, and whether it reported after a run
   was lost. A [scenario check](scenarios.md) reads "scenario check" with its flow: it is not a run
   and has no number.
+
+A worker keeps each report until the server says that it has stored it, and sends it again when the
+server could not (a full disk, a restart).
 
 The images are the ones the worker's engine holds, sent with a heartbeat at most once a minute.
 
@@ -248,6 +251,9 @@ that cannot reach the server.
   them together, so nothing is missing. A proxy that takes less than about 22 KB gets a shortened report:
   the run's output says how many lines are missing. An end whose results are refused altogether
   makes the run **failed** and says to check its devices, also when it had ended well on the worker.
+- **The server may not write a part of a report** (wrong rights on its data folder): the worker sends
+  it again for 10 minutes. Then the run goes on without that part, and its output says what is
+  missing.
 - **The worker's disk is full:** its runs go on. What they say is kept in memory (up to 10 MB of
   output per run, then the newest) and sent; the output says so once. It is lost if the worker
   stops before it was sent. A run that has not begun is not started: it says why. A new worker

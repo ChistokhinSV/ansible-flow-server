@@ -6,19 +6,24 @@
 import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { CONTAINER, probeProcess } from '@ansible-flow/core/run/command';
+import { CONTAINER, type ProcessSpec, probeProcess } from '@ansible-flow/core/run/command';
 import type { Environment } from '@ansible-flow/core/run/environment';
+import { targetsOf } from '@ansible-flow/core/run/launch';
 import { ProbeClient } from '@ansible-flow/node/env/probeClient';
 import { inventoryGroups, launchFacts } from '@ansible-flow/node/run/facts';
 import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
 import type { InventoryAnswer, InventoryQuestion } from '../launch/facts';
+import { itemPattern, patternWords } from '../launch/hostNames';
 import type { Logger } from '../log';
 import type { MasterKey } from '../secrets/masterKey';
 import { SecretResolver } from '../secrets/providers/resolver';
+import { hideSaid } from '../secrets/said';
+import { type ApartFromClient, apartFromClient } from './clientEnv';
 import { inventoryEnv, registrySignIn } from './credentials';
 import type { Engine } from './executor';
 import { rewriteMounts, type ToHost } from './hostPaths';
+import { globbed } from './inventoryCheck';
 import { pullWithSignIn, type RegistrySignIn } from './registry';
 import type { Workdir, Workdirs } from './workdir';
 
@@ -33,6 +38,10 @@ interface Probe {
   workdir: Workdir;
   timer?: NodeJS.Timeout;
   usedAt: number;
+  /** The secrets it reads with. */
+  given: string[];
+  /** Removes the file of its variables. */
+  done(): Promise<void>;
 }
 
 /**
@@ -107,6 +116,93 @@ export interface ProbesOptions {
   max?: number;
 }
 
+/** Whether a name or pattern that takes no host is of groups the inventory has. */
+function isThere(name: string, groups: readonly string[], alone: boolean): boolean {
+  if (groups.includes(name)) return true;
+  // `a:!b` may be empty by what it leaves out; what it starts from has to be there.
+  // Between commas Ansible does not cut a name at its colons.
+  const words = (alone ? patternWords(name) : [name]).filter((w) => !w.startsWith('!'));
+  return (
+    words.length > 0 &&
+    words.every((w) => groups.some((g) => g === w.replace(/^&/, '') || globbed(w, g)))
+  );
+}
+
+/**
+ * The probe asked about a run's targets item by item: an item with a blank in it goes with a comma
+ * after it, as the run's play reads it, and its name comes back without it.
+ *
+ * AFS-569: the probe calls every name that takes no host unknown, a group without hosts too. That one
+ * is in the inventory: it goes to `noHosts`, as the run itself reads it.
+ */
+export function namedTargets<C extends { call(...args: never[]): Promise<unknown> }>(
+  client: C,
+  noHosts?: Set<string>,
+): C {
+  const call = client.call.bind(client) as (
+    method: string,
+    params: Record<string, unknown>,
+    ...rest: unknown[]
+  ) => Promise<unknown>;
+  return Object.assign(Object.create(client) as C, {
+    call: async (method: string, params: Record<string, unknown>, ...rest: unknown[]) => {
+      const targets = params?.targets;
+      if (method !== 'inventory' || !Array.isArray(targets)) return call(method, params, ...rest);
+      const own = new Map(targets.map((t) => [itemPattern(String(t)), String(t)]));
+      const got = (await call(method, { ...params, targets: [...own.keys()] }, ...rest)) as {
+        unknown?: string[];
+      };
+      if (!got?.unknown) return got;
+      const unknown = got.unknown.map((n) => own.get(n) ?? n);
+      if (!unknown.length) return { ...got, unknown };
+      const tree = (await call('inventory_tree', { inventory: params.inventory }, ...rest).catch(
+        () => undefined,
+      )) as { groups?: { name: string }[] } | undefined;
+      const groups = tree?.groups?.map((g) => g.name) ?? [];
+      const empty = unknown.filter((n) => isThere(n, groups, own.size === 1));
+      for (const n of empty) noHosts?.add(n);
+      return { ...got, unknown: unknown.filter((n) => !empty.includes(n)) };
+    },
+  });
+}
+
+/**
+ * A probe whose container is given values by a file. The probe starts again by itself after it ended
+ * or a call took too long, so the file is there for each start, and only until it has started: the
+ * container has the values then, and an idle probe leaves none on the disk.
+ */
+export class FiledProbeClient extends ProbeClient {
+  private readonly now: { starting: boolean; again: boolean };
+
+  constructor(
+    spec: ProcessSpec,
+    private readonly apart: ApartFromClient,
+    root: string,
+    inside: string | undefined,
+    log: (line: string) => void,
+  ) {
+    const now = { starting: false, again: false };
+    super({ ...spec, args: apart.args, env: apart.env }, root, inside, log, async () => {
+      // Asked before each call too, when nothing starts.
+      if (!now.starting) return;
+      now.again = true;
+      await apart.again();
+    });
+    this.now = now;
+  }
+
+  override start(): ReturnType<ProbeClient['start']> {
+    this.now.starting = true;
+    this.now.again = false;
+    const ready = super.start();
+    this.now.starting = false;
+    if (!this.now.again) return ready;
+    const gone = () => this.apart.done().catch(() => undefined);
+    void ready.then(gone, gone);
+    return ready;
+  }
+}
+
 export class InventoryProbes {
   private readonly probes = new Map<string, Promise<Probe>>();
   private next = 0;
@@ -115,6 +211,24 @@ export class InventoryProbes {
 
   /** The facts for these inputs, and the groups when asked; never throws. */
   async ask(q: InventoryQuestion): Promise<InventoryAnswer> {
+    const { given, ...answer } = await this.answer(q);
+    // A dynamic inventory's script or plugin may print what it signs in with. What was typed for
+    // the launch (a device's name) is said back as typed.
+    const typed = `${q.limit ?? ''} ${JSON.stringify(q.inputs)}`;
+    const clean = (said: string) =>
+      hideSaid(
+        said,
+        given.filter((s) => !typed.includes(s)),
+      );
+    return {
+      ...answer,
+      ...(answer.factsError ? { factsError: clean(answer.factsError) } : {}),
+      ...(answer.groupsError ? { groupsError: clean(answer.groupsError) } : {}),
+    };
+  }
+
+  /** `given`: the secrets it was read with. */
+  private async answer(q: InventoryQuestion): Promise<InventoryAnswer & { given: string[] }> {
     const environment = `${q.image} (${this.options.engine() ?? 'no container engine'})`;
     let probe: Probe;
     try {
@@ -125,9 +239,11 @@ export class InventoryProbes {
         factsError: why,
         ...(q.groups ? { groups: [], groupHosts: {}, groupsError: why } : {}),
         environment,
+        given: [],
       };
     }
-    const runProbe = { client: probe.client, label: probe.label };
+    const noHosts = new Set<string>();
+    const runProbe = { client: namedTargets(probe.client, noHosts), label: probe.label };
     try {
       const pattern = q.limit?.trim();
       const [found, groups, limitHosts] = await Promise.all([
@@ -150,11 +266,23 @@ export class InventoryProbes {
         const hosts = found.facts.hosts.filter((h) => allowed.has(h));
         limited = { pattern, hosts, count: hosts.length };
       }
+      // The groups of the run's own targets, not of a step's.
+      const targets = targetsOf(q.doc, q.inputs);
+      const empty = targets.filter((n) => noHosts.has(n));
+      const why =
+        !found.ok && empty.length === targets.length && empty.length
+          ? `None of the targets (${targets.join(', ')}) has a host in the inventory`
+          : !found.ok
+            ? found.error
+            : undefined;
       return {
-        ...(found.ok ? { facts: found.facts } : { factsError: found.error }),
+        ...(found.ok
+          ? { facts: { ...found.facts, ...(empty.length ? { empty } : {}) } }
+          : { factsError: why }),
         ...(limited ? { limited } : {}),
         ...(groups ? { groups: groups.groups, groupHosts: groups.hosts } : {}),
         environment: probe.label,
+        given: probe.given,
       };
     } finally {
       this.idle(this.keyOf(q), probe);
@@ -205,6 +333,7 @@ export class InventoryProbes {
     if (!engine) throw new Error('no container engine answers on this server');
     const id = `probe-${Date.now().toString(36)}-${(this.next++).toString(36)}`;
     const { signIn, vars } = await this.options.source.secrets(q);
+    const given = Object.values(vars.processEnv);
     if (signIn)
       await pullWithSignIn(
         engine,
@@ -234,14 +363,24 @@ export class InventoryProbes {
       );
       spec.env = { ...spec.env, ...vars.processEnv };
       if (this.options.toHost) spec.args = rewriteMounts(spec.args, this.options.toHost());
-      const client = new ProbeClient(spec, workdir.dir, CONTAINER.root, (line) =>
+      const apart = await apartFromClient(
+        spec.args,
+        spec.env,
+        vars.processEnv,
+        this.options.secretsDir,
+      );
+      const client = new FiledProbeClient(spec, apart, workdir.dir, CONTAINER.root, (line) =>
         this.options.log.debug({ probe: id }, line),
       );
-      await client.start();
-      return { client, label: env.label, workdir, usedAt: Date.now() };
+      const done = apart.done;
+      await client.start().catch(async (e) => {
+        await done();
+        throw e;
+      });
+      return { client, label: env.label, workdir, usedAt: Date.now(), given, done };
     } catch (e) {
       await workdir.release();
-      throw e;
+      throw new Error(hideSaid((e as Error).message, given));
     }
   }
 
@@ -271,6 +410,7 @@ export class InventoryProbes {
     if (!probe) return;
     clearTimeout(probe.timer);
     probe.client.dispose();
+    await probe.done().catch(() => undefined);
     await probe.workdir.release();
   }
 }

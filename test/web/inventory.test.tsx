@@ -10,6 +10,7 @@ import {
   iniFile,
   messageFrom,
   refusalWords,
+  removeGroupWords,
   usedByWords,
 } from '../../src/web/inventory';
 
@@ -221,7 +222,13 @@ describe('the inventory tab', () => {
       base: COMMIT,
       preview: true,
       ops: [
-        { op: 'set_var', host: 'sw-edge-01', key: 'ansible_password', value: 'new-secret-1' },
+        {
+          op: 'set_var',
+          host: 'sw-edge-01',
+          key: 'ansible_password',
+          value: 'new-secret-1',
+          file: FILE,
+        },
         { op: 'add_host', host: 'sw-edge-03', group: 'edge' },
       ],
     });
@@ -241,6 +248,51 @@ describe('the inventory tab', () => {
     expect(saves).toHaveLength(1);
     expect(saves[0]).toMatchObject({ inventory: FILE, base: COMMIT });
     await waitFor(() => expect(screen.queryByText('2 changes')).toBeNull());
+  });
+
+  it('names what still uses a group it renames, before the save and after it (AFS-569)', async () => {
+    const before = routes['POST /projects/p1/inventory/changes'];
+    const operation = { id: 'c1', name: 'Monthly rules', project: 'edge', workspace: 'net' };
+    routes['POST /projects/p1/inventory/changes'] = (body) => {
+      const answer = before?.(body) as { body: object };
+      return {
+        ...answer,
+        body: {
+          ...answer.body,
+          stillNamed: [
+            {
+              name: 'edge',
+              kind: 'group',
+              now: 'core',
+              by: [
+                { operation, where: 'its limit' },
+                {
+                  operation,
+                  schedule: { id: 's1', name: 'Nightly' },
+                  where: 'its value of devices',
+                },
+              ],
+            },
+          ],
+        },
+      };
+    };
+    window.history.replaceState(null, '', '/w/net/edge/inventory');
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: /^edge/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
+    fireEvent.change(screen.getByLabelText('New name'), { target: { value: 'core' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Rename' }).at(-1) as HTMLElement);
+    await screen.findByText(/Their runs will not find it/);
+    expect(screen.getByRole('link', { name: 'Monthly rules' }).getAttribute('href')).toBe(
+      '/w/net/edge/launch/c1/settings',
+    );
+    expect(screen.getByRole('link', { name: 'Nightly' }).getAttribute('href')).toBe(
+      '/w/net/edge/launch/c1/schedules',
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Save…' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save to main' }));
+    await screen.findByText(/Their runs do not find it/);
   });
 
   it('keeps a change made while a save is under way, on the commit of that save (AFS-506)', async () => {
@@ -437,7 +489,13 @@ describe('the inventory change set (AFS-302)', () => {
     await waitFor(() => {
       const last = sent('POST /projects/p1/inventory/changes').at(-1) as { ops: unknown[] };
       expect(last.ops).toEqual([
-        { op: 'set_var', host: 'sw-edge-01', key: 'ansible_password', value: VAULTED },
+        {
+          op: 'set_var',
+          host: 'sw-edge-01',
+          key: 'ansible_password',
+          value: VAULTED,
+          file: FILE,
+        },
         { op: 'set_var', host: 'sw-edge-01', key: 'api_token', value: VAULTED },
       ]);
     });
@@ -476,7 +534,7 @@ describe('the inventory change set (AFS-302)', () => {
     fireEvent.click(within(form).getByRole('button', { name: 'Replace' }));
     await waitFor(() => expect(sent('POST /projects/p1/inventory/changes')).toHaveLength(1));
     expect((sent('POST /projects/p1/inventory/changes')[0] as { ops: unknown[] }).ops).toEqual([
-      { op: 'remove_var', host: 'sw-edge-01', key: 'ansible_password' },
+      { op: 'remove_var', host: 'sw-edge-01', key: 'ansible_password', file: FILE },
       {
         op: 'set_var',
         host: 'sw-edge-01',
@@ -485,6 +543,48 @@ describe('the inventory change set (AFS-302)', () => {
         where: 'file',
       },
     ]);
+  });
+
+  it('changes and removes a variable in the file of its row, when two set it', async () => {
+    const VARS = 'inventories/host_vars/sw-edge-01.yml';
+    const get = routes['GET /projects/p1/inventory'] as () => { body: Record<string, unknown> };
+    const both = () => {
+      const m = model();
+      (m.hosts[0] as { vars: unknown[] }).vars.push(
+        v('mtu', '1500', { value: 1500 }),
+        v('mtu', '9216', { value: 9216, file: VARS, where: 'host_vars', line: 0 }),
+      );
+      return m;
+    };
+    routes['GET /projects/p1/inventory'] = () => ({ body: { ...get().body, model: both() } });
+    const changes = 'POST /projects/p1/inventory/changes';
+    routes[changes] = (body) => ({
+      body: {
+        base: COMMIT,
+        lines: (body as { ops: unknown[] }).ops.map(() => 'Set mtu.'),
+        files: [],
+        model: both(),
+      },
+    });
+    await open();
+    const ops = () => (sent(changes).at(-1) as { ops: unknown[] } | undefined)?.ops ?? [];
+    for (const [i, file] of [FILE, VARS].entries()) {
+      const input = screen.getAllByLabelText('Value of mtu')[i] as HTMLInputElement;
+      fireEvent.change(input, { target: { value: '1400' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await waitFor(() => expect(ops()).toHaveLength(i + 1));
+      expect(ops()[i]).toEqual({
+        op: 'set_var',
+        host: 'sw-edge-01',
+        key: 'mtu',
+        value: 1400,
+        file,
+      });
+    }
+    vi.stubGlobal('confirm', () => true);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Remove mtu' })[0] as HTMLElement);
+    await waitFor(() => expect(ops()).toHaveLength(3));
+    expect(ops()[2]).toEqual({ op: 'remove_var', host: 'sw-edge-01', key: 'mtu', file: FILE });
   });
 
   it('a text stays a text when it is typed over (AFD-507)', async () => {
@@ -560,6 +660,23 @@ describe('the inventory change set (AFS-302)', () => {
     fireEvent.change(within(v).getByLabelText('Name'), { target: { value: '1st-var' } });
     expect(within(v).getByRole('alert').textContent).toMatch(/A variable name has letters/);
   });
+
+  it('AFS-575: a preview whose answer is lost is asked for again: Save comes back by itself', async () => {
+    const preview = routes['POST /projects/p1/inventory/changes'] as (b?: unknown) => object;
+    routes['POST /projects/p1/inventory/changes'] = () => {
+      throw new TypeError('Failed to fetch');
+    };
+    await open();
+    fireEvent.click(within(addHost('sw-edge-03')).getByRole('button', { name: 'Add' }));
+    expect(await screen.findByText(/^The server did not answer, so what Save writes/)).toBeTruthy();
+    const save = () => screen.getByRole('button', { name: 'Save…' }) as HTMLButtonElement;
+    expect(save().disabled).toBe(true);
+    // Nothing was refused: nothing asks to take a change back.
+    expect(screen.queryByRole('button', { name: 'Take back the last change' })).toBeNull();
+    routes['POST /projects/p1/inventory/changes'] = preview;
+    await waitFor(() => expect(save().disabled).toBe(false), { timeout: 6_000 });
+    expect(document.querySelector('[data-preview-lost]')).toBeNull();
+  }, 12_000);
 
   it('takes back one change, also one the server refused', async () => {
     const preview = routes['POST /projects/p1/inventory/changes'] as (b?: unknown) => {
@@ -780,6 +897,22 @@ describe('the inventory change set (AFS-302)', () => {
 });
 
 // AFS-357 R1E2-5: a host added into a folded group is shown: its groups unfold, up to `all`.
+describe('the question before a group is removed (AFD-563)', () => {
+  it('names the hosts that leave the inventory and the groups that stay', () => {
+    const model = {
+      groups: [],
+      hosts: [
+        { name: 'sw-edge-01', written: true, groups: ['edge'] },
+        { name: 'fw-01', written: true, groups: ['edge', 'core'] },
+      ],
+    };
+    const group = { name: 'edge', children: ['lab'] } as never;
+    expect(removeGroupWords(group, model)).toBe(
+      'Remove the group edge? Its hosts stay in their other groups. In no other group, so they leave the inventory: sw-edge-01. The groups in it stay: lab.',
+    );
+  });
+});
+
 describe('the tree after Add host', () => {
   it('unfolds the groups a host or group added is in', () => {
     const model = {

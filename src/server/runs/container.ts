@@ -76,6 +76,66 @@ export const engineCli = (command: string): EngineCli => ({
     ),
 });
 
+export interface OutputOptions {
+  env: Record<string, string>;
+  timeoutMs: number;
+  maxBytes: number;
+  /** Removes the container, running or not. */
+  remove(): Promise<unknown>;
+  /** The waits between tries to remove it (tests). */
+  waits?: number[];
+}
+
+/**
+ * What a short container (`docker run --rm`) prints; rejects with its error output when it fails,
+ * takes too long or prints too much. Ending the client does not end the container: what runs in it
+ * is its process 1, which a signal that it does not handle does not end, and the client waits for
+ * it. So the client is killed and the engine removes the container, before this settles.
+ */
+export function containerOutput(command: string, args: string[], o: OutputOptions) {
+  return new Promise<string>((resolve, reject) => {
+    execFile(
+      command,
+      args,
+      {
+        env: { ...process.env, ...o.env },
+        maxBuffer: o.maxBytes,
+        timeout: o.timeoutMs,
+        killSignal: 'SIGKILL',
+        windowsHide: true,
+      },
+      (err, stdout, stderr) => {
+        if (!err) return resolve(String(stdout));
+        const over = (err as { code?: unknown }).code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
+        const why = over
+          ? `The answer is larger than ${Math.floor(o.maxBytes / 1024 / 1024)} MiB`
+          : err.killed
+            ? `The read took longer than ${Math.round(o.timeoutMs / 60_000)} minutes and was stopped`
+            : undefined;
+        const said = [why, String(stderr).trim()].filter(Boolean).join('\n') || err.message;
+        void removed(o).then((left) =>
+          reject(new Error(left ? `${said}\nIts container could not be removed: ${left}` : said)),
+        );
+      },
+    );
+  });
+}
+
+/** Removes a container that may be gone already; why not, when the engine could not. */
+async function removed({ remove, waits = [1_000, 5_000] }: OutputOptions) {
+  for (let i = 0; ; i++) {
+    try {
+      await remove();
+      return undefined;
+    } catch (e) {
+      const why = (e as Error).message.trim().split('\n').at(-1) ?? '';
+      if (/no such container|no container with/i.test(why)) return undefined;
+      if (waits[i] === undefined) return why;
+      await new Promise((r) => setTimeout(r, waits[i]));
+    }
+  }
+}
+
 /** The places kept where one stream of the output may be joined again. */
 const MARKS = 200;
 

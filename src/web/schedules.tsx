@@ -3,19 +3,22 @@
 // administrator hands one to a service account. The cron's next times are shown as it is typed.
 // AFS-139: a schedule's rule is in its own time zone (a cron, a one-time At); every time the page
 // shows is in this browser's zone, named. The list follows fires and their runs while it is open.
+
 import { useEffect, useId, useRef, useState } from 'react';
 import { errorsLead } from '../server/flowErrors';
 import {
   ApiError,
+  answerLost,
   api,
   type LaunchForm,
   type Schedule,
   type ScheduleInput,
   type User,
 } from './api';
+import { useChangedSince, wasOf } from './changedSince';
 import { ask } from './confirm';
 import { FlowErrorsNote } from './launch';
-import { Link } from './router';
+import { closeForm, Link } from './router';
 import { ACTIVE, RunWords } from './runs';
 import {
   browserZone,
@@ -32,11 +35,14 @@ import {
   useLoad,
   useRefresh,
 } from './ui';
+import { SettleValue } from './unusedValues';
 
 /** What a configuration launches: its pinned commit, else the newest of its branch. */
 interface Takes {
   pinned?: string;
   branch: string;
+  /** AFS-570: the commit its publication is pinned to, which a schedule does not follow. */
+  published?: { title: string; commit: string };
 }
 
 const RESULT_TONE: Record<string, string> = {
@@ -170,12 +176,45 @@ function CronPreview({ times }: { times?: string[] }) {
   );
 }
 
+/** Whether a one-time schedule's time is behind: there is nothing to resume. */
+const passed = (s: Schedule): boolean =>
+  s.kind === 'once' && !!s.onceAt && Date.parse(s.onceAt) <= Date.now();
+
+/** What a schedule that is not on is: done (it fired), off (its time went by without a run, or its flow did). */
+const offWord = (s: Schedule): 'done' | 'off' | 'paused' => {
+  if (s.kind !== 'once') return 'paused';
+  if (s.offWhy) return 'off';
+  // Fired for the time it has: one fired before and given a new time since waits for that.
+  if (
+    s.last &&
+    s.last.result !== 'skipped' &&
+    s.onceAt &&
+    Date.parse(s.last.at) >= Date.parse(s.onceAt)
+  )
+    return 'done';
+  return passed(s) ? 'off' : 'paused';
+};
+
+const SCHEDULE_LABELS: Record<string, string> = {
+  name: 'Name',
+  kind: 'Runs',
+  cron: 'Cron',
+  timezone: 'Time zone',
+  onceAt: 'At',
+  mode: 'Mode',
+  commit: 'Pinned commit',
+  missed: 'When the server was down at its time',
+  overlap: 'When its last run has not ended',
+  inputs: 'Inputs',
+};
+
 function ScheduleForm({
   config,
   form,
   takes,
   editing,
   onDone,
+  onUnknown,
   onCancel,
 }: {
   config: string;
@@ -184,6 +223,8 @@ function ScheduleForm({
   takes: Takes;
   editing?: Schedule;
   onDone(): void;
+  /** Whether it was added is not known: its answer was lost. */
+  onUnknown?: () => void;
   onCancel(): void;
 }) {
   const [input, setInput] = useState({
@@ -199,6 +240,22 @@ function ScheduleForm({
     overlap: editing?.overlap ?? 'skip',
   });
   const [inputs, setInputs] = useState<Record<string, string>>(editing?.inputs ?? {});
+  // One the schedule gives empty stays so until it is typed in: an empty box is the start value
+  // otherwise, and saving another name put that value back.
+  const [typedIn, setTypedIn] = useState<ReadonlySet<string>>(new Set());
+  const givenEmpty = (name: string) => editing?.inputs[name] === '' && !typedIn.has(name);
+  // AFS-572: what it keeps for inputs the flow lost, until it is removed or moved here and saved.
+  const left = (editing?.unused ?? []).filter((u) => u.name in inputs);
+  const land = useFocusLanding();
+  const settle = (name: string, to?: string) => {
+    const { [name]: kept = '', ...rest } = inputs;
+    setInputs(to ? { ...rest, [to]: kept } : rest);
+    // The button pressed is gone.
+    const form = document.activeElement?.closest('form');
+    land(() =>
+      form?.querySelector<HTMLElement>(to ? `[name="inputs.${to}"]` : 'button[type="submit"]'),
+    );
+  };
   const ids = { kind: useId(), mode: useId(), missed: useId(), overlap: useId() };
   const set = (key: keyof typeof input) => (e: { target: { value: string } }) =>
     setInput((before) => ({ ...before, [key]: e.target.value }));
@@ -209,6 +266,48 @@ function ScheduleForm({
   const zone = input.timezone.trim() || 'UTC';
   // AFS-150: the hints name the zone only when it is one: a wrong one is said at its own field.
   const zoneWords = live('timezone') || !knownZone(zone) ? 'the time zone above' : zone;
+  const body = (): ScheduleInput => ({
+    name: input.name.trim(),
+    kind: input.kind,
+    timezone: input.timezone.trim(),
+    ...(input.kind === 'cron'
+      ? { cron: input.cron.trim() }
+      : // AFS-139: At is on the clocks of the schedule's time zone, as its hint says.
+        { onceAt: zonedToIso(input.onceAt, input.timezone.trim() || 'UTC') }),
+    mode: input.mode ? (input.mode as 'check' | 'real') : null,
+    commit: input.commit.trim() || null,
+    missed: input.missed as 'once' | 'skip',
+    overlap: input.overlap as 'skip' | 'queue',
+    inputs: Object.fromEntries(
+      Object.entries(inputs).filter(([n, v]) => v.trim() !== '' || givenEmpty(n)),
+    ),
+  });
+  const [base] = useState(() =>
+    editing
+      ? { opened: { ...body() }, was: wasOf(editing, Object.keys(SCHEDULE_LABELS)) }
+      : { opened: {}, was: {} },
+  );
+  const changed = useChangedSince({
+    body: () => ({ ...body() }),
+    ...base,
+    // One that is over is given a new time to run then; one a person paused stays paused.
+    send: (b) =>
+      api.changeSchedule(config, editing?.id ?? '', {
+        ...b,
+        ...(editing && !editing.enabled && offWord(editing) !== 'paused' && input.kind === 'once'
+          ? { enabled: true }
+          : {}),
+      }),
+    done: onDone,
+    drop: onDone,
+    labels: SCHEDULE_LABELS,
+    words: (field, value) =>
+      field === 'mode' && !value
+        ? 'as the operation says'
+        : field === 'onceAt' && typeof value === 'string'
+          ? `${zonedInput(value, zone).replace('T', ' ')} (${zone})`
+          : undefined,
+  });
   const onceIso = input.kind === 'once' && knownZone(zone) ? zonedToIso(input.onceAt, zone) : '';
   return (
     <Form
@@ -216,22 +315,12 @@ function ScheduleForm({
       submit={editing ? 'Save' : 'Add schedule'}
       onCancel={onCancel}
       onSubmit={async () => {
-        const body: ScheduleInput = {
-          name: input.name.trim(),
-          kind: input.kind,
-          timezone: input.timezone.trim(),
-          ...(input.kind === 'cron'
-            ? { cron: input.cron.trim() }
-            : // AFS-139: At is on the clocks of the schedule's time zone, as its hint says.
-              { onceAt: zonedToIso(input.onceAt, input.timezone.trim() || 'UTC') }),
-          mode: input.mode ? (input.mode as 'check' | 'real') : null,
-          commit: input.commit.trim() || null,
-          missed: input.missed as 'once' | 'skip',
-          overlap: input.overlap as 'skip' | 'queue',
-          inputs: Object.fromEntries(Object.entries(inputs).filter(([, v]) => v.trim() !== '')),
-        };
-        if (editing) await api.changeSchedule(config, editing.id, body);
-        else await api.addSchedule(config, body);
+        if (editing) return changed.save();
+        await api.addSchedule(config, body()).catch((e: unknown) => {
+          // AFS-575: it may be there: the list below says so once it is read again.
+          if (answerLost(e)) onUnknown?.();
+          throw e;
+        });
         onDone();
       }}
     >
@@ -310,24 +399,49 @@ function ScheduleForm({
         pattern={COMMIT_PATTERN}
         title={COMMIT_TITLE}
         spellCheck={false}
-        hint={`As shown here (12 digits) or in full. Empty: ${takes.pinned ? `the operation's pinned commit (${takes.pinned.slice(0, 12)})` : `the newest commit of ${takes.branch} when it fires`}.`}
+        hint={`As shown here (12 digits) or in full. Empty: ${takes.pinned ? `the operation's pinned commit (${takes.pinned.slice(0, 12)})` : `the newest commit of ${takes.branch} when it fires`}.${takes.published ? ` “${takes.published.title}” is published at ${takes.published.commit.slice(0, 12)}: give that commit to run only what is published.` : ''}`}
       />
+      {left.length > 0 && (
+        <div className="notice warn" role="status" data-unused-values>
+          {left.map((u) => (
+            <div key={u.name} data-unused={u.name}>
+              <p>
+                It keeps a value for <code>{u.name}</code> (<code>{inputs[u.name] || 'empty'}</code>
+                ){lostWords(u)}. Remove it, or move it to another input, and save.
+              </p>
+              <SettleValue
+                name={u.name}
+                to={
+                  u.why === 'gone'
+                    ? fields.filter((f) => !inputs[f.name]?.trim()).map((f) => f.name)
+                    : []
+                }
+                settle={(to) => settle(u.name, to)}
+              />
+            </div>
+          ))}
+        </div>
+      )}
       {fields.length > 0 && (
         <fieldset>
           <legend>Inputs</legend>
           {fields.map((f) => {
             const hint = [
               f.description,
-              f.text
-                ? "Empty: the operation's start value."
-                : f.required
-                  ? 'Needed: there is no start value.'
-                  : '',
+              givenEmpty(f.name)
+                ? 'This schedule gives it empty. Type and clear it for the start value.'
+                : f.text
+                  ? "Empty: the operation's start value."
+                  : f.required
+                    ? 'Needed: there is no start value.'
+                    : '',
             ]
               .filter(Boolean)
               .join(' ');
-            const onChange = (e: { target: { value: string } }) =>
+            const onChange = (e: { target: { value: string } }) => {
+              setTypedIn((names) => new Set([...names, f.name]));
               setInputs({ ...inputs, [f.name]: e.target.value });
+            };
             // AFS-153: true or false is picked, as on the launch form, not typed.
             return f.type === 'boolean' ? (
               <Labelled
@@ -351,7 +465,7 @@ function ScheduleForm({
                 // AFS-150: a refusal about this input is shown at it.
                 name={`inputs.${f.name}`}
                 value={inputs[f.name] ?? ''}
-                placeholder={f.text}
+                placeholder={givenEmpty(f.name) ? '(empty)' : f.text}
                 onChange={onChange}
                 hint={hint}
               />
@@ -373,7 +487,62 @@ function ScheduleForm({
           <option value="queue">queue another behind it</option>
         </select>
       </div>
+      {changed.notice}
     </Form>
+  );
+}
+
+const lostWords = (u: { why: string }) =>
+  u.why === 'secret'
+    ? ', which is a secret input now and takes none'
+    : u.why === 'plain'
+      ? ', which is not a secret input now'
+      : ', and its flow has no such input';
+
+/** AFS-572: said before its next time, which would fail. */
+function KeepsUnused({ schedule: s, mayManage }: { schedule: Schedule; mayManage: boolean }) {
+  const own = s.unused ?? [];
+  const operation = s.operationUnused ?? [];
+  if (!own.length && !operation.length) return null;
+  return (
+    <div className="notice warn" role="status" data-schedule-unused>
+      {own.map((u) => (
+        <p key={u.name}>
+          It keeps a value for <code>{u.name}</code>
+          {lostWords(u)}.
+        </p>
+      ))}
+      {operation.map((u) => (
+        <p key={`${u.stored ? 'stored' : 'start'} ${u.name}`} data-operation-unused={u.name}>
+          Its operation keeps a {u.stored ? 'stored value' : 'start value'} for{' '}
+          <code>{u.name}</code>
+          {lostWords(u)}.
+        </p>
+      ))}
+      <p>
+        {s.enabled ? 'It launches nothing at its next time' : 'It cannot be resumed'} until this is
+        settled:{' '}
+        {own.length > 0 &&
+          `${mayManage ? 'Change' : 'someone who may change the flow'} removes the value or moves it to another input${operation.length ? '; ' : '.'}`}
+        {operation.length > 0 &&
+          `${mayManage ? "the operation's Launch tab" : 'someone who may change the flow'} removes ${operation.length === 1 ? 'its value' : 'its values'} or moves ${operation.length === 1 ? 'it' : 'them'} to another input.`}
+      </p>
+    </div>
+  );
+}
+
+/** AFS-572: why one whose owner cannot sign in does not run, and what makes it run again. */
+function OwnerGone({ schedule: s, me }: { schedule: Schedule; me: User }) {
+  const who = s.owner.name || s.owner.login;
+  return (
+    <p className="notice warn" role="status" data-owner-gone>
+      It does not run: its owner {who}{' '}
+      {s.owner.gone === 'deleted' ? 'no longer exists' : 'is disabled'}.{' '}
+      {me.admin
+        ? 'Hand it to a service account or yourself below'
+        : 'An administrator can hand it to a service account'}
+      {s.owner.gone === 'deleted' ? '.' : ', or enable them again.'}
+    </p>
   );
 }
 
@@ -381,10 +550,12 @@ function ScheduleForm({
 function HandOver({
   config,
   schedule,
+  me,
   onDone,
 }: {
   config: string;
   schedule: Schedule;
+  me: User;
   onDone(): void;
 }) {
   const people = useLoad(api.users, []);
@@ -392,14 +563,20 @@ function HandOver({
   const [error, setError] = useState<string>();
   const id = useId();
   const services = (people.data ?? []).filter((u) => u.service && !u.disabled);
-  if (!services.length) return null;
+  // AFS-572: one that has no owner is yours to take, so there is a way on without a service account.
+  const takers = schedule.owner.gone ? [...services, me] : services;
+  if (!takers.length) return null;
   return (
-    <div className="field">
-      <label htmlFor={id}>Hand to a service account</label>
-      <div className="row">
+    <div className="field hand-over">
+      <label htmlFor={id}>
+        {schedule.owner.gone
+          ? 'Hand to a service account or yourself'
+          : 'Hand to a service account'}
+      </label>
+      <div className="field-with">
         <select id={id} value={to} onChange={(e) => setTo(e.target.value)}>
           <option value="">(choose)</option>
-          {services.map((u) => (
+          {takers.map((u) => (
             <option key={u.id} value={u.id}>
               {u.name || u.login} ({u.login})
             </option>
@@ -496,6 +673,8 @@ export function SchedulesSection({
       list.reload();
     } catch (e) {
       setError(messageOf(e));
+      // AFS-575: done or not, the list says it once it is read.
+      if (answerLost(e)) list.reload();
     }
   };
   return (
@@ -505,7 +684,12 @@ export function SchedulesSection({
           Schedules
         </h2>
         {mayManage && open !== 'new' && (
-          <button type="button" data-opens="new" onClick={() => setOpen('new')}>
+          <button
+            type="button"
+            className="primary"
+            data-opens="new"
+            onClick={() => closeForm(open, () => setOpen('new'))}
+          >
             Add schedule
           </button>
         )}
@@ -514,7 +698,14 @@ export function SchedulesSection({
         {said}
       </p>
       {open === 'new' && (
-        <ScheduleForm config={config} form={form} takes={takes} onDone={done} onCancel={close} />
+        <ScheduleForm
+          config={config}
+          form={form}
+          takes={takes}
+          onDone={done}
+          onUnknown={list.poll}
+          onCancel={close}
+        />
       )}
       {error && (
         <p className="notice error" role="alert">
@@ -530,20 +721,67 @@ export function SchedulesSection({
       )}
       {list.data?.map((s) => (
         <article key={s.id} className="schedule" aria-label={s.name}>
-          <h3>
-            {s.name}{' '}
-            {!s.enabled && (
-              <span className="badge">{s.next || s.kind === 'cron' ? 'paused' : 'done'}</span>
+          <div className="section-head">
+            <h3>
+              {s.name} {!s.enabled && <span className="badge">{offWord(s)}</span>}
+            </h3>
+            {mayManage && open !== s.id && (
+              <div className="actions">
+                <button
+                  type="button"
+                  aria-label={`Change ${s.name}`}
+                  data-opens={s.id}
+                  onClick={() =>
+                    closeForm(open, () => {
+                      setError(undefined);
+                      setOpen(s.id);
+                    })
+                  }
+                >
+                  Change
+                </button>
+                {(s.enabled || !passed(s)) && (
+                  <button
+                    type="button"
+                    aria-label={`${s.enabled ? 'Pause' : 'Resume'} ${s.name}`}
+                    onClick={() =>
+                      act(() => api.changeSchedule(config, s.id, { enabled: !s.enabled }))
+                    }
+                  >
+                    {s.enabled ? 'Pause' : 'Resume'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="danger"
+                  aria-label={`Delete ${s.name}`}
+                  onClick={async () => {
+                    if (
+                      await ask(`Delete the schedule "${s.name}"?`, { yes: 'Delete', danger: true })
+                    )
+                      void act(async () => {
+                        await api.deleteSchedule(config, s.id);
+                        setSaid(`Deleted the schedule "${s.name}"`);
+                        head.current?.focus({ preventScroll: true });
+                      });
+                  }}
+                >
+                  Delete
+                </button>
+              </div>
             )}
-          </h3>
+          </div>
           {/* AFS-210: turned off by the server (its flow moved or deleted): why, and the way on. */}
           {!s.enabled && s.offWhy && (
             <p className="notice warn" data-off-why>
               Turned off by the server: {s.offWhy.charAt(0).toLowerCase() + s.offWhy.slice(1)}.
-              Resume it once this operation runs a flow that is there (its Settings name the flow
-              file).
+              {passed(s)
+                ? 'Change gives it a new time.'
+                : 'Resume it once this operation runs a flow that is there (its Settings name the flow file).'}
             </p>
           )}
+          {s.enabled && s.owner.gone && <OwnerGone schedule={s} me={me} />}
+          {open !== s.id && <KeepsUnused schedule={s} mayManage={mayManage} />}
           <dl className="facts">
             <dt>When</dt>
             <dd>
@@ -557,12 +795,20 @@ export function SchedulesSection({
                   {s.timezone !== browserZone() && (
                     <span className="muted"> (set in {s.timezone})</span>
                   )}
+                  {!s.enabled && offWord(s) === 'off' && !s.offWhy && (
+                    <span className="muted">
+                      {' '}
+                      · this time has passed: Change gives it a new one
+                    </span>
+                  )}
                 </>
               )}
             </dd>
             <dt>Next</dt>
             <dd>
-              {s.upcoming.length ? (
+              {s.owner.gone && s.enabled ? (
+                <span className="warn-text">does not run</span>
+              ) : s.upcoming.length ? (
                 s.upcoming.map((t, i) => (
                   <span key={t}>
                     {i > 0 && ', '}
@@ -590,7 +836,25 @@ export function SchedulesSection({
                   , newest commit of <code>{takes.branch}</code>
                 </>
               )}
-              {Object.keys(s.inputs).length > 0 && `, inputs ${Object.keys(s.inputs).join(', ')}`}
+              {takes.published && (s.commit ?? takes.pinned) !== takes.published.commit && (
+                <span className="muted" data-schedule-unpublished>
+                  {' '}
+                  · not held to the published commit{' '}
+                  <code>{takes.published.commit.slice(0, 12)}</code> “{takes.published.title}” runs
+                  {s.commit ? '' : ': to run that one, name it as this schedule’s pinned commit'}
+                </span>
+              )}
+              {Object.keys(s.inputs).length > 0 && (
+                <div data-schedule-inputs>
+                  with{' '}
+                  {Object.entries(s.inputs)
+                    .map(
+                      ([name, v]) =>
+                        `${name}: ${v.length > 120 ? `${v.slice(0, 120)}…` : v || '(empty)'}`,
+                    )
+                    .join('; ')}
+                </div>
+              )}
               <div className="muted">
                 downtime: {s.missed === 'once' ? 'run once' : 'skip'}; still running:{' '}
                 {s.overlap === 'skip' ? 'skip' : 'queue'}
@@ -637,49 +901,6 @@ export function SchedulesSection({
               )}
             </dd>
           </dl>
-          {mayManage && open !== s.id && (
-            <div className="actions">
-              <button
-                type="button"
-                aria-label={`Change ${s.name}`}
-                data-opens={s.id}
-                onClick={() => {
-                  setError(undefined);
-                  setOpen(s.id);
-                }}
-              >
-                Change
-              </button>
-              {(s.kind === 'cron' || s.enabled) && (
-                <button
-                  type="button"
-                  aria-label={`${s.enabled ? 'Pause' : 'Resume'} ${s.name}`}
-                  onClick={() =>
-                    act(() => api.changeSchedule(config, s.id, { enabled: !s.enabled }))
-                  }
-                >
-                  {s.enabled ? 'Pause' : 'Resume'}
-                </button>
-              )}
-              <button
-                type="button"
-                className="danger"
-                aria-label={`Delete ${s.name}`}
-                onClick={async () => {
-                  if (
-                    await ask(`Delete the schedule "${s.name}"?`, { yes: 'Delete', danger: true })
-                  )
-                    void act(async () => {
-                      await api.deleteSchedule(config, s.id);
-                      setSaid(`Deleted the schedule "${s.name}"`);
-                      head.current?.focus({ preventScroll: true });
-                    });
-                }}
-              >
-                Delete
-              </button>
-            </div>
-          )}
           {mayManage && open === s.id && (
             <ScheduleForm
               config={config}
@@ -691,7 +912,7 @@ export function SchedulesSection({
             />
           )}
           {me.admin && open !== s.id && (
-            <HandOver config={config} schedule={s} onDone={list.reload} />
+            <HandOver config={config} schedule={s} me={me} onDone={list.reload} />
           )}
         </article>
       ))}

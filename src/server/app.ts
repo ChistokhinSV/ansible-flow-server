@@ -20,6 +20,7 @@ import { LdapSignIn } from './auth/ldap/ldap';
 import { registerPreferences } from './auth/preferences';
 import { registerAuth } from './auth/routes';
 import { registerAwxImport } from './awx/routes';
+import { ChangedSince } from './changedSince';
 import type { SummaryHtml } from './config';
 import type { Database } from './db/database';
 import { outageWords } from './db/outage';
@@ -38,15 +39,18 @@ import { WorkspaceInventories } from './inventories/store';
 import { registerInventory } from './inventory/routes';
 import { flowAt, LaunchConfigs } from './launch/configs';
 import { type InventoryReader, registerLaunch } from './launch/routes';
+import { layouts } from './layout/autoLayout';
 import { registerLibrarySave } from './library/routes';
 import type { Logger } from './log';
 import { registerMcp } from './mcp/routes';
 import { type ServerMeta, serverMeta } from './meta';
 import type { Notifier } from './notify/notifier';
+import type { NotLaunched } from './notify/notLaunched';
 import { registerNotifications } from './notify/routes';
 import { type ReadinessDeps, readiness } from './ops/health';
 import type { Metrics } from './ops/metrics';
 import { registerFiles } from './projects/filesRoutes';
+import { RepoClosed } from './projects/git';
 import { registerGit } from './projects/gitHttp';
 import { registerHistory } from './projects/historyRoutes';
 import { Library } from './projects/library';
@@ -64,6 +68,7 @@ import type { RunQueue } from './runs/queue';
 import { registerQueue } from './runs/queueRoutes';
 import { registerRelaunch } from './runs/relaunch';
 import { registerRuns } from './runs/routes';
+import { runDevices, runWanted } from './runs/runDevices';
 import { registerStepping, type Stepper } from './runs/stepping';
 import { NO_QUEUE, ScenarioChecks } from './scenarios/checks';
 import { registerScenarios } from './scenarios/routes';
@@ -211,6 +216,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     if (closing) setImmediate(() => app.server.closeIdleConnections());
   });
 
+  layouts.onFailure = (e) =>
+    deps.log.warn({ err: e }, 'Steps of a flow without positions are shown in one column');
   // First: their hooks see every route. The catalog describes and scopes them, the audit log
   // records what they change.
   // AFS-435: before the catalog, so a route gone from v1 says where it went, not a refusal.
@@ -290,11 +297,16 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       ...(deps.masterKey ? { masterKey: deps.masterKey } : {}),
     });
     // AFS-78: the project's files in the pages.
-    registerFiles(app, { db: deps.database.db, ...deps.projects });
+    const { notifier: teller } = deps;
+    const notLaunched = teller && {
+      notLaunched: (told: NotLaunched) => teller.notLaunched(told),
+    };
+    registerFiles(app, { db: deps.database.db, ...deps.projects, ...notLaunched });
     registerVars(app, { db: deps.database.db, git: deps.projects.git, vars });
     // AFS-225: the project's inventory, read and changed with the designer's code.
     registerInventory(app, { db: deps.database.db, ...deps.projects });
     registerWorkspaceInventories(app, {
+      git: deps.projects.git,
       db: deps.database.db,
       inventories: new WorkspaceInventories(deps.database.db, deps.inventoryReads),
       ...(deps.inventoryReads ? { reads: deps.inventoryReads } : {}),
@@ -317,6 +329,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       ...(deps.catalog ? { catalog: deps.catalog } : {}),
       roles: new RepoRoles(deps.projects.git),
       files: deps.projects.git,
+      git: deps.projects.git,
       drafts,
     });
     // AFS-202: a subflow of a draft saved to a library project, and made the library's copy.
@@ -353,6 +366,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       // AFS-515: how far a lost run got is read against its flow, wherever it is said.
       deps.runs.flowOf = async (run) =>
         (await flowAt(git, run.project, run.commit, run.flow.file)).doc;
+      deps.runs.devicesOf = (run) => runDevices({ db: deps.database.db, vars }, run);
+      deps.runs.wantedOf = (run, limitHosts) =>
+        runWanted({ db: deps.database.db, vars }, run, limitHosts);
     }
     // AFS-214, AFS-240: Run again, of some hosts, step by step: through the launch's checks.
     if (deps.runs)
@@ -399,6 +415,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       ...(deps.runs ? { queue: deps.runs } : {}),
       ...(deps.hub ? { hub: deps.hub } : {}),
       scenarios,
+      ...notLaunched,
     });
   }
 
@@ -448,6 +465,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       db: deps.database.db,
       queue: deps.runs,
       ...(deps.hub ? { hub: deps.hub } : {}),
+      ...(deps.projects ? { git: deps.projects.git } : {}),
       ...(notifier ? { decided: (run, gate) => notifier.approvalDecided(run, gate) } : {}),
     });
     // AFS-212: Home's inbox, what needs the person now.
@@ -511,15 +529,18 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         },
       }),
     ...(deps.workerJobs ? { jobs: deps.workerJobs } : {}),
+    ...(deps.readiness?.works ? { works: deps.readiness.works } : {}),
     ...(deps.runs ? { queue: deps.runs } : {}),
     // Read when asked: both are settings that change without a restart.
     address: () => ({ publicUrl: deps.publicUrl, runUrl: deps.runUrl }),
   });
 
-  app.get('/healthz', async () => ({ status: 'ok' }));
+  app.get('/healthz', { config: { open: 'anyone: it says only that it is up' } }, async () => ({
+    status: 'ok',
+  }));
 
   // AFS-37: check by check; why goes to the log, not to whoever asks (it can name hosts, files).
-  app.get('/readyz', async (_request, reply) => {
+  app.get('/readyz', { config: { open: 'anyone: it says no reason' } }, async (_request, reply) => {
     const ready = await readiness({
       database: deps.database,
       ...(deps.readiness ?? {}),
@@ -572,6 +593,15 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   });
 
   app.setErrorHandler(async (error: FastifyError, request, reply) => {
+    if (error instanceof ChangedSince)
+      return reply
+        .code(409)
+        .send({ error: 'changed_since', message: error.message, now: error.now });
+    if (error instanceof RepoClosed)
+      return reply
+        .code(503)
+        .header('retry-after', '30')
+        .send({ error: 'unavailable', message: error.message, request: request.id });
     const status = error.statusCode && error.statusCode >= 400 ? error.statusCode : 500;
     if (status >= 500) request.log.error({ err: error }, 'The request failed');
     // AFS-523: nothing is wrong with the request, and it may go through soon.
@@ -582,15 +612,16 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         .header('retry-after', '10')
         .send({ error: 'unavailable', message: outage, request: request.id });
     // What went wrong inside stays inside: a 500 says only that it happened, and which request.
-    return reply
-      .code(status)
-      .send(
-        status >= 500
-          ? { error: 'internal', message: 'The server could not do this', request: request.id }
-          : error.validation
-            ? { error: 'invalid', ...plainInvalid(error.validation) }
-            : { error: error.code ?? 'bad_request', message: error.message },
-      );
+    return reply.code(status).send(
+      status >= 500
+        ? { error: 'internal', message: 'The server could not do this', request: request.id }
+        : error.validation
+          ? { error: 'invalid', ...plainInvalid(error.validation) }
+          : {
+              error: error.code ?? (status === 409 ? 'conflict' : 'bad_request'),
+              message: error.message,
+            },
+    );
   });
 
   return app;

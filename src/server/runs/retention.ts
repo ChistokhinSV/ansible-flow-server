@@ -1,13 +1,16 @@
-// How long ended runs are kept: a run older than `days`, or beyond the newest `perFlow` ended
-// runs of its flow in its project, goes, with its output and the designer's run folder. Runs
-// that are going are never removed.
+// How long ended runs are kept: a run that ended more than `days` ago, or beyond the `perFlow`
+// runs of its flow in its project that ended last, goes, with its output and the designer's run
+// folder. Counted from its end, not its start: a run may wait for an approval for longer than runs
+// are kept, and what it then did must stay to be read. Runs that are going are never removed.
 import { rm } from 'node:fs/promises';
 import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
+import { setSetting, topNumberKey } from '../db/settings';
+import { besideOutput } from '../workers/batch';
 import { ACTIVE } from './queue';
 
 export interface Retention {
-  /** Ended runs older than this many days go. */
+  /** Runs that ended more than this many days ago go. */
   days: number;
   /** Of one flow in one project, at most this many ended runs stay. */
   perFlow: number;
@@ -24,28 +27,50 @@ export async function pruneRuns(
   now = new Date(),
 ): Promise<number> {
   const cutoff = new Date(now.getTime() - keep.days * 24 * 60 * 60 * 1000).toISOString();
-  const ended = await db
-    .selectFrom('run')
-    .select(['id', 'project_id', 'flow_file', 'created_at', 'run_dir', 'segments_json', 'kind'])
-    .where('state', 'not in', [...ACTIVE])
-    .orderBy('created_at', 'desc')
-    .execute();
+  // AFS-567: only what decides is read of every run. The kind is asked for, not read: in SQLite it
+  // stands behind the run's view, which may be of megabytes.
+  const endedOf = (kind: 'flow' | 'scenarios') =>
+    db
+      .selectFrom('run')
+      .select((eb) => [
+        'id',
+        'project_id',
+        'flow_file',
+        eb.fn.coalesce('ended_at', 'created_at').as('ended'),
+      ])
+      .where('kind', '=', kind)
+      .where('state', 'not in', [...ACTIVE])
+      .orderBy('ended', 'desc')
+      .orderBy('created_at', 'desc')
+      .execute();
   const seen = new Map<string, number>();
-  const gone: { id: string; run_dir: string | null; segments_json: string | null }[] = [];
-  for (const run of ended) {
-    // AFS-45: a scenario check's job is not one of the flow's runs: it goes by age only.
-    if (run.kind === 'scenarios') {
-      if (run.created_at < cutoff) gone.push(run);
-      continue;
-    }
+  // AFS-45: a scenario check's job is not one of the flow's runs: it goes by age only.
+  const gone = (await endedOf('scenarios')).filter((run) => run.ended < cutoff).map((r) => r.id);
+  for (const run of await endedOf('flow')) {
     const flow = `${run.project_id}\u0000${run.flow_file}`;
     const rank = (seen.get(flow) ?? 0) + 1;
     seen.set(flow, rank);
-    if (run.created_at < cutoff || rank > keep.perFlow) gone.push(run);
+    if (run.ended < cutoff || rank > keep.perFlow) gone.push(run.id);
   }
-  for (const run of gone) {
+  // AFS-571: a run's number is never given again, also when no run is left to count from.
+  if (gone.length)
+    for (const top of await db
+      .selectFrom('run')
+      .select(['project_id', (eb) => eb.fn.max('number').as('number')])
+      .where('number', '>', 0)
+      .groupBy('project_id')
+      .execute())
+      await setSetting(db, topNumberKey(top.project_id), String(top.number));
+  for (const id of gone) {
+    const run = await db
+      .selectFrom('run')
+      .select(['id', 'run_dir', 'segments_json'])
+      .where('id', '=', id)
+      .executeTakeFirst();
+    if (!run) continue;
     await db.deleteFrom('run').where('id', '=', run.id).execute();
-    await rm(outputFile(run.id), { force: true }).catch(() => undefined);
+    for (const file of [outputFile(run.id), ...besideOutput(outputFile(run.id))])
+      await rm(file, { force: true }).catch(() => undefined);
     // A run of a flow with approvals has a folder per segment, and its gates (AFS-28).
     const dirs = new Set([
       ...(run.run_dir ? [run.run_dir] : []),

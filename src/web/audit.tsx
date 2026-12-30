@@ -1,6 +1,6 @@
 // The audit log: who did what, newest first, filtered, a page at
 // a time, and taken away as CSV or JSON with the same filter.
-import { type FormEvent, Fragment, useEffect, useRef, useState } from 'react';
+import { type FormEvent, Fragment, useEffect, useId, useRef, useState } from 'react';
 import { auditActionWords, AUDIT_KINDS as OBJECTS } from '../server/audit/kinds';
 import type { AuditRef } from '../server/audit/refs';
 import { type AuditEntry, type AuditFilter, api, auditExport } from './api';
@@ -234,9 +234,13 @@ const filterOf = (c: Choices): AuditFilter => ({
   ...(c.until ? { to: dayAfter(c.until) } : {}),
 });
 
+const EXPORTED =
+  'The newest 50,000 entries of this filter at most: with more, the file’s name says of how many';
+
 export function AuditPage() {
   const [choices, setChoices] = useState<Choices>(choicesInAddress);
   const filter = filterOf(choices);
+  const ids = useId();
   const [who, setWho] = useState(choices.who);
   const [from, setFrom] = useState(choices.since);
   const [to, setTo] = useState(choices.until);
@@ -299,24 +303,43 @@ export function AuditPage() {
         <Link className="button" to="/admin/settings#retention">
           Retention
         </Link>
-        <a className="button" href={auditExport({ ...filter, format: 'csv' })} download>
+        <a
+          className="button"
+          href={auditExport({ ...filter, format: 'csv' })}
+          title={EXPORTED}
+          download
+        >
           Export CSV
         </a>
-        <a className="button" href={auditExport({ ...filter, format: 'json' })} download>
+        <a
+          className="button"
+          href={auditExport({ ...filter, format: 'json' })}
+          title={EXPORTED}
+          download
+        >
           Export JSON
         </a>
       </PageHead>
-      <form className="filters" onSubmit={apply} aria-label="Filter the audit log">
-        <label className="inline">
-          Who{' '}
+      <form
+        className="filter-grid audit-filters"
+        onSubmit={apply}
+        aria-label="Filter the audit log"
+      >
+        <label>
+          Who
           <input
             value={who}
             onChange={(e) => setWho(e.target.value)}
-            placeholder="login or name, or part of one"
+            placeholder="Login or name"
+            title="Part of a login or name finds it too"
+            aria-describedby={`${ids}-who`}
           />
         </label>
-        <label className="inline">
-          About{' '}
+        <span id={`${ids}-who`} className="sr-only">
+          Part of a login or name finds it too
+        </span>
+        <label>
+          About
           <select value={choices.about} onChange={(e) => set('about', e.target.value)}>
             <option value="">everything</option>
             {Object.entries(OBJECTS).map(([value, label]) => (
@@ -326,8 +349,8 @@ export function AuditPage() {
             ))}
           </select>
         </label>
-        <label className="inline">
-          Result{' '}
+        <label>
+          Result
           <select value={choices.result} onChange={(e) => set('result', e.target.value)}>
             <option value="">all</option>
             <option value="ok">ok</option>
@@ -335,8 +358,8 @@ export function AuditPage() {
             <option value="failed">failed</option>
           </select>
         </label>
-        <label className="inline">
-          From{' '}
+        <label>
+          From
           <select value={choices.from} onChange={(e) => set('from', e.target.value)}>
             <option value="">anywhere</option>
             {Object.entries(SOURCE_LABEL).map(([value, label]) => (
@@ -348,11 +371,13 @@ export function AuditPage() {
         </label>
         {/* AFS-101: the dates of one range stay on one line when the row wraps. */}
         <span className="range">
-          <label className="inline">
-            Since <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+          <label>
+            Since
+            <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
           </label>
-          <label className="inline">
-            Until <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+          <label>
+            Until
+            <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
           </label>
         </span>
         <button type="submit">Show</button>

@@ -73,6 +73,21 @@ describe('AFS-410: what will happen', () => {
     expect(happensOf(flow(step('collect', { kind: 'script', params: {} }))).contact).toBe('yes');
   });
 
+  it('AFS-575: a step that changes devices in a check is not also said to be unknown', () => {
+    const said = happensOf(
+      flow(
+        step('verify', {
+          kind: 'module',
+          ref: 'ansible.builtin.shell',
+          keywords: { check_mode: false },
+        }),
+      ),
+    );
+    expect(said.lines.check).toContain('These steps change devices even in a check: verify');
+    expect(said.lines.check.join(' ')).not.toMatch(/cannot be known/);
+    expect(said.lines.real.join(' ')).toMatch(/cannot be known/);
+  });
+
   // AFS-439: the designer's impact, so the form, the action pages, the API and MCP say what the
   // editor says, and a check never says it changes nothing.
   it("words a check and a real run in the designer's words", () => {

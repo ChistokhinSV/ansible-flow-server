@@ -79,7 +79,7 @@ export function registerNotifications(app: FastifyInstance, deps: NotifyDeps): v
             status: { type: 'string', enum: ['pending', 'sent', 'failed'] },
             event: { type: 'string', enum: [...EVENTS] },
             run: text(64, 1),
-            before: text(40, 1),
+            before: text(120, 1),
             limit: { type: 'integer', minimum: 1, maximum: 200 },
           },
         },

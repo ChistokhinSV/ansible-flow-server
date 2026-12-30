@@ -20,17 +20,25 @@ import { diffFlows } from '@ansible-flow/core/flow/semanticDiff';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import { type PasteOptions, pasteSource } from '@ansible-flow/core/import/pasteTasks';
 import { applyEdits } from '@ansible-flow/core/yaml/edits';
-import { layoutLevel, shownLayout, shownPositions } from '@ansible-flow/node/autoLayout';
 import { mergeFlowTexts } from '@ansible-flow/node/flowMerge';
 import type { Kysely, Selectable } from 'kysely';
 import type { FlowDraftEditTable, FlowDraftTable, Schema } from '../db/schema';
+import { notReadable } from '../flows';
 import { addDevCommit, type DevBundle } from '../launch/dev';
+import { layoutLevel, shownLayout, shownPositions } from '../layout/autoLayout';
 import type { Logger } from '../log';
 import { FLOW_FILE } from '../projects/flows';
 import type { Git } from '../projects/git';
-import { getProject, type Project, recordPushes } from '../projects/store';
+import { getProject, type Project } from '../projects/store';
 import type { ProjectSync } from '../projects/sync';
 import { notUtf8 } from '../projects/utf8';
+import {
+  commentsLeftOut,
+  newErrors,
+  newLostNames,
+  testedAsMerged,
+  wiresLeftOut,
+} from './mergeCheck';
 import { type OldValues, putBackOldValues, stillThere } from './oldValues';
 import {
   openRoleDraft,
@@ -100,6 +108,29 @@ export interface SaveConflict {
   draft: string | null;
   branch: string | null;
 }
+
+/** AFD-561: a save whose merge would break the flow: refused, the draft stays as it is. */
+const breaks = (errors: string[]) =>
+  new DraftError(
+    'refused',
+    `Nothing is saved: together with what changed on the branch since the draft began, the flow would break: ${errors.slice(0, 5).join('; ')}${errors.length > 5 ? ` and ${errors.length - 5} more` : ''}. Your draft is kept. If you were asked whose changes to keep, choose the other side; if not, or if that breaks it too, undo your change to these steps in the draft (an Update of a shared subflow the branch has updated too, for example) and save again`,
+  );
+
+/** An undo or redo that would lose a wire someone made or moved since, or a name read since: refused, not done in part. */
+const refuseLost = (after: string, current: string, before: string, text: string) => {
+  const lost = wiresLeftOut(after, current, before, text);
+  if (lost.length)
+    throw new DraftError(
+      'refused',
+      `The steps it is about are wired or grouped in another way since: ${lost.slice(0, 5).join('; ')}`,
+    );
+  const names = newLostNames(current, before, text);
+  if (names.length)
+    throw new DraftError(
+      'refused',
+      `A step reads since then what this would take away: ${names.slice(0, 5).join('; ')}`,
+    );
+};
 
 /** AFS-149: what one edit did, in words for the others' pages. */
 export interface EditChange {
@@ -349,9 +380,28 @@ interface KeptEdit {
   at: string;
 }
 
-/** AFS-149: one side's value of a clashing place, in short. */
-function shortValue(value: unknown): string | null {
+/** The titles of the steps of these versions, the first one's first. */
+function titlesOf(...texts: string[]): Map<string, string> {
+  const docs = texts.map((t) => parseFlow(t).doc).filter((d) => !!d);
+  return new Map(
+    docs
+      .reverse()
+      .flatMap((d) =>
+        [...buildModel(d).nodes.values()].map(({ node }) => [node.id, node.title] as const),
+      ),
+  );
+}
+
+/** AFS-149: one side's value of a clashing place, in short; steps by their titles. */
+function shortValue(value: unknown, titles: Map<string, string>): string | null {
   if (value === undefined || value === null) return null;
+  // A designer that asks about a wire or a level by its ids.
+  if (typeof value === 'object' && 'edge' in value) {
+    const { from, to } = (value.edge ?? {}) as Record<'from' | 'to', { node?: string } | undefined>;
+    const [a, z] = [from, to].map((end) => titles.get(end?.node ?? '') ?? 'a step');
+    return `a wire from "${a}" to "${z}"`;
+  }
+  if (typeof value === 'string' && titles.has(value)) return `the step "${titles.get(value)}"`;
   const cut = (text: string) => (text.length > 160 ? `${text.slice(0, 159)}…` : text);
   if (typeof value === 'string') return cut(value);
   if (typeof value === 'object' && 'title' in value && typeof value.title === 'string')
@@ -573,8 +623,12 @@ export class Drafts {
     // AFS-503: the draft is this text, and Save writes it back.
     if (!isUtf8(bytes)) throw new DraftError('refused', notUtf8([file]));
     const text = bytes.toString('utf8');
-    if (!parseFlow(text).doc)
-      throw new DraftError('refused', 'The flow cannot be read: fix it in git');
+    const parsed = parseFlow(text);
+    if (!parsed.doc)
+      throw new DraftError(
+        'refused',
+        `The flow cannot be read: ${notReadable(text, parsed.errors).replace(/\.$/, '')}. Fix it in git`,
+      );
     const at = now();
     const id = randomUUID();
     try {
@@ -815,7 +869,9 @@ export class Drafts {
     if (!found) throw new DraftError('not_found', 'No such level');
     return this.apply(id, by, {
       kind: 'tidyUp',
-      positions: await layoutLevel(found),
+      positions: await layoutLevel(found).catch((e: Error) => {
+        throw new DraftError('refused', `The steps could not be arranged: ${e.message}`);
+      }),
     } as FlowCommand);
   }
 
@@ -865,7 +921,11 @@ export class Drafts {
           `Someone changed the same place since: ${merged.conflicts.map((c) => fieldWords(c.label)).join('; ')}`,
         );
       // AFD-508: nothing else changed since: the text goes back as it was written.
-      const text = writeMergedFlow(current.text, merged.doc, [last.before_text]);
+      const text = testedAsMerged(
+        [current.text, last.before_text],
+        writeMergedFlow(current.text, merged.doc, [last.before_text]),
+      );
+      refuseLost(last.after_text, current.text, last.before_text, text);
       // AFS-172: an undo of a start says so, for its redo.
       const kind = last.kind === 'start' ? 'undo-start' : 'undo';
       const revision = await this.write(id, by, kind, current, text);
@@ -930,7 +990,11 @@ export class Drafts {
           `Someone changed the same place since: ${merged.conflicts.map((c) => fieldWords(c.label)).join('; ')}`,
         );
       // AFD-508: nothing else changed since: the text goes back as it was written.
-      const text = writeMergedFlow(current.text, merged.doc, [last.before_text]);
+      const text = testedAsMerged(
+        [current.text, last.before_text],
+        writeMergedFlow(current.text, merged.doc, [last.before_text]),
+      );
+      refuseLost(last.after_text, current.text, last.before_text, text);
       const started = last.kind === 'undo-start';
       // AFS-173: a start brought back brings back the sample's files of the start its undo took.
       const files = started ? await this.startFiles(id, by, last.revision) : undefined;
@@ -986,6 +1050,7 @@ export class Drafts {
     const row = await this.row(id);
     if (!row) throw new DraftError('not_found', 'No such draft');
     const { git } = this.deps;
+    await git.mayChange();
     return this.one(id, async () => {
       const draft = await this.row(id);
       if (!draft) throw new DraftError('not_found', 'No such draft');
@@ -1092,11 +1157,18 @@ export class Drafts {
       /** AFS-513: the person was shown the values an earlier version may have misread. */
       seenValues?: boolean;
     } = {},
-  ): Promise<{ commit: string; unchanged?: boolean; coAuthors?: string[]; added?: string[] }> {
+  ): Promise<{
+    commit: string;
+    unchanged?: boolean;
+    coAuthors?: string[];
+    added?: string[];
+    /** AFD-561: comments of the draft or the branch that found no place in the merged flow. */
+    leftOut?: string[];
+  }> {
     const row = await this.row(id);
     if (!row) throw new DraftError('not_found', 'No such draft');
     const { git, sync } = this.deps;
-    return sync.exclusive(row.project_id, () =>
+    return sync.changing(row.project_id, () =>
       this.one(id, async () => {
         const draft = await this.row(id);
         if (!draft) throw new DraftError('not_found', 'No such draft');
@@ -1119,6 +1191,7 @@ export class Drafts {
         await this.refuseLossy(id);
         const headText = headBytes?.toString('utf8');
         let text = draft.text;
+        let leftOut: string[] = [];
         if (headText !== undefined && head !== draft.base_commit) {
           const base = (await git.read(project.id, draft.base_commit, draft.file))?.toString(
             'utf8',
@@ -1131,19 +1204,33 @@ export class Drafts {
           );
           const merged =
             base !== undefined ? mergeFlowTexts(base, draft.text, headText, choices) : undefined;
-          if (merged?.kind !== 'merged')
+          if (base === undefined || merged?.kind !== 'merged')
             throw new DraftError(
               'refused',
               'The branch changed this flow in a way that cannot be merged',
             );
           // AFS-149: a place with a side chosen is settled; any other refuses unless forced.
           const open = merged.merge.conflicts.filter((c) => !options.choices?.[c.id]);
+          const titles = titlesOf(draft.text, headText, base);
           const clashes = merged.merge.conflicts.map((c) => ({
             id: c.id,
             label: c.label,
-            draft: shortValue(c.ours),
-            branch: shortValue(c.theirs),
+            draft: shortValue(c.ours, titles),
+            branch: shortValue(c.theirs, titles),
           }));
+          const breaksIt = (after: string) => [
+            ...newErrors(draft.text, headText, after),
+            ...wiresLeftOut(base, draft.text, headText, after, merged.merge.conflicts),
+          ];
+          // AFD-561: no answer to the clashes makes a whole flow: nothing to ask.
+          if (open.length && !options.force) {
+            const answers = (['ours', 'theirs'] as const).map((side) => {
+              const all = Object.fromEntries(clashes.map((c) => [c.id, side]));
+              const m = mergeFlowTexts(base, draft.text, headText, all);
+              return m.kind === 'merged' ? breaksIt(m.text) : [];
+            });
+            if (answers.every((errors) => errors.length)) throw breaks(answers[0] ?? []);
+          }
           if (open.length && !options.force)
             throw new DraftError(
               'conflict',
@@ -1164,7 +1251,22 @@ export class Drafts {
               clashes,
               draft.revision,
             );
-          text = merged.text;
+          // AFD-561: only one side touched the file: that side, byte for byte.
+          text = headText === base ? draft.text : draft.text === base ? headText : merged.text;
+          leftOut = commentsLeftOut(base, draft.text, headText, text);
+          // A designer that does not say `lost` keeps only the draft's comments, which are mostly
+          // the base's. What someone wrote since is in the branch: written over that one instead.
+          if (leftOut.length && !Object.hasOwn(merged, 'lost'))
+            try {
+              const over = writeMergedFlow(headText, merged.merge.doc);
+              const without = commentsLeftOut(base, draft.text, headText, over);
+              if (without.length < leftOut.length) [text, leftOut] = [over, without];
+            } catch {
+              // An anchor in the way: as merged, and what is missing is said.
+            }
+          text = testedAsMerged([draft.text, headText], text);
+          const broken = breaksIt(text);
+          if (broken.length) throw breaks(broken);
         }
         // AFS-173: what a start from a sample brings, but never over what the branch has (it may
         // have come since the start): a role there already keeps its own whole folder.
@@ -1178,7 +1280,7 @@ export class Drafts {
         if (text === headText && !adds.length) {
           await this.drop(id);
           this.tell(id, { kind: 'saved', commit: head, by, coAuthors: [] });
-          return { commit: head, unchanged: true };
+          return { commit: head, unchanged: true, ...(leftOut.length ? { leftOut } : {}) };
         }
         // AFS-171: a save that changes the flow moves flow.version on once from the branch's, as a
         // save in VS Code does (ADR-0006): a run then names the version it ran, and the badge moves.
@@ -1200,6 +1302,7 @@ export class Drafts {
           commit,
           coAuthors,
           ...(adds.length ? { added: adds.map((f) => f.path) } : {}),
+          ...(leftOut.length ? { leftOut } : {}),
         };
       }),
     );
@@ -1272,14 +1375,12 @@ export class Drafts {
       project.gitUrl ? { url: project.gitUrl, auth: await sync.auth(project) } : undefined,
     );
     // AFS-136: a save is a push through this server, listed with the others.
-    await recordPushes(
-      this.deps.db,
-      project.id,
+    await sync.landed(
+      project,
+      { ref: project.gitRef, from: head, to: commit },
       { id: by.id, login: by.login },
-      [{ ref: project.gitRef, from: head, to: commit }],
       'save',
     );
-    await sync.refresh(project.id);
     await this.drop(id);
     const coAuthors = others.map((p) => p.name);
     this.tell(id, { kind: 'saved', commit, by, coAuthors });
@@ -1476,7 +1577,19 @@ export class Drafts {
         throw new DraftError('refused', 'The discarded draft cannot be merged into the new one');
       // The new draft's side at each clash: what people did since is not written over.
       const merged = mergeFlows(b, ours, theirs);
-      const text = writeMergedFlow(current.text, merged.doc);
+      const text = testedAsMerged(
+        [current.text, kept.text],
+        writeMergedFlow(current.text, merged.doc),
+      );
+      const broken = [
+        ...newErrors(current.text, kept.text, text),
+        ...wiresLeftOut(base, current.text, kept.text, text, merged.conflicts),
+      ];
+      if (broken.length)
+        throw new DraftError(
+          'refused',
+          `The discarded draft cannot be brought into the new one, the two together break the flow: ${broken.slice(0, 5).join('; ')}. Save or discard the new draft first, then bring the other back (it is kept for ${KEEP_DISCARDED_MS / 60_000} minutes)`,
+        );
       if (text !== current.text || kept.files.length)
         await this.write(
           target,

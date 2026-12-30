@@ -9,6 +9,17 @@ records the waiting state and releases the worker container, so waiting runs con
 slots and survive server restarts. **Check** runs pass approval gates automatically without asking
 or notifying anyone.
 
+Hosts that wait at an approval on one branch of a parallel meet the other branch again only after the
+decision. If the designer version in this server cannot run such a flow that way, it refuses a
+**Real** run and names the step: put the approval before the parallel or after its join.
+
+The values that steps after the approval read are kept with the run while it waits, but never one that
+holds the text of a secret. If a later step reads such a value, the run fails before anybody is asked
+and names the step, the output and the secrets the run was given (never their values): give that step
+the secret as an input of its own. A value that is
+only the same as a secret by chance is treated the same way. With the designer version in this server,
+a run also ends there when the name of a waiting device holds the text of a secret.
+
 ![The Approvals page showing a pending decision and consequences](images/approvals.png)
 
 ## Who may decide
@@ -19,6 +30,10 @@ or notifying anyone.
 - **No self-approval by default**: whoever launched the run cannot approve it unless an
   administrator enables **Who launched a run may decide its approvals** under **Govern › Access**
   (`selfApprove`).
+- **When nobody can decide**: on a server with one administrator, a run they launch has no one left
+  to decide it. The launch page says so before you start it, and the approval says so while it
+  waits, with the link to **Govern › Access**: give someone else **Approve**, or turn that setting
+  on.
 - **The same holds for who chose what an unattended run does.** A schedule or a
   [signed link](actions.md#signed-links-automated-triggers) launches as its owner, whoever changed
   it last. So the run's approvals are not decided by:
@@ -27,8 +42,8 @@ or notifying anyone.
   - whoever changed the operation it runs (its flow, inventory, devices, inputs, mode,
     credentials, environment or its published form) after the schedule or the link was made.
 
-  They are not asked for the decision. Those who may decide read who set the schedule, who changed
-  the operation, or which signed link was used, beside who launched the run. **Run again** keeps this. A new name, a new
+  They are not asked for the decision. Those who may decide read which schedule started the run, who
+  set it, who changed the operation, or which signed link was used, beside who launched the run. **Run again** keeps this. A new name, a new
   description or pausing the schedule bars nobody, and neither does a change made after the run was
   launched. Who edits the flow in Git or a workspace inventory is not barred: the evidence below
   shows those changes.
@@ -40,11 +55,13 @@ Before you decide, each gate shows what happens next:
 
 - **Approve**: "The run continues now with Upgrade": the step the hosts go to next.
 - **Reject**: "The run takes its rejected path: Notify on-call › Open a ticket, then ends". Runs
-  that reached their approval before 1.4 name only the first step of that path.
+  that reached their approval on 1.3 name only the first step of that path.
 - **If nobody decides (`settings.timeout`)**: when an approval step configures `settings.timeout`
   and nobody decides in time, the gate times out and sends waiting hosts through its **`timeout`
   port, or through `rejected` when `timeout` is not wired**. A gate with no timeout says it has no
-  time limit and waits until someone decides. A decision sent after the time ran out is refused
+  time limit and waits until someone decides. The time counts from when the approval opens on the
+  server, by the server's clock: when a worker was cut off as its run got there, the approvers still
+  have all of it. A decision sent after the time ran out is refused
   and says so: the run takes the path for no decision, never the approved one.
 - **If the server stops right after a decision**: a run that did not go on before the server
   stopped goes on by itself only when the decision is at most 15 minutes old. An older one ends as
@@ -53,7 +70,8 @@ Before you decide, each gate shows what happens next:
 - **This run found**: what this run found before the approval. When the approval step has a
   **Summary** in the flow, it is what the run computed for the approvers when the hosts got there,
   for example which hosts will change and from which version to which. Then the hosts that wait
-  there.
+  there, and the hosts that did not get there, each with the step where it fell out and why. The
+  decision is not about those. The mail to the approvers names them too.
 - **Earlier check**: the latest **Check** run of the same operation that had ended before this
   run was launched: how it went and when, then that check compared with this run. Each line reads
   **same**, **differs** (and how) or **not verified**:
@@ -96,7 +114,7 @@ Before you decide, each gate shows what happens next:
   approval keeps the facts it was decided on, with their version and the check they compare with.
 - **Message**: the step's message, like the summary rendered by the run with its values and shown
   as Markdown and HTML (sanitised the same way, the run's secret values masked). Flows made with a
-  designer before 1.4.0-rc.9, and approvals the run had not reached, show the message as written.
+  designer before 2.0, and approvals the run had not reached, show the message as written.
   Emails, webhooks and the MCP tools give it as text.
 
 ### The summary a flow computes
@@ -127,14 +145,16 @@ Details in the editor; see the designer's guide on approvals).
   on. Each is kept up to 20,000 characters.
 - It needs a flow made with a designer that has summaries; older flows show none.
 
-Enter a **Comment** (optional when approving, **required** when rejecting) and confirm **Approve…**
-or **Reject…**. The keyboard's focus follows: to the confirm's button, back to **Approve…** or
-**Reject…** on **Keep waiting**, and once decided to the line that says so (on the run's page, to
-its approvals' heading). On **Work › Approvals** each comment box and button names its run for
+Enter a **Comment** (optional when approving, **required** when rejecting) and press **Approve…**
+or **Reject…**. A question then names the run, whether it is a real one, and where its hosts go. The
+keyboard's focus starts on its **Keep waiting**, so a double tap decides nothing; it goes back to
+**Approve…** or **Reject…** from there, and once decided to the line that says so (on the run's page,
+to its approvals' heading). On **Work › Approvals** each comment box and button names its run for
 screen readers. Every decision is recorded on the run, in [notifications](notifications.md) (the
 email's subject starts with **Approved**, **Rejected** or **Not decided in time**) and in the
 [audit log](audit.md). Runs that fail because an approval was rejected or timed out read and
-filter as **rejected** (or **not decided in time**) rather than failed.
+filter as **rejected** (or **not decided in time**) rather than failed. When somebody else decides
+while you write, the page says that your comment was not sent and shows it.
 
 ## Limits
 

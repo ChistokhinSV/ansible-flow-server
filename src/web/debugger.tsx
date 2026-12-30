@@ -33,12 +33,14 @@ import {
   useRef,
   useState,
 } from 'react';
+import { pauseTitle } from '../server/runs/words';
 import { ApiError, api, type Run } from './api';
+import { behindSince } from './behind';
 import { ask } from './confirm';
 import { refusedNow } from './refused';
 import { type ShownStep, stepKey, stepLine, stepName, stopsIn } from './stepBar';
 import { Icon, Time } from './ui';
-import { debugStopQuestion } from './viewerRuns';
+import { debugStopQuestion, stepAsk } from './viewerRuns';
 
 /** A masked value's reason in words (never its size). */
 export const MASK_WORDS: Record<MaskKind, string> = {
@@ -619,6 +621,9 @@ export interface Said {
   answer: InspectAnswer;
   /** AFS-365: braces typed on one side only, left out (as Watch says it). */
   note?: string;
+  /** AFS-575: the pause it was asked at, and the step the run stood at then. */
+  pause?: string;
+  at?: string;
 }
 
 /**
@@ -715,7 +720,8 @@ export function useDebugSession({
   const [watches, setWatches] = useState<string[]>([]);
   const [watched, setWatched] = useState<InspectAnswer['results']>();
   const pauseId = pause?.id;
-  const keptKey = `${run.id}:${pauseId ?? ''}`;
+  // AFS-575: one console for the whole run, so before and after a step can be compared.
+  const keptKey = run.id;
   const [kept, setKept] = useState<ConsoleKept>(
     () => consoleKept.get(keptKey) ?? { expr: '', said: [] },
   );
@@ -724,7 +730,7 @@ export function useDebugSession({
     setKept(next);
   };
   // AFS-310: a failure pause's record names the step as pausedAfter (a server before it: before).
-  const title = pause ? run.pausedBefore || run.pausedAfter || stepName(pause.play) : '';
+  const title = pause ? pauseTitle(pause.play, run.pausedBefore || run.pausedAfter) : '';
   // AFS-249: the hosts each step's pauses held: after a Retry the run names only the retried
   // hosts, but the others still wait there.
   const held = useRef(new Map<string, string[]>());
@@ -778,7 +784,7 @@ export function useDebugSession({
 
   useEffect(() => {
     if (!pause) return;
-    const timer = setInterval(() => refusedNow() ?? setNow(Date.now()), 15_000);
+    const timer = setInterval(() => refusedNow() ?? behindSince() ?? setNow(Date.now()), 15_000);
     return () => clearInterval(timer);
   }, [pause]);
 
@@ -808,7 +814,8 @@ export function useDebugSession({
   // biome-ignore lint/correctness/useExhaustiveDependencies: once per pause
   useEffect(() => {
     const had = consoleKept.get(keptKey);
-    setHost(had?.said.at(-1)?.host ?? (pause ? firstHost(pause) : undefined));
+    const last = had?.said.at(-1);
+    setHost(last && last.pause === pauseId ? last.host : pause ? firstHost(pause) : undefined);
     setScopes(undefined);
     setWatched(undefined);
     setKept(had ?? { expr: '', said: [] });
@@ -851,6 +858,10 @@ export function useDebugSession({
 
   const send = async (command: StepCommand) => {
     if (busy) return;
+    // The pause on screen as it was pressed: the question may stay open while the run goes on to
+    // another, which must not get this answer.
+    const asked = stepAsk(command, pauseId);
+    if ('error' in asked) return onError(asked.error);
     if (!mayDrive && !(command === 'stop' && mayStop)) return;
     // AFS-253: an operator stopping someone else's debug run is asked first, naming whose.
     if (
@@ -876,7 +887,7 @@ export function useDebugSession({
       return;
     setBusy(true);
     try {
-      onRun(await api.stepRun(run.id, { command }));
+      onRun(await api.stepRun(run.id, asked));
       onError(undefined);
     } catch (e) {
       onError((e as Error).message);
@@ -894,9 +905,17 @@ export function useDebugSession({
     const note = watchNote(kept.expr, 'Evaluated');
     keep({
       expr: '',
-      said: [...now.said, { expr: text, host, answer, ...(note ? { note } : {}) }].slice(
-        -SAID_KEPT,
-      ),
+      said: [
+        ...now.said,
+        {
+          expr: text,
+          host,
+          answer,
+          ...(note ? { note } : {}),
+          ...(pauseId ? { pause: pauseId } : {}),
+          ...(title ? { at: title } : {}),
+        },
+      ].slice(-SAID_KEPT),
     });
   };
 
@@ -1329,12 +1348,17 @@ export function ConsoleView({ s }: { s: DebugSession }) {
   return (
     <div className="wb-console" data-debug-eval>
       <LogLines logs={s.step?.logs ?? []} names={s.logNames} />
-      <ol className="wb-said" aria-label="Evaluated at this pause">
+      <ol className="wb-said" aria-label="Evaluated in this run">
         {s.said.map((said, i) => {
           const a = answerText(said.answer);
           return (
             // biome-ignore lint/suspicious/noArrayIndexKey: lines come in order and never move
             <li key={i}>
+              {said.at && said.pause !== s.said[i - 1]?.pause && (
+                <p className="muted small wb-said-at" data-said-at>
+                  Paused at {said.at}
+                </p>
+              )}
               <code className="wb-said-expr">
                 <span className="muted">{said.host} ›</span> {said.expr}
               </code>

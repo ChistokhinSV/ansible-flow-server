@@ -80,6 +80,51 @@ describe('readPlaybook', () => {
     ]);
   });
 
+  it('reads a key written twice as Ansible does: the last one counts (AFS-573)', async () => {
+    const of = (files: Record<string, string>) =>
+      readPlaybook(repo(files), 'site.yml', async () => Object.keys(files));
+    const task = (more: string) =>
+      `- hosts: fw-01\n  become: false\n  become: true\n  tasks:\n${more}`;
+    const roles = {
+      'site.yml': '- hosts: all\n  hosts: fw-02\n  roles: [app]\n',
+      'roles/app/tasks/main.yml': '- ping:\n  tags: a\n  tags: b\n',
+      'roles/app/defaults/main.yml': 'ntp: 192.0.2.1\nntp: 192.0.2.2\n',
+    };
+    const fine = await of(roles);
+    expect(fine.refused).toEqual([]);
+    expect(fine.plays.map((p) => p.hosts)).toEqual(['fw-02']);
+    expect(fine.sets?.get('ntp')).toEqual(['192.0.2.2']);
+    const refused = async (more: string) => (await of({ 'site.yml': task(more) })).refused.join();
+    for (const more of [
+      '    - ping:\n      changed_when: true\n      changed_when: false\n',
+      '    - ping:\n      delegate_to: sw-01\n      delegate_to: "{{ inventory_hostname }}"\n',
+    ])
+      expect(await refused(more)).toBe('');
+    for (const more of [
+      '    - ping:\n      delegate_to: "{{ inventory_hostname }}"\n      delegate_to: sw-01\n',
+      // Of two merges the last one wins.
+      '    - &a {ping: , name: a}\n    - &b {delegate_to: sw-01, ping: }\n    - <<: *a\n      <<: *b\n',
+      // What is written over is still there for its alias.
+      '    - ping:\n      vars: &v {ansible_host: 192.0.2.9}\n      vars: {}\n    - ping:\n      vars: *v\n',
+    ])
+      expect(await refused(more), more).toMatch(/delegated to sw-01|sets ansible_host/);
+    // Ansible takes one document from a file: what is under a second one would go unseen.
+    for (const more of ['    - ping: [\n', '    - ping:\n---\n- hosts: sw-01\n'])
+      expect(await refused(more), more).toMatch(/is not YAML that can be read/);
+  });
+
+  it('names the prompts nobody can answer, in an imported playbook too (AFD-560)', async () => {
+    const read = repo({
+      'site.yml': '- import_playbook: plays/snmp.yml\n',
+      'plays/snmp.yml':
+        "- hosts: all\n  vars_prompt:\n    - {name: snmp_community, prompt: Community}\n    - {name: mode, default: ro}\n    - {name: note, default: ''}\n    - {name: site, default: null}\n",
+    });
+    expect((await readPlaybook(read, 'site.yml')).prompts).toEqual([
+      { name: 'snmp_community', at: 'plays/snmp.yml:3' },
+      { name: 'site', at: 'plays/snmp.yml:6' },
+    ]);
+  });
+
   it('finds an applied delegation, and in a device scope an address that is set (AFS-463)', async () => {
     const files: Record<string, string> = {
       'site.yml':

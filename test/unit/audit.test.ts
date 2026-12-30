@@ -267,6 +267,15 @@ for (const [name, config] of databases) {
       ).json() as { entries: AuditEntry[] };
       expect((second.entries[0]?.at as string) <= (first.entries[1]?.at as string)).toBe(true);
       expect(second.entries.map((e) => e.id)).not.toContain(first.entries[1]?.id);
+      // AFS-566: a time pages too, and what is neither is refused: it answered the newest entries.
+      const from = async (before: string) => {
+        const url = `/api/v2/audit?limit=1000&before=${encodeURIComponent(before)}`;
+        return app.inject({ method: 'GET', url, headers: { cookie: admin } });
+      };
+      const at = first.entries[1]?.at as string;
+      const older = ((await from(at)).json() as { entries: AuditEntry[] }).entries;
+      expect(older.every((e) => e.at < at)).toBe(true);
+      expect((await from('garbage')).statusCode).toBe(400);
 
       const refused = (
         await app.inject({
@@ -328,6 +337,27 @@ for (const [name, config] of databases) {
         actor: { login: 'dana' },
         detail: { format: 'json', entries: 2, action: 'workspace.delete' },
       });
+    });
+
+    it('an export cut at its limit says of how many, in its name, a header and the log', async () => {
+      const all = await app.inject({
+        method: 'GET',
+        url: '/api/v2/audit/export?format=json&action=workspace',
+        headers: { cookie: admin },
+      });
+      const total = (all.json() as AuditEntry[]).length;
+      expect(total).toBeGreaterThan(1);
+      expect(all.headers['content-disposition']).not.toContain('newest');
+      expect(all.headers['x-total-count']).toBe(String(total));
+      const cut = await app.inject({
+        method: 'GET',
+        url: '/api/v2/audit/export?format=json&action=workspace&limit=1',
+        headers: { cookie: admin },
+      });
+      expect(cut.json()).toHaveLength(1);
+      expect(cut.headers['content-disposition']).toContain(`-newest-1-of-${total}.json"`);
+      expect(cut.headers['x-total-count']).toBe(String(total));
+      expect(await newest('audit.export')).toMatchObject({ detail: { entries: 1, of: total } });
     });
 
     it('names what a page mentions by id while it exists (AFS-106)', async () => {

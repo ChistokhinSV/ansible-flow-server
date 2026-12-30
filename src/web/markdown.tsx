@@ -258,7 +258,7 @@ export function renderBlocks(
         return <blockquote key={k}>{renderBlocks(b.blocks, render, k, ids)}</blockquote>;
       case 'table':
         return (
-          <Scroll key={k}>
+          <Scroll key={k} className="plain">
             <table>
               <thead>
                 <tr>

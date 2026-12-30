@@ -4,12 +4,16 @@
 // AFS-87: people and groups are two tabs, each a table first with its add form behind a button; a
 // person's page starts with what they reach and ends with disable and delete; a group's page
 // starts with its members and the workspaces that name it.
+
 import { Fragment, useEffect, useId, useRef, useState } from 'react';
+import type { Leaving } from '../server/access/types';
 import { actionEditAddress } from '../server/actions/types';
 import { PASSWORD_RULES, passwordProblem } from '../server/auth/passwordRules';
 import { flowTitle, LEVEL_NAME, throughWords, useFlowTitles } from './access';
-import { api, type Group, type User, type UserReach } from './api';
+import { answerLost, api, type Group, type User, type UserReach } from './api';
+import { useChangedSince, wasOf } from './changedSince';
 import { ask } from './confirm';
+import { useReadAgain } from './lostAnswer';
 import { Link, navigate, noteHere } from './router';
 import { TokensPanel } from './tokens';
 import {
@@ -343,7 +347,7 @@ export function PeoplePage({ tab }: { tab: 'people' | 'groups' }) {
         ]}
       />
       {open && tab === 'people' && (
-        <section className="panel sheet" aria-labelledby="add-person-head">
+        <section className="panel sheet short" aria-labelledby="add-person-head">
           {/* AFS-356 (R1E1-11): the form is named, on screen too. */}
           <h2 id="add-person-head">Add a person or service account</h2>
           <AddPerson
@@ -353,7 +357,7 @@ export function PeoplePage({ tab }: { tab: 'people' | 'groups' }) {
         </section>
       )}
       {open && tab === 'groups' && (
-        <section className="panel sheet" aria-labelledby="add-group-head">
+        <section className="panel sheet short" aria-labelledby="add-group-head">
           <h2 id="add-group-head">Add a group</h2>
           <AddGroup
             onCancel={cancel}
@@ -389,12 +393,49 @@ export function PeoplePage({ tab }: { tab: 'people' | 'groups' }) {
 
 // --- one person
 
+const PROFILE = ['name', 'email', 'webhookUrl', 'admin'];
+
 function UserProfile({ user, me, onSaved }: { user: User; me: User; onSaved(u: User): void }) {
   const [name, setName] = useState(user.name);
   const [email, setEmail] = useState(user.email ?? '');
   const [webhook, setWebhook] = useState(user.webhookUrl ?? '');
   const [admin, setAdmin] = useState(user.admin);
   const [saved, setSaved] = useState(false);
+  const body = () => ({
+    name: name.trim(),
+    email: email.trim() || null,
+    webhookUrl: webhook.trim() || null,
+    ...(user.service ? {} : { admin }),
+  });
+  const [base, setBase] = useState(() => ({ was: wasOf(user, PROFILE), opened: body() }));
+  const show = (u: User) => {
+    setName(u.name);
+    setEmail(u.email ?? '');
+    setWebhook(u.webhookUrl ?? '');
+    setAdmin(u.admin);
+    const { name, email = null, webhookUrl = null } = u;
+    setBase({
+      was: wasOf(u, PROFILE),
+      opened: { name, email, webhookUrl, ...(u.service ? {} : { admin: u.admin }) },
+    });
+    onSaved(u);
+  };
+  const changed = useChangedSince({
+    body,
+    ...base,
+    send: (b) => api.changeUser(user.id, b),
+    done: (u) => {
+      setSaved(true);
+      show(u);
+    },
+    drop: async () => show(await api.user(user.id)),
+    labels: {
+      name: 'Display name',
+      email: 'Email address',
+      webhookUrl: 'Webhook',
+      admin: 'Administrator',
+    },
+  });
   return (
     <section className="panel" aria-labelledby="profile">
       <h2 id="profile">Profile</h2>
@@ -402,14 +443,7 @@ function UserProfile({ user, me, onSaved }: { user: User; me: User; onSaved(u: U
         submit="Save"
         onSubmit={async () => {
           setSaved(false);
-          const changed = await api.changeUser(user.id, {
-            name: name.trim(),
-            email: email.trim() || null,
-            webhookUrl: webhook.trim() || null,
-            ...(user.service ? {} : { admin }),
-          });
-          setSaved(true);
-          onSaved(changed);
+          await changed.save();
         }}
       >
         <Field label="Display name" value={name} onChange={(e) => setName(e.target.value)} />
@@ -438,6 +472,7 @@ function UserProfile({ user, me, onSaved }: { user: User; me: User; onSaved(u: U
             Saved like this, you stop being an administrator at once and leave these pages.
           </p>
         )}
+        {changed.notice}
         {saved && (
           <p className="notice ok" role="status">
             Saved.
@@ -488,9 +523,33 @@ function SetPassword({ user }: { user: User }) {
   );
 }
 
+/**
+ * AFS-572: what depends on a person, as sentences for the question before they are disabled or
+ * deleted; empty when nothing does.
+ */
+export function leavingWords(leaving: Leaving | undefined): string {
+  const list = (names: string[]) =>
+    `${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`;
+  const parts: [string, string[] | undefined][] = [
+    ['Operations that tell them of runs', leaving?.tells],
+    ['Schedules of theirs, which stop', leaving?.schedules],
+    ['Signed links of theirs, which stop', leaving?.links],
+    ['Approvals that wait for them', leaving?.approvals],
+  ];
+  return parts.map(([what, names]) => (names?.length ? ` ${what}: ${list(names)}.` : '')).join('');
+}
+
+/** The same, read now; said also when it cannot be. */
+const readLeaving = (user: string): Promise<string> =>
+  api.userAccess(user).then(
+    (reach) => leavingWords(reach.leaving),
+    () => ' What depends on them could not be read.',
+  );
+
 /** Disable or enable, and delete; the reasons the server refuses are shown as it words them. */
 function Standing({ user, me, onChanged }: { user: User; me: User; onChanged(u: User): void }) {
   const [error, setError] = useState<string>();
+  const readAgain = useReadAgain();
   const self = user.id === me.id;
   const act = async (what: () => Promise<void>) => {
     setError(undefined);
@@ -498,6 +557,11 @@ function Standing({ user, me, onChanged }: { user: User; me: User; onChanged(u: 
       await what();
     } catch (e) {
       setError(messageOf(e));
+      if (!answerLost(e)) return;
+      const now = await readAgain(() => api.user(user.id));
+      if (!now) return;
+      setError(undefined);
+      onChanged(now);
     }
   };
   return (
@@ -526,7 +590,7 @@ function Standing({ user, me, onChanged }: { user: User; me: User; onChanged(u: 
               if (
                 !user.disabled &&
                 !(await ask(
-                  `Disable ${user.name || user.login}? They are signed out at once, cannot sign in, and their tokens stop working. Their grants are kept.`,
+                  `Disable ${user.name || user.login}? They are signed out at once, cannot sign in, and their tokens stop working. Their grants are kept.${await readLeaving(user.id)}`,
                   { yes: 'Disable', danger: true },
                 ))
               )
@@ -546,7 +610,7 @@ function Standing({ user, me, onChanged }: { user: User; me: User; onChanged(u: 
                 if (
                   !(await ask(
                     // AFS-366 (R3E1-5): by name, as Disable asks and the result says.
-                    `Delete ${user.name ? `${user.name} (${user.login})` : user.login}? Their tokens and grants go with them; the audit log keeps what they did.`,
+                    `Delete ${user.name ? `${user.name} (${user.login})` : user.login}? Their tokens and grants go with them; the audit log keeps what they did.${await readLeaving(user.id)}`,
                     { yes: 'Delete', danger: true },
                   ))
                 )
@@ -736,7 +800,7 @@ export function UserPage({ id, me }: { id: string; me: User }) {
           </section>
           <div className="columns">
             <UserProfile key={`p-${user.id}`} user={user} me={me} onSaved={setUser} />
-            {!user.service && <SetPassword user={user} />}
+            {!user.service && <SetPassword key={`s-${user.id}`} user={user} />}
           </div>
           <TokensPanel
             key={`t-${user.id}`}
@@ -754,7 +818,7 @@ export function UserPage({ id, me }: { id: string; me: User }) {
             }
           />
           {/* Last on the page: the part that takes access away. */}
-          <Standing user={user} me={me} onChanged={setUser} />
+          <Standing key={`d-${user.id}`} user={user} me={me} onChanged={setUser} />
         </>
       )}
     </>
@@ -768,6 +832,34 @@ function GroupProfile({ group, onSaved }: { group: Group; onSaved(g: Group): voi
   const [email, setEmail] = useState(group.email ?? '');
   const [webhook, setWebhook] = useState(group.webhookUrl ?? '');
   const [saved, setSaved] = useState(false);
+  const body = () => ({
+    name: name.trim(),
+    email: email.trim() || null,
+    webhookUrl: webhook.trim() || null,
+  });
+  const [base, setBase] = useState(() => ({
+    was: wasOf(group, ['name', 'email', 'webhookUrl']),
+    opened: body(),
+  }));
+  const show = (g: Group) => {
+    setName(g.name);
+    setEmail(g.email ?? '');
+    setWebhook(g.webhookUrl ?? '');
+    const now = { name: g.name, email: g.email ?? null, webhookUrl: g.webhookUrl ?? null };
+    setBase({ was: now, opened: now });
+    onSaved(g);
+  };
+  const changed = useChangedSince({
+    body,
+    ...base,
+    send: (b) => api.changeGroup(group.id, b),
+    done: (g) => {
+      show(g);
+      setSaved(true);
+    },
+    drop: async () => show(await api.group(group.id)),
+    labels: { name: 'Group name', email: 'Email address', webhookUrl: 'Webhook' },
+  });
   return (
     <section className="panel" aria-labelledby="group-profile">
       <h2 id="group-profile">Name and contacts</h2>
@@ -775,14 +867,7 @@ function GroupProfile({ group, onSaved }: { group: Group; onSaved(g: Group): voi
         submit="Save"
         onSubmit={async () => {
           setSaved(false);
-          onSaved(
-            await api.changeGroup(group.id, {
-              name: name.trim(),
-              email: email.trim() || null,
-              webhookUrl: webhook.trim() || null,
-            }),
-          );
-          setSaved(true);
+          await changed.save();
         }}
       >
         <Field
@@ -806,6 +891,7 @@ function GroupProfile({ group, onSaved }: { group: Group; onSaved(g: Group): voi
           value={webhook}
           onChange={(e) => setWebhook(e.target.value)}
         />
+        {changed.notice}
         {saved && (
           <p className="notice ok" role="status">
             Saved.
@@ -827,6 +913,29 @@ function Members({ group, onSaved }: { group: Group; onSaved(g: Group): void }) 
   // AFS-307: the heading counts the members the group has, as the page's head does; ticks not
   // saved yet are said beside it.
   const unsaved = chosen.size !== group.members.length || group.members.some((m) => !chosen.has(m));
+  const [opened, setOpened] = useState({ members: group.members });
+  const show = (g: Group) => {
+    setChosen(new Set(g.members));
+    setOpened({ members: g.members });
+    onSaved(g);
+  };
+  const changed = useChangedSince({
+    body: () => ({ members: [...chosen] }),
+    opened,
+    was: opened,
+    whole: true,
+    send: (b) => {
+      const logins = b.members as string[];
+      const ids = (users.data ?? []).filter((u) => logins.includes(u.login)).map((u) => u.id);
+      return api.setMembers(group.id, ids, b.was);
+    },
+    done: (g) => {
+      show(g);
+      setSaved(true);
+    },
+    drop: async () => show(await api.group(group.id)),
+    labels: { members: 'Members' },
+  });
   return (
     <section className="panel" aria-labelledby="members">
       <h2 id="members">
@@ -844,9 +953,7 @@ function Members({ group, onSaved }: { group: Group; onSaved(g: Group): void }) 
           submit="Save members"
           onSubmit={async () => {
             setSaved(false);
-            const ids = (users.data ?? []).filter((u) => chosen.has(u.login)).map((u) => u.id);
-            onSaved(await api.setMembers(group.id, ids));
-            setSaved(true);
+            await changed.save();
           }}
         >
           <Field
@@ -877,6 +984,7 @@ function Members({ group, onSaved }: { group: Group; onSaved(g: Group): void }) 
               </label>
             ))}
           </fieldset>
+          {changed.notice}
           {saved && (
             <p className="notice ok" role="status">
               Saved.

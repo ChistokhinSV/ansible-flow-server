@@ -240,11 +240,11 @@ describe('environment images pushed to a registry (AFS-71)', () => {
     const b = await build(env.id);
     expect(b.state).toBe('done');
     expect(b.pushError).toMatch(
-      /^The push failed: signing in to registry.example.com as dana.whitfield failed: .*unauthorized: \*\*\*$/,
+      /^The push failed: signing in to registry.example.com as dana.whitfield failed: .*unauthorized: \*{8}$/,
     );
     expect(asked.some((a) => a.args.includes('push'))).toBe(false);
     expect(environments.log(b.id)).not.toContain(PASSWORD);
-    expect(environments.log(b.id)).toContain('unauthorized: ***');
+    expect(environments.log(b.id)).toContain('unauthorized: ********');
     expect(logs.join('\n')).not.toContain(PASSWORD);
   });
 

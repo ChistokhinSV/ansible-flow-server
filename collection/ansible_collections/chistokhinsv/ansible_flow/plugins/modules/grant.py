@@ -108,12 +108,12 @@ removed:
 """
 
 from ansible.module_utils.basic import AnsibleModule
-from ansible.module_utils.common.text.converters import to_native
 
 from ansible_collections.chistokhinsv.ansible_flow.plugins.module_utils.afs import (
     AFSClient,
     AFSError,
     connection_argument_spec,
+    end_refused,
     seg,
 )
 
@@ -185,7 +185,7 @@ def main():
             client.delete("/grants/%s" % seg(g["id"]))
         grant = client.post("/workspaces/%s/grants" % seg(workspace["id"]), body)
     except AFSError as e:
-        module.fail_json(msg=to_native(e), status=e.status, error=e.error)
+        end_refused(module, e, "grant")
     module.exit_json(changed=True, grant=grant, removed=same_kind, diff=diff)
 
 

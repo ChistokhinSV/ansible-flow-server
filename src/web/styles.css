@@ -150,6 +150,19 @@
   }
 }
 
+/* One set of distances. Between controls of one row, and between a control and the words about it:
+   8px. Between rows of a group: 12px. Between groups: 24px. A control never touches anything
+   (test/layout looks at every page for it).
+   Where things go: a page's actions at the right end of its title, a section's at the right end of
+   its heading; a form's main action first, the ones like it beside it, what only tidies at the
+   row's end, another way to do it on a line of its own; filters as one row of fields with the quick
+   choices under them. */
+:root {
+  --near: 8px;
+  --row: 12px;
+  --group: 24px;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -526,8 +539,20 @@ button.link:hover:not(:disabled) {
 }
 .actions {
   display: flex;
-  gap: 0.6rem;
+  gap: var(--near);
   flex-wrap: wrap;
+}
+/* Buttons under facts or fields, and words under buttons or a field, stand apart from them. */
+:is(.facts, .field, .pair, .output, .scroll) + .actions,
+.actions + :is(.field, .form, .actions, .notice, .facts) {
+  margin-top: var(--row);
+}
+.form > .actions + :is(.actions, .field, .notice, .facts),
+.form > :is(.field, .pair, .facts, .scroll) + .actions {
+  margin-top: 0;
+}
+:is(.actions, button, a.button) + :is(p, small) {
+  margin-top: var(--near);
 }
 /* AFS-254: an action's links and buttons in a row sit on one line, a link beside a button too. */
 .progress .actions,
@@ -558,6 +583,12 @@ button.link:hover:not(:disabled) {
 .input-origin {
   display: block;
   overflow-wrap: anywhere;
+}
+/* A heading of a group of fields starts and looks as a field's label does (a legend has a padding
+   of its own, and a grid's gap does not reach it). */
+legend {
+  padding: 0;
+  margin-bottom: 0.35rem;
 }
 .field label,
 legend {
@@ -594,6 +625,8 @@ select:focus-visible {
 input[type="radio"],
 input[type="checkbox"] {
   accent-color: var(--accent);
+  /* A box starts at the edge of the field labels above it. */
+  margin-left: 0;
 }
 fieldset {
   border: 0;
@@ -657,6 +690,19 @@ section + .panel {
 .card strong {
   font-weight: 500;
 }
+/* A row of a wide page uses its width: the name and what it is, its state at the right end. */
+@media (min-width: 641px) {
+  .cards .card:has(> .badge, > .badges) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 1.5rem;
+  }
+  .cards .card > :is(.badge, .badges) {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    align-self: center;
+  }
+}
 .card > span {
   font-size: 14px;
 }
@@ -671,6 +717,7 @@ section + .panel {
   padding: 1.5rem 0;
 }
 .notice {
+  margin: 0 0 var(--row);
   border-radius: 10px;
   padding: 0.7rem 0.9rem;
   background: var(--panel);
@@ -681,7 +728,17 @@ section + .panel {
 }
 .notice.ok {
   background: var(--ok-bg);
-  margin-bottom: 1rem;
+}
+.notice > :last-child {
+  margin-bottom: 0;
+}
+.notice:has(+ :is(.tabs, .columns, .panel, section)) {
+  margin-bottom: var(--group);
+}
+/* In a form and other grids the gap makes the room. */
+.form > .notice,
+.field > .notice {
+  margin: 0;
 }
 .notice.warn {
   background: var(--warn-bg);
@@ -737,6 +794,14 @@ section + .panel {
 .facts dd {
   margin: 0;
   overflow-wrap: anywhere;
+}
+/* Links that lead on from a form or a page: one line, one size, set apart from its buttons. */
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: var(--row);
+  font-size: 14px;
 }
 .copyable {
   display: flex;
@@ -953,16 +1018,22 @@ td.detail code {
   cursor: pointer;
 }
 
-/* --- launch configurations */
-.panel-head {
+/* A section's heading, and at its right end what can be done or opened there. */
+.panel-head,
+.section-head {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 0.5rem 1rem;
+  gap: var(--near) 1rem;
+  margin-bottom: var(--row);
 }
-.panel-head h2 {
+:is(.panel-head, .section-head) :is(h2, h3, .actions) {
   margin: 0;
+}
+:is(.panel-head, .section-head) a:not(.button) {
+  font-size: 13px;
+  text-decoration: none;
 }
 .pair {
   display: grid;
@@ -1025,14 +1096,18 @@ textarea {
   background: var(--bg);
 }
 
-/* --- approvals */
+/* --- approvals: what is asked, what was found, who decides and the answer are blocks one distance
+   apart; a block's own lines are nearer. */
 .gate {
   display: grid;
-  gap: 0.35rem;
+  gap: var(--row);
+}
+.gate > * {
+  min-width: 0;
 }
 .gate + .gate {
-  margin-top: 1rem;
-  padding-top: 1rem;
+  margin-top: var(--group);
+  padding-top: var(--group);
   border-top: 1px solid var(--line);
 }
 .gate p {
@@ -1088,6 +1163,16 @@ textarea {
   border: 1px solid var(--line);
   text-align: left;
 }
+/* On a phone the table scrolls sideways: its columns are wide enough for a name to take a few
+   lines, not a syllable a line in a row as tall as the screen. */
+@media (max-width: 640px) {
+  .summary-text :is(th, td) {
+    min-width: 7rem;
+  }
+  .summary-text :is(th, td):first-child {
+    min-width: 11rem;
+  }
+}
 .run-summary .summary-text + .summary-text {
   margin-top: 0.75rem;
 }
@@ -1109,11 +1194,27 @@ code.wrap {
 /* A launch configuration's schedules (AFS-34). */
 .schedule {
   border-top: 1px solid var(--line);
-  padding-top: 0.75rem;
-  margin-top: 0.75rem;
+  padding-top: var(--row);
+  margin-top: var(--group);
 }
-.schedule h3 {
-  margin: 0 0 0.5rem;
+/* A field and the button that sends it, in one row no wider than a form. */
+.field-with {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--near);
+  max-width: 480px;
+}
+.field-with > :is(input, select) {
+  flex: 1 1 14rem;
+  width: auto;
+  min-width: 0;
+}
+.schedule > .hand-over {
+  margin-top: var(--row);
+}
+/* A form opened under what it changes. */
+.schedule > .form {
+  margin-top: var(--group);
 }
 
 /* Execution environments (AFS-32): a build's log, and short lists. */
@@ -1201,8 +1302,8 @@ ul.tight {
 }
 .provider + .provider {
   border-top: 1px solid var(--border);
-  margin-top: 1rem;
-  padding-top: 1rem;
+  margin-top: var(--group);
+  padding-top: var(--group);
 }
 .mappings {
   background: var(--panel);
@@ -1484,15 +1585,15 @@ ul.plain {
   margin-left: auto;
   white-space: nowrap;
 }
-.file-actions label {
+.file-actions > label {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
-  margin-right: 0.75rem;
+  margin-right: auto;
 }
 .file-head {
   align-items: flex-start;
-  margin-bottom: 0.25rem;
+  margin-bottom: var(--near);
 }
 .file-head h2 {
   overflow-wrap: anywhere;
@@ -1537,7 +1638,7 @@ ul.plain {
   margin-bottom: 1.25rem;
 }
 .file-actions p {
-  margin: 0 0 0 0.5rem;
+  margin: 0;
 }
 .file-actions .inline-form {
   flex-basis: 100%;
@@ -1802,20 +1903,6 @@ textarea.code {
   flex: 1 1 260px;
   min-width: 0;
 }
-.section-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 1rem;
-  margin-bottom: 0.6rem;
-}
-.section-head h2 {
-  margin: 0;
-}
-.section-head a {
-  font-size: 13px;
-  text-decoration: none;
-}
 .waiting {
   list-style: none;
   margin: 0;
@@ -1949,7 +2036,7 @@ textarea.code {
 .run-side h2 {
   font-size: 16px;
 }
-.run-side .panel {
+.run-side .panel:not(.decision) {
   margin: 0;
   border-top: 0;
   padding-top: 0;
@@ -2086,11 +2173,6 @@ textarea.code {
   color: var(--bad);
   box-shadow: inset 0 0 0 1px var(--bad);
 }
-/* AFS-146: Keep waiting is neither answer: it looks neutral, not like Reject. */
-.decision .actions button.neutral {
-  color: var(--fg);
-  box-shadow: inset 0 0 0 1px var(--line);
-}
 /* AFS-146: a comment is prose, not code. */
 .decide textarea {
   font-family: inherit;
@@ -2110,6 +2192,10 @@ textarea.code {
   background: var(--panel);
   border-radius: 14px;
   padding: 20px;
+}
+/* A short form of one column: its box ends where the form does (480px and the padding). */
+.panel.sheet.short {
+  max-width: 520px;
 }
 .panel + .panel.sheet,
 .panel.sheet + .panel {
@@ -2576,8 +2662,14 @@ html:has(.env-spec .form > .actions) {
 
 /* AFS-94: many choices (a configuration's credentials) fill columns, not one long list. */
 .choices.grid {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr));
   column-gap: 1.5rem;
+}
+.choices.grid > .inline {
+  align-items: flex-start;
+}
+.choices.grid > .inline > input {
+  margin-top: 0.3rem;
 }
 .choices.grid > legend,
 .choices.grid > small,
@@ -2617,12 +2709,22 @@ html:has(.env-spec .form > .actions) {
 .runs-box {
   container-type: inline-size;
 }
+/* A list of runs is a table to the eye: the same box as the others. */
+.list.runs {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.list.runs > li:first-child > a {
+  border-top: 0;
+}
 .list.runs {
   display: grid;
   grid-template-columns:
     max-content minmax(12rem, 2fr) minmax(8rem, 1.2fr) max-content max-content
     max-content max-content;
-  column-gap: 28px;
+  column-gap: 24px;
 }
 .list.runs.no-config {
   grid-template-columns: max-content minmax(12rem, 1fr) max-content max-content max-content max-content;
@@ -2636,10 +2738,11 @@ html:has(.env-spec .form > .actions) {
 .list.runs > li > a {
   align-items: baseline;
   justify-content: normal;
-  gap: 0 28px;
+  gap: 0 24px;
+  padding: 9px 14px;
 }
 .list.runs .runs-head {
-  padding: 0 4px 8px;
+  padding: 8px 14px;
   font-size: 13px;
   color: var(--muted);
 }
@@ -3081,6 +3184,12 @@ fieldset.name-chips {
 .more-menu {
   position: relative;
 }
+/* A second button beside the menu's own (Run failed hosts again) stands off it. */
+.more-menu.run-again {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--near);
+}
 .more-menu-list {
   position: absolute;
   z-index: 30;
@@ -3295,17 +3404,6 @@ dialog.run-again-dialog h2 {
 main h1[tabindex="-1"]:focus {
   outline: none;
 }
-/* AFS-144: a badge in a state line: its dot stands before the pill, not inside it. */
-.statusline > * + .badge {
-  position: relative;
-  margin-left: calc(14px + 0.3em);
-}
-.statusline > * + .badge::before {
-  position: absolute;
-  right: calc(100% + 14px);
-  margin: 0;
-  font-size: 14px;
-}
 /* AFS-144: the sign-in card is opaque: the picture behind it does not show through. */
 .entry-card {
   background: var(--panel);
@@ -3339,6 +3437,16 @@ td.act .actions {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
+  min-width: 0;
+  white-space: nowrap;
+}
+.inline-form > label > input {
+  min-width: 0;
+}
+@media (min-width: 641px) {
+  .inline-form > label > input {
+    width: 360px;
+  }
 }
 /* AFS-144: a tab is as wide open as closed (tab-label reserves the bold width). */
 .tab-label {
@@ -3464,6 +3572,25 @@ ul.found > li {
     flex: none;
     flex-wrap: nowrap;
   }
+  /* A button's words stay on one line: the title gives up its room first. */
+  .flow-head .page-head > .actions :is(button, a.button):not(.more-menu-list *, .draft-line *) {
+    flex: none;
+    white-space: nowrap;
+  }
+}
+/* Editing beside the menu on a small laptop: the buttons closer in, so a title is still read. */
+@media (min-width: 641px) and (max-width: 1100px) {
+  .flow-head .page-head > .actions:has(.draft-line) {
+    flex-grow: 0;
+    flex-basis: auto;
+    min-width: min-content;
+  }
+  .flow-head
+    .page-head
+    > .actions:has(.draft-line)
+    :is(button, a.button):not(.more-menu-list *, .draft-line *) {
+    padding-inline: 6px;
+  }
 }
 /* ===== end AFS-142 / AFS-144 ===== */
 /* AFS-140: forms. A field marked by a problem shows it under itself (Labelled, .bad-text); a
@@ -3544,6 +3671,19 @@ ul.found > li {
   .tabs a {
     padding: 8px 6px;
     font-size: 13px;
+  }
+  /* Tabs of two rows: each row is as wide as the page and has its own line. */
+  .tabs:has(> :nth-child(5)) {
+    border-bottom: 0;
+  }
+  .tabs:has(> :nth-child(5)) > a {
+    flex: 1 0 auto;
+    justify-content: center;
+    margin-bottom: 0;
+    border-bottom-color: var(--line);
+  }
+  .tabs:has(> :nth-child(5)) > a[aria-current="page"] {
+    border-bottom-color: var(--accent);
   }
   /* A date range wraps too when the row has no room for both dates. */
   .range {
@@ -3659,8 +3799,10 @@ td time {
 .scroll {
   --scroll-cue: color-mix(in srgb, var(--fg) 24%, transparent);
   background:
-    linear-gradient(to right, var(--bg) 40%, transparent) left / 1.5rem 100% no-repeat local,
-    linear-gradient(to left, var(--bg) 40%, transparent) right / 1.5rem 100% no-repeat local,
+    linear-gradient(to right, var(--scroll-bg, var(--bg)) 40%, transparent) left / 1.5rem 100%
+    no-repeat local,
+    linear-gradient(to left, var(--scroll-bg, var(--bg)) 40%, transparent) right / 1.5rem 100%
+    no-repeat local,
     radial-gradient(farthest-side at 0 50%, var(--scroll-cue), transparent) left / 0.6rem 100%
     no-repeat scroll,
     radial-gradient(farthest-side at 100% 50%, var(--scroll-cue), transparent) right / 0.6rem 100%
@@ -3673,7 +3815,7 @@ td time {
   .scroll th:last-child:has(.sr-only) {
     position: sticky;
     right: 0;
-    background: var(--bg);
+    background: var(--scroll-bg, var(--bg));
     padding-left: 0.5rem;
     box-shadow: -10px 0 8px -8px var(--scroll-cue);
   }
@@ -3700,7 +3842,6 @@ td time {
 /* A launch form's groups take their row's height from the start (see launch.tsx). */
 .group-slot {
   min-height: 2.25rem;
-  margin-top: 6px;
   display: flex;
   align-items: center;
 }
@@ -4090,9 +4231,18 @@ a.flow-history-item:hover .commit-subject,
   padding-block: 0.4rem;
   font-size: 13px;
 }
+/* A press in its sentence is a word of it, as the link before it. */
+.notice.past-note button.link {
+  min-height: 0;
+  padding: 0;
+  font: inherit;
+}
 .notice.past-note p {
   margin: 0.1rem 0;
   overflow-wrap: anywhere;
+}
+.notice.past-note p + p {
+  margin-top: 4px;
 }
 
 /* AFS-191: "Groups in the inventory:" on the line of its group buttons, not above it. */
@@ -4126,10 +4276,6 @@ fieldset.field.pick {
   padding: 0;
   margin: 0;
   min-width: 0;
-}
-fieldset.field.pick legend {
-  padding: 0;
-  margin-bottom: 0.35rem;
 }
 .progress-headline {
   display: flex;
@@ -4268,7 +4414,7 @@ fieldset.field.pick legend {
 .op-star {
   position: absolute;
   top: 8px;
-  right: 0;
+  right: var(--near);
   color: var(--muted);
 }
 .op-star.on {
@@ -4451,8 +4597,38 @@ fieldset.copy-link h4 {
   margin-bottom: 0.6rem;
 }
 /* A test box's Test button keeps its distance from the row's buttons after it (Change, Remove). */
+/* A fold right under what it is about, its table under it. */
+.tg-workers > summary {
+  margin-bottom: var(--near);
+}
+.inv-var-actions > * + * {
+  margin-left: 4px;
+}
+/* The words of a field, then its file button under them. */
+.field > small > .file-or {
+  margin-top: var(--near);
+}
+.awx-check + .awx-run {
+  margin: 4px 0 4px 4px;
+}
+dd > .actions {
+  margin-top: 4px;
+}
+/* "It is kept. Replace": the button stands off the words before it. */
+.form p > button:not(.link) {
+  margin-left: 4px;
+}
+/* A form over the table it adds to. */
+form + .scroll,
+form.form ~ .scroll {
+  margin-top: var(--group);
+}
 details.test-box {
-  margin-bottom: 0.75rem;
+  margin-top: var(--row);
+}
+/* What a certificate can be replaced with: a list of choices, then the form of the chosen one. */
+.choices.ways {
+  margin-bottom: var(--row);
 }
 @media (max-width: 600px) {
   .ref-test-fields {
@@ -5070,6 +5246,20 @@ details.test-box {
 .wb-phone .wb-bar {
   padding: 3px 8px;
 }
+/* Stop alone does not take a row of its own on a phone: it leads the row of tabs. */
+.wb-phone:has(> .wb-bar [data-run-stop]) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-auto-rows: auto;
+}
+.wb-phone:has(> .wb-bar [data-run-stop]) > :not(.wb-bar, .wb-tabs) {
+  grid-column: 1 / -1;
+}
+.wb-phone:has(> .wb-bar [data-run-stop]) > .wb-tabs {
+  align-items: flex-end;
+  padding-left: 0;
+}
 
 .wb-side,
 .wb-panel {
@@ -5609,10 +5799,14 @@ button.rail-item:hover:not(:disabled) {
     --mode-real-fg: #ffffff;
   }
 }
+/* The words give the line, not the glyph: the words beside a state stand on the same one. */
 .state {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   gap: 0.35em;
+}
+.state > .state-glyph {
+  align-self: center;
 }
 .state[data-state="queued"] {
   color: var(--state-queued);
@@ -5731,7 +5925,7 @@ button.rail-item:hover:not(:disabled) {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: 4px 14px;
-  margin: 10px 0 12px;
+  margin: 0;
 }
 .gate-next dt {
   font-weight: 600;
@@ -5743,16 +5937,19 @@ button.rail-item:hover:not(:disabled) {
 }
 /* AFS-412: what this run found and the earlier check, each under its own label. */
 .gate-part {
-  margin: 10px 0;
+  display: grid;
+  gap: var(--near);
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.gate-part > * {
+  min-width: 0;
+}
 .gate-part-label {
   font-weight: 600;
-  margin: 0 0 4px;
 }
 .gate-compared {
-  margin: 4px 0 0;
+  margin: 0;
   padding-left: 18px;
 }
 .gate-compared li[data-is="differs"] {
@@ -5766,8 +5963,8 @@ button.rail-item:hover:not(:disabled) {
     grid-template-columns: minmax(0, 1fr);
     gap: 0;
   }
-  .gate-next dd {
-    margin-bottom: 6px;
+  .gate-next dd:not(:last-child) {
+    margin-bottom: var(--near);
   }
 }
 @media (max-width: 640px) {
@@ -6221,16 +6418,43 @@ a.button.quiet:hover {
   font-size: 12px;
   font-weight: 500;
 }
-.ledger .scroll {
-  background: none;
+/* One look for tables: one on a page of its own has the box, text and rows of one with a title bar
+   (plain: the guide's tables, which are text, and the AWX import's list). */
+.scroll:not(.plain) {
+  --scroll-bg: var(--panel);
+  margin: 0 0 var(--row);
+  background-color: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
 }
-.ledger table th,
-.ledger table td {
-  padding: 6px 14px;
+.ledger .scroll {
+  margin: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+.scroll:not(.plain) > table {
   font-size: 13px;
 }
-.ledger tbody tr:nth-child(even) > td {
-  background: var(--table-zebra);
+.scroll:not(.plain) > table > tbody:last-child > tr:last-child > td {
+  border-bottom: 0;
+}
+@media (min-width: 641px) {
+  .scroll:not(.plain) > table > * > tr > :is(th, td) {
+    padding: 6px 14px;
+  }
+  .scroll:not(.plain) > table > tbody > tr:nth-child(even) > td {
+    background: var(--table-zebra);
+  }
+}
+/* The buttons of a row are as quiet as its text. */
+@media (min-width: 641px) {
+  .scroll td :is(button, a.button):not(.link, .icon-button) {
+    min-height: 1.875rem;
+    padding: 0.2rem 0.75rem;
+    font-size: 13px;
+    border-radius: 8px;
+  }
 }
 .ledger tr.row-in-place > td {
   background: var(--raised);
@@ -6262,14 +6486,14 @@ a.button.quiet:hover {
   width: 8.5rem;
 }
 .audit-table .c-from {
-  width: 8.5rem;
+  width: 10.5rem;
 }
 /* AFS-289: room for the longest result with its status ("refused 401", "failed 500"). */
 .audit-table .c-result {
   width: 8rem;
 }
 .audit-table .c-detail {
-  width: 22%;
+  width: 24%;
 }
 /* AFS-305: where the page is narrower, the other columns give What room for its words. */
 @media (max-width: 1279px) {
@@ -6309,7 +6533,7 @@ a.button.quiet:hover {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 2px 10px;
+  gap: 6px 10px;
   min-width: 0;
 }
 .audit-table .audit-facts {
@@ -6401,13 +6625,10 @@ a.button.quiet:hover {
   opacity: 0.6;
 }
 @media (max-width: 640px) {
-  .ledger .scroll > table > tbody > tr {
+  .scroll:not(.plain) > table > tbody > tr {
     padding-inline: 14px;
   }
-  .ledger tbody tr:nth-child(even) > td {
-    background: none;
-  }
-  .ledger tbody tr:nth-child(even) {
+  .scroll:not(.plain) > table > tbody > tr:nth-child(even) {
     background: var(--table-zebra);
   }
   .ledger .scroll > table > tbody > tr.ledger-day,
@@ -6750,8 +6971,8 @@ button.account-button > .icon {
    its line where they fit, and buttons of the debug workbench's density (28 px, 13 px text). */
 .bar.bar-of.wide,
 .bar.bar-of.run {
-  padding-top: 8px;
-  row-gap: 6px;
+  padding-top: var(--row);
+  row-gap: var(--near);
 }
 :is(.bar-of.wide, .bar-of.run) .crumbs {
   font-size: 13px;
@@ -6782,11 +7003,13 @@ button.account-button > .icon {
 /* A run: its title, then its facts on the same line where they fit, the buttons at the end; how
    it ended (and why), and an error of the page, each a line under them. */
 .run-head {
-  padding-block: 8px 10px;
-  gap: 6px 16px;
+  padding-block: 10px;
+  gap: var(--near) 16px;
 }
+/* The stripe stands off the search field over it. */
 .run-head.real-run {
-  padding-top: 11px;
+  margin-top: var(--near);
+  padding-top: 12px;
 }
 .run-head > div:first-child {
   display: flex;
@@ -6811,7 +7034,7 @@ button.account-button > .icon {
   font-size: 13px;
 }
 :is(.flow-head .page-head, .run-head) > .actions {
-  gap: 6px;
+  gap: var(--near);
 }
 :is(.flow-head .page-head, .run-head)
   > .actions
@@ -6934,7 +7157,7 @@ button.account-button > .icon {
 .inv-item {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
 }
 .inv-fold,
@@ -7027,6 +7250,19 @@ button.account-button > .icon {
   max-width: 100%;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+/* The text, what changed and the buttons under it, one distance apart; the short field is short. */
+.inv-yaml,
+.inv-reading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--row);
+}
+:is(.inv-yaml, .inv-reading) > * {
+  margin: 0;
+}
+.inv-yaml > .field:has(> input) {
+  max-width: 480px;
 }
 /* AFS-427: adding targets the inventory lacks to a check run: the tick and its group, wrapping. */
 .typed-hosts {
@@ -7277,6 +7513,14 @@ pre.inv-text {
   min-height: 28px;
   font-size: 13px;
 }
+/* The field and the buttons beside it are one height (on a phone they stack). */
+@media (min-width: 641px) {
+  .inv-head :is(input, select),
+  .inv-head .inv-adds button {
+    height: 30px;
+    padding-block: 0;
+  }
+}
 .inv-chips .chip {
   min-height: 24px;
   padding: 0 8px;
@@ -7385,8 +7629,8 @@ dialog.lib-dialog h2 {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 2px 12px;
-  padding: 3px 4px;
+  gap: 4px 12px;
+  padding: 4px;
   min-height: 22px;
   border-top: 1px solid var(--line);
 }
@@ -7423,7 +7667,7 @@ button.oc-open[aria-expanded="true"] {
   flex: 1 1 100%;
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 10px;
+  gap: 4px 10px;
   align-items: baseline;
   min-width: 0;
   color: var(--muted);
@@ -7673,6 +7917,13 @@ button.awx-step.done:hover {
   gap: 12px;
   font-size: 13px;
   min-width: 0;
+}
+/* Its two buttons end where its few fields do, and are as tall as Test beside them. */
+.awx-connect {
+  max-width: 552px;
+}
+.awx-connect :is(.awx-row select, .awx-buttons :is(button, a.button)) {
+  min-height: 40px;
 }
 .awx-choice {
   display: flex;
@@ -8060,13 +8311,9 @@ button.awx-step.done:hover {
 }
 
 /* === AFS-329: Govern › Workers, Register a worker, a worker's page (.wk-) ===================== */
-/* VS Code's density: 13px text, rows about 22px. */
-.wk-list table {
-  font-size: 13px;
-}
+/* VS Code's density: 13px text, lines of 16px. */
 .wk-list th,
 .wk-list td {
-  padding: 3px 14px 3px 0;
   line-height: 16px;
   vertical-align: top;
 }
@@ -8146,7 +8393,7 @@ button.awx-step.done:hover {
 .wk-tag {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   padding: 0 7px;
   border-radius: 999px;
   background: var(--raised);
@@ -8374,7 +8621,7 @@ pre.wk-command {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 2px 10px;
+  gap: 4px 10px;
   padding: 3px 0;
   line-height: 18px;
 }
@@ -8417,6 +8664,10 @@ fieldset.tg-editor {
 fieldset.tg-editor :is(input:not([type="radio"], [type="checkbox"]), select) {
   min-height: 26px;
   padding: 2px 6px;
+  font-size: 13px;
+}
+fieldset.tg-editor > small,
+.tg-add small {
   font-size: 13px;
 }
 fieldset.tg-editor.invalid > legend {
@@ -8507,6 +8758,9 @@ fieldset.tg-when {
   gap: 3px;
   min-width: 0;
 }
+fieldset.tg-when > legend {
+  margin-bottom: 3px;
+}
 .tg-chips {
   display: flex;
   flex-wrap: wrap;
@@ -8571,7 +8825,7 @@ fieldset.tg-when {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 12px;
-  margin-top: 4px;
+  margin-top: var(--near);
 }
 .tg-add button {
   min-height: 26px;
@@ -8580,7 +8834,7 @@ fieldset.tg-when {
 }
 .tg-warning,
 .tg-summary {
-  margin: 4px 0 0;
+  margin: var(--near) 0 0;
   font-size: 13px;
   overflow-wrap: anywhere;
 }
@@ -8695,11 +8949,7 @@ fieldset.tg-when {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.qu-list table {
-  font-size: 13px;
-}
 .qu-list :is(th, td) {
-  padding: 4px 14px 4px 0;
   line-height: 18px;
   vertical-align: top;
 }
@@ -8710,13 +8960,8 @@ fieldset.tg-when {
   white-space: nowrap;
 }
 .qu-why {
-  min-width: 14rem;
+  min-width: 11rem;
   overflow-wrap: anywhere;
-}
-.qu-stop button {
-  min-height: 26px;
-  padding: 0 12px;
-  font-size: 13px;
 }
 .qu-foot {
   margin: 12px 0 0;
@@ -8739,7 +8984,7 @@ fieldset.tg-when {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--near);
   margin-top: 4px;
 }
 .run-head .contact-line {
@@ -9049,6 +9294,9 @@ a.last-run-ago > .muted {
 .run-end-failed h3 {
   color: var(--bad);
 }
+.device-table > .section-head > .muted {
+  margin-right: auto;
+}
 .device-tools {
   display: flex;
   flex-wrap: wrap;
@@ -9056,9 +9304,24 @@ a.last-run-ago > .muted {
   align-items: center;
   margin: 6px 0 8px;
 }
+/* The box of every other table; it stays a table on a phone, so it scrolls there. */
 .device-table .table-scroll {
   overflow-x: auto;
   max-width: 100%;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.device-table .device-rows {
+  margin: 0;
+  border: 0;
+  font-size: 13px;
+}
+.device-table .device-rows :is(th, td) {
+  padding: 6px 14px;
+}
+.device-table .device-rows tbody > tr:last-child > * {
+  border-bottom: 0;
 }
 .device-rows th,
 .device-rows td {
@@ -9069,8 +9332,45 @@ a.last-run-ago > .muted {
   max-width: 24ch;
   overflow-wrap: anywhere;
 }
-.run-report .run-output .output {
-  max-height: 70vh;
+/* AFS-575: a long name wraps, so the outcome and the error beside it stay on the screen. */
+.device-rows th.long-name {
+  min-width: 24ch;
+  max-width: 32ch;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+/* On paper: what the page says, not what can be pressed on it. */
+@media print {
+  .side,
+  .bar .search,
+  .run-head > .actions,
+  .run-report > .wb-toolbar,
+  .run-report :is(.actions, .section-head a.button) {
+    display: none;
+  }
+  .run-report .run-output .output {
+    max-height: none;
+    min-height: 0;
+    padding: 0;
+    background: none;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .device-table .table-scroll {
+    overflow: visible;
+  }
+  .device-rows th.long-name {
+    min-width: 16ch;
+    max-width: 24ch;
+  }
+  .device-rows tr {
+    break-inside: avoid;
+  }
+}
+@media screen {
+  .run-report .run-output .output {
+    max-height: 70vh;
+  }
 }
 .run-output-host {
   display: inline-flex;
@@ -9121,7 +9421,8 @@ button[data-run-stop]:hover:not([aria-disabled="true"]),
 .refused-note span {
   flex: 1 1 16rem;
 }
-.not-live main * {
+.not-live main *,
+.behind main * {
   animation: none !important;
 }
 
@@ -9141,4 +9442,140 @@ button[data-run-stop]:hover:not([aria-disabled="true"]),
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
+}
+/* AFS-568: commits the project's source no longer has. */
+.lost-commits {
+  overflow-wrap: anywhere;
+}
+.lost-commits + .lost-commits {
+  margin-top: 1rem;
+}
+.lost-commits p,
+.lost-commits ul {
+  margin: 0 0 0.5rem;
+}
+
+/* The launch form's buttons: launch and look first, keep at the end, debugging under a line. */
+.launch-actions {
+  gap: var(--row) var(--near);
+  align-items: center;
+  margin-top: var(--near);
+}
+.launch-actions .launch-keep {
+  margin-left: auto;
+}
+.launch-actions .launch-debug {
+  flex: 1 0 100%;
+  gap: var(--near) var(--row);
+  padding-top: var(--row);
+  border-top: 1px solid var(--line);
+}
+/* Filters: fields of one height in one row, their names over them; the quick choices under. */
+.filter-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--row);
+  margin: 0 0 var(--group);
+}
+.filter-grid[hidden] {
+  display: none;
+}
+/* AFS-101: the dates of one range stay on one line when the row wraps. */
+.filter-grid > .range {
+  display: flex;
+  flex: 1 1 18rem;
+  gap: var(--row);
+}
+.filter-grid > .range > label {
+  flex: 1 1 0;
+}
+/* The workspace's rules: a group of their own under its tables. */
+.access-rules {
+  margin-top: var(--group);
+}
+/* Two fields: a branch's name, and the words to find. */
+.history-filters {
+  max-width: 44rem;
+}
+/* One choice alone is not as wide as the page. */
+.filter-grid > label:only-child {
+  flex: 0 1 14rem;
+}
+.filter-grid :is(input, select) {
+  width: 100%;
+  min-width: 0;
+}
+.filter-grid > :is(label, .workspace-filter),
+.filter-grid > .range > label {
+  display: grid;
+  flex: 1 1 7rem;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.filter-grid > label:has(.run-find) {
+  flex: 2 1 12rem;
+}
+.filter-grid > label > :is(input, select):is(.run-find, .run-project, .run-worker, select) {
+  width: 100%;
+  max-width: none;
+  min-height: 2.5rem;
+  color: var(--fg);
+  font-size: 14px;
+}
+.filter-chips {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.filter-grid .chip {
+  min-height: 2rem;
+}
+/* "Mine" is another question than the state: apart from it, at the row's end. */
+.filter-chips > .chips + .chips {
+  margin-left: auto;
+}
+@media (max-width: 1200px) {
+  .filter-chips > .chips {
+    display: contents;
+  }
+}
+@media (max-width: 860px) {
+  .launch-actions .launch-keep {
+    margin-left: 0;
+  }
+}
+/* A flow's line of facts: what opens something reads as a link, in the size of the line. */
+.flow-line :is(a.button, summary.button, button[data-operations], [data-check-flow]) {
+  min-height: 0;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--link);
+  font: inherit;
+}
+.flow-line :is(a.button, summary.button, button[data-operations], [data-check-flow]):hover {
+  background: none;
+  color: var(--link-hover);
+  text-decoration: underline;
+}
+.flow-line a:has(> .state) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.flow-line a:has(> .state):hover {
+  text-decoration: underline;
+}
+/* A link that begins with a state: one line under its words, not from the space before them. */
+.will-run a:has(> .state),
+dd > a:has(> .state) {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
 }

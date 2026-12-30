@@ -10,10 +10,14 @@ import type { ApprovalLists } from '../approvals/routes';
 import type { Schema } from '../db/schema';
 import { summarizeFlow } from '../flows';
 import type { Git } from '../projects/git';
+import { allLost } from '../projects/lost';
+import { lostWords } from '../projects/lostTypes';
 import { contactOf, type LostReason, partWayHosts } from '../runs/contact';
 import type { RunQueue } from '../runs/queue';
+import { pauseTitle } from '../runs/words';
 import type { CertificateInfo } from '../tls/types';
 import { contactItems } from './contact';
+import { notLaunchedItems } from './notLaunched';
 import { certificateRead, type Reads, readKey, readsOf } from './read';
 import type {
   Inbox,
@@ -34,8 +38,11 @@ const FAILED_DAYS = 7;
 /** A certificate this close to its end is said, as its page's banner does. */
 const CERTIFICATE_DAYS = 30;
 const DAY_MS = 86_400_000;
-/** Each kind lists at most this many, newest first. */
+/** Each kind lists at most this many, the newest. */
 const MOST = 20;
+/** Those that wait for somebody, at most this many, the ones that wait longest. */
+const MOST_WAITING = 100;
+const WAITING: ReadonlySet<InboxKind> = new Set(['approval', 'request', 'paused', 'contact']);
 
 export interface InboxDeps {
   db: Db;
@@ -183,6 +190,8 @@ export async function inboxFor(
     .where('kind', '=', 'flow')
     .select([...light])
     .where('requested_by', '=', who.id)
+    // Said by itself too: an index finds the few runs in these states (AFS-567).
+    .where('state', 'in', ['running', 'waiting'])
     .where((eb) =>
       eb.or([
         eb('state', '=', 'waiting'),
@@ -238,40 +247,68 @@ export async function inboxFor(
       ? (
           await db
             .selectFrom('run')
-            .select(['id', 'view_json'])
+            .select(['id', 'view_json', 'step_paused', 'step_paused_after'])
             .where(
               'id',
               'in',
-              shownPaused.slice(0, MOST).map((r) => r.id),
+              shownPaused.slice(0, MOST_WAITING).map((r) => r.id),
             )
             .execute()
-        ).map((v) => [v.id, v.view_json] as const)
+        ).map((v) => [v.id, v] as const)
       : [],
   );
   for (const r of shownPaused) {
     const reached = reach(r.project_id, r.flow_file, r.config_id);
     if (!reached) continue;
-    const pause = pauseOf(views.get(r.id) ?? null);
+    // Read together: the step named is the one of the pause that Step and Continue will answer.
+    const kept = views.get(r.id);
+    const pause = pauseOf(kept?.view_json ?? null);
+    const step = pauseTitle(pause?.play, kept?.step_paused ?? r.step_paused ?? undefined);
+    const after = pause?.kind
+      ? pause.kind === 'failure'
+      : !!(kept ? kept.step_paused_after : r.step_paused_after);
     const operator = atLeast(levelOn(reached.place, r.flow_file) || undefined, 'operator');
     items.push({
       kind: 'paused',
       id: r.id,
       ...reached.place,
       // AFS-310: a debug run's failure pause waits after the step that failed.
-      title: `Your run ${r.flow_name} #${r.number} is paused ${r.step_paused_after ? 'after' : 'before'} ${r.step_paused}`,
+      title: `Your run ${r.flow_name} #${r.number} is paused ${after ? 'after' : 'before'} ${step}`,
       since: pause?.since ?? r.created_at,
       verbs: operator ? ['open', 'step', 'continue'] : ['open'],
       run: runOf(r, reached.asRunner),
       pause: {
-        before: r.step_paused ?? '',
-        ...(r.step_paused_after ? { after: true as const } : {}),
+        before: step,
+        ...(after ? { after: true as const } : {}),
         ...(pause?.stopsAt ? { stopsAt: pause.stopsAt } : {}),
+        ...(pause?.id ? { id: pause.id } : {}),
       },
     });
   }
   items.push(...(await failedOf(db, who, now, reach, levelOn, runOf, reads)));
   // AFS-332: runs out of contact, and hosts changed by both a lost run and its run again.
   items.push(...(await contactItems(db, who, now, places, levelOn, runOf, reads)));
+
+  // AFS-572: schedules and signed links whose newest try launched nothing.
+  items.push(...(await notLaunchedItems(db, who, now, places, levelOn, reads)));
+
+  // AFS-568: commits a project's source no longer has, to who may say that they read it (then it is
+  // read for everybody: real runs that nobody starts by hand waited for that).
+  for (const [id, lost] of await allLost(db)) {
+    const place = places.get(id);
+    if (!place || !(who.admin || access.onWorkspace(place.workspace.id) === 'rw')) continue;
+    for (const l of lost)
+      if (!l.seen)
+        items.push({
+          kind: 'commits-lost',
+          id: l.id,
+          ...place,
+          title: `${place.project.name}: ${lostWords(l)}`,
+          since: l.at,
+          verbs: ['open'],
+          commitsLost: l,
+        });
+  }
 
   // Drafts the asker changed and nobody saved, and whether their flow moved on since.
   const drafts = await draftsOf(deps, who, places, levelOn, reads);
@@ -369,6 +406,8 @@ export async function inboxFor(
     'twice',
     'contact',
     'failed',
+    'commits-lost',
+    'not-launched',
     'inventory',
     'certificate',
     'setting',
@@ -392,11 +431,19 @@ export async function inboxFor(
     const latest = drafts.items.find((i) => !i.read)?.since;
     if (latest) newest.draft = latest;
   }
+  const listed = trimmed(items);
+  // AFS-575: what the list leaves out is said, by kind.
+  const unlisted = Object.fromEntries(
+    Object.entries(counts)
+      .map(([kind, n]) => [kind, n - listed.filter((i) => i.kind === kind && !i.read).length])
+      .filter(([, n]) => n as number),
+  ) as Inbox['unlisted'];
   return {
     count: unread.filter((i) => i.kind !== 'request').length + drafts.unread,
     counts,
     newest,
-    items: trimmed(items),
+    items: listed,
+    ...(unlisted && Object.keys(unlisted).length ? { unlisted } : {}),
     today: await dayOf(db, who, places, who.since),
     week: await weekOf(db, who, places, now),
     runners: await runnersOf(deps),
@@ -557,27 +604,49 @@ function lostFacts(r: {
   };
 }
 
-/** At most `MOST` of each kind. */
+/**
+ * At most `MOST` of each kind, the newest (what was read goes first), in the order they had; of
+ * those that wait for somebody the oldest: they run out of time first.
+ */
 function trimmed(items: InboxItem[]): InboxItem[] {
-  const seen = new Map<InboxKind, number>();
-  return items.filter((i) => {
-    const n = (seen.get(i.kind) ?? 0) + 1;
-    seen.set(i.kind, n);
-    return n <= MOST;
-  });
+  const kept = new Set<InboxItem>();
+  for (const kind of new Set(items.map((i) => i.kind))) {
+    const of = items.filter((i) => i.kind === kind);
+    const list = WAITING.has(kind)
+      ? of.slice(0, MOST_WAITING)
+      : of
+          .sort((a, b) => Number(!!a.read) - Number(!!b.read) || b.since.localeCompare(a.since))
+          .slice(0, MOST);
+    for (const i of list) kept.add(i);
+  }
+  return items.filter((i) => kept.has(i));
 }
 
 /** When a paused run paused, and when it stops by itself: from its view (seconds). */
-function pauseOf(view: string | null): { since: string; stopsAt: string } | undefined {
+function pauseOf(
+  view: string | null,
+): { since?: string; stopsAt?: string; id?: string; play?: string; kind?: string } | undefined {
   if (!view) return undefined;
   try {
     const paused = (
-      JSON.parse(view) as { step?: { paused?: { since?: number; timeout?: number } } }
+      JSON.parse(view) as {
+        step?: {
+          paused?: { since?: number; timeout?: number; id?: string; play?: string; kind?: string };
+        };
+      }
     ).step?.paused;
-    if (typeof paused?.since !== 'number' || typeof paused.timeout !== 'number') return undefined;
+    if (!paused) return undefined;
+    const { id, play, kind } = paused;
     return {
-      since: new Date(paused.since * 1000).toISOString(),
-      stopsAt: new Date((paused.since + paused.timeout) * 1000).toISOString(),
+      ...(typeof paused.since === 'number' && typeof paused.timeout === 'number'
+        ? {
+            since: new Date(paused.since * 1000).toISOString(),
+            stopsAt: new Date((paused.since + paused.timeout) * 1000).toISOString(),
+          }
+        : {}),
+      ...(id ? { id } : {}),
+      ...(play ? { play } : {}),
+      ...(kind ? { kind } : {}),
     };
   } catch {
     return undefined;
@@ -651,7 +720,7 @@ async function draftsOf(
     return read && !who.withRead ? [] : [{ ...d, place, read }];
   });
   const unread = theirs.filter((d) => !d.read).length;
-  const shown = theirs.slice(0, MOST);
+  const shown = theirs.sort((a, b) => Number(a.read) - Number(b.read)).slice(0, MOST);
   if (!shown.length) return { items: [], unread };
   const ids = shown.map((d) => d.id);
   const [others, texts, behind] = await Promise.all([

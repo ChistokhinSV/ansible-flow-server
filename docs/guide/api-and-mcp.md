@@ -26,30 +26,36 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
   "https://flows.example.com:8443/api/v2/runs?workspace=network&state=failed&limit=20"
 ```
 
+- **HEAD** is answered as `GET` is, with the same rights and without the body; a stream of events
+  answers `GET` only (405).
 - **Names**: fields are named as the pages name things. An operation is `operation` everywhere: a
   run's `operation` (`{"id", "name"}`), a schedule's `operation` (its id) and the run filter
   `GET /api/v2/runs?operation=<id>`. A run started through a published operation has its title in
   `published`, and `GET /api/v2/operations/<id>/publication` answers `publication` (`null` when
   the operation is not published). Search results have the kinds `operation` and
-  `published-operation`. The names from before 1.4 (`config`, `action`) are gone at `/api/v2`: a
+  `published-operation`. The names of 1.3 (`config`, `action`) are gone at `/api/v2`: a
   run list asked with `?config=` is refused (400) with the new name.
 - **Versions**: the API is `/api/v2`. `/api/v1` keeps only what 1.3 clients and older parts of
   the system still need, and is removed in 2.1:
-  - the 14 routes a 1.3 client uses, at their 1.3 addresses and in their 1.3 answers:
+  - 14 routes that start and follow runs, at their 1.3 addresses and in their 1.3 answers. A 1.3 script
+    that uses only these goes on; of the 1.3 collection only `run` and `run_info` do
+    ([Upgrading from 1.3](upgrading.md#scripts-that-call-the-api)):
     `GET /api/v1/runs` (with `?config=`), `/runs/<id>` with its `/view`, `/approvals`,
     `/output`, `/events` and `/hosts`, `/workspaces/<id>/projects`,
     `/projects/<id>/launch-configs`, `/launch-configs/<id>`, `POST /launch-configs/<id>/launch`,
     `POST /actions/<id>/run`, and `GET /actions/runs/<id>` with its `/events`. They run on the
     same rights, plans, scopes and approvals as `/api/v2`, and answer only the fields 1.3 knew:
     a run names its `config` and `action`, each host says `putBack` (true only when it rolled
-    back and its recovery was verified), and what is new since 1.4 is left out. An answer 1.3
-    cannot say truthfully, such as a host whose failure the flow handled, is refused (409
-    `unrepresentable`): ask `/api/v2` for it. A `?config=` the server does not know is refused
+    back and its recovery was verified), and what is new in 2.0 is left out. A host that failed
+    and that a rollback took to a good end is `failed` with `ok: true`, as before; `ok` is false when
+    its recovery failed. A value 1.3 had no word for is refused (409 `unrepresentable`): ask
+    `/api/v2` for it. A `?config=` the server does not know is refused
     (400), never read as every run;
   - the worker protocol, git push hooks, the sign-in methods and the identity provider's
     callback, and `GET /api/v1/meta`.
 
-  Every other `/api/v1` address answers 410 with `movedTo`, its `/api/v2` address; nothing runs.
+  Every other `/api/v1` address answers 410 with `movedTo`, its `/api/v2` address; nothing runs. That holds
+  for the new names too: `/api/v1/operations/…` is an address of `/api/v2` only.
   A page of the server left open over the upgrade is told to be reloaded.
   Every `/api/v1` answer carries `Deprecation: true`. **Govern › Settings › Upgrade report** lists
   who still calls `/api/v1`: each route and caller (a token by its name and owner), how often and
@@ -61,9 +67,13 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
   an `Idempotency-Key` header, any text up to 255 characters, new for each run. If the answer is
   lost and the request is sent again with the same key and body within a day, the answer is the
   first run (header `Idempotent-Replayed: true`); no second run starts, also when the server
-  stopped after it made the run and before it answered. The same key with another
+  stopped after it made the run and before it answered. When the first request ended before it made
+  a run (the server or its database stopped), the same key starts it. The same key with another
   body answers 409, and while the first is still being answered, 409 too. A script or system that
   signs in with a token or a signed link must send the header at `/api/v2` (else 428).
+- **Who the page shows**: the server's own pages name the person they show in an `X-AFS-Person`
+  header, and a request is refused (409 `other_person`) when somebody else has signed in meanwhile.
+  A client need not send it: without it, nothing changes.
 
   ```sh
   curl -X POST -H "Authorization: Bearer $AFS_TOKEN" -H "Idempotency-Key: nightly-2026-12-23" \
@@ -71,6 +81,9 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
     "https://flows.example.com:8443/api/v2/operations/<id>/launch"
   ```
 
+- **Numbers in inputs**: send a version or a long ID as text (`"17.0"`, `"664280945037056789"`). The
+  run gets the number as written. Sent as a JSON number, `17.0` arrives as 17, and a whole number too
+  long for JSON clients is refused (400).
 - **Run what you were shown**: `POST /api/v2/operations/<id>/check` answers what a launch with the
   same body would run, as `plan` (the commit, the flow, the mode, the targets and devices in order,
   the inventory and its version, the inputs, credentials, image, the operation's worker targets and
@@ -94,13 +107,31 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
   `operation_changed` with the `form` as it is now when the mode, the commit, the inventory or the
   form moved since, and nothing runs. A real run by a signed-in person's session that sends neither
   `seen` nor `expect` is refused (428 `page_outdated`: reload the page).
+- **Changing settings**: a change (`PATCH`, and `PUT` of a publication or a group's members) may
+  carry `was`, the settings as you read them (null: not set), as in
+  `{"limit": "sw-edge-01", "was": {"limit": null}}`. If one of them is another by now, nothing is
+  saved: 409 `changed_since`, with those settings as they are in `now`. Without `was` the change is
+  made on what is there, and a setting left out stays as it is. `was` may be the whole object, just
+  as the API answered it: what the server adds or works out (`updatedAt`, the last run, who uses
+  it) and names that are no setting are not compared.
+- **Fewer devices**: `devices` (host names, such as `["fw-01"]`) in a launch, a published run, a
+  signed link's run or a check, and in MCP's `run_check` and `run_launch`, holds the run to those
+  devices, and its plan and **Run again** too. Each must be a device the launch would run on. A name
+  that is not, an empty list, and a launch whose hosts are a pattern or are known only when it runs
+  are refused with 422, and nothing runs. As with a limit, a task a step delegates to another host
+  still goes there: the plan's `stepDevices` says so.
+- **MCP arguments**: a tool refuses an argument it does not know, or one of another type
+  (`step: "true"` in place of `true`), and says what it takes. Nothing is dropped and nothing runs.
 - **Pinned publications**: a published operation's `commit` is the commit it runs when pinned
   (`follow: true`: its branch's newest, by choice). `GET /api/v2/operations/<id>/publication/update`
-  says what an update brings (the commits since, at most 50, and the files they change);
+  says what an update brings (the commits since, at most 50, and the files they change; `gone`: the
+  fields its form loses, with the inputs `added` and the start values `unused`);
   `POST` the same with `{"to": "<latest>"}` runs that commit from then on (409 `latest_changed` when
   the branch moved since). `GET /api/v2/upgrade-report` (administrators) lists the publications and
   schedules with real runs that follow a branch, each with the commit it runs now, and in `unscoped`
-  the publications with no device scope.
+  the publications with no device scope, in `unusedValues` the values kept for inputs that are gone.
+  The answer of a save has the same `unusedValues` for the flows it changed, and in `stillOn` the
+  published operations that go on with an older commit of what it changed.
 - **Host outcomes**: in `GET /api/v2/runs/<id>/hosts` a host's `outcome` is one of the stable codes
   `changed`, `not changed`, `went well`, `failed`, `unreachable` (only when Ansible itself said so),
   `stopped` and `not reached`. A rollback (`rolledBack`), what is known after it (`recovery`) and a
@@ -159,6 +190,11 @@ calls enforce the token owner's permissions (and optional workspace scope) and l
 | `inventory`                                                                     | A project's [inventory](inventory.md) as its files have it, masked; list only            |
 | `environment_list`                                                              | A workspace's [environments](environments.md): image, whether it can be pulled, contents |
 | `scenarios`                                                                     | A flow's [scenario](scenarios.md) verdicts; `check: true` requires `mcpRunControl`       |
+
+`run_step`, and `POST /api/v2/runs/<id>/step`, take the `pause` that Step, Continue or Retry is meant
+for (`pause.id` of `run_status`; `step.paused.id` of `/runs/<id>/view`): they are refused (409) when
+the run waits at another pause by then. Send it always: without it the command answers whichever
+pause is current.
 
 `inbox` answers what the **Inbox** page shows: approvals the owner may decide (with the step and
 who decides), their paused runs, their failed or lost runs of the last 7 days, their unsaved

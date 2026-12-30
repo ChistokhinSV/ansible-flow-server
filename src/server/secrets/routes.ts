@@ -3,12 +3,14 @@
 // sees which credentials a workspace has, administrators make and change them.
 //   /api/v1/workspaces/:id/credentials     :id is the workspace's id or its key
 //   /api/v1/credentials/:id
+
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
 import { accessOf } from '../access/grants';
 import { manager } from '../access/manager';
 import { changedKeys } from '../audit/changes';
 import { signedIn } from '../auth/guards';
+import { refuseChanged, WAS, type Was } from '../changedSince';
 import type { Schema } from '../db/schema';
 import { getWorkspace } from '../projects/store';
 import { encryptVault, vaultPasswordOf } from './ansibleVault';
@@ -54,6 +56,8 @@ const ID = { params: { type: 'object', properties: { id: text(64, 1) }, required
 const NONE = { error: 'not_found', message: 'No such credential' };
 /** AFS-241: the secret parts taken from a provider, by name. */
 const REFS = { type: 'object', maxProperties: 120, additionalProperties: REF };
+/** The Git servers a git token or a login is for. */
+const SERVERS = { type: 'array', maxItems: 20, items: text(500, 1) };
 /** A request with a secret in it is small: the largest is a private key. */
 const BODY_LIMIT = 256 * 1024;
 
@@ -124,6 +128,7 @@ export function registerCredentials(app: FastifyInstance, deps: SecretDeps): voi
             description: text(1000),
             fields: map(500),
             secret: map(64 * 1024),
+            servers: SERVERS,
             refs: REFS,
           },
         },
@@ -156,7 +161,7 @@ export function registerCredentials(app: FastifyInstance, deps: SecretDeps): voi
     return (await shownRefs(db, [found], paths))[0];
   });
 
-  app.patch<WithId & { Body: CredentialChange }>(
+  app.patch<WithId & { Body: CredentialChange & { was?: Was } }>(
     '/api/v1/credentials/:id',
     {
       bodyLimit: BODY_LIMIT,
@@ -170,7 +175,9 @@ export function registerCredentials(app: FastifyInstance, deps: SecretDeps): voi
             description: { type: ['string', 'null'], maxLength: 1000 },
             fields: map(500),
             secret: map(64 * 1024),
+            servers: SERVERS,
             refs: { ...REFS, type: ['object', 'null'] },
+            was: WAS,
           },
         },
       },
@@ -178,7 +185,8 @@ export function registerCredentials(app: FastifyInstance, deps: SecretDeps): voi
     answering(async (request, reply) => {
       const me = await manager(db, request, reply, { credential: request.params.id });
       if (!me) return reply;
-      if (refsRefused(me, request.body.refs)) return reply.code(403).send(REFS_ADMIN);
+      const { was, ...change } = request.body;
+      if (refsRefused(me, change.refs)) return reply.code(403).send(REFS_ADMIN);
       const before = await getCredential(db, request.params.id);
       // AFS-397: one that reads from a secret provider is changed by an administrator only (a
       // manager may delete it).
@@ -187,16 +195,36 @@ export function registerCredentials(app: FastifyInstance, deps: SecretDeps): voi
           error: 'forbidden',
           message: 'It reads from a secret provider: an administrator changes it',
         });
+      refuseChanged(
+        'The credential',
+        was,
+        before,
+        [
+          'name',
+          'description',
+          'fields',
+          'has',
+          'refs',
+          // Learned by the server too, at the first look at a repository.
+          ...(change.servers ? ['servers'] : []),
+        ],
+        // Which provider and where in it; not the provider's own name, shown with it.
+        (field, value) =>
+          field === 'refs' && value && typeof value === 'object'
+            ? Object.fromEntries(
+                Object.entries(value as NonNullable<typeof before>['refs'] & object).map(
+                  ([name, ref]) => [name, [ref?.provider, ref?.path]],
+                ),
+              )
+            : value,
+        change,
+      );
       const changed = (
-        await shownRefs(
-          db,
-          [await updateCredential(db, key, request.params.id, request.body)],
-          true,
-        )
+        await shownRefs(db, [await updateCredential(db, key, request.params.id, change)], true)
       )[0] as NonNullable<Awaited<ReturnType<typeof getCredential>>>;
       // AFS-153: the fields whose values changed; a secret sent is a new secret (it is never
       // read back to compare).
-      const { secret, refs, ...open } = request.body;
+      const { secret, refs, ...open } = change;
       request.auditDetail = {
         changed: [
           ...changedKeys(open, before, changed),
@@ -210,7 +238,7 @@ export function registerCredentials(app: FastifyInstance, deps: SecretDeps): voi
           by: me.login,
           credential: changed.name,
           // What was changed, never to what.
-          changed: Object.keys(request.body),
+          changed: Object.keys(change),
         },
         'Credential changed',
       );

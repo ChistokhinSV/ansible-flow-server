@@ -131,7 +131,7 @@ export function outcomeText(line: HostOutcomeLine): string {
     return line.step ? `${what} at ${line.step.title}` : what;
   }
   if (line.notChecked && line.outcome === 'went well')
-    return 'not checked: its playbook tasks are skipped in a check run';
+    return 'not checked: a check run skips its tasks';
   // AFS-362: the designer's words, as the run's header says them: "stopped before Hold the host",
   // not "stopped at" it.
   return reportedWords(outcomeWords(withId(line)));
@@ -158,6 +158,7 @@ const BAD = new Set(['failed', 'unreachable', 'stopped']);
 /** AFS-407: the order of the counts that are not an end, after the ends (the designer's). */
 const FIXED = [
   'rolled back',
+  'recovery failed',
   'failed',
   'unreachable',
   'stopped',
@@ -181,6 +182,7 @@ export function countOf(line: HostOutcomeLine): { key: string; label: string } {
     line.outcome === 'not reached'
   )
     return { key: line.outcome, label: line.outcome };
+  if (line.recovery === 'failed') return { key: 'recovery failed', label: 'recovery failed' };
   if (line.rolledBack) return { key: 'rolled back', label: 'rolled back' };
   if (line.notChecked && line.ok) return { key: 'not checked', label: 'not checked' };
   if (line.end) return { key: `end:${line.end.key}`, label: line.end.label };
@@ -190,7 +192,10 @@ export function countOf(line: HostOutcomeLine): { key: string; label: string } {
 
 /** AFS-407: a count that needs a look: a host that did not go well, or an end that fails. */
 const badCount = (key: string, counts?: readonly OutcomeCount[]) =>
-  BAD.has(key) || key === 'rolled back' || !!counts?.find((c) => c.key === key)?.failed;
+  BAD.has(key) ||
+  key === 'rolled back' ||
+  key === 'recovery failed' ||
+  !!counts?.find((c) => c.key === key)?.failed;
 
 /** One count's hosts, folded; the ones the first page does not have are read when it opens. */
 function OutcomeGroup({
@@ -434,8 +439,8 @@ export function AfterCheck({
           <strong>
             It says nothing about {notChecked === 1 ? '1 host' : `${notChecked} hosts`}.
           </strong>{' '}
-          Ansible skips commands, shells and scripts in a check, and the playbook has no other task
-          for {notChecked === 1 ? 'it' : 'them'}. A real run is the first time they run there.
+          Ansible skips commands, shells and scripts in a check, and there is no other task for{' '}
+          {notChecked === 1 ? 'it' : 'them'}. A real run is the first time they run there.
         </p>
       )}
       <p className="small">

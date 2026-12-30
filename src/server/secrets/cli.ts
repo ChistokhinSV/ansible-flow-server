@@ -21,11 +21,6 @@ import {
 
 const USAGE = 'Use: secrets status | secrets rotate';
 
-/** AFS-62: the server certificate's private keys, in the data folder, sealed with the new key. */
-function resealCertificate(settings: KeySettings, from: MasterKey, to: MasterKey): number {
-  return new CertificateStore(join(settings.dataDir, 'tls'), from).reseal(to);
-}
-
 export async function secretsCommand(
   db: Kysely<Schema>,
   settings: KeySettings,
@@ -56,6 +51,10 @@ export async function secretsCommand(
     if (!(e instanceof SealError)) throw e;
     print(`The master key ${key.id} (from ${where}) is not the one the stored secrets need.`);
     print(e.message);
+    if (key.file && existsSync(`${key.file}.new`))
+      print(
+        `A rotation was cut off here: the key they need is most likely in ${key.file}.new. Keep the present file under another name and put that one in its place.`,
+      );
     return 1;
   }
   if (command === 'status') {
@@ -66,29 +65,77 @@ export async function secretsCommand(
 
   const next = newKey();
   const to: MasterKey = { key: next, id: keyId(next), source: key.source, file: key.file };
-  if (!key.file) {
-    // The key lives in the settings: the server cannot change them. The new key is said once.
-    const sealed = await rotate(db, key, to);
-    const keys = resealCertificate(settings, key, to);
-    print(`${sealed} credential(s) sealed again with the new master key ${to.id}.`);
-    if (keys) print(`${keys} certificate key(s) sealed again.`);
+  // What could stop the rotation is found before anything takes the new key.
+  let certificates: ReturnType<CertificateStore['reseal']>;
+  try {
+    certificates = new CertificateStore(join(settings.dataDir, 'tls'), key).reseal(to);
+  } catch (e) {
+    print(`Nothing was changed: the master key is still ${key.id}. ${(e as Error).message}`);
+    print(
+      'If it is a key of the previous certificate or of an unanswered request, and you do not need that, move its .sealed file out of the tls folder. If it is the key in use, install the certificate again with its key.',
+    );
+    return 1;
+  }
+  // Nor is there a moment when a database could need a key that is nowhere: a new key goes to its
+  // file, or to whoever runs this, before the database takes it. The old one stays beside it.
+  const pending = key.file ? `${key.file}.new` : undefined;
+  if (pending) {
+    rmSync(pending, { force: true });
+    writeKeyFile(pending, next);
+  } else {
+    // The key lives in the settings: the server cannot change them.
+    print(`The new master key ${to.id}. Keep it, and the old one, until this command has ended:`);
+    print(next.toString('base64'));
+  }
+  let sealed: number;
+  try {
+    sealed = await rotate(db, key, to);
+  } catch (e) {
+    // It may be the answer that was lost, not the change: which key the database has is asked.
+    const changed = await checkKey(db, to).then(
+      () => true,
+      (why) => (why instanceof SealError ? false : undefined),
+    );
+    if (changed !== true) {
+      if (changed === false) certificates.drop();
+      print(
+        changed === false
+          ? `Nothing was changed: the master key is still ${key.id}.`
+          : `It is not known whether the database took the new key. Keep both, ${key.id} and ${to.id}${pending ? ` (${pending})` : ''}; "secrets status" says whether the server has the right one.`,
+      );
+      throw e;
+    }
+    sealed = 0;
+  }
+  if (key.file && pending) {
+    const old = `${key.file}.${key.id}.old`;
+    if (existsSync(old)) rmSync(old);
+    renameSync(key.file, old);
+    renameSync(pending, key.file);
+  }
+  let left = '';
+  try {
+    certificates.finish();
+  } catch (e) {
+    left = (e as Error).message;
+  }
+  print(
+    sealed
+      ? `${sealed} credential(s) sealed again with the new master key ${to.id}.`
+      : `Everything is sealed with the new master key ${to.id}.`,
+  );
+  if (left)
+    print(
+      `The certificate keys could not be put in place (${left}). The server reads them from the .rotated files in the tls folder: leave these there.`,
+    );
+  else if (certificates.count) print(`${certificates.count} certificate key(s) sealed again.`);
+  if (key.file)
+    print(
+      `The key is in ${key.file}; the old one is kept as ${key.file}.${key.id}.old until you remove it.`,
+    );
+  else {
     print('Set AFS_MASTER_KEY to this value before the server starts again:');
     print(next.toString('base64'));
-    return 0;
   }
-  // The new key is on disk before the database needs it, and the old one stays beside it: at
-  // no moment is there a database whose key is nowhere.
-  const pending = `${key.file}.new`;
-  rmSync(pending, { force: true });
-  writeKeyFile(pending, next);
-  const sealed = await rotate(db, key, to);
-  const keys = resealCertificate(settings, key, to);
-  const old = `${key.file}.${key.id}.old`;
-  if (existsSync(old)) rmSync(old);
-  renameSync(key.file, old);
-  renameSync(pending, key.file);
-  print(`${sealed} credential(s) sealed again with the new master key ${to.id}.`);
-  if (keys) print(`${keys} certificate key(s) sealed again.`);
-  print(`The key is in ${key.file}; the old one is kept as ${old} until you remove it.`);
   return 0;
 }

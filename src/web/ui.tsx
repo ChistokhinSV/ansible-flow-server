@@ -17,6 +17,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { ApiError, api } from './api';
+import { sayBehind, sayUpToDate } from './behind';
 import { guide } from './guide';
 import { isRefusal, refusedNow, sayRefused } from './refused';
 import { holdUnsaved, Link, navigate } from './router';
@@ -35,7 +36,48 @@ export const messageOf = (error: unknown): string =>
  *
  * AFS-461: `poll` is the reload of a timer: it asks no more once the answer was a refusal (401,
  * 403, 404), and the page then says that it is no longer kept up to date.
+ *
+ * What was read stays when reading the same thing again fails without an answer about it (no
+ * connection, a busy or broken server): the page says that it is not up to date and asks again.
+ * Without its data a page would take down its forms, with what is being typed in them.
  */
+const ANSWER_MS = 15_000;
+const AGAIN_MS = 15_000;
+
+/** A failure that says nothing of the thing asked for. */
+const saysNothing = (error: unknown): boolean =>
+  !(error instanceof ApiError) ||
+  error.status === 0 ||
+  error.status === 408 ||
+  error.status === 429 ||
+  error.status >= 500;
+
+/**
+ * AFS-575: what is read again on a timer and gets no answer (nor an error) is not up to date. One
+ * unanswered question may be followed by others: the first of them counts.
+ */
+function useAnswers() {
+  const id = useId();
+  const heard = useRef(Date.now());
+  const waiting = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const answered = useCallback(() => {
+    heard.current = Date.now();
+    clearTimeout(waiting.current);
+    waiting.current = undefined;
+    sayUpToDate(id);
+  }, [id]);
+  const asked = useCallback(() => {
+    waiting.current ??= setTimeout(() => sayBehind(id, heard.current), ANSWER_MS);
+  }, [id]);
+  const failed = useCallback(() => {
+    clearTimeout(waiting.current);
+    waiting.current = undefined;
+    sayBehind(id, heard.current);
+  }, [id]);
+  useEffect(() => answered, [answered]);
+  return { asked, answered, failed };
+}
+
 export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
   // `failure`: what the error was, for a page that shows more of it than its words (AFS-164).
   const [state, setState] = useState<{
@@ -49,6 +91,9 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
   const [turn, setTurn] = useState(0);
   const over = useRef(false);
   const polled = useRef(false);
+  const { asked, answered, failed } = useAnswers();
+  /** What the data on the page was read for: a failed read of something else does not keep it. */
+  const readFor = useRef<unknown[]>(undefined);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the caller names what a load depends on
   useEffect(() => {
     let current = true;
@@ -56,10 +101,27 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
     polled.current = false;
     over.current = false;
     setState((before) => ({ ...before, loading: true, error: undefined, failure: undefined }));
+    if (byTimer) asked();
+    let again: ReturnType<typeof setTimeout> | undefined;
     load().then(
-      (data) => current && setState({ data, loading: false }),
-      (error) => {
+      (data) => {
+        answered();
         if (!current) return;
+        readFor.current = data === undefined ? undefined : deps;
+        setState({ data, loading: false });
+      },
+      (error) => {
+        // One asked since answers for itself.
+        if (!current) return;
+        const kept = readFor.current;
+        if (kept?.every((d, i) => Object.is(d, deps[i])) && saysNothing(error)) {
+          failed();
+          setState((before) => ({ ...before, loading: false }));
+          again = setTimeout(poll, AGAIN_MS);
+          return;
+        }
+        readFor.current = undefined;
+        answered();
         over.current = error instanceof ApiError && isRefusal(error.status);
         if (over.current && byTimer)
           sayRefused({
@@ -71,6 +133,7 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
     );
     return () => {
       current = false;
+      clearTimeout(again);
     };
   }, [...deps, turn]);
   const reload = useCallback(() => setTurn((n) => n + 1), []);
@@ -122,10 +185,12 @@ export const refuse = (field: string, message: string): never => {
 };
 
 /** AFS-140: the field a form's refusal is about, and what the form's fields say they are. */
-const FormProblems = createContext<{
+export const FormProblems = createContext<{
   problem?: { field?: string; message: string };
   claim(field: string): () => void;
-}>({ claim: () => () => undefined });
+  /** What the form was refused for is settled another way. */
+  clear(): void;
+}>({ claim: () => () => undefined, clear: () => undefined });
 
 /**
  * AFS-140: the problem of a form's refusal when it is about the field `name` (the field shows it,
@@ -269,7 +334,8 @@ export function giveFocusBack(opener: Opener | undefined, within = 600): void {
   if (!opener) return;
   const until = Date.now() + within;
   const tryIt = () => {
-    if (!focusLost()) return;
+    // It outlives what closed, so also the page itself: a test's page is gone by then.
+    if (typeof document === 'undefined' || !focusLost()) return;
     let to: HTMLElement | undefined = opener.element.isConnected ? opener.element : undefined;
     if (!to) {
       const same = lookAlikes(opener.tag, opener.words);
@@ -520,7 +586,10 @@ export function Form({
     const name = (event.target as HTMLInputElement).name;
     if (problem && (!problem.field || problem.field === name)) setProblem(undefined);
   };
-  const context = useMemo(() => ({ problem, claim }), [problem, claim]);
+  const context = useMemo(
+    () => ({ problem, claim, clear: () => setProblem(undefined) }),
+    [problem, claim],
+  );
   return (
     <form
       ref={form}

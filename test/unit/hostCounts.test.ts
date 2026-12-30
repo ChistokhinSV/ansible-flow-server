@@ -28,6 +28,36 @@ describe('hostCounts', () => {
     expect(hostCounts(view)).toEqual({ host_count: 3, failed_count: 2 });
   });
 
+  it('AFS-575: while the run goes on, a host that failed a step counts; its end counts again', () => {
+    const view = {
+      summary: {
+        hosts: ['edge-r1', 'edge-r2', 'edge-r3'],
+        outcome: {},
+        failures: [],
+        problems: { a: { 'edge-r2': { status: 'failed' } }, b: { 'edge-r2': {}, 'edge-r3': {} } },
+      },
+    };
+    expect(hostCounts(view, true)).toEqual({ host_count: 3, failed_count: 2 });
+    // A failure the flow handled is none once the run ended.
+    expect(hostCounts(view)).toEqual({ host_count: 3, failed_count: 0 });
+  });
+
+  it('counts a device its own step failed on, and those the run never came to (AFS-571)', () => {
+    const summary = {
+      hosts: ['fw-01', 'sw-01', 'sw-02'],
+      outcome: { 'fw-01': 'failed' },
+      failures: [],
+      nodes: { drain: { failed_hosts: ['fw-01', 'sw-02'] } },
+      // sw-02 went on from the step, so its end says how it went.
+      targetFailed: { drain: ['sw-01', 'sw-02'] },
+    };
+    expect(hostCounts({ summary })).toEqual({ host_count: 3, failed_count: 2 });
+    expect(hostCounts({ summary, neverReached: ['fw-03', 'fw-01'] })).toEqual({
+      host_count: 4,
+      failed_count: 2,
+    });
+  });
+
   it('gives nothing for a view without a summary, or one that does not parse', () => {
     expect(hostCounts({ state: 'running' })).toEqual({});
     expect(hostCounts('{not json')).toEqual({});

@@ -2,7 +2,12 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { runLimit, withController, withLimit } from '../../src/server/runs/limit';
+import {
+  limitWithoutController,
+  runLimit,
+  withController,
+  withLimit,
+} from '../../src/server/runs/limit';
 
 const run = [
   'run',
@@ -74,14 +79,43 @@ describe('the controller in the limit of a run with approvals', () => {
     }
   });
 
-  it('is added to a plain pattern, not to one with & or ! parts', async () => {
+  it('is added to a pattern, one that leaves devices out as well (AFS-571)', async () => {
     expect(await runLimit('fw-01,edge', undefined, '.', { controller: true })).toBe(
       'fw-01,edge,localhost',
     );
     expect(await runLimit('fw-01', undefined, '.')).toBe('fw-01');
-    expect(withController('web:&prod')).toBe('web:&prod');
-    expect(withController('all,!fw-01')).toBe('all,!fw-01');
+    expect(withController('all,!fw-01')).toBe('all,!fw-01,localhost');
+    expect(withController('edge:!fw-01')).toBe('edge,!fw-01,localhost');
+    // Alone it means all but that one: another name beside it would take the all away.
+    expect(withController('!fw-01')).toBe('all,!fw-01,localhost');
     expect(withController('fw-01,localhost')).toBe('fw-01,localhost');
     expect(withController(undefined)).toBeUndefined();
+  });
+
+  it('cannot stay in a limit that cuts down to others: said where the inventory tells it (AFS-571)', () => {
+    const inventory = (hosts: string[]) => ({
+      hosts,
+      groups: { edge: { hosts, parents: [] }, lab: { hosts: ['fw-01'], parents: [] } },
+    });
+    const plain = inventory(['fw-01', 'fw-02']);
+    const own = inventory(['fw-01', 'localhost']);
+    const why = (limit: string, inv?: Parameters<typeof limitWithoutController>[1]) =>
+      limitWithoutController(limit, inv);
+    expect(why('edge:&lab', plain)).toBe(
+      'The limit edge:&lab leaves out localhost (&lab), where this run passes its devices on to its approval: name the devices or groups it is for, with commas between them, and leave devices out with ! only',
+    );
+    expect(why('edge,&fw-*', plain)).toContain('&fw-*');
+    expect(why('edge:!localhost', plain)).toContain('!localhost');
+    expect(why('all,&lab', own)).toContain('&lab');
+    for (const [limit, inv] of [
+      ['edge:!fw-01', plain],
+      ['fw-01,localhost', plain],
+      // It may stay in here: Ansible is asked before the first step.
+      ['fw-01,&edge', own],
+      ['edge,&fw-*', own],
+      ['edge:&lab', undefined],
+      ['edge:&lab', { ...plain, dynamic: true }],
+    ] as const)
+      expect(why(limit, inv), limit).toBeUndefined();
   });
 });

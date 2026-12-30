@@ -5,9 +5,11 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { engineFor } from '@ansible-flow/core/engine/engines';
 import { parseFlow } from '@ansible-flow/core/flow/document';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import type { LaunchField } from '@ansible-flow/core/run/launch';
+import { parseInput } from '@ansible-flow/core/run/launch';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../../src/server/app';
@@ -17,18 +19,21 @@ import { createUser } from '../../src/server/auth/users';
 import type { Config } from '../../src/server/config';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
-import { approvalProblem } from '../../src/server/launch/approvalPlaces';
+import { approvalProblem, cannotWait } from '../../src/server/launch/approvalPlaces';
 import { LaunchConfigs, LaunchError } from '../../src/server/launch/configs';
 import { FactsCache } from '../../src/server/launch/factsCache';
+import { wholeLimit } from '../../src/server/launch/hostNames';
 import {
   approvalsOf,
-  hostListTexts,
   markTargets,
   prepareLaunch,
+  readHostLists,
   STEPS_SHOWN,
   stepsOf,
+  withoutSecrets,
 } from '../../src/server/launch/prepare';
 import type { InventoryReader } from '../../src/server/launch/routes';
+import { losesSpaces } from '../../src/server/launch/values';
 import { createLogger } from '../../src/server/log';
 import { Git } from '../../src/server/projects/git';
 import {
@@ -38,6 +43,9 @@ import {
   type Project,
 } from '../../src/server/projects/store';
 import { ProjectSync } from '../../src/server/projects/sync';
+import { withController } from '../../src/server/runs/limit';
+import { namedTargets } from '../../src/server/runs/probes';
+import { wholeNames } from '../../src/server/runs/startPattern';
 import {
   createCredential,
   deleteCredential,
@@ -98,6 +106,9 @@ for (const [name, config] of databases) {
         'flows/firewall-upgrade.flow.yaml': fixture('firewall-upgrade.flow.yaml'),
         'broken.flow.yaml': 'flow: [this is not\n',
         'inventory/prod/hosts.yaml': 'all:\n  hosts:\n    fw-edge-01: {}\n',
+        // AFS-569: Ansible stops at the semicolon, before the group's variables.
+        'inventory/half.ini':
+          '[web]\nfw-edge-01\nfw-edge-02 ansible_host=192.0.2.2 ; spare\n\n[web:vars]\nchange=safe\n',
         'README.md': 'Flows\n',
       });
       const log = createLogger({ level: 'error', format: 'json', write: () => undefined });
@@ -260,6 +271,10 @@ for (const [name, config] of databases) {
       );
       expect(await make({ mode: 'dry' })).toMatch(/^invalid\/mode/);
       expect(await make({ limit: 'a\nb' })).toMatch(/^invalid\/limit/);
+      // AFS-573: what no launch takes is not saved.
+      expect(await make({ limit: 'edge,@limits.txt' })).toMatch(/^invalid\/limit: .* from a file/);
+      const inventory = 'inventory/prod';
+      expect(await make({ inventory, limit: 'core 01' })).toMatch(/^invalid\/limit: .* may be one/);
       expect(await make({ eeImage: 'not an image; rm -rf' })).toMatch(/^invalid\/eeImage/);
       // Inputs: only the flow's own, of their kind, and never one that looks like a secret.
       expect(await make({ inputs: { colour: 'red' } })).toMatch(
@@ -324,6 +339,27 @@ for (const [name, config] of databases) {
       } as never);
       expect(pinned.commit).toBe(first);
       await configs.delete(pinned.id);
+    });
+
+    it('a limit no launch takes stays on an older operation until it is changed (AFS-573)', async () => {
+      const made = await configs.create(project.id, {
+        name: 'Old limit',
+        flowFile: 'ping.flow.yaml',
+      });
+      await db()
+        .updateTable('launch_config')
+        .set({ run_limit: '@limits.txt' })
+        .where('id', '=', made.id)
+        .execute();
+      expect(await configs.update(made.id, { name: 'Older limit' })).toMatchObject({
+        name: 'Older limit',
+        limit: '@limits.txt',
+      });
+      expect(await refused(() => configs.update(made.id, { limit: '@other.txt' }))).toMatch(
+        /^invalid\/limit/,
+      );
+      expect((await configs.update(made.id, { limit: 'edge' })).limit).toBe('edge');
+      await configs.delete(made.id);
     });
 
     it('changes one thing and checks the whole again', async () => {
@@ -398,6 +434,12 @@ for (const [name, config] of databases) {
         targets: ['fw-edge-09'],
       });
 
+      // AFS-573: Ansible adds the hosts of the file, which nothing here reads.
+      for (const at of ['@hosts.ini', 'fw-edge-01,@hosts.ini', 'fw-edge-01:@hosts.ini'])
+        expect(await prepareLaunch(deps(), config as never, { limit: at }), at).toMatchObject({
+          ok: false,
+          problems: [{ field: 'limit', message: expect.stringMatching(/from a file/) }],
+        });
       // AFS-191: a limit emptied at launch runs without one, not with the configuration's.
       const unlimited = await prepareLaunch(deps(), config as never, { limit: '  ' });
       expect(unlimited.ok && unlimited.launch.limit).toBeUndefined();
@@ -492,6 +534,153 @@ for (const [name, config] of databases) {
       const got = await prepareLaunch(deps(), saved, {});
       if (!got.ok) throw new Error(JSON.stringify(got.problems));
       expect(got.launch.inputs).toMatchObject({ on: false, num: 5, vlans: [{ id: 1 }] });
+      // AFD-560: numbers JavaScript has not are kept as they were typed, and shown so.
+      const id = '664280945037056789';
+      const long = await prepareLaunch(deps(), saved, {
+        inputs: { num: id, vlans: '[17.0, 3]' },
+      });
+      if (!long.ok) throw new Error(JSON.stringify(long.problems));
+      expect(long.launch.inputs).toMatchObject({ num: `\u0000${id}`, vlans: ['\u000017.0', 3] });
+      expect(withoutSecrets(long.launch, long.form.fields).inputs).toMatchObject({
+        num: id,
+        vlans: ['17.0', 3],
+      });
+      await expect(
+        configs.create(project.id, {
+          name: 'Rounded',
+          flowFile: 'texts.flow.yaml',
+          inputs: { devices: ['fw-edge-01'], num: JSON.parse(id) },
+        }),
+      ).rejects.toThrow(/send it as a text/);
+    });
+
+    it('an input given empty reaches the run empty; one not given takes its start value (AFD-560)', async () => {
+      source.commit(
+        {
+          'empty.flow.yaml': fixture('hello.flow.yaml').replace(
+            '    devices:',
+            [
+              '    backup_ip: {type: string, default: 192.0.2.7}',
+              '    servers: {type: list, default: [192.0.2.7]}',
+              "    note: {type: string, default: ''}",
+              '    comment: {type: string}',
+              '    count: {type: integer, default: 4}',
+              '    devices:',
+            ].join('\n'),
+          ),
+        },
+        'Empty values',
+      );
+      await sync.sync(project.id);
+      const config = await configs.create(project.id, {
+        name: 'With empty values',
+        flowFile: 'empty.flow.yaml',
+        inputs: { devices: ['fw-edge-01'], servers: ['192.0.2.8'] },
+      });
+      const inputs = async (request: Parameters<typeof prepareLaunch>[2]) => {
+        const got = await prepareLaunch(deps(), config, request);
+        if (!got.ok) throw new Error(JSON.stringify(got.problems));
+        return got.launch.inputs;
+      };
+      expect(await inputs({})).toEqual({
+        devices: ['fw-edge-01'],
+        backup_ip: '192.0.2.7',
+        servers: ['192.0.2.8'],
+        note: '',
+        count: 4,
+      });
+      // A number has no empty value: emptied, it runs with its default, as the form says (AFS-571).
+      expect(
+        await inputs({ inputs: { backup_ip: '', servers: '', comment: '', count: '' } }),
+      ).toEqual({
+        devices: ['fw-edge-01'],
+        backup_ip: '',
+        servers: [],
+        note: '',
+        comment: '',
+        count: 4,
+      });
+      expect(await inputs({ inputs: { servers: '[]' } })).toMatchObject({ servers: [] });
+      // A run again: what the first one did not have is not filled in from today's start values.
+      expect(await inputs({ inputs: { devices: 'fw-edge-02' }, exact: true })).toEqual({
+        devices: ['fw-edge-02'],
+      });
+      const list = await prepareLaunch(deps(), config, { inputs: { devices: '[]' } });
+      expect(!list.ok && list.problems).toEqual([
+        { field: 'devices', message: 'devices is required' },
+      ]);
+    });
+
+    it('an emptied number or yes or no runs with its start value; a secret given empty is empty (AFS-571)', async () => {
+      source.commit(
+        {
+          'numbers.flow.yaml': fixture('hello.flow.yaml').replace(
+            '    devices:',
+            [
+              '    count: {type: integer, default: 4}',
+              '    dry: {type: boolean, default: true}',
+              '    bare: {type: integer}',
+              '    api_password: {type: string}',
+              '    devices:',
+            ].join('\n'),
+          ),
+        },
+        'Numbers',
+      );
+      await sync.sync(project.id);
+      const config = await configs.create(project.id, {
+        name: 'With numbers',
+        flowFile: 'numbers.flow.yaml',
+        inputs: { devices: ['fw-edge-01'], count: 7 },
+      });
+      const got = await prepareLaunch(deps(), config, {
+        inputs: { count: '', dry: ' ', bare: '', api_password: '' },
+      });
+      if (!got.ok) throw new Error(JSON.stringify(got.problems));
+      expect(got.launch.inputs).toEqual({
+        devices: ['fw-edge-01'],
+        count: 7,
+        dry: true,
+        api_password: '',
+      });
+    });
+
+    it('the plan reads the values the run gets, not a default that does not run (AFS-573)', async () => {
+      source.commit(
+        {
+          'own.ini': '[edge]\nfw-edge-01\nfw-edge-02\nfw-edge-05\n\n[edge:vars]\nn=5\n',
+          'own.flow.yaml': fixture('hello.flow.yaml')
+            .replace('    devices:', '    n: {type: integer, default: 2}\n    devices:')
+            .replace(
+              '    ref: ansible.builtin.ping\n',
+              '    ref: ansible.builtin.ping\n    keywords:\n      delegate_to: "fw-edge-0{{ n }}"\n',
+            ),
+        },
+        'A step with a device of its own',
+      );
+      await sync.sync(project.id);
+      const config = await configs.create(project.id, {
+        name: 'With an own device',
+        flowFile: 'own.flow.yaml',
+        inventory: 'own.ini',
+        inputs: { devices: ['fw-edge-01'] },
+      });
+      const plan = async (request: Parameters<typeof prepareLaunch>[2]) => {
+        const got = await prepareLaunch(deps(), config, request);
+        if (!got.ok) throw new Error(JSON.stringify(got.problems));
+        return { n: got.launch.inputs.n, steps: got.launch.stepDevices };
+      };
+      // Emptied: the default runs, and is what the plan names.
+      for (const n of [undefined, ''])
+        expect(await plan({ inputs: n === undefined ? {} : { n } })).toMatchObject({
+          n: 2,
+          steps: [{ hosts: ['fw-edge-02'] }],
+        });
+      // Run again of a run without it: the inventory's n=5 counts, so no device is promised.
+      expect(await plan({ inputs: { devices: 'fw-edge-01' }, exact: true })).toMatchObject({
+        n: undefined,
+        steps: [{ hosts: [], unknown: 'its value is known only when it runs' }],
+      });
     });
 
     it('lists everything that stands in the way of a launch', async () => {
@@ -675,6 +864,29 @@ for (const [name, config] of databases) {
       });
       expect(asList.statusCode).toBe(200);
       expect(asList.json().launch.targets).toEqual(['fw-edge-01', 'fw-edge-02']);
+      // AFS-569: an inventory Ansible reads half of is said before a run, on a group too.
+      expect(ready.json().form.inventoryProblem).toBeUndefined();
+      const op = await call('POST', list, {
+        cookie: admin,
+        body: {
+          ...body,
+          name: 'half',
+          inventory: 'inventory/half.ini',
+          inputs: { devices: 'web' },
+        },
+      });
+      expect(op.statusCode).toBe(201);
+      const at = `/api/v2/operations/${op.json().id}`;
+      const why = /^inventory\/half\.ini, line 3: fw-edge-02: ";" is not name=value/;
+      const half = await call('POST', `${at}/check`, {
+        cookie: member,
+        body: { inputs: { devices: 'web', api_password: 'S3CR3T-typed' } },
+      });
+      expect(half.statusCode, half.body).toBe(200);
+      expect(half.json().form.inventoryProblem).toMatch(why);
+      const page = await call('GET', `${at}/form`, { cookie: member });
+      expect(page.json().inventoryProblem).toMatch(why);
+      expect((await call('DELETE', at, { cookie: admin })).statusCode).toBeLessThan(300);
       expect((await call('POST', check, { body: {} })).statusCode).toBe(401);
       expect(
         (await call('POST', check, { cookie: member, body: { mode: 'dry' } })).statusCode,
@@ -873,15 +1085,103 @@ describe('a host list typed as JSON (AFS-191)', () => {
     { name: 'devices', required: true, secret: false, text: '', type: 'host_list' },
     { name: 'note', required: false, secret: false, text: '', type: 'string' },
   ];
-  it('reads as its names; commas and other inputs are left as typed', () => {
-    expect(hostListTexts(fields, { devices: ' ["a", "b", 7] ', note: '[x' })).toEqual({
-      texts: { devices: 'a, b, 7', note: '[x' },
-    });
-    expect(hostListTexts(fields, { devices: 'a, b' })).toEqual({ texts: { devices: 'a, b' } });
+  const inventory = async () => ({
+    hosts: ['core 01', '!odd', 'web-01', 'web-02'],
+    groups: { core: { parents: [], hosts: ['sw-core-01'] } },
   });
-  it('broken, not a list, or a name that is not one: refused at its field', () => {
-    for (const text of ['["sw-edge-01",', '[["a"]]', '["a b"]', '[""]'])
-      expect(hostListTexts(fields, { devices: text })).toMatchObject({ field: 'devices' });
+  const read = (devices: string, inv: typeof inventory | (() => Promise<undefined>) = inventory) =>
+    readHostLists(fields, { devices, note: '[x' }, inv);
+  it('says when the spaces round a text go (AFD-564)', () => {
+    const typed = { type: 'string', text: '' };
+    expect(losesSpaces(typed, ' a ')).toBe(true);
+    expect(parseInput('string', ' a ')).toEqual({ value: 'a' });
+    for (const [field, text] of [
+      [typed, 'a b'],
+      [typed, ' '],
+      [typed, ' a\nb '],
+      [{ type: 'string', text: ' a' }, ' b '],
+      [{ type: 'integer', text: '' }, ' 1 '],
+    ] as const)
+      expect(losesSpaces(field, text), text).toBe(false);
+  });
+
+  it('reads as its names; commas and other inputs are left as typed', async () => {
+    expect(await read(' ["a", "b", 7] ')).toMatchObject({
+      inputs: { devices: ['a', 'b', '7'] },
+      texts: { note: '[x' },
+      problems: [],
+    });
+    expect((await read('a, b')).inputs).toEqual({ devices: ['a', 'b'] });
+  });
+  it('broken, not a list, or a name that is not one: refused at its field', async () => {
+    for (const text of ['["sw-edge-01",', '[["a"]]', '["a, b"]', '[""]'])
+      expect((await read(text)).problems[0]).toMatchObject({ field: 'devices' });
+  });
+  it('a device whose name has a blank is never cut into other names (AFD-564)', async () => {
+    const core = { devices: ['core 01'] };
+    expect((await read('["core 01"]')).inputs).toEqual(core);
+    expect((await read('["core 01"]', async () => undefined)).inputs).toEqual(core);
+    // Typed: the device the inventory has; two names it has; else nobody knows which was meant.
+    expect((await read('core 01')).inputs).toEqual(core);
+    expect((await read('web-01 web-02')).inputs).toEqual({ devices: ['web-01', 'web-02'] });
+    expect((await read('core 02')).problems[0]?.message).toMatch(/one device or 2 names/);
+    expect((await read('core 01', async () => undefined)).problems).toHaveLength(1);
+    // Ansible reads the mark before this name as "all but": it would run on every other device.
+    expect((await read('["!odd"]')).problems[0]?.message).toMatch(/rename the device/);
+    expect((await read('core:!web-01')).inputs).toEqual({ devices: ['core:!web-01'] });
+  });
+  it('a limit of one name with a blank keeps it whole (AFD-564)', async () => {
+    const inv = await inventory();
+    expect(wholeLimit('core 01', inv)).toEqual({ limit: 'core 01,' });
+    expect(wholeLimit('core 01', undefined)).toHaveProperty('error');
+    expect(wholeLimit('core 02', inv)).toHaveProperty('error');
+    for (const same of ['web-01', 'core:&web-01', 'web-0[1:2]', '@hosts.txt', 'core, core 01'])
+      expect(wholeLimit(same, inv)).toEqual({ limit: same });
+    expect(withController('web-01:core')).toBe('web-01,core,localhost');
+  });
+  it('the plays a run starts on keep a lone name whole, whatever designer wrote them', () => {
+    const doc = parseFlow(fixture('approval.flow.yaml')).doc;
+    if (!doc) throw new Error('fixture');
+    const files = wholeNames(engineFor(doc).generate(doc, { source: 'x.flow.yaml' }).files);
+    const text = files.map((f) => f.text).join('');
+    expect(text).toContain("join(',') ~ (',' if devices | length == 1");
+    expect(text).not.toContain("else devices | join(',') }}");
+    expect(text).not.toContain("| join(',') or 'afd_no_hosts'");
+  });
+  it('the probe is asked for each item as the run reads it', async () => {
+    const asked: unknown[] = [];
+    const client = namedTargets({
+      call: async (_m: string, p: { targets: string[] }) => {
+        if (_m === 'inventory_tree') return { groups: [{ name: 'spare' }] };
+        asked.push(p.targets);
+        return { unknown: p.targets.slice(0, 1) };
+      },
+    });
+    expect(await client.call('inventory', { targets: ['core 01', 'web-01'] })).toEqual({
+      unknown: ['core 01'],
+    });
+    expect(asked).toEqual([['core 01,', 'web-01']]);
+  });
+  it('the probe calls a group without hosts no unknown name (AFS-569)', async () => {
+    const noHosts = new Set<string>();
+    const client = namedTargets(
+      {
+        call: async (method: string, p: { targets: string[] }) =>
+          method === 'inventory_tree'
+            ? { groups: [{ name: 'all' }, { name: 'spare' }, { name: 'edge' }] }
+            : { unknown: p.targets },
+      },
+      noHosts,
+    );
+    const targets = ['spare', 'ghost', 'spa*', 'edge:!fw-01', 'x*'];
+    expect(await client.call('inventory', { targets })).toEqual({
+      unknown: ['ghost', 'edge:!fw-01', 'x*'],
+    });
+    expect([...noHosts]).toEqual(['spare', 'spa*']);
+    // On its own a pattern is cut at its colons, and only then.
+    for (const alone of ['edge:!fw-01', 'edge:&spare', 'edge:&ghost'])
+      await client.call('inventory', { targets: [alone] });
+    expect([...noHosts].slice(2)).toEqual(['edge:!fw-01', 'edge:&spare']);
   });
 });
 
@@ -937,6 +1237,117 @@ describe('AFS-499: approvals a real run cannot wait at', () => {
     expect(approvalsOf(inner)).toEqual([
       { title: 'Change › Approve the change', approvers: ['change-board'] },
     ]);
+  });
+});
+
+// A host waiting at an approval on one branch of a parallel is on the other branch too. Designer
+// packages without `held` on their segments ran what follows the join too early, twice or never.
+describe('an approval beside another branch that meets it again', () => {
+  const id = (n: number) => `01JCRBQ${String(n).padStart(19, '0')}`;
+  const node = (n: number, key: string, type: string, more = {}) =>
+    ({ id: id(n), key, type, title: key, ...more }) as FlowDocument['nodes'][number];
+  const flow = (wires: [number, string, number][], mode = 'all'): FlowDocument => ({
+    schema_version: 1,
+    flow: {
+      id: id(90),
+      key: 'beside',
+      name: 'Beside',
+      version: 1,
+      inputs: { devices: { type: 'host_list', required: true, targets: true } },
+    } as FlowDocument['flow'],
+    nodes: [
+      node(1, 'start', 'start'),
+      node(2, 'both-ways', 'parallel', { branches: 2 }),
+      node(3, 'approve', 'approval'),
+      node(4, 'drain', 'task'),
+      node(5, 'both', 'join', { join_mode: mode }),
+      node(6, 'upgrade', 'task'),
+      node(7, 'done', 'end', { outcome: 'success' }),
+      node(8, 'failed', 'end', { outcome: 'failed' }),
+    ],
+    edges: wires.map(([from, port, to], i) => ({
+      id: id(100 + i),
+      from: { node: id(from), port },
+      to: { node: id(to), port: 'in' },
+    })),
+  });
+  const joined: [number, string, number][] = [
+    [1, 'ok_hosts', 2],
+    [2, 'branch_1', 3],
+    [2, 'branch_2', 4],
+    [3, 'approved', 5],
+    [3, 'rejected', 8],
+    [4, 'ok_hosts', 5],
+    [4, 'failed_hosts', 8],
+    [5, 'ok_hosts', 6],
+    [6, 'ok_hosts', 7],
+  ];
+  const [parallel, approve, drain, both, upgrade] = [2, 3, 4, 5, 6];
+
+  it('is refused at the launch, unless the packages hold those steps', () => {
+    for (const mode of ['all', 'any']) {
+      const doc = flow(joined, mode);
+      const code = engineFor(doc).generate(doc, { source: 'a.flow.yaml', root: '..' });
+      const older = {
+        ...code,
+        segments: code.segments?.map(({ name, file, gate }) => ({ name, file, gate })),
+      };
+      expect(
+        older.segments?.some((s) => s.gate),
+        mode,
+      ).toBe(true);
+      expect(cannotWait(doc, older), mode).toMatch(
+        /^The flow's approvals cannot wait for a person: "both" is reached past "approve" and by a branch beside it/,
+      );
+      const newer = { ...older, segments: older.segments?.map((s) => ({ ...s, held: [] })) };
+      expect(cannotWait(doc, newer), mode).toBeUndefined();
+    }
+  });
+
+  it('is no matter where the branches only share an end, or the approval is before or after', () => {
+    const older = (doc: FlowDocument) => {
+      const code = engineFor(doc).generate(doc, { source: 'a.flow.yaml', root: '..' });
+      return {
+        ...code,
+        segments: code.segments?.map(({ name, file, gate }) => ({ name, file, gate })),
+      };
+    };
+    const ends = flow([
+      [1, 'ok_hosts', parallel],
+      [parallel, 'branch_1', approve],
+      [parallel, 'branch_2', drain],
+      [approve, 'approved', upgrade],
+      [approve, 'rejected', 8],
+      [drain, 'ok_hosts', 7],
+      [drain, 'failed_hosts', 8],
+      [upgrade, 'ok_hosts', 7],
+    ]);
+    expect(cannotWait(ends, older(ends))).toBeUndefined();
+    const before = flow([
+      [1, 'ok_hosts', approve],
+      [approve, 'approved', parallel],
+      [approve, 'rejected', 8],
+      [parallel, 'branch_1', drain],
+      [parallel, 'branch_2', both],
+      [drain, 'ok_hosts', both],
+      [both, 'ok_hosts', upgrade],
+      [upgrade, 'ok_hosts', 7],
+    ]);
+    expect(cannotWait(before, older(before))).toBeUndefined();
+    const after = flow([
+      [1, 'ok_hosts', parallel],
+      [parallel, 'branch_1', drain],
+      [parallel, 'branch_2', both],
+      [drain, 'ok_hosts', both],
+      [both, 'ok_hosts', approve],
+      [approve, 'approved', upgrade],
+      [approve, 'rejected', 8],
+      [upgrade, 'ok_hosts', 7],
+    ]);
+    expect(cannotWait(after, older(after))).toBeUndefined();
+    // Hosts take one way out of a step: the failed ones do not wait at the approval.
+    const doc = parseFlow(fixture('approval.flow.yaml')).doc as FlowDocument;
+    expect(cannotWait(doc, older(doc))).toBeUndefined();
   });
 });
 

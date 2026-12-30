@@ -128,6 +128,68 @@ describe('Run on the canvas', () => {
     });
   });
 
+  it('AFS-575: a launch with no answer says it is not known, and a run it made is not made again', async () => {
+    vi.useFakeTimers();
+    try {
+      const { l, sent, launched } = setUp([config('c1', 'Edge')]);
+      await l.run('real');
+      const plan = (
+        sent.find((m) => m.type === 'launch') as Extract<HostMessage, { type: 'launch' }>
+      ).plan;
+      const keys: unknown[] = [];
+      const answering = globalThis.fetch;
+      vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+        if (!url.endsWith('/launch')) return answering(url, init);
+        keys.push((init.headers as Record<string, string>)['idempotency-key']);
+        throw new TypeError('Failed to fetch');
+      });
+      const going = l.launch(plan?.token as string, { devices: ['fw-edge-01'] });
+      await vi.advanceTimersByTimeAsync(20_000);
+      await going;
+      expect(launched).toEqual([]);
+      expect(sent.at(-1)).toMatchObject({
+        notice: expect.stringMatching(/not known whether the run started/),
+      });
+      expect(keys.length).toBeGreaterThan(1);
+      expect(new Set(keys).size).toBe(1);
+      expect(keys[0]).toMatch(/^[0-9a-f]{32}$/);
+    } finally {
+      vi.useRealTimers();
+      window.sessionStorage.clear();
+    }
+  });
+
+  it('AFS-575: Cancel while the launch waits for its answer ends the sending', async () => {
+    vi.useFakeTimers();
+    try {
+      const { l, sent, launched } = setUp([config('c1', 'Edge')]);
+      await l.run('real');
+      const token = (
+        sent.find((m) => m.type === 'launch') as Extract<HostMessage, { type: 'launch' }>
+      ).plan?.token as string;
+      const answering = globalThis.fetch;
+      let tries = 0;
+      vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+        if (!url.endsWith('/launch')) return answering(url, init);
+        tries += 1;
+        throw new TypeError('Failed to fetch');
+      });
+      const going = l.launch(token, { devices: ['fw-edge-01'] });
+      await vi.advanceTimersByTimeAsync(500);
+      l.cancel(token);
+      await vi.advanceTimersByTimeAsync(20_000);
+      await going;
+      expect([tries, launched]).toEqual([1, []]);
+      expect(sent.at(-1)).toMatchObject({
+        type: 'notify',
+        text: expect.stringMatching(/not known whether the run started/),
+      });
+    } finally {
+      vi.useRealTimers();
+      window.sessionStorage.clear();
+    }
+  });
+
   // AFS-264: a debug run with pause points ignored "Pause before the first step": it paused only
   // at the first point. Ticked, it pauses before step 1 too; unticked, only at the points.
   it.each([
@@ -252,6 +314,16 @@ describe('Run on the canvas', () => {
       level: 'info',
       text: expect.stringMatching(/Edge, core only/),
     });
+    // AFS-572: one who is gone is left out of the copy, which the server would refuse, and named.
+    const got = (routes['GET /operations/c1'] as () => { body: object })();
+    routes['GET /operations/c1'] = () => ({
+      body: { ...got.body, untold: [{ name: 'network-oncall', why: 'no longer exists' }] },
+    });
+    await l.save(plan?.token as string, { devices: ['core'] });
+    expect(asked.at(-1)?.body).toMatchObject({ notify: null });
+    expect(sent.at(-1)).toMatchObject({
+      text: expect.stringContaining('It does not tell network-oncall (no longer exists).'),
+    });
     // Refused (a name taken): said, and the dialog stays as it is.
     routes['POST /projects/p1/operations'] = () => ({
       status: 409,
@@ -305,6 +377,7 @@ describe('Run on the canvas', () => {
       status: 422,
       body: { message: 'The project has no commit yet' },
     });
+    await l.check(plan?.token as string, { devices: ['fw-edge-01', 'fw-edge-02'] });
     await l.launch(plan?.token as string, {
       devices: ['fw-edge-01', 'fw-edge-02'],
       api_password: 'S3CR3T',
@@ -319,6 +392,7 @@ describe('Run on the canvas', () => {
     });
 
     routes['POST /operations/c1/launch'] = () => ({ status: 201, body: { id: 'r7' } });
+    await l.check(plan?.token as string, { devices: ['fw-edge-01'] });
     await l.launch(plan?.token as string, { devices: ['fw-edge-01'] });
     expect(sent.at(-1)).toEqual({ type: 'launch', plan: null });
     expect(launched).toEqual(['r7']);
@@ -346,6 +420,24 @@ describe('Run on the canvas', () => {
     expect(again.plan?.fields[0]?.text).toBe('fw-edge-02');
     await l.launch(token, { devices: ['fw-edge-02'] });
     expect(launched).toEqual(['r7']);
+  });
+
+  it('Run for Real before the hosts typed were read: nothing runs, the dialog shows them first', async () => {
+    const { l, sent, launched } = setUp([config('c1', 'Edge')]);
+    routes['POST /operations/c1/launch'] = () => ({ status: 201, body: { id: 'r1' } });
+    await l.run('real');
+    const token = (sent.find((m) => m.type === 'launch') as { plan: { token: string } }).plan.token;
+    await l.launch(token, { devices: ['fw-edge-01', 'fw-edge-02'] });
+    expect(launched).toEqual([]);
+    expect(sent.at(-1)).toMatchObject({
+      type: 'launch',
+      notice: expect.stringContaining('not read yet'),
+      plan: { fields: [{ text: 'fw-edge-01, fw-edge-02' }, {}], facts: { count: 1 } },
+    });
+    expect(asked.at(-1)?.key).toBe('POST /operations/c1/facts');
+    // Seen now: the same launch goes.
+    await l.launch(token, { devices: ['fw-edge-01', 'fw-edge-02'] });
+    expect(launched).toEqual(['r1']);
   });
 
   it('a limit that leaves no host is asked about before Run launches; no reopens the dialog (AFS-191)', async () => {

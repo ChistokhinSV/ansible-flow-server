@@ -22,7 +22,7 @@ jobs:
   check:
     if: vars.AFD_PACKAGES_ON_NPM == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     # The database layer is tested on both databases the server supports (ADR-0005).
     services:
       postgres:
@@ -59,7 +59,11 @@ jobs:
       - name: Unit tests
         env:
           AFS_TEST_POSTGRES_URL: postgres://afs:afs-ci-only@127.0.0.1:5432/afs_test
-        run: npx --no-install vitest run
+        run: npx --no-install vitest run --project server --project e2e
+
+      # Without the database, so its files run side by side (vitest.config.ts).
+      - name: Page tests
+        run: npx --no-install vitest run --project web
 
       - name: Build
         run: node scripts/build.mjs

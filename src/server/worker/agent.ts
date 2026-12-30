@@ -23,6 +23,7 @@ import type { Logger } from '../log';
 import { serverMeta } from '../meta';
 import { type Engine, Executor, type ExecutorOptions } from '../runs/executor';
 import { hide } from '../runs/hide';
+import { maskInventory } from '../runs/hideRun';
 import type { ProbeSecrets, ProbeSource } from '../runs/probes';
 import type { Job } from '../runs/queue';
 import type { InspectAsk } from '../runs/stepping';
@@ -33,7 +34,7 @@ import type { WorkerImage } from '../workers/types';
 import { CertificateRefused, type Reply, ServerClient, Unreachable } from './client';
 import { normalFingerprint, type WorkerConfig } from './config';
 import { Outbox, type Route, type Sent, SpoolBudget } from './outbox';
-import { RemoteLink } from './remoteLink';
+import { partBefore, RemoteLink } from './remoteLink';
 import { Reports } from './reports';
 import { Snapshots } from './snapshots';
 import { checkSpace, readState, type WorkerState, writeState } from './state';
@@ -249,11 +250,10 @@ export class WorkerAgent {
     // run and no job is taken until it is gone; until then the server has the worker as silent.
     await executor.ready;
     if (this.stopping) return;
-    // Whatever a stopped worker left: run folders, half-fetched snapshots, secret folders of jobs
-    // it was running. Its spool is sent once the worker is known (resumeSpools). AFS-477: only
+    // Whatever a stopped worker left: run folders, half-fetched snapshots (the credential files of
+    // its jobs are gone: the executor removes them). Its spool is sent once the worker is known (resumeSpools). AFS-477: only
     // now, when the data folder is this worker's: another one on it may have a run going there.
     await this.snapshots.sweep();
-    await rm(join(config.dataDir, 'secrets-tmp'), { recursive: true, force: true });
     await rm(join(config.dataDir, 'runs'), { recursive: true, force: true });
 
     if (!this.state) await this.register();
@@ -682,6 +682,7 @@ export class WorkerAgent {
     if (c.kind === 'step' || c.kind === 'points') {
       const ask = {
         ...(body.command ? { command: body.command as StepCommand } : {}),
+        ...(typeof body.pause === 'string' ? { pause: body.pause } : {}),
         ...(body.points ? { points: body.points as PointSpec[] } : {}),
         ...(body.failures ? { failures: body.failures as FailureFilters } : {}),
       };
@@ -743,9 +744,7 @@ export class WorkerAgent {
       : await (this.executor as Executor).inventory(q);
     // What the credentials gave a probe is masked out of the answer before it leaves.
     const hidden = [...this.probeHidden];
-    const answer = hidden.length
-      ? (JSON.parse(hide(JSON.stringify(read), hidden)) as InventoryAnswer)
-      : read;
+    const answer = hidden.length ? maskInventory(read, (t) => hide(t, hidden)) : read;
     const tell = (said: InventoryAnswer) =>
       this.client
         .call<{ message?: string }>(
@@ -845,7 +844,12 @@ export class WorkerAgent {
       log: say,
       gone: () => executor.abort(job.run.id, 'lost'),
       contact: (ok) => this.setContact(ok),
-      job: { run: job.run.id, token: job.token, server: this.config.serverUrl.origin },
+      job: {
+        run: job.run.id,
+        token: job.token,
+        server: this.config.serverUrl.origin,
+        ...(partBefore(job) ? { later: true as const } : {}),
+      },
     });
     const link = new RemoteLink({
       client: this.client,
@@ -867,6 +871,9 @@ export class WorkerAgent {
       leaseUntil: job.leaseUntil,
       inputs: job.inputs,
       ...(job.limitHosts ? { limitHosts: job.limitHosts } : {}),
+      ...(job.wanted ? { wanted: job.wanted } : {}),
+      ...(job.alsoRead ? { alsoRead: job.alsoRead } : {}),
+      ...(job.atMost ? { atMost: job.atMost } : {}),
       ...(job.inventoryText !== undefined ? { inventoryText: job.inventoryText } : {}),
       ...(job.inventoryProblem ? { inventoryProblem: job.inventoryProblem } : {}),
     };

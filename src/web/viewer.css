@@ -178,7 +178,8 @@ fieldset.afd-chips.afd-launch-groups {
 }
 
 /* AFS-461: what the canvas shows is no longer followed: nothing on it moves. */
-.not-live * {
+.not-live *,
+.behind * {
   animation: none !important;
 }
 .viewer-refused {

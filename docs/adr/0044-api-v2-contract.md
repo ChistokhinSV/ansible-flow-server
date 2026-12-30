@@ -52,8 +52,10 @@ including the worker protocol and administration, not clients.
 - A write whose meaning changed answers 410 with the v2 route and how to move. It never runs and
   never redirects. An unknown filter value is refused, never widened to every run.
 - `putBack` is always present (1.3.1 made it required): true only when the host rolled back and
-  its recovery was verified; false otherwise, unknown included. An outcome 1.3.1 cannot represent
-  is refused (409) rather than answered wrongly (`outcomes.json`).
+  its recovery was verified; false otherwise, unknown included. A host a rollback took
+  to an end that did not fail is `failed` with `ok: true`, as 1.3.1 said it, unless its recovery
+  failed. An outcome 1.3.1 cannot represent is refused (409) rather than answered wrongly
+  (`outcomes.json`).
 - Webhook receivers set up before 2.0 keep the 1.3.1 payload (`run.config`) until switched.
 - Administration, editing, publishing, schedules and grants are not carried to v1.
 

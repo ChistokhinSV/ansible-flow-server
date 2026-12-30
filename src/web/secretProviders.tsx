@@ -2,6 +2,7 @@
 // Secrets Manager. Administrators add one (a form per kind), say which workspaces may use it, test
 // it (a sign-in, or a read of a reference: never the value), change and remove it. Its secret
 // part (token, API key, client key) goes in and is never shown again.
+
 import { Fragment, useId, useState } from 'react';
 import type { Workspace } from '../server/projects/store';
 import {
@@ -16,9 +17,12 @@ import {
   type SecretProvider,
   type SecretProviderInput,
 } from '../server/secrets/providers/types';
+import { sameServer, secretAgain } from '../server/secrets/sameServer';
 import { api } from './api';
+import { settingWords, useChangedSince, wasOf } from './changedSince';
 import { ask } from './confirm';
 import { followKey } from './flowFiles';
+import { closeForm } from './router';
 import {
   Field,
   Form,
@@ -119,6 +123,62 @@ function ProviderForm({
       )}
     </Labelled>
   );
+  // AFS-574: the secret part was given for one server: another asks for it again.
+  const moved =
+    !!draft.id && draft.has.length > 0 && !sameServer(draft.settings.address, d.settings.address);
+  const asks = (settings: ProviderSettings) =>
+    d.replace || moved || !secretsOf(d.kind, settings).every((n) => d.has.includes(n));
+  const body = (): SecretProviderInput => {
+    const settings = Object.fromEntries(
+      Object.entries(d.settings).filter(
+        ([k, v]) =>
+          SETTINGS[d.kind].includes(k as keyof ProviderSettings) &&
+          !(k === 'authMount' && d.settings.auth === 'token') &&
+          v !== '' &&
+          v !== undefined,
+      ),
+    ) as ProviderSettings;
+    return {
+      key: d.key,
+      name: d.name,
+      kind: d.kind,
+      settings,
+      workspaces: d.workspaces,
+      ...(asks(settings)
+        ? {
+            secret: Object.fromEntries(
+              secretsOf(d.kind, settings)
+                .map((n) => [n, d.secret[n] ?? ''])
+                .filter(([, v]) => v),
+            ),
+          }
+        : {}),
+    };
+  };
+  const change = () => {
+    const { kind: _kind, ...rest } = body();
+    return rest;
+  };
+  const [opened] = useState(change);
+  const labels = { key: 'Key', name: 'Name', settings: 'Settings', workspaces: 'Workspaces' };
+  const changed = useChangedSince({
+    body: change,
+    opened: { ...opened, secret: null },
+    was: wasOf(draft, Object.keys(labels)),
+    send: (b) => api.changeSecretProvider(d.id as string, b),
+    done: onDone,
+    drop: onDone,
+    labels,
+    words: (field, value) =>
+      field === 'workspaces' && Array.isArray(value) && value.length
+        ? value.map((id) => workspaces.find((w) => w.id === id)?.name ?? id).join(', ')
+        : field === 'settings' && value && typeof value === 'object'
+          ? // By the names the form gives them, not the keys they are kept under (AFS-575).
+            settingWords(
+              Object.fromEntries(Object.entries(value).map(([k, v]) => [SETTING_LABEL[k] ?? k, v])),
+            )
+          : undefined,
+  });
   return (
     <section
       className="panel sheet"
@@ -130,35 +190,8 @@ function ProviderForm({
         submit={d.id ? 'Save' : 'Add'}
         onCancel={onCancel}
         onSubmit={async () => {
-          const settings = Object.fromEntries(
-            Object.entries(d.settings).filter(
-              ([k, v]) =>
-                SETTINGS[d.kind].includes(k as keyof ProviderSettings) &&
-                !(k === 'authMount' && d.settings.auth === 'token') &&
-                v !== '' &&
-                v !== undefined,
-            ),
-          ) as ProviderSettings;
-          const input: SecretProviderInput = {
-            key: d.key,
-            name: d.name,
-            kind: d.kind,
-            settings,
-            workspaces: d.workspaces,
-            ...(d.replace || !secretsOf(d.kind, settings).every((n) => d.has.includes(n))
-              ? {
-                  secret: Object.fromEntries(
-                    secretsOf(d.kind, settings)
-                      .map((n) => [n, d.secret[n] ?? ''])
-                      .filter(([, v]) => v),
-                  ),
-                }
-              : {}),
-          };
-          if (d.id) {
-            const { kind: _kind, ...change } = input;
-            await api.changeSecretProvider(d.id, change);
-          } else await api.addSecretProvider(input);
+          if (d.id) return changed.save();
+          await api.addSecretProvider(body());
           onDone();
         }}
       >
@@ -274,8 +307,9 @@ function ProviderForm({
             </Fragment>
           );
         })}
+        {moved && <p className="notice warn">{secretAgain('secret part')}.</p>}
         {/* AFS-261: a sign-in changed to one whose parts are not kept asks for its own. */}
-        {d.replace || !secretsOf(d.kind, d.settings).every((n) => d.has.includes(n)) ? (
+        {asks(d.settings) ? (
           secretsOf(d.kind, d.settings).map((name) =>
             PEM.has(name) ? (
               <div key={name}>
@@ -314,7 +348,7 @@ function ProviderForm({
           <legend>Workspaces that may use it</legend>
           {workspaces.length === 0 && <p className="muted">No workspace yet.</p>}
           {workspaces.map((w) => (
-            <label className="check" key={w.id}>
+            <label className="choice" key={w.id}>
               <input
                 type="checkbox"
                 checked={d.workspaces.includes(w.id)}
@@ -334,6 +368,7 @@ function ProviderForm({
             administrators see where each credential reads; others see only which provider.
           </small>
         </fieldset>
+        {changed.notice}
       </Form>
     </section>
   );
@@ -418,7 +453,12 @@ export function SecretProvidersPage() {
         lead="A value is read when a run starts, used for that run only and never kept."
       >
         {!editing && (
-          <button type="button" data-opens="new" onClick={() => setEditing({ ...EMPTY })}>
+          <button
+            type="button"
+            className="primary"
+            data-opens="new"
+            onClick={() => setEditing({ ...EMPTY })}
+          >
             Add a provider
           </button>
         )}
@@ -430,6 +470,7 @@ export function SecretProvidersPage() {
       )}
       {editing && (
         <ProviderForm
+          key={editing.id ?? 'new'}
           draft={editing}
           workspaces={workspaces.data ?? []}
           onCancel={() => {
@@ -447,9 +488,47 @@ export function SecretProvidersPage() {
       {list.data?.length === 0 && !editing && <p className="empty">No secret provider yet.</p>}
       {list.data?.map((p) => (
         <article key={p.id} className="panel provider" aria-label={p.name}>
-          <h2>
-            {p.name} <span className="tag">{PROVIDER_KIND_NAME[p.kind]}</span>
-          </h2>
+          <div className="section-head">
+            <h2>
+              {p.name} <span className="tag">{PROVIDER_KIND_NAME[p.kind]}</span>
+            </h2>
+            <div className="actions">
+              <button
+                type="button"
+                data-opens={p.id}
+                aria-label={`Change ${p.name}`}
+                onClick={() => {
+                  if (editing?.id !== p.id) closeForm(editing, () => setEditing(draftOf(p)));
+                }}
+              >
+                Change
+              </button>
+              <button
+                type="button"
+                className="danger"
+                onClick={async () => {
+                  if (
+                    !(await ask(`Remove the secret provider ${p.name}? Its secret part goes too.`, {
+                      yes: 'Remove',
+                      danger: true,
+                    }))
+                  )
+                    return;
+                  setError(undefined);
+                  try {
+                    await api.deleteSecretProvider(p.id);
+                    list.reload();
+                    landing.back();
+                  } catch (e) {
+                    setError(messageOf(e));
+                  }
+                }}
+                aria-label={`Remove ${p.name}`}
+              >
+                Remove
+              </button>
+            </div>
+          </div>
           <dl className="facts">
             <dt>Key</dt>
             <dd>
@@ -495,40 +574,6 @@ export function SecretProvidersPage() {
             </dd>
           </dl>
           <TestBox provider={p} />
-          <div className="actions">
-            <button
-              type="button"
-              data-opens={p.id}
-              aria-label={`Change ${p.name}`}
-              onClick={() => setEditing(draftOf(p))}
-            >
-              Change
-            </button>
-            <button
-              type="button"
-              className="danger"
-              onClick={async () => {
-                if (
-                  !(await ask(`Remove the secret provider ${p.name}? Its secret part goes too.`, {
-                    yes: 'Remove',
-                    danger: true,
-                  }))
-                )
-                  return;
-                setError(undefined);
-                try {
-                  await api.deleteSecretProvider(p.id);
-                  list.reload();
-                  landing.back();
-                } catch (e) {
-                  setError(messageOf(e));
-                }
-              }}
-              aria-label={`Remove ${p.name}`}
-            >
-              Remove
-            </button>
-          </div>
         </article>
       ))}
     </>

@@ -166,6 +166,23 @@ export function registerInbox(app: FastifyInstance, deps: InboxDeps): void {
         if (scoped) query = query.where('project.workspace_id', '=', scoped);
         for (const r of await query.execute()) own.push({ kind: 'twice', id: r.id });
       }
+      // AFS-572: a schedule or a signed link that is there, `<its id>.<why>`: as above, only the
+      // asker's own list changes.
+      for (const id of ids('not-launched')) {
+        const of = id.split('.')[0] as string;
+        const there = async (table: 'schedule' | 'launch_token') => {
+          let query = deps.db
+            .selectFrom(table)
+            .innerJoin('launch_config', 'launch_config.id', `${table}.config_id`)
+            .innerJoin('project', 'project.id', 'launch_config.project_id')
+            .select('project.id')
+            .where(`${table}.id`, '=', of);
+          if (scoped) query = query.where('project.workspace_id', '=', scoped);
+          return !!(await query.executeTakeFirst());
+        };
+        if ((await there('schedule')) || (await there('launch_token')))
+          own.push({ kind: 'not-launched', id });
+      }
       // The certificate's notice is its administrators', and of no one workspace.
       const info = me.admin && !scoped ? deps.certificate?.() : undefined;
       if (info && ids('certificate').includes(info.notAfter))

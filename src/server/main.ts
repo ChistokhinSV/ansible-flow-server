@@ -8,10 +8,13 @@ import { existsSync, readFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { auditCommand, changes } from './audit/cli';
 import { userCommand } from './auth/cli';
+import { checkKeyBefore } from './beforeUpgrade';
 import { type Config, ConfigError, loadConfig } from './config';
 import { openDatabase } from './db/database';
-import { migrate } from './db/migrations';
+import { type MigrateOptions, migrate } from './db/migrations';
+import { isOutage } from './db/outage';
 import { summarizeFlow } from './flows';
+import { lastGuard } from './lastGuard';
 import { createLogger } from './log';
 import { serverMeta } from './meta';
 import { opsCommand } from './ops/cli';
@@ -67,11 +70,24 @@ function settings(): Config | undefined {
 
 async function serve(config: Config): Promise<void> {
   const log = createLogger(config.log);
-  let server: RunningServer;
+  // A slip in the background (the database going away, mostly) must not end the server: runs on
+  // its own worker would be cut off half-way through a step on their devices.
+  process.on('unhandledRejection', (e) =>
+    log.error({ err: e }, 'Something went wrong in the background: the server goes on'),
+  );
+  let server: RunningServer | undefined;
+  lastGuard(process, log, 'server', () => server?.stop('an unexpected error'), SHUTDOWN_MS);
   try {
     server = await startServer(config, log, { env: process.env });
   } catch (e) {
-    log.fatal({ err: e }, 'The server could not start');
+    // AFS-567: a driver's own words do not say what did not answer.
+    const away = config.database.kind === 'postgres' && isOutage(e);
+    log.fatal(
+      { err: e },
+      away
+        ? 'The server could not start: its PostgreSQL database (AFS_DATABASE_URL) does not answer'
+        : 'The server could not start',
+    );
     process.exitCode = 1;
     return;
   }
@@ -82,7 +98,7 @@ async function serve(config: Config): Promise<void> {
       process.exit(1);
     }, SHUTDOWN_MS);
     timer.unref();
-    server.stop(signal).catch((e) => {
+    server?.stop(signal).catch((e) => {
       log.error({ err: e }, 'Shutdown did not finish cleanly');
       process.exitCode = 1;
     });
@@ -91,11 +107,16 @@ async function serve(config: Config): Promise<void> {
   process.on('SIGTERM', () => stop('SIGTERM'));
 }
 
+/** AFS-567: a command of a new version upgrades the database too: never with another master key. */
+const keyFirst = (config: Config): MigrateOptions => ({
+  before: async (db, applied) => void (await checkKeyBefore(config, db as never, applied)),
+});
+
 /** A user command works on the database directly, with or without a server running. */
 async function users(config: Config, args: string[]): Promise<number> {
   const database = openDatabase(config.database);
   try {
-    await migrate(database.db as never);
+    await migrate(database.db as never, keyFirst(config));
     return await userCommand(database.db, args);
   } catch (e) {
     console.error(`The database could not be used: ${(e as Error).message}`);
@@ -109,7 +130,7 @@ async function users(config: Config, args: string[]): Promise<number> {
 async function secrets(config: Config, args: string[]): Promise<number> {
   const database = openDatabase(config.database);
   try {
-    await migrate(database.db as never);
+    await migrate(database.db as never, keyFirst(config));
     return await secretsCommand(database.db, config, args);
   } catch (e) {
     console.error(`The secrets could not be used: ${(e as Error).message}`);
@@ -123,7 +144,7 @@ async function secrets(config: Config, args: string[]): Promise<number> {
 async function audited(config: Config, command: string, args: string[]): Promise<void> {
   const database = openDatabase(config.database);
   try {
-    await migrate(database.db as never);
+    await migrate(database.db as never, keyFirst(config));
     let osUser = 'unknown';
     try {
       osUser = userInfo().username;
@@ -158,6 +179,7 @@ async function worker(): Promise<void> {
     log.error({ err: e }, 'Something went wrong in the background: the worker goes on'),
   );
   const agent = new WorkerAgent(config, log);
+  lastGuard(process, log, 'worker', () => agent.stop(), SHUTDOWN_MS);
   try {
     await agent.start();
   } catch (e) {

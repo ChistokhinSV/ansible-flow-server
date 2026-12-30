@@ -3,7 +3,9 @@
 // launch again and the latest runs. It spans every workspace they may see (it does not follow the
 // menu's workspace); `?workspace=<key>` narrows it to one.
 // AFS-85: and what this person launched lately, one step from launching it again.
+
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { lostWords, newestWords } from '../server/projects/lostTypes';
 import { launchesAny, useMyAccess } from './access';
 import { api, type InboxItem, type InboxVerb, type Run, type User, type Workspace } from './api';
 import { launchAddress } from './launch';
@@ -139,7 +141,8 @@ function KindGlyph({ item }: { item: InboxItem }) {
   if (item.kind === 'contact') return <StateGlyph state="out-of-contact" />;
   if (item.kind === 'twice') return <StateGlyph state="failed" />;
   // AFS-426: a failed read of an inventory is a failure.
-  if (item.kind === 'inventory') return <StateGlyph state="failed" />;
+  if (['inventory', 'not-launched', 'commits-lost'].includes(item.kind))
+    return <StateGlyph state="failed" />;
   // A draft: a pen; the certificate: a padlock.
   return (
     <svg
@@ -264,6 +267,40 @@ function itemWords(item: InboxItem): { what: ReactNode; facts: string[] } {
           'check these devices',
         ],
       };
+    case 'not-launched': {
+      const n = item.notLaunched;
+      return {
+        what: (
+          <>
+            <strong>{n?.name}</strong> {n?.off ? 'is turned off' : 'did not run'}
+          </>
+        ),
+        facts: [
+          place,
+          `${n?.by === 'link' ? 'signed link' : 'schedule'} of ${n?.operation.name}`,
+          n?.why ?? '',
+          (n?.times ?? 1) > 1
+            ? `refused ${n?.times} times, first ${ago(item.since)}`
+            : ago(item.since),
+        ],
+      };
+    }
+    case 'commits-lost': {
+      const l = item.commitsLost;
+      return {
+        what: (
+          <>
+            <strong>{item.project?.name}</strong>: {l ? lostWords(l) : item.title}
+          </>
+        ),
+        facts: [
+          place,
+          ...(l ? [newestWords(l)] : []),
+          ...(l?.runs && l.to ? ['schedules start no real run until somebody has read it'] : []),
+          ago(item.since),
+        ],
+      };
+    }
     case 'draft':
       return {
         what: (
@@ -310,22 +347,86 @@ const VERB_WORDS: Record<InboxVerb, string> = {
   replace: 'Replace',
 };
 
+/** AFS-575: what the inbox does not list, by kind, and the page that has them (drafts have none). */
+const UNLISTED: Record<InboxItem['kind'], { one: string; many: string; to?: string }> = {
+  approval: { one: 'newer approval', many: 'newer approvals', to: '/approvals' },
+  request: { one: 'newer run', many: 'newer runs', to: '/runs?state=waiting' },
+  paused: { one: 'newer paused run', many: 'newer paused runs', to: '/runs?state=paused' },
+  contact: {
+    one: 'newer run out of contact',
+    many: 'newer runs out of contact',
+    to: '/runs?state=out-of-contact',
+  },
+  failed: {
+    one: 'older failed or lost run',
+    many: 'older failed or lost runs',
+    to: '/runs?state=failed',
+  },
+  twice: { one: 'older note of hosts changed twice', many: 'older notes of hosts changed twice' },
+  'not-launched': {
+    one: 'older schedule or link that did not run',
+    many: 'older schedules and links that did not run',
+  },
+  'commits-lost': {
+    one: 'older notice of commits gone from a source',
+    many: 'older notices of commits gone from a source',
+  },
+  inventory: { one: 'older inventory not read', many: 'older inventories not read' },
+  draft: { one: 'older draft', many: 'older drafts' },
+  certificate: { one: 'certificate notice', many: 'certificate notices' },
+  setting: { one: 'refused setting', many: 'refused settings' },
+};
+const UNLISTED_NEEDS = (Object.keys(UNLISTED) as InboxItem['kind'][]).filter(
+  (k) => k !== 'request',
+);
+
+function NotListed({
+  unlisted,
+  kinds,
+}: {
+  unlisted: Partial<Record<InboxItem['kind'], number>> | undefined;
+  kinds: InboxItem['kind'][];
+}) {
+  const left = kinds.filter((k) => unlisted?.[k]);
+  if (!left.length) return null;
+  return (
+    <p className="muted" role="note">
+      Not listed here:{' '}
+      {left.map((k, i) => {
+        const { one, many, to } = UNLISTED[k];
+        const words = `${unlisted?.[k]} ${unlisted?.[k] === 1 ? one : many}`;
+        return (
+          <Fragment key={k}>
+            {i ? ', ' : ''}
+            {to ? <Link to={to}>{words}</Link> : words}
+          </Fragment>
+        );
+      })}
+      . They come up as those above are done.
+    </p>
+  );
+}
+
 /** AFS-299: items that wait for no one: they may be marked read. */
 export const readable = (item: InboxItem) =>
   item.kind === 'failed' ||
   item.kind === 'draft' ||
   item.kind === 'certificate' ||
+  item.kind === 'not-launched' ||
   item.kind === 'twice';
 const pickKey = (item: InboxItem) => `${item.kind} ${item.id}`;
 
 function InboxRow({
   item,
   onDone,
+  onRefused,
   onGone,
   pick,
 }: {
   item: InboxItem;
   onDone: () => void;
+  /** Step or Continue was refused: what the row shows may be old. */
+  onRefused?: () => void;
   /**
    * AFS-363 (R2E1-2): the row left the list while it held the keyboard's focus (Continue ran the
    * run to its end, seconds later): the focus goes on, not to the page's body.
@@ -362,16 +463,19 @@ function InboxRow({
   }, [busy]);
   // The visible word first, then what it is about: a list of "Open" buttons says which is which.
   const about = run ? `${run.flow.name} #${run.number}` : (item.draft?.flow ?? item.title);
+  const pause = item.pause?.id;
   const step = async (command: 'step' | 'continue') => {
     if (!run || busy) return;
     setBusy(command);
     setError(undefined);
     try {
-      await api.stepRun(run.id, { command });
+      await api.stepRun(run.id, { command, ...(pause ? { pause } : {}) });
       onDone();
     } catch (e) {
       setError((e as Error).message);
       setBusy(undefined);
+      // Refused as the run waits elsewhere by now: the list is read again, to show where.
+      onRefused?.();
     }
   };
   const verb = (v: InboxVerb, main: boolean) => {
@@ -401,10 +505,14 @@ function InboxRow({
             ? '/admin/settings'
             : item.inventory && item.workspace
               ? `/w/${item.workspace.key}/inventories/${item.inventory.id}`
-              : run
-                ? // Run again opens the run's own Run again menu: its choices and questions live there.
-                  `${runAddress(run)}${v === 'runAgain' ? '?again=1' : ''}`
-                : '/';
+              : item.notLaunched && item.workspace && item.project
+                ? `/w/${item.workspace.key}/${item.project.key}/launch/${item.notLaunched.operation.id}/${item.notLaunched.by === 'schedule' ? 'schedules' : 'settings'}`
+                : item.commitsLost && item.workspace && item.project
+                  ? `/w/${item.workspace.key}/${item.project.key}`
+                  : run
+                    ? // Run again opens the run's own Run again menu: its choices and questions live there.
+                      `${runAddress(run)}${v === 'runAgain' ? '?again=1' : ''}`
+                    : '/';
     return (
       <Link key={v} to={to} className={className} aria-label={label}>
         {VERB_WORDS[v]}
@@ -414,7 +522,10 @@ function InboxRow({
   // An approval's Review is the main thing to do; one's own run waiting for others is only said.
   const verbs =
     item.kind === 'paused'
-      ? (['continue', 'step', 'open'] as InboxVerb[]).filter((v) => item.verbs.includes(v))
+      ? // Step and Continue answer the pause this row shows: with none known, its page is opened.
+        (['continue', 'step', 'open'] as InboxVerb[]).filter(
+          (v) => item.verbs.includes(v) && (pause || v === 'open'),
+        )
       : item.verbs;
   return (
     <li
@@ -617,7 +728,10 @@ export function Home({ me }: { me: User }) {
           ? [
               [
                 'rejected',
-                <Link key="rejected" to={dayLink('rejected')}>{`${today.rejected} rejected`}</Link>,
+                <Link
+                  key="rejected"
+                  to={dayLink('rejected')}
+                >{`${today.rejected} not approved`}</Link>,
               ] as [string, ReactNode],
             ]
           : []),
@@ -675,7 +789,11 @@ export function Home({ me }: { me: User }) {
     ));
   // How long a run has waited for this person: a draft or the certificate does not wait so.
   const oldest = needs
-    .filter((i) => ['approval', 'paused', 'failed', 'contact', 'twice'].includes(i.kind))
+    .filter((i) =>
+      ['approval', 'paused', 'failed', 'contact', 'twice', 'not-launched', 'commits-lost'].includes(
+        i.kind,
+      ),
+    )
     .reduce<string | undefined>((o, i) => (!o || i.since < o ? i.since : o), undefined);
   const week = box?.week;
   const runners = box?.runners;
@@ -810,6 +928,7 @@ export function Home({ me }: { me: User }) {
                     // The row may go (the run went on to its end): the focus goes to the list.
                     backToList();
                   }}
+                  onRefused={inbox.reload}
                   onGone={() =>
                     land(
                       () =>
@@ -829,6 +948,7 @@ export function Home({ me }: { me: User }) {
                 />
               ))}
             </ul>
+            <NotListed unlisted={box.unlisted} kinds={UNLISTED_NEEDS} />
           </>
         )}
         {/* AFS-144: your own runs held at a gate for someone else are said too. */}
@@ -840,6 +960,7 @@ export function Home({ me }: { me: User }) {
                 <InboxRow key={`request:${item.run?.id}`} item={item} onDone={inbox.reload} />
               ))}
             </ul>
+            <NotListed unlisted={box?.unlisted} kinds={['request']} />
           </>
         )}
       </section>
@@ -961,7 +1082,9 @@ export function Home({ me }: { me: User }) {
           <li>
             <span className="label">Needs you</span>
             <span className={box.count ? 'number warn-text' : 'number'}>{box.count}</span>
-            <span className="sub">{oldest ? `oldest ${span(oldest)}` : 'nothing waits'}</span>
+            <span className="sub">
+              {oldest ? `oldest ${span(oldest)}` : box.count ? 'listed below' : 'nothing waits'}
+            </span>
           </li>
           <li>
             <span className="label">Runners</span>

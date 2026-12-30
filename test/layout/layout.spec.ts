@@ -4,9 +4,12 @@
 // column, and the flow's canvas has room. The checks come from the exploration rig's layout look
 // (AFS-127, test/explore/hub.mjs). AFS-154: every page ends at one right edge, and no table cell is
 // covered (by a button column that stays in place).
+// No control is closer than 4 px to another control, a text or a box it is not part of; what
+// touches on purpose is listed, with the reason, in gaps.ts.
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Locator, type Page, test } from '@playwright/test';
+import { gaps, LEAST, ON_PURPOSE } from './gaps';
 import type { Stack } from './stack';
 
 const stack = JSON.parse(process.env.AFS_LAYOUT_STACK ?? '{}') as Omit<Stack, 'stop'>;
@@ -15,6 +18,18 @@ const WIDTHS = [390, 768, 1024, 1440] as const;
 const SIZES = [...WIDTHS.map((w) => [w, w < 768 ? 844 : 900] as const), [1280, 720] as const];
 /** AFS_LAYOUT_SHOTS=<folder> keeps a screenshot of every page looked at. */
 const shots = process.env.AFS_LAYOUT_SHOTS;
+
+/** What is wrong on the page: what `look` finds, and controls too near to what is around them. */
+async function looked(page: Page) {
+  const near = await page.evaluate(gaps, [LEAST, ON_PURPOSE.map((p) => p.what)] as [
+    number,
+    string[],
+  ]);
+  return [
+    ...(await page.evaluate(look)),
+    ...near.map((g) => `${g.gap}px ${g.side}: ${g.a} and ${g.b}`),
+  ];
+}
 
 /** What a person would notice on the page; runs in the page. */
 function look() {
@@ -251,7 +266,7 @@ for (const [width, height] of SIZES)
           fullPage: true,
         });
       }
-      const found = await page.evaluate(look);
+      const found = await looked(page);
       if (name.startsWith('flow')) {
         const frame = await page.locator('iframe.flow-frame').boundingBox();
         const box = await canvas.boundingBox();
@@ -665,7 +680,7 @@ for (const [width, height] of SIZES)
         path: join(shots, `${info.project.name}-${width}x${height}-question.png`),
       });
     }
-    const found = await page.evaluate(look);
+    const found = await looked(page);
     const box = await dialog.boundingBox();
     if (!box || box.x < 0 || box.y < 0 || box.x + box.width > width || box.y + box.height > height)
       found.push(`the question is not all in the window: ${JSON.stringify(box)}`);
@@ -692,7 +707,7 @@ for (const width of [1024, 1440] as const)
     await expect(page.locator('main h1').first()).toBeVisible({ timeout: 45_000 });
     await expect(page.locator('.side.rail')).toBeVisible();
     await page.waitForTimeout(600);
-    expect(await page.evaluate(look), `folded at ${width}px`).toEqual([]);
+    expect(await looked(page), `folded at ${width}px`).toEqual([]);
   });
 
 for (const [width, height] of [
@@ -709,7 +724,7 @@ for (const [width, height] of [
       const list = page.getByRole('menu');
       await expect(list).toBeVisible();
       const box = await list.boundingBox();
-      const found = await page.evaluate(look);
+      const found = await looked(page);
       if (
         !box ||
         box.x < 0 ||
@@ -743,6 +758,7 @@ async function seededInbox(page: Page, fresh = false) {
         count: 4,
         counts: { approval: 1, paused: 1, failed: 1, draft: 1 },
         newest: { approval: fresh ? new Date().toISOString() : at, paused: at },
+        unlisted: { approval: 5, 'not-launched': 12, failed: 45, draft: 3 },
         items: [
           {
             kind: 'approval',
@@ -818,7 +834,7 @@ for (const [width, height] of SIZES)
     const bar = page.locator('.inbox-bar');
     await expect(bar).toBeVisible({ timeout: 45_000 });
     await page.waitForTimeout(600);
-    const found = await page.evaluate(look);
+    const found = await looked(page);
     const mark = page.getByRole('button', { name: /^Mark/ });
     const first = page.locator('.inbox-items.picks > li').first();
     const [b, m, f] = [
@@ -835,9 +851,50 @@ for (const [width, height] of SIZES)
       if (!r || r.width < 10 || r.x < 0 || r.x + r.width > width)
         found.push(`a checkbox is squeezed or off the window: ${JSON.stringify(r)}`);
     }
+    await expect(page.getByText('Not listed here:')).toBeVisible();
     await page.getByRole('checkbox', { name: 'Select all' }).check();
     await expect(mark).toHaveText(/^Mark \d+ read$/);
     expect(found, `the inbox at ${width}px`).toEqual([]);
+  });
+
+// AFS-568: commits gone from the source, on the project's page: long subjects, and its two buttons.
+for (const [width, height] of SIZES)
+  test(`commits gone from the source at ${width}px${height === 720 ? ` x ${height}` : ''}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    const at = new Date(Date.now() - 3_600_000).toISOString();
+    const commit = { commit: 'c'.repeat(40), author: 'Dana Whitfield', at, savedBy: 'dana' };
+    await page.route('**/api/v2/projects/*/lost-commits', (route) =>
+      route.fulfill({
+        json: [
+          {
+            id: 'layout-lost',
+            branch: `change/${LONG_NAME}`,
+            at,
+            from: 'c'.repeat(40),
+            to: 'a'.repeat(40),
+            count: 12,
+            commits: [
+              { ...commit, subject: `Night fix of ${LONG_NAME}` },
+              { ...commit, commit: 'd'.repeat(40), subject: 'Time servers' },
+            ],
+            runs: { project: true },
+            waits: {
+              runs: [{ id: 'layout-run', number: 40, flow: LONG_NAME, waiting: true }],
+              drafts: [`flows/${LONG_NAME}.flow.yaml`],
+            },
+          },
+        ],
+      }),
+    );
+    await page.goto(stack.base + (stack.pages?.project ?? '/'));
+    const notice = page.getByRole('region', { name: 'Commits gone from the source' });
+    await expect(notice).toBeVisible({ timeout: 45_000 });
+    expect(await looked(page), `the notice at ${width}px`).toEqual([]);
+    await notice.getByRole('button', { name: 'Make a branch from them' }).click();
+    await expect(notice.getByLabel('Name of the branch')).toBeVisible();
+    expect(await looked(page), `its form at ${width}px`).toEqual([]);
   });
 
 // AFS-226 (ADR-0040 §4): the dot on the menu: on the icon's corner in the open menu and in the
@@ -878,7 +935,7 @@ for (const [width, how] of [
     await expect(dot).toBeVisible({ timeout: 45_000 });
     await expect(dot).toHaveAttribute('data-dot', 'new');
     await page.waitForTimeout(600);
-    const found = await page.evaluate(look);
+    const found = await looked(page);
     const d = await dot.boundingBox();
     const h = await holder.first().boundingBox();
     if (!d || d.x < 0 || d.y < 0 || d.x + d.width > width) found.push('the dot is off the window');
@@ -935,7 +992,7 @@ for (const width of [390, 1024, 1440] as const)
       timeout: 45_000,
     });
     await expect(page.getByLabel('Value of vlan_id')).toBeVisible();
-    const found = await page.evaluate(look);
+    const found = await looked(page);
     await page.getByRole('button', { name: 'Add host' }).click();
     await page.getByRole('form', { name: 'Add host' }).getByLabel('Host').fill('sw-edge-03');
     await page.getByRole('form', { name: 'Add host' }).getByRole('button', { name: 'Add' }).click();
@@ -950,7 +1007,7 @@ for (const width of [390, 1024, 1440] as const)
         fullPage: true,
       });
     }
-    found.push(...(await page.evaluate(look)));
+    found.push(...(await looked(page)));
     const bar = await page.locator('.inv-bar').boundingBox();
     const h = width < 768 ? 844 : 900;
     if (!bar || bar.y + bar.height > h + 1)
@@ -991,7 +1048,7 @@ for (const width of [390, 1024, 1440] as const)
           path: join(shots, `${info.project.name}-${width}-encrypt-${open.split(' ')[0]}.png`),
         });
       }
-      found.push(...(await page.evaluate(look)));
+      found.push(...(await looked(page)));
       await fields.getByRole('button', { name: 'Cancel' }).click();
     }
     expect([...new Set(found)], `the forms that encrypt at ${width}px`).toEqual([]);
@@ -1006,7 +1063,7 @@ for (const width of [390, 1024] as const)
       .getByRole('radio', { name: 'Install a certificate (PEM)' })
       .click({ timeout: 45_000 });
     await expect(page.getByText('Or a file:').first()).toBeVisible({ timeout: 45_000 });
-    expect(await page.evaluate(look), `the install form at ${width}px`).toEqual([]);
+    expect(await looked(page), `the install form at ${width}px`).toEqual([]);
   });
 
 // AFS-329: Register a worker, its form and then its one-time token in the command, over the
@@ -1156,7 +1213,7 @@ for (const width of [1024, 1280, 1440] as const)
       inside,
       `the credentials table at ${width}px: ${inside}px in ${box}px`,
     ).toBeLessThanOrEqual(box);
-    expect(await page.evaluate(look), `the credentials at ${width}px`).toEqual([]);
+    expect(await looked(page), `the credentials at ${width}px`).toEqual([]);
   });
 
 // AFS-202: the Save to Library dialog over the flow being edited, at phone, laptop and desktop
@@ -1187,7 +1244,7 @@ for (const width of [390, 1024, 1440] as const)
         path: join(shots, `${info.project.name}-${width}-library-save.png`),
       });
     }
-    const found = await page.evaluate(look);
+    const found = await looked(page);
     const box = await dialog.boundingBox();
     if (!box || box.x < 0 || box.y < 0 || box.x + box.width > width || box.y + box.height > height)
       found.push(`the dialog is not all in the window: ${JSON.stringify(box)}`);
@@ -1263,7 +1320,7 @@ for (const [width, height] of SIZES)
       mkdirSync(shots, { recursive: true });
       await page.screenshot({ path: join(shots, `host-lines-${width}x${height}.png`) });
     }
-    const found = await page.evaluate(look);
+    const found = await looked(page);
     expect(found, `the host lines at ${width}px`).toEqual([]);
   });
 
@@ -1297,7 +1354,7 @@ for (const [width, height] of SIZES)
         fullPage: true,
       });
     }
-    const found = await page.evaluate(look);
+    const found = await looked(page);
     expect(found, `the run's report at ${width}px`).toEqual([]);
   });
 
@@ -1322,7 +1379,7 @@ for (const [width, height] of [
         fullPage: true,
       });
     }
-    const found = await page.evaluate(look);
+    const found = await looked(page);
     const cut = await page.evaluate(() => {
       const panel = document.querySelector('[data-flow-scenarios]') as HTMLElement;
       const s = getComputedStyle(panel);
@@ -1353,7 +1410,7 @@ for (const [width, height] of SIZES)
       mkdirSync(shots, { recursive: true });
       await page.screenshot({ path: join(shots, `first-check-${width}x${height}.png`) });
     }
-    const found = await page.evaluate(look);
+    const found = await looked(page);
     const box = await sheet.boundingBox();
     if (!box || box.x < -1 || box.x + box.width > width + 1)
       found.push(`the sheet is off the window: ${JSON.stringify(box)}`);
@@ -1493,7 +1550,7 @@ for (const [width, height] of SIZES)
           fullPage: true,
         });
       }
-      for (const f of await page.evaluate(look)) found.push(`${step}: ${f}`);
+      for (const f of await looked(page)) found.push(`${step}: ${f}`);
     };
     await expect(page.getByRole('button', { name: 'Next: templates' })).toBeEnabled({
       timeout: 45_000,

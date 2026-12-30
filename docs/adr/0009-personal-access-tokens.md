@@ -29,7 +29,7 @@ ask for (AFS-14). A cookie session, when there is one, wins. A token sign-in sta
 sets no cookie.
 
 **What a token cannot do, whoever owns it:** make a token, revoke a token, change its owner's
-password, set anyone's password. Each of those is a way for a token that leaked to outlive its
+password, set anyone's password, add a user with a password, make anyone an administrator. Each of those is a way for a token that leaked to outlive its
 revocation; they take a session, so a password. An administrator sees and revokes other people's
 tokens and cannot make one for them over HTTP.
 

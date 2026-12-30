@@ -18,7 +18,17 @@ export interface AskOptions {
    * does not start a real change; the button keeps its look.
    */
   cancelFirst?: boolean;
+  /**
+   * The button that asked may be where yes comes up: yes waits a moment, so the second tap of a
+   * double tap does not answer a question nobody read.
+   */
+  settle?: boolean;
+  /** Takes the question away unanswered (no): what it asks about is gone. */
+  signal?: AbortSignal;
 }
+
+/** Longer than the second tap of a double tap takes to come. */
+const SETTLE_MS = 600;
 
 let queue: Promise<unknown> = Promise.resolve();
 let count = 0;
@@ -31,6 +41,7 @@ export function ask(question: string, options: AskOptions = {}): Promise<boolean
 }
 
 function show(question: string, options: AskOptions): Promise<boolean> {
+  if (options.signal?.aborted) return Promise.resolve(false);
   return new Promise((resolve) => {
     const before = document.activeElement as HTMLElement | null;
     const id = `confirm-${++count}`;
@@ -63,7 +74,18 @@ function show(question: string, options: AskOptions): Promise<boolean> {
       resolve(said);
     };
     yes.addEventListener('click', () => finish(true));
+    if (options.settle) {
+      yes.disabled = true;
+      setTimeout(() => {
+        yes.disabled = false;
+      }, SETTLE_MS);
+    }
+    options.signal?.addEventListener('abort', () => finish(false), { once: true });
     no.addEventListener('click', () => finish(false));
+    // A tap beside the dialog (the second of a double tap) leaves the focus on its button.
+    dialog.addEventListener('mousedown', (event) => {
+      if (event.target === dialog) event.preventDefault();
+    });
     // A modal dialog's Escape is a `cancel`; where there is no modal (an older browser), the key.
     dialog.addEventListener('cancel', (event) => {
       event.preventDefault();

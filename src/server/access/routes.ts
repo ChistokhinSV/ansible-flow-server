@@ -21,6 +21,7 @@ import {
   reachOf,
   whoCan,
 } from './grants';
+import { leavingOf } from './leaving';
 
 const STATUS: Record<GrantError['code'], number> = { invalid: 400, not_found: 404, taken: 409 };
 const text = (max: number, min = 1) => ({ type: 'string', minLength: min, maxLength: max });
@@ -129,6 +130,7 @@ export function registerAccess(app: FastifyInstance, deps: { db: Kysely<Schema> 
   // display names of people (not disabled, not service accounts) and group names. No addresses.
   // rw on the workspace (the catalog), as for changing a configuration.
   app.get<WithId>('/api/v1/workspaces/:id/recipients', { schema: ID }, async (request, reply) => {
+    if (!signedIn(request, reply)) return reply;
     const workspace = await getWorkspace(db, request.params.id);
     if (!workspace) return reply.code(404).send(NO_WORKSPACE);
     // AFS-135: an administrator may tell anyone; others only whom the workspace already has (a
@@ -173,10 +175,10 @@ export function registerAccess(app: FastifyInstance, deps: { db: Kysely<Schema> 
   // answer in place of one per workspace. They span workspaces, so they are administrators'.
   app.get<WithId>('/api/v1/users/:id/access', { schema: ID }, async (request, reply) => {
     if (!administrator(request, reply)) return reply;
-    return (
-      (await reachOf(db, request.params.id)) ??
-      reply.code(404).send({ error: 'not_found', message: 'No such user' })
-    );
+    const reach = await reachOf(db, request.params.id);
+    if (!reach) return reply.code(404).send({ error: 'not_found', message: 'No such user' });
+    const leaving = await leavingOf(db, request.params.id);
+    return { ...reach, ...(Object.keys(leaving).length ? { leaving } : {}) };
   });
 
   // AFS-152: one's own row of each workspace, for My account and for what the pages offer; with
@@ -192,7 +194,10 @@ export function registerAccess(app: FastifyInstance, deps: { db: Kysely<Schema> 
       .where('disabled', '=', 0)
       .orderBy('name')
       .execute();
-    return { ...reach, administrators: admins.map((a) => a.name) };
+    // A token made for one workspace says nothing of the others.
+    const scoped = me.token?.workspace;
+    const workspaces = reach.workspaces.filter((w) => !scoped || w.workspace.id === scoped);
+    return { ...reach, workspaces, administrators: admins.map((a) => a.name) };
   });
 
   app.get<WithId>('/api/v1/groups/:id/grants', { schema: ID }, async (request, reply) => {

@@ -9,7 +9,9 @@
 // value people see.
 import { createHash } from 'node:crypto';
 import type { Kysely } from 'kysely';
+import type { AtMost } from '../actions/types';
 import type { Schema } from '../db/schema';
+import { shownNumbers } from './numbers';
 import type { LaunchForm, PreparedLaunch } from './prepare';
 import { withinLimit } from './reach';
 import type { SavedAt } from './savedAt';
@@ -25,13 +27,24 @@ export interface RunPlan {
   mode: PreparedLaunch['mode'];
   /** The hosts and groups the flow starts on, in order, as given. */
   targets: string[];
-  /** A flow that wraps a playbook: the devices it runs on, in order. */
+  /** A flow that wraps a playbook, or a launch that named its devices: those it runs on, in order. */
   devices?: string[];
+  /** The launch named those devices, fewer than it would run on: a run again keeps to them. */
+  narrowed?: true;
+  /**
+   * AFS-570: whether the commit is the one its operation was published at then (absent: it was
+   * pinned to none). Kept for Run again, and not a fact: it is not in the fingerprint.
+   */
+  publication?: 'pinned' | 'other';
   /**
    * AFS-463: the devices steps reach besides those: where a step has a target of its own, what it
    * delegates to, or why that is known only when it runs. Absent: no step does.
    */
   stepDevices?: StepDevices[];
+  /** AFS-573: the counts of its form that the run checks on its inventory before its first step. */
+  atMost?: AtMost[];
+  /** Some steps run on the controller, which is none of its devices (runs/controller.ts). */
+  controllerSteps?: true;
   limit?: string;
   typedHosts?: PreparedLaunch['typedHosts'];
   /**
@@ -75,7 +88,7 @@ export function planOf(launch: PreparedLaunch, form: LaunchForm): RunPlan {
   const secret = new Map(form.fields.filter((f) => f.secret).map((f) => [f.name, f]));
   const inputs: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(launch.inputs))
-    if (!secret.has(name)) inputs[name] = value;
+    if (!secret.has(name)) inputs[name] = shownNumbers(value);
   // A value typed at launch wins over a stored one (AFS-400).
   for (const [name, field] of secret) {
     const value = launch.inputs[name];
@@ -93,7 +106,11 @@ export function planOf(launch: PreparedLaunch, form: LaunchForm): RunPlan {
     mode: launch.mode,
     targets: [...launch.targets],
     ...(launch.devices ? { devices: [...launch.devices] } : {}),
+    ...(launch.narrowed ? { narrowed: true as const } : {}),
+    ...(launch.publication ? { publication: launch.publication } : {}),
+    ...(launch.controllerSteps ? { controllerSteps: true as const } : {}),
     ...(stepDevices.length ? { stepDevices } : {}),
+    ...(launch.atMost?.length ? { atMost: launch.atMost } : {}),
     ...(launch.limit ? { limit: launch.limit } : {}),
     ...(launch.typedHosts ? { typedHosts: launch.typedHosts } : {}),
     ...(own
@@ -133,7 +150,8 @@ export function canonical(value: unknown): string {
 }
 
 /** What a caller sends back as `expect`: `sha256:<hex>` of the plan's canonical JSON. */
-export const fingerprintOf = (plan: RunPlan): string => factsFingerprint(plan);
+export const fingerprintOf = ({ publication: _kept, ...facts }: RunPlan): string =>
+  factsFingerprint(facts);
 
 /** The same fingerprint of any facts (AFS-481: an operation's form). */
 export const factsFingerprint = (facts: unknown): string =>

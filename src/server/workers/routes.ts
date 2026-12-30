@@ -29,12 +29,14 @@
 //   POST   /api/v1/worker/probes/:id/secrets         what the inventory needs of the credentials, once
 //   POST   /api/v1/worker/probes/:id/answer          the inventory as the probe read it
 // Tokens are never logged and never kept: the answer that carries one is the only place it is.
+
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
 import { recordOwnAudit } from '../audit/own';
 import { recordAudit } from '../audit/store';
 import { administrator, inSession } from '../auth/guards';
 import { FailureLimiter } from '../auth/limiter';
+import { refuseChanged, WAS, type Was } from '../changedSince';
 import type { Schema } from '../db/schema';
 import type { InventoryAnswer } from '../launch/facts';
 import type { RunQueue } from '../runs/queue';
@@ -68,6 +70,8 @@ export interface WorkerDeps {
   registry: WorkerRegistry;
   /** AFS-331: the job protocol; without it workers take no job (the routes answer 503). */
   jobs?: WorkerJobs;
+  /** Whether this server has its database's work (db/workHold.ts); without it, it has. */
+  works?: () => boolean;
   /** AFS-331: a revoke loses the worker's started runs and gives back the others. */
   queue?: RunQueue;
   /** AFS-348: the server's public address and its address for runs, read when asked. */
@@ -207,14 +211,36 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
     }),
   );
 
-  app.patch<{ Params: { id: string }; Body: WorkerInput }>(
+  app.patch<{ Params: { id: string }; Body: WorkerInput & { was?: Was } }>(
     '/api/v1/admin/workers/:id',
     {
-      schema: { ...ID, body: { type: 'object', additionalProperties: false, properties: FIELDS } },
+      schema: {
+        ...ID,
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { ...FIELDS, was: WAS },
+        },
+      },
     },
     answering(async (request, reply) => {
       if (!administrator(request, reply)) return reply;
-      const { before, after } = await registry.change(request.params.id, request.body);
+      const { was: seen, ...change } = request.body;
+      const is = seen && (await registry.get(request.params.id));
+      if (is)
+        refuseChanged(
+          'The worker',
+          seen.allWorkspaces === true ? { ...seen, workspaces: 'all' } : seen,
+          { ...is, workspaces: is.allWorkspaces ? 'all' : is.workspaces.map((s) => s.id) },
+          Object.keys(FIELDS),
+          // As it is read, each workspace with its name.
+          (field, value) =>
+            field === 'workspaces' && Array.isArray(value)
+              ? value.map((w) => (w && typeof w === 'object' ? (w as { id?: unknown }).id : w))
+              : value,
+          change,
+        );
+      const { before, after } = await registry.change(request.params.id, change);
       // Old and new, of what really changed (not every field the form sent).
       const was = { name: before.name, ...auditOf(before) };
       const now = { name: after.name, ...auditOf(after) };
@@ -518,6 +544,14 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
         return reply
           .code(503)
           .send({ error: 'no_jobs', message: 'This server gives no jobs to workers' });
+      // AFS-571: a report kept here would be in this server's folder only, and counted as kept for
+      // the server that has the work. The worker keeps it and asks again.
+      if (deps.works?.() === false)
+        return reply.code(503).header('retry-after', '10').send({
+          error: 'other_server',
+          message:
+            'Another server works on this database, or it does not answer: reports are not taken here now',
+        });
       try {
         return await handler(worker, deps.jobs, request, reply);
       } catch (e) {
@@ -654,10 +688,20 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
         type: 'object',
         additionalProperties: false,
         required: ['name', 'dir'],
-        properties: { name: text(200, 1), dir: text(200, 1) },
+        properties: {
+          name: text(200, 1),
+          dir: text(200, 1),
+          image: { type: 'array', maxItems: 100, items: text(64, 1) },
+        },
       },
-      take: async (jobs, worker, id, lease, body: { name: string; dir: string }) => {
-        await jobs.segment(worker, id, lease, body.name, body.dir);
+      take: async (
+        jobs,
+        worker,
+        id,
+        lease,
+        body: { name: string; dir: string; image?: string[] },
+      ) => {
+        await jobs.segment(worker, id, lease, body);
         return OK;
       },
     },

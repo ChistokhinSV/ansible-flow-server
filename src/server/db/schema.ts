@@ -517,6 +517,11 @@ export interface RunTable {
   target_held_since: string | null;
   /** When it last joined the queue (launch, or back from an approval): the queue wait counts. */
   queued_at: string | null;
+  /**
+   * AFS-571: from when a queued run's wait for a worker counts (the queue wait); null: from
+   * `queued_at`; `held`: not now, it waits for its project's place alone (runs/queue.ts advance).
+   */
+  worker_wait_from: string | null;
   /** Its moves along the targets, as a JSON list (runs/targets.ts Move). */
   moves_json: string | null;
   /** The worker that took it last, by id and by its name then. */

@@ -12,17 +12,17 @@
 import { existsSync } from 'node:fs';
 import { open, readFile, stat } from 'node:fs/promises';
 import type { ServerResponse } from 'node:http';
-import { join } from 'node:path';
 import { stripAnsi } from '@ansible-flow/core/run/ansi';
 import { hostOutput, type OutputEntry } from '@ansible-flow/core/run/events';
 import type { FastifyInstance } from 'fastify';
 import type { Kysely } from 'kysely';
 import { accessOf } from '../access/grants';
+import { KEEP_ALIVE_MS, sayAlive } from '../api/streams';
 import { closeGates, type Gate, gatesOf } from '../approvals/gates';
 import { signedIn } from '../auth/guards';
 import type { Schema } from '../db/schema';
 import { getWorkspace } from '../projects/store';
-import { lostReportOf } from './contactRoutes';
+import { eventsOf, lostReportOf } from './contactRoutes';
 import { readBefore } from './cursor';
 import type { RunHub, RunNews } from './hub';
 import { withNames } from './people';
@@ -36,7 +36,6 @@ const NONE = { error: 'not_found', message: 'No such run' };
 const FIRST_OUTPUT = 1024 * 1024;
 /** How often a watcher's stream looks at the run's record, and says it is still there. */
 const LOOK_MS = 1000;
-const KEEP_ALIVE_MS = 15_000;
 
 /**
  * AFS-485: how much of the output's `bytes` ends whole: not inside a letter of more bytes than
@@ -120,15 +119,6 @@ export function registerRuns(
         ...(decided ? { decidedAgainst: decided } : {}),
       };
     });
-  };
-  /** A run's events: a run of a flow with approvals ran in segments, a folder each (AFS-28). */
-  const eventsOf = async (id: string): Promise<string> => {
-    const segments = await queue.segments(id);
-    const last = await queue.runDir(id);
-    const dirs = segments.length ? segments.map((s) => s.dir) : last ? [last] : [];
-    return (
-      await Promise.all(dirs.map((d) => readFile(join(d, 'events.jsonl'), 'utf8').catch(() => '')))
-    ).join('\n');
   };
   /** AFS-147: one run as its page shows it: what it ran with, named. */
   const nameOne = async (run: Run | undefined) => {
@@ -269,7 +259,7 @@ export function registerRuns(
     async (request, reply) => {
       if (!signedIn(request, reply)) return reply;
       if (!(await queue.get(request.params.id))) return reply.code(404).send(NONE);
-      const events = await eventsOf(request.params.id);
+      const events = await eventsOf(queue, request.params.id);
       return { entries: hostOutput(events, request.params.node, request.params.host) };
     },
   );
@@ -298,10 +288,10 @@ export function registerRuns(
       // waited at (and how it was decided) after the segment that ended there.
       const segments = await queue.segments(id);
       const gates = db && segments.length ? await gatesOf(db, id) : [];
-      if (!gates.length) return { steps: hostSteps(await eventsOf(id), host) };
+      if (!gates.length) return { steps: hostSteps(await eventsOf(queue, id), host) };
       const steps: ReturnType<typeof hostSteps> = [];
       for (const segment of segments) {
-        const events = await readFile(join(segment.dir, 'events.jsonl'), 'utf8').catch(() => '');
+        const [events = ''] = await queue.events(id, [segment.dir]);
         steps.push(...hostSteps(events, host));
         for (const gate of gates)
           if (gate.segment === segment.name && gate.hosts?.includes(host))
@@ -438,9 +428,11 @@ export function registerRuns(
         else if (news.kind === 'output') void flush();
       });
       // The record is looked at too: a run another server has, a cancel, a run that ended.
+      let looked = Date.now();
       looking = setInterval(() => {
         void (async () => {
           const at = await queue.changedAt(id);
+          looked = Date.now();
           if (at === changed) return;
           changed = at;
           run = await nameOne(await queue.get(id));
@@ -450,7 +442,7 @@ export function registerRuns(
         })().catch(() => undefined);
       }, LOOK_MS);
       alive = setInterval(() => {
-        if (streaming) raw.write(': still here\n\n');
+        if (streaming) sayAlive(raw, looked);
       }, KEEP_ALIVE_MS);
       return reply;
     },
@@ -481,7 +473,7 @@ export function registerRuns(
           return reply.code(400).send({
             error: 'invalid',
             message:
-              'The filter config is operation since Ansible Flow Server 1.4: ask ?operation=<id>',
+              'The filter config is operation since Ansible Flow Server 2.0: ask ?operation=<id>',
             field: 'config',
           });
       },
@@ -573,7 +565,7 @@ export function registerRuns(
       // says so instead of a step it has not begun.
       const queued =
         run.state === 'queued'
-          ? (await queue.queueView().catch(() => [])).find((q) => q.run.id === run.id)
+          ? (await queue.queueView(undefined, new Date(), run.id).catch(() => []))[0]
           : undefined;
       const shown = forReader(run, me);
       return queued

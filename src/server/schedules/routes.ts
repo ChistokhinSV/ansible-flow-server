@@ -6,10 +6,13 @@
 //   DELETE /api/v1/operations/:id/schedules/:schedule    rw
 //   GET    /api/v1/schedule-times?cron=&timezone=[&check=1]  the next times a cron fires
 // The level on the flow is checked by the catalog (api/catalog.ts) before a handler runs.
+
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { changedKeys } from '../audit/changes';
 import { administrator, signedIn } from '../auth/guards';
+import { WAS, type Was } from '../changedSince';
 import type { LaunchConfigs } from '../launch/configs';
+import { INPUT_VALUE, listInputs } from '../launch/listInputs';
 import { ScheduleError, type ScheduleInput, type Schedules } from './schedules';
 
 const text = (max: number, min = 0) => ({ type: 'string', minLength: min, maxLength: max });
@@ -25,7 +28,7 @@ const FIELDS = {
   inputs: {
     type: 'object',
     maxProperties: 200,
-    additionalProperties: { type: 'string', maxLength: 10_000 },
+    additionalProperties: INPUT_VALUE(10_000),
   },
   commit: { type: ['string', 'null'], maxLength: 40 },
   missed: { type: 'string', enum: ['once', 'skip'] },
@@ -74,6 +77,7 @@ export function registerSchedules(
   app.post<P & { Body: ScheduleInput }>(
     '/api/v1/operations/:id/schedules',
     {
+      preValidation: listInputs,
       schema: {
         params: PARAMS,
         body: {
@@ -108,12 +112,17 @@ export function registerSchedules(
     return undefined;
   };
 
-  app.patch<P & { Body: Partial<ScheduleInput> & { owner?: string } }>(
+  app.patch<P & { Body: Partial<ScheduleInput> & { owner?: string; was?: Was } }>(
     '/api/v1/operations/:id/schedules/:schedule',
     {
+      preValidation: listInputs,
       schema: {
         params: PARAMS,
-        body: { type: 'object', additionalProperties: false, properties: { ...FIELDS, owner: id } },
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { ...FIELDS, owner: id, was: WAS },
+        },
       },
     },
     answering(async (request, reply) => {
@@ -121,7 +130,7 @@ export function registerSchedules(
       if (!me) return reply;
       const before = await own(request, reply);
       if (!before) return reply;
-      const { owner: ownerId, ...change } = request.body;
+      const { owner: ownerId, was, ...change } = request.body;
       let owner: { id: string; login: string } | undefined;
       if (ownerId !== undefined && ownerId !== before.owner.id) {
         // Handing a schedule on is an administrator's: to a service account, so it outlives a
@@ -139,10 +148,19 @@ export function registerSchedules(
         before.id,
         { ...change, ...(owner ? { owner } : {}) },
         { id: me.id, login: me.login },
+        was,
       );
-      request.auditDetail = { changed: changedKeys(request.body, before, changed) };
+      request.auditDetail = {
+        changed: changedKeys(
+          { ...change, ...(ownerId !== undefined ? { owner: 1 } : {}) },
+          before,
+          changed,
+        ),
+        // AFS-570: to whom it was handed.
+        ...(owner ? { from: before.owner.login, to: owner.login } : {}),
+      };
       request.log.info(
-        { by: me.login, schedule: changed.name, changed: Object.keys(request.body).join(',') },
+        { by: me.login, schedule: changed.name, changed: Object.keys(change).join(',') },
         'Schedule changed',
       );
       return changed;

@@ -182,6 +182,8 @@ else
   fi
 fi
 fill "$HERE/deploy/ansible-flow-server.service" >"$UNIT"
+# Beside the releases, not in one: the command also works with an older release made current again.
+install -m 0644 -o root -g root "$HERE/deploy/env-file.cjs" "$PREFIX/env-file.cjs"
 fill "$HERE/deploy/ansible-flow-server" >"$WRAPPER"
 chmod 0755 "$WRAPPER"
 systemctl daemon-reload
@@ -203,8 +205,9 @@ if [ "$ENGINE" = podman ]; then
   (cd / && runuser -u "$USER_NAME" -- env XDG_RUNTIME_DIR="/run/user/$USER_ID" podman system migrate >/dev/null 2>&1) || true
 fi
 systemctl start ansible-flow-server.service
-PORT=$(sed -n 's/^AFS_PORT=//p' "$CONF/afs.env" | tail -1)
-TLS=$(sed -n 's/^AFS_TLS=//p' "$CONF/afs.env" | tail -1)
+setting() { "$PREFIX/current/node/bin/node" "$PREFIX/env-file.cjs" "$CONF/afs.env" "$1"; }
+PORT=$(setting AFS_PORT)
+TLS=$(setting AFS_TLS)
 SCHEME=https
 [ "${TLS,,}" = off ] && SCHEME=http
 for _ in $(seq 1 60); do

@@ -179,6 +179,24 @@ describe('host sets', () => {
     expect(hostSets(view, NODES, true).notOk).toEqual(['fw-a', 'fw-b', 'fw-c']);
   });
 
+  it('AFS-575: a host its role ended is failed at the step it was in, by its last port or the first step', () => {
+    const summary = (nodes: Record<string, Record<string, string[]>>) => ({
+      hosts: [h1, h2],
+      nodes,
+      outcome: { [h2]: 'Ansible ended the host before it reached an end' },
+      failures: [],
+      unreachable: [],
+      stoppedEarly: false,
+      timings: { [APPLY]: { start: 1, end: 2 } },
+    });
+    const at = (nodes: Record<string, Record<string, string[]>>) =>
+      hostSets({ summary: summary(nodes) }, NODES, false, EDGES).failed;
+    expect(at({ [APPLY]: { ok_hosts: [h1] } })).toMatchObject([
+      { host: h2, title: 'Apply config' },
+    ]);
+    expect(at({ [APPLY]: { ok_hosts: [h1, h2] } })).toMatchObject([{ host: h2, title: 'Verify' }]);
+  });
+
   it('AFS-247: a finished run whose hosts reached a success end went well', () => {
     // As the designer's summary has it: ports hosts left by; nothing "leaves" an end.
     const hello = {
@@ -369,6 +387,40 @@ describe('host sets', () => {
 });
 
 // AFS-438 (test/contract/relaunch-reasons.json): one reason a host; only failures are ticked.
+describe('what Ansible itself decided about a host', () => {
+  const summary = {
+    ...VIEW.summary,
+    hosts: [h1, h2, h3],
+    outcome: {},
+    unreachable: [],
+    problems: {},
+    nodes: { [APPLY]: { ok_hosts: [h1, h2] }, [VERIFY]: { ok_hosts: [h1] } },
+  };
+
+  it('a host Ansible gave up on with another one stopped, though the run went on (AFD-559)', () => {
+    const sets = hostSets(
+      { summary: { ...summary, hosts: [h1, h2], dropped: [h2] } },
+      NODES,
+      false,
+      EDGES,
+    );
+    expect(sets.stopped).toEqual([{ host: h2, node: VERIFY, title: 'Verify' }]);
+    expect(sets.notOk).toEqual([h2]);
+  });
+
+  it('a host of a step’s own target failed at that step (AFD-559)', () => {
+    const problems = { [APPLY]: { [h3]: { task: 'drain', status: 'failed', msg: 'busy' } } };
+    const sets = hostSets(
+      { summary: { ...summary, problems, targetFailed: { [APPLY]: [h3] } } },
+      NODES,
+    );
+    expect(sets.failed).toEqual([
+      { host: h3, node: APPLY, title: 'Apply config', task: 'drain', msg: 'busy' },
+    ]);
+    expect(sets.handled).toEqual([]);
+  });
+});
+
 describe('reasons to run a host again', () => {
   const sets: HostSets = {
     total: 6,
@@ -450,7 +502,7 @@ describe('what a host limit changes', () => {
       { id: 'n4', key: 'ok', title: 'Change board', type: 'approval' },
     ];
     expect(limitRisks(nodes)).toEqual([
-      'Collect report runs on localhost: the host limit skips it unless localhost is one of the hosts',
+      'Collect report runs on the controller (localhost): it runs again whichever hosts are chosen',
       'Open ticket runs once (run_once): only on these hosts, and it sees only them',
       'Failure percentages and rolling batches (Upgrade) count only the hosts in the limit',
     ]);

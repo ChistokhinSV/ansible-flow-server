@@ -374,7 +374,7 @@ describe('the views and the canvas', () => {
     const row = screen.getByText('if vlan_id == 210').closest('li') as HTMLElement;
     expect(row.getAttribute('aria-current')).toBe('true');
     say({ type: 'afs-debug-key', key: 'F5', shift: false });
-    await waitFor(() => expect(commands).toEqual([{ command: 'continue' }]));
+    await waitFor(() => expect(commands).toEqual([{ command: 'continue', pause: pause.id }]));
     // The canvas asks again when it is ready: it hears the toolbar is the page's.
     posted = [];
     say({ type: 'afs-canvas-ready' });
@@ -386,7 +386,7 @@ describe('the views and the canvas', () => {
     width(1440);
     render(<Bench step={paused} />);
     fireEvent.keyDown(document, { key: 'F5' });
-    await waitFor(() => expect(commands).toEqual([{ command: 'continue' }]));
+    await waitFor(() => expect(commands).toEqual([{ command: 'continue', pause: pause.id }]));
     fireEvent.keyDown(document, { key: 'F5', shiftKey: true });
     await waitFor(() => expect(commands.at(-1)).toEqual({ command: 'stop' }));
     const side = document.getElementById('wb-side') as HTMLElement;

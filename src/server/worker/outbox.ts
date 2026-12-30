@@ -20,6 +20,9 @@ import { join } from 'node:path';
 import type { RunView } from '@ansible-flow/core/protocol';
 import type { ScenarioResult } from '@ansible-flow/core/scenario/scenarios';
 import type { Logger } from '../log';
+import { WORKER_RESTARTED } from '../runs/cut';
+import { maskAnswer, maskEvents, maskJson, maskView } from '../runs/hideRun';
+import { notBegun } from '../runs/words';
 import type { EventItem } from '../workers/jobs';
 
 export type Route = 'events' | 'segments' | 'wait' | 'finish';
@@ -73,12 +76,6 @@ const MAX_GAP = 2_000;
 const LEAST_BYTES = 8 * 1024;
 /** What the server takes as an error at most (its route's limit). */
 const MAX_ERROR = 4_000;
-
-/** Why a run did not begin though the server may have it as started. */
-export const NOT_STARTED =
-  "Not started: the worker did not get the server's answer that it may begin, so nothing ran on any device. Run it again";
-const NOT_STARTED_RESTART =
-  "Not started: the worker restarted before it had the server's answer that it may begin, so nothing ran on any device. Run it again";
 
 const note = (text: string): EventItem => ({
   kind: 'output',
@@ -198,6 +195,8 @@ export interface SpooledJob {
   token: string;
   /** The server the token is for: never sent to another. */
   server: string;
+  /** What it runs is a later part of its run: devices had an earlier one. */
+  later?: true;
 }
 
 export interface OutboxDeps {
@@ -308,7 +307,7 @@ export class Outbox {
    */
   paused(title: string | null, after: boolean, view?: RunView): void {
     if (this.dropped) return;
-    const masked = view ? (JSON.parse(this.deps.mask(JSON.stringify(view))) as RunView) : undefined;
+    const masked = view ? maskView(view, this.deps.mask) : undefined;
     this.items.push({
       kind: 'paused',
       // What the server takes of a title: a longer one refused the whole batch.
@@ -323,7 +322,7 @@ export class Outbox {
   /** AFS-45: one scenario's result of a scenario check, masked, sent at once (pages show it). */
   scenario(result: ScenarioResult): void {
     if (this.dropped) return;
-    const masked = JSON.parse(this.deps.mask(JSON.stringify(result))) as ScenarioResult;
+    const masked = maskJson(result, this.deps.mask);
     this.items.push({ kind: 'scenario', result: masked, at: new Date().toISOString() });
     void this.gather();
   }
@@ -331,7 +330,7 @@ export class Outbox {
   /** AFS-333: the answer to a command of the server, masked, sent at once (someone waits). */
   answer(id: string, body: unknown): void {
     if (this.dropped) return;
-    const masked = JSON.parse(this.deps.mask(JSON.stringify(body))) as unknown;
+    const masked = maskAnswer(body, this.deps.mask);
     this.items.push({ kind: 'answer', id, body: masked, at: new Date().toISOString() });
     void this.gather();
   }
@@ -339,7 +338,12 @@ export class Outbox {
   /** The designer's events file of one run folder, whole, as it is now. */
   events(dir: string, text: string): void {
     if (this.dropped) return;
-    this.add({ kind: 'events', dir, text: this.deps.mask(text), at: new Date().toISOString() });
+    this.add({
+      kind: 'events',
+      dir,
+      text: maskEvents(text, this.deps.mask),
+      at: new Date().toISOString(),
+    });
   }
 
   private add(item: EventItem): void {
@@ -365,7 +369,7 @@ export class Outbox {
     const items = this.items;
     // Views are the first to go when only memory is left: the next one says it again.
     if (this.lastView && this.memory < 1024 * 1024) {
-      const view = JSON.parse(this.deps.mask(JSON.stringify(this.lastView))) as RunView;
+      const view = maskView(this.lastView, this.deps.mask);
       items.push({ kind: 'view', view, at: new Date().toISOString() });
     }
     this.items = [];
@@ -542,8 +546,11 @@ export class Outbox {
       await outbox.keep('finish', {
         outcome: 'failed',
         error: names.includes(STARTING_FILE)
-          ? NOT_STARTED_RESTART
-          : 'The worker restarted while the run was going: what it said until then was sent, the rest of the run is not known. Hosts may be part-way through a step',
+          ? notBegun(
+              "the worker restarted before it had the server's answer that it may begin",
+              !!job.later,
+            )
+          : `${WORKER_RESTARTED}: what it said until then was sent, the rest of the run is not known. Hosts may be part-way through a step`,
         endedAt: new Date().toISOString(),
       });
     outbox.release();

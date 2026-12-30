@@ -1,6 +1,7 @@
 // AFS-118: a step's module docs on the viewer's canvas, from the catalog of the flow's image. The
 // flow page and the flow at a commit (AFS-123) answer the designer's `catalog` the same way.
 import type { HostMessage, WebviewMessage } from '@ansible-flow/core/protocol';
+import { personFetch } from './person';
 
 type CatalogAsk = Extract<WebviewMessage, { type: 'catalog' }>;
 
@@ -11,7 +12,7 @@ export function answerCatalog(
   send: (message: HostMessage) => void,
 ): void {
   const reqId = message.reqId;
-  void fetch(
+  void personFetch(
     `/api/v2/projects/${encodeURIComponent(project)}/flows/catalog?path=${encodeURIComponent(path)}`,
     {
       method: 'POST',

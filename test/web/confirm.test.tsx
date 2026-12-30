@@ -63,6 +63,38 @@ describe('ask', () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(run));
   });
 
+  it('AFS-575: a question that settles does not take the second tap of a double tap as its yes', async () => {
+    let said: boolean | undefined;
+    const answer = ask('Approve the change?', {
+      yes: 'Approve',
+      no: 'Keep waiting',
+      cancelFirst: true,
+      settle: true,
+    }).then((v) => {
+      said = v;
+    });
+    await screen.findByRole('dialog');
+    const yes = screen.getByRole('button', { name: 'Approve' }) as HTMLButtonElement;
+    expect(document.activeElement?.textContent).toBe('Keep waiting');
+    yes.click();
+    expect(screen.queryByRole('dialog')).toBeTruthy();
+    expect(said).toBeUndefined();
+    // A moment later it answers.
+    await vi.waitFor(() => expect(yes.disabled).toBe(false), 5_000);
+    yes.click();
+    await answer;
+    expect(said).toBe(true);
+  });
+
+  it('a question whose matter is gone goes with it, as no', async () => {
+    const gone = new AbortController();
+    const answer = ask('Approve the change?', { signal: gone.signal });
+    await screen.findByRole('dialog');
+    gone.abort();
+    expect(await answer).toBe(false);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('one question at a time: the second waits for the first', async () => {
     const one = ask('First?');
     const two = ask('Second?');

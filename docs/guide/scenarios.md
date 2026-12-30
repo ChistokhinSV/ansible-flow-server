@@ -111,7 +111,7 @@ or when the operation names another image, the scenarios read as not checked: ru
   only: 2 of 2 passed, not passed in Ansible". The audit log records it as a refused launch.
 - In the launch form, a real launch whose scenarios have not passed is refused at the scenarios
   line before it is sent; a check run can still be launched.
-- A schedule's fire is refused and recorded on the schedule, and its owner is told (the
+- A schedule's fire is refused and recorded on the schedule, and people are told (the
   `schedule.refused` [notification](notifications.md)).
 
 The option is off by default. It is in an operation's **Settings**, under the mode. A

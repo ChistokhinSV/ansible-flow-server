@@ -58,6 +58,8 @@ export class Metrics implements MetricsSink {
         const rows = await db
           .selectFrom('run')
           .select(['state', db.fn.countAll<number>().as('n')])
+          // A scenario check's job is no run: it is in no list of runs, and no success rate.
+          .where('kind', '=', 'flow')
           .groupBy('state')
           .execute();
         for (const state of RUN_STATES)
@@ -73,6 +75,7 @@ export class Metrics implements MetricsSink {
           .selectFrom('run')
           .select(db.fn.countAll<number>().as('n'))
           .where('state', '=', 'queued')
+          .where('kind', '=', 'flow')
           .executeTakeFirst();
         this.set(Number(row?.n ?? 0));
       },
@@ -278,19 +281,24 @@ export class Metrics implements MetricsSink {
    * for at each request, so one replaced in the Settings page is used at once.
    */
   register(app: FastifyInstance, token: string | undefined | (() => string | undefined)): void {
-    app.get('/metrics', async (request, reply) => {
-      const now = typeof token === 'function' ? token() : token;
-      const wanted = now ? Buffer.from(now) : undefined;
-      if (!wanted) return reply.code(404).send({ error: 'not_found', message: 'No metrics here' });
-      const given = Buffer.from(
-        /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1] ?? '',
-      );
-      if (given.length !== wanted.length || !timingSafeEqual(given, wanted))
-        return reply
-          .code(401)
-          .header('www-authenticate', 'Bearer')
-          .send({ error: 'unauthorized', message: 'The metrics token is needed' });
-      return reply.type(this.registry.contentType).send(await this.registry.metrics());
-    });
+    app.get(
+      '/metrics',
+      { config: { open: 'who has the metrics token' } },
+      async (request, reply) => {
+        const now = typeof token === 'function' ? token() : token;
+        const wanted = now ? Buffer.from(now) : undefined;
+        if (!wanted)
+          return reply.code(404).send({ error: 'not_found', message: 'No metrics here' });
+        const given = Buffer.from(
+          /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1] ?? '',
+        );
+        if (given.length !== wanted.length || !timingSafeEqual(given, wanted))
+          return reply
+            .code(401)
+            .header('www-authenticate', 'Bearer')
+            .send({ error: 'unauthorized', message: 'The metrics token is needed' });
+        return reply.type(this.registry.contentType).send(await this.registry.metrics());
+      },
+    );
   }
 }

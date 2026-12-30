@@ -3,15 +3,18 @@
 // takes a comment, kept with it and shown to everyone who looks at the run.
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import {
+  absentWords,
   comparedLines,
   decidersWords,
   evidenceWords,
+  NOBODY_FIX,
   throughWords,
   waysOut,
 } from '../server/approvals/types';
 import { ApiError, api, type Gate } from './api';
+import { ask } from './confirm';
 import { clearRefused } from './refused';
-import { Link, navigate, useSearch } from './router';
+import { Link, navigate, useSearch, useUnsaved } from './router';
 import { SummaryText } from './summaryText';
 import {
   ago,
@@ -29,111 +32,107 @@ import {
 export const APPROVALS_CHANGED = 'afs-approvals-changed';
 
 /**
- * Approve or reject, with a comment (required to reject). Each asks once more, naming what
- * happens next (AFS-133). Resolves when the server has it.
+ * Approve or reject, with a comment (required to reject). Each asks once more in a dialog, naming
+ * the run and what happens next (AFS-133), with the focus on the way out: a second tap where the
+ * first one was decides nothing. Resolves when the server has it.
  */
 function DecideForm({
-  title,
-  next,
+  gate,
+  run,
   of,
   onDecide,
+  onUnsent,
 }: {
-  title: string;
-  /** AFS-146: where each decision sends the waiting hosts. */
-  next?: Gate['next'] | undefined;
+  gate: Gate;
+  /** The run it lets go on, as the question names it: "Firewalls #12 (a real run)". */
+  run: string;
   /** AFS-312: the run it is of ("Firewalls #12"), in the controls' names for a screen reader. */
   of?: string | undefined;
   onDecide(decision: 'approved' | 'rejected', comment: string): Promise<void>;
+  /** The form went (somebody else decided, the time ran out) with a comment not sent. */
+  onUnsent(comment: string): void;
 }) {
   const id = useId();
-  // AFS-312: Approve… and Reject… give way to the confirm and back: the focus goes along.
   const land = useFocusLanding();
-  const confirmYes = useRef<HTMLButtonElement>(null);
-  const confirmNo = useRef<HTMLButtonElement>(null);
   const approveButton = useRef<HTMLButtonElement>(null);
   const rejectButton = useRef<HTMLButtonElement>(null);
   // The visible words first (label in name), then the run.
   const named = (words: string) => (of ? { 'aria-label': `${words} for ${of}` } : {});
   const [comment, setComment] = useState('');
+  // AFS-575: a comment begun is asked about before the page is left (the run's link on this card).
+  useUnsaved(!!comment.trim());
+  const unsent = useRef<{ comment: string; tell: (comment: string) => void }>(undefined);
+  /** What was sent is on the record, not lost. */
+  const sent = useRef(false);
+  unsent.current = { comment: comment.trim(), tell: onUnsent };
+  useEffect(
+    () => () => {
+      const at = unsent.current;
+      if (at?.comment && !sent.current) at.tell(at.comment);
+    },
+    [],
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const [asking, setAsking] = useState<'approved' | 'rejected'>();
+  // Decided elsewhere, or the page left, while it asks: the question goes with the card.
+  const gone = useRef<AbortController>(undefined);
+  useEffect(() => () => gone.current?.abort(), []);
   const decide = async (decision: 'approved' | 'rejected') => {
-    setBusy(true);
-    setError(undefined);
-    try {
-      await onDecide(decision, comment.trim());
-      window.dispatchEvent(new Event(APPROVALS_CHANGED));
-    } catch (e) {
-      setError(messageOf(e));
-      setBusy(false);
-      setAsking(undefined);
-      land(() => approveButton.current);
-    }
-  };
-  const ask = (decision: 'approved' | 'rejected', event?: FormEvent) => {
-    event?.preventDefault();
-    if (decision === 'rejected' && !comment.trim()) {
+    const said = comment.trim();
+    if (decision === 'rejected' && !said) {
       setError('Say why you reject it: the comment is kept with the run.');
       document.getElementById(`${id}-comment`)?.focus();
       return;
     }
     setError(undefined);
-    setAsking(decision);
-    // A rejection, like other answers that cannot be taken back, starts on the way out.
-    land(() => (decision === 'rejected' ? confirmNo.current : confirmYes.current));
-  };
-  if (asking)
-    return (
-      <fieldset className="form decide" aria-label="Confirm the decision">
-        <p>
-          {asking === 'approved'
-            ? `Approve "${title}"? The hosts waiting here go on to ${next?.approved ? `"${next.approved}"` : 'the next steps'}.`
-            : `Reject "${title}"? The hosts waiting here ${next?.rejected ? `go to "${next.rejected}"` : 'take the rejected path'} and do not go on.`}
-        </p>
-        {/* AFS-146: what will be kept with the decision stays in sight while it is confirmed. */}
-        {comment.trim() ? (
-          <p data-confirm-comment>
-            Your comment: <q className="comment">{comment.trim()}</q>
-          </p>
-        ) : (
-          <p className="muted">No comment.</p>
-        )}
-        {error && (
-          <p className="notice error" role="alert">
-            {error}
-          </p>
-        )}
-        <div className="actions">
-          <button
-            type="button"
-            ref={confirmYes}
-            className={asking === 'approved' ? 'primary' : 'danger'}
-            disabled={busy}
-            onClick={() => void decide(asking)}
-            {...named(asking === 'approved' ? 'Approve' : 'Reject')}
-          >
-            {asking === 'approved' ? 'Approve' : 'Reject'}
-          </button>
-          <button
-            type="button"
-            ref={confirmNo}
-            className="neutral"
-            disabled={busy}
-            onClick={() => {
-              const was = asking;
-              setAsking(undefined);
-              land(() => (was === 'rejected' ? rejectButton.current : approveButton.current));
-            }}
-            {...named('Keep waiting')}
-          >
-            Keep waiting
-          </button>
-        </div>
-      </fieldset>
+    gone.current = new AbortController();
+    const hosts = gate.hosts?.length
+      ? `The ${gate.hosts.length === 1 ? 'host' : `${gate.hosts.length} hosts`} waiting here`
+      : 'The hosts waiting here';
+    const one = gate.hosts?.length === 1;
+    const absent = gate.notHere?.length ?? 0;
+    const others = absent
+      ? ` ${absent === 1 ? '1 other host' : `${absent} other hosts`} did not get here and ${absent === 1 ? 'does' : 'do'} not go on.`
+      : '';
+    const next = gate.next;
+    const what = `"${gate.node.title}" of ${run}`;
+    const kept = said
+      ? `Your comment: "${said.length > 200 ? `${said.slice(0, 200)}…` : said}"`
+      : '';
+    const yes = await ask(
+      decision === 'approved'
+        ? `Approve ${what}? ${hosts} ${one ? 'goes' : 'go'} on to ${next?.approved ? `"${next.approved}"` : 'the next steps'}.${others} ${kept || 'No comment.'}`
+        : `Reject ${what}? ${hosts} ${next?.rejected ? `${one ? 'goes' : 'go'} to "${next.rejected}"` : `${one ? 'takes' : 'take'} the rejected path`} and ${one ? 'does' : 'do'} not go on. ${kept}`,
+      {
+        yes: decision === 'approved' ? 'Approve' : 'Reject',
+        no: 'Keep waiting',
+        danger: decision === 'rejected',
+        cancelFirst: true,
+        settle: true,
+        signal: gone.current.signal,
+      },
     );
+    if (!yes) return;
+    setBusy(true);
+    sent.current = true;
+    try {
+      await onDecide(decision, said);
+      window.dispatchEvent(new Event(APPROVALS_CHANGED));
+    } catch (e) {
+      sent.current = false;
+      setError(messageOf(e));
+      setBusy(false);
+      land(() => (decision === 'rejected' ? rejectButton : approveButton).current);
+    }
+  };
   return (
-    <form className="form decide" onSubmit={(e) => ask('approved', e)}>
+    <form
+      className="form decide"
+      onSubmit={(e: FormEvent) => {
+        e.preventDefault();
+        void decide('approved');
+      }}
+    >
       <div className="field">
         <label htmlFor={`${id}-comment`}>Comment</label>
         <textarea
@@ -164,7 +163,7 @@ function DecideForm({
         <button
           type="button"
           disabled={busy}
-          onClick={() => ask('rejected')}
+          onClick={() => void decide('rejected')}
           ref={rejectButton}
           {...named('Reject…')}
         >
@@ -256,7 +255,11 @@ function EarlierCheck({ evidence }: { evidence: NonNullable<Gate['evidence']> })
 
 /** AFS-146: who may decide a gate, by name, as a phrase. */
 export function decidersText(gate: Gate): string {
-  return decidersWords(gate.deciders ?? gate.approvers);
+  const names = gate.deciders ?? gate.approvers;
+  // AFS-571: administrators may always, and were not in the line.
+  return decidersWords(
+    gate.administrators && names.length ? [...names, 'an administrator'] : names,
+  );
 }
 
 /** AFS-146: a run's inputs as the approver reads them, secrets already shown as ***. */
@@ -302,21 +305,77 @@ const STATUS_TONE: Record<string, string> = {
  */
 const gateWord = (status: string): string => (status === 'cancelled' ? 'run stopped' : status);
 
+/** AFS-571: nobody can decide: said where it matters, with the setting and the way to it. */
+export function NobodyDecides({
+  of,
+  launching = false,
+}: {
+  of: NonNullable<Gate['nobodyDecides']>;
+  /** Before the launch: what would happen. */
+  launching?: boolean;
+}) {
+  return (
+    <p className="notice warn" role="note" data-nobody-decides>
+      {launching
+        ? 'Nobody else on this server can decide it, and you may not decide a run you launch: it would wait without an answer. '
+        : 'Nobody on this server can decide it now: it waits without an answer. '}
+      {of.accessPage ? (
+        <>
+          To change that, {NOBODY_FIX}: <Link to={of.accessPage}>Govern › Access</Link>.
+        </>
+      ) : (
+        <>An administrator can {NOBODY_FIX}, under Govern › Access.</>
+      )}
+    </p>
+  );
+}
+
+/** AFS-571: the devices that fell out before the approval: a yes is not for them. */
+function NotHere({ hosts, yours }: { hosts: NonNullable<Gate['notHere']>; yours: boolean }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? hosts : hosts.slice(0, 5);
+  return (
+    <div data-gate-not-here>
+      <p>
+        <strong>{hosts.length === 1 ? '1 host' : `${hosts.length} hosts`} did not get here</strong>:{' '}
+        {yours ? 'your' : 'the'} decision is not about {hosts.length === 1 ? 'it' : 'them'}.
+      </p>
+      <ul>
+        {shown.map((h) => (
+          <li key={h.name}>{absentWords(h)}</li>
+        ))}
+      </ul>
+      {hosts.length > 5 && (
+        <button type="button" className="secondary" onClick={() => setAll(!all)}>
+          {all ? 'Fewer' : `All ${hosts.length}`}
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** One gate: what it asks, who decided and why, or the form to decide. */
 function GateCard({
   gate,
   mayDecide,
   why,
+  run,
   of,
   onDecide,
+  onUnsent,
 }: {
   gate: Gate;
   mayDecide: boolean;
+  /** The run it is of, as the question before a decision names it. */
+  run: string;
   why?: string;
   /** AFS-312: the run it is of, where a page lists several runs' approvals. */
   of?: string;
   onDecide(decision: 'approved' | 'rejected', comment: string): Promise<void>;
+  /** A page whose card goes with the decision says it itself. */
+  onUnsent?(comment: string): void;
 }) {
+  const [unsent, setUnsent] = useState<string>();
   return (
     <div className="gate" data-gate={gate.node.key}>
       <p>
@@ -336,7 +395,7 @@ function GateCard({
       ) : null}
       {/* AFS-412: what this run found, labelled apart from the earlier check below. AFS-395:
           the summary the run computed; AFS-133: the hosts that wait here. */}
-      {(gate.summary || (gate.hosts && gate.hosts.length > 0)) && (
+      {(gate.summary || (gate.hosts?.length ?? 0) + (gate.notHere?.length ?? 0) > 0) && (
         <div className="gate-part" data-gate-found>
           {gate.status === 'waiting' && <p className="gate-part-label">This run found</p>}
           {gate.summary && <SummaryText text={gate.summary} of={gate.node.key} />}
@@ -347,6 +406,9 @@ function GateCard({
               {gate.hosts.length > 12 ? ', …' : ''}
             </p>
           )}
+          {gate.notHere && gate.notHere.length > 0 && (
+            <NotHere hosts={gate.notHere} yours={mayDecide} />
+          )}
         </div>
       )}
       {/* AFS-143: "waiting since" only while it waits; a decided one says when it was asked. */}
@@ -356,7 +418,7 @@ function GateCard({
           Waiting since <Time at={gate.createdAt} /> ({span(gate.createdAt)})
           {/* AFS-133, AFS-146: who may decide, always, by name. AFS-211: as it is now, not as
               if it were decided. AFS-271: when it times out is said with what happens then. */}{' '}
-          · Who decides: {decidersText(gate)}
+          · Who decides: {gate.nobodyDecides ? 'nobody can now' : decidersText(gate)}
         </p>
       ) : (
         <p className="muted">
@@ -375,34 +437,75 @@ function GateCard({
           {gate.comment && <q className="comment">{gate.comment}</q>}
         </p>
       )}
+      {gate.nobodyDecides && <NobodyDecides of={gate.nobodyDecides} />}
       {gate.status === 'waiting' && <Consequences gate={gate} />}
       {/* AFS-431: a decided one shows the evidence it was decided on, as it was kept. */}
       {gate.status !== 'waiting' && gate.evidence && <EarlierCheck evidence={gate.evidence} />}
       {gate.status === 'waiting' &&
         (mayDecide ? (
-          <DecideForm title={gate.node.title} next={gate.next} of={of} onDecide={onDecide} />
+          <DecideForm
+            gate={gate}
+            run={run}
+            of={of}
+            onDecide={onDecide}
+            onUnsent={onUnsent ?? setUnsent}
+          />
         ) : (
           // AFS-193: why not (Who decides is already in the line above).
           <p className="muted" data-gate-why>
-            {why ? `${why}.` : `${decidersText(gate)} decides it.`}
+            {why ? `${why}.` : gate.nobodyDecides ? '' : `${decidersText(gate)} decides it.`}
           </p>
         ))}
+      {unsent && !(gate.status === 'waiting' && mayDecide) && <Unsent comment={unsent} />}
     </div>
   );
 }
 
+/** R6T6: what an approver was writing when it stopped waiting for them: not sent, and not lost. */
+function Unsent({ comment, of }: { comment: string; of?: string }) {
+  return (
+    <div className="notice warn" role="status" data-unsent>
+      {of ? `${of} no longer waits` : 'This no longer waits'} for your decision: your comment was
+      not sent. You had written: <q className="comment">{comment}</q>
+    </div>
+  );
+}
+
+/** A run as the question before a decision names it: what it is, and whether it changes hosts. */
+export const runSaid = (run: {
+  number: number;
+  flow: { name: string };
+  mode?: 'check' | 'real';
+  operation?: { name: string } | undefined;
+}): string =>
+  `${run.flow.name} #${run.number}${run.operation && run.operation.name !== run.flow.name ? ` (${run.operation.name})` : ''}${
+    run.mode ? `, a ${run.mode === 'real' ? 'real' : 'check'} run` : ''
+  }`;
+
 /** A run's approvals, on its page; read again whenever the run changes. */
 export function RunApprovals({
   run,
+  named,
   changed,
   inputs,
+  onYours,
 }: {
   run: string;
+  /** The run, as `runSaid` says it. */
+  named: string;
   changed: string;
   /** AFS-289: the run's inputs, said on the card as the inbox says them (they sit lower down). */
   inputs?: Record<string, unknown> | undefined;
+  /** The run waits for this person's decision: the page brings this into sight. */
+  onYours?: (() => void) | undefined;
 }) {
   const gates = useLoad(() => api.runApprovals(run), [run, changed]);
+  const asked = gates.data?.find((g) => g.status === 'waiting' && g.mayDecide)?.id;
+  const onYoursRef = useRef(onYours);
+  onYoursRef.current = onYours;
+  useEffect(() => {
+    if (asked) onYoursRef.current?.();
+  }, [asked]);
   // AFS-312: once decided the form goes: the focus goes to the approvals' heading.
   const land = useFocusLanding();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -421,6 +524,7 @@ export function RunApprovals({
         <GateCard
           key={g.id}
           gate={g}
+          run={named}
           mayDecide={g.mayDecide}
           {...(g.why ? { why: g.why } : {})}
           onDecide={async (decision, comment) => {
@@ -456,6 +560,13 @@ export function ApprovalsPage() {
   }, [stale]);
   // AFS-133: what was just decided here, said until the next decision.
   const [decided, setDecided] = useState<{ text: string; run: string }>();
+  // R6T6: a comment begun on one somebody else decided first: its card is gone from the list.
+  const [unsent, setUnsent] = useState<{
+    gate: string;
+    of: string;
+    comment: string;
+    list: string | undefined;
+  }>();
   // AFS-312: the decided item leaves the list: the focus goes to what was said of it.
   const land = useFocusLanding();
   const decidedNote = useRef<HTMLParagraphElement>(null);
@@ -516,7 +627,16 @@ export function ApprovalsPage() {
         gate={a.gate}
         mayDecide={a.mayDecide}
         {...(a.why ? { why: a.why } : {})}
+        run={runSaid(a.run)}
         of={`${a.run.flow.name} #${a.run.number}`}
+        onUnsent={(comment) =>
+          setUnsent({
+            gate: a.gate.id,
+            of: `"${a.gate.node.title}" of ${a.run.flow.name} #${a.run.number}`,
+            comment,
+            list: chosen,
+          })
+        }
         onDecide={async (decision, comment) => {
           await api
             .decide(a.run.id, a.gate.node.id, decision, comment, a.gate.evidence?.version)
@@ -556,6 +676,10 @@ export function ApprovalsPage() {
         <p className="notice ok" role="status" ref={decidedNote} tabIndex={-1}>
           {decided.text} <Link to={`/runs/${decided.run}`}>Open the run</Link>
         </p>
+      )}
+      {/* Not when the person themselves went to another workspace's list. */}
+      {unsent && unsent.list === chosen && !mine.some((a) => a.gate.id === unsent.gate) && (
+        <Unsent comment={unsent.comment} of={unsent.of} />
       )}
       {!stale && <Loading state={list} />}
       {mine.length > 0 && (

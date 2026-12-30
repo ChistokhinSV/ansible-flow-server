@@ -3,10 +3,15 @@
 // runs with the operation's start values, changed here in place with the launch form's
 // widgets and saved to the configuration (one set of values, two places to change it). A secret is
 // never kept in an operation: it is said where it comes from instead.
+
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
+import { hostNames } from '../server/launch/hostNames';
+import type { UnusedValue } from '../server/launch/unused';
 import { valueText } from '../server/launch/values';
 import { atLeast, useProjectAccess } from './access';
 import { type Action, ApiError, api } from './api';
+import { useChangedSince } from './changedSince';
+import { OperationValues } from './publishedValues';
 import { holdUnsaved, Link } from './router';
 import { Labelled, Loading, messageOf, useFocusLanding, useLoad } from './ui';
 
@@ -43,10 +48,7 @@ function startLine(
   startValues: Record<string, unknown>,
 ) {
   if (type === 'host_list') {
-    const own = (a.start ?? '')
-      .split(',')
-      .map((n) => n.trim())
-      .filter((n) => n && (!a.choices?.length || a.choices.includes(n)));
+    const own = hostNames(a.start ?? '').filter((n) => !a.choices?.length || a.choices.includes(n));
     return (
       <div className="muted" data-start-value={a.name}>
         {own.length
@@ -78,12 +80,22 @@ export function ActionValues({
   configPage,
   action,
   inputs,
+  unused,
+  commit,
+  published,
+  onSettled,
 }: {
   config: string;
   configName: string;
   configPage: string;
   action: Action;
   inputs: ValueInput[];
+  /** AFS-571: values it keeps that the flow has no input for. */
+  unused?: UnusedValue[] | undefined;
+  /** The commit the inputs were read at. */
+  commit?: string | undefined;
+  published?: string | undefined;
+  onSettled?(): void;
 }) {
   const id = useId();
   const stored = useLoad(() => api.launchConfig(config), [config]);
@@ -108,10 +120,40 @@ export function ActionValues({
   useEffect(() => holdUnsaved(self, dirty), [self, dirty]);
   useEffect(() => () => holdUnsaved(self, false), [self]);
 
+  const startValues = stored.data?.inputs ?? {};
+  const changed = useChangedSince({
+    // Every start value the configuration keeps, with the ones changed here; one emptied goes
+    // back to the flow's default.
+    body: () => {
+      const next: Record<string, unknown> = { ...startValues };
+      for (const [name, text] of Object.entries(typed)) {
+        if (text.trim()) next[name] = text;
+        else delete next[name];
+      }
+      return { inputs: next };
+    },
+    opened: { inputs: startValues },
+    was: { inputs: startValues },
+    send: (b) => api.changeLaunchConfig(config, b),
+    done: () => {
+      setError(undefined);
+      setTyped({});
+      holdUnsaved(self, false);
+      setSaved('Saved: the operation and its form run with these values.');
+      stored.reload();
+      land(() => said.current);
+    },
+    drop: () => {
+      setError(undefined);
+      setTyped({});
+      stored.reload();
+    },
+    labels: { inputs: 'Start values' },
+  });
+
   if (!stored.data) return <Loading state={stored} />;
   // Whether the values are changed here or only read: known before the list is drawn.
   if (!access && !accessState.error) return <Loading state={accessState} />;
-  const startValues = stored.data.inputs ?? {};
   const asked = inputs.flatMap((i) => {
     const a = action.asked.find((x) => x.name === i.name);
     return a ? [{ input: i, asked: a }] : [];
@@ -127,20 +169,8 @@ export function ActionValues({
     setError(undefined);
     setSaved(undefined);
     setProblems({});
-    // Every start value the configuration keeps, with the ones changed here; one emptied goes
-    // back to the flow's default.
-    const next: Record<string, unknown> = { ...startValues };
-    for (const [name, text] of Object.entries(typed)) {
-      if (text.trim()) next[name] = text;
-      else delete next[name];
-    }
     try {
-      await api.changeLaunchConfig(config, { inputs: next });
-      setTyped({});
-      holdUnsaved(self, false);
-      setSaved('Saved: the operation and its form run with these values.');
-      stored.reload();
-      land(() => said.current);
+      await changed.save();
     } catch (e) {
       const field = e instanceof ApiError ? e.details.field : undefined;
       if (field && fixed.some((i) => i.name === field)) setProblems({ [field]: messageOf(e) });
@@ -211,6 +241,19 @@ export function ActionValues({
         These are the start values of the operation <Link to={configPage}>{configName}</Link>: a
         launch from its Launch tab starts with them too.
       </p>
+      <OperationValues
+        config={config}
+        name={configName}
+        inputs={startValues}
+        form={{ ...(commit ? { commit } : {}), fields: inputs, unused }}
+        published={published}
+        settings={`${configPage}/settings`}
+        mayChange={mayChange}
+        onChanged={() => {
+          stored.reload();
+          onSettled?.();
+        }}
+      />
       {asked.length > 0 && (
         <>
           <h3 className="values-head">Asked when it runs</h3>
@@ -285,6 +328,7 @@ export function ActionValues({
               widget(i)
             ),
           )}
+          {changed.notice}
           {error && (
             <p className="notice error" role="alert" ref={said} tabIndex={-1}>
               {error}

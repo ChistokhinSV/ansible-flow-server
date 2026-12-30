@@ -67,11 +67,35 @@ describe('filling an action (the seam AFS-176 links use)', () => {
       missing: [],
     });
     expect(fillAction(fields, {})).toMatchObject({ missing: ['devices'] });
+    expect(fillAction(fields, { devices: '[]' })).toMatchObject({ missing: ['devices'] });
     expect(fillAction(fields, { retries: '5' })).toMatchObject({ field: 'retries' });
     expect(fillAction(fields, { devices: 'sw-9' })).toMatchObject({
       field: 'devices',
       error: expect.stringContaining('not one of the choices'),
     });
+  });
+});
+
+describe('a text given to an action', () => {
+  const field = (type?: string) => ({
+    name: 'note',
+    label: 'Why',
+    ...(type ? { type } : {}),
+    required: true,
+    text: '',
+  });
+  it('of several lines keeps its indentation and last line end; of one line not (AFS-571)', () => {
+    const lines = '  description uplink\n  mtu 9000\n!\n';
+    const got = (type: string | undefined, note: string) => fillAction([field(type)], { note });
+    for (const type of ['string', 'any', undefined])
+      expect(got(type, lines)).toEqual({ texts: { note: lines }, missing: [] });
+    // A start value nobody touched too.
+    expect(fillAction([{ ...field('string'), text: lines }], {})).toMatchObject({
+      texts: { note: lines },
+    });
+    expect(got('string', ' x ')).toMatchObject({ texts: { note: 'x' } });
+    expect(got('string', ' \n ')).toMatchObject({ missing: ['note'] });
+    expect(got('list', 'a,\nb\n')).toMatchObject({ texts: { note: 'a,\nb' } });
   });
 });
 
@@ -365,6 +389,8 @@ for (const [name, config] of databases) {
         token[login] = (await createToken(db(), ids[login] as string, { name: 't' })).token;
       const managers = await createGroup(db(), { name: 'managers' });
       await setMembers(db(), managers.id, [ids.gail as string]);
+      const board = await createGroup(db(), { name: 'change-board' });
+      await setMembers(db(), board.id, [ids.approver as string]);
       const give = (login: string, level: 'ro' | 'operator' | 'rw' | 'approve') =>
         createGrant(db(), net.id, { user: login, level }, 'dana');
       await give('wanda', 'rw');
@@ -658,8 +684,13 @@ for (const [name, config] of databases) {
         inputs: { devices: 'sw-core-01' },
       });
       expect(outside.status).toBe(400);
+      // A JSON list is read as names, never refused as the wrong kind of value (AFS-572).
+      const both = await call('mia', 'POST', `/api/v2/operations/published/${edge}/run`, {
+        inputs: { devices: ['sw-edge-02', 'sw-core-01'] },
+      });
+      expect(both.body.message).toMatch(/sw-core-01 is not/);
       const ran = await call('mia', 'POST', `/api/v2/operations/published/${edge}/run`, {
-        inputs: { devices: 'sw-edge-02' },
+        inputs: { devices: ['sw-edge-02'] },
       });
       expect(ran.status).toBe(201);
       run = ran.body.id as string;
@@ -768,6 +799,13 @@ for (const [name, config] of databases) {
         'Say hello',
       ]);
       expect((mine.body.ask as string[])[0]).toMatch(/wanda \(who published this operation\)/);
+      // AFS-575: nobody is sent to a person who cannot sign in.
+      const wanda = (disabled: 0 | 1) =>
+        db().updateTable('user_account').set({ disabled }).where('login', '=', 'wanda').execute();
+      await wanda(1);
+      const gone = await call('mia', 'GET', `/api/v2/operations/published/runs/${run}`);
+      expect(gone.body.ask).toEqual([expect.stringMatching(/^the administrator/)]);
+      await wanda(0);
       // AFS-176: not shared with another who may only run it; the full run page for who may
       // see the run.
       expect((await call('gail', 'GET', `/api/v2/operations/published/runs/${run}`)).status).toBe(

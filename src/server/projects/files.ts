@@ -12,8 +12,8 @@ import type { Schema } from '../db/schema';
 import { defaultBody, defaultMessage } from './changeWords';
 import { type Git, GitError, MAX_FILE_BYTES, refProblem, type TreeEntry } from './git';
 import { missingFiles } from './notHeld';
-import { archiveFiles, MAX_FILES } from './start';
-import { type Project, recordPushes } from './store';
+import { archiveFiles, fileAndFolder, MAX_FILES } from './start';
+import type { Project } from './store';
 import type { ProjectSync } from './sync';
 
 /** Text a page may send as one file's new content. */
@@ -111,7 +111,10 @@ export async function branchHead(
   const name = branch?.trim() || project.gitRef;
   const problem = refProblem(name);
   if (problem) throw new FilesRefused('invalid', problem);
-  const refs = await deps.git.refs(project.id).catch(() => new Map<string, string>());
+  // AFS-568: a repository that is there and cannot be read is no empty project.
+  const refs = deps.git.isThere(project.id)
+    ? await deps.git.refs(project.id)
+    : new Map<string, string>();
   const commit = refs.get(name);
   if (!commit && name !== project.gitRef)
     throw new FilesRefused('not_found', `There is no branch ${name}`);
@@ -265,13 +268,8 @@ export async function planChanges(
     }
   }
   // A path cannot be a file and a folder at once.
-  const paths = [...tree.keys()].sort();
-  for (let i = 0; i + 1 < paths.length; i++) {
-    const a = paths[i] as string;
-    const b = paths[i + 1] as string;
-    if (b.startsWith(`${a}/`))
-      throw new FilesRefused('invalid', `${a} would be a file and a folder at once`);
-  }
+  const both = fileAndFolder(tree);
+  if (both) throw new FilesRefused('invalid', `${both} would be a file and a folder at once`);
   return tree;
 }
 
@@ -331,9 +329,11 @@ export async function saveFiles(
   if (!changes.length) throw new FilesRefused('invalid', 'There is nothing to save');
   if (changes.length > MAX_CHANGES)
     throw new FilesRefused('invalid', `More than ${MAX_CHANGES} changes in one save`);
-  return deps.sync.exclusive(project.id, async () => {
+  return deps.sync.changing(project.id, async () => {
     // A project with a source: where its branch is now, so nothing is pushed over.
+    // AFS-568: a hosted one: runs follow its branch before "unchanged" is said of it.
     if (project.gitUrl) await deps.sync.refresh(project.id);
+    else await deps.sync.leveled(project.id);
     const head = await branchHead(deps, project, input.branch);
     if (!head.commit) {
       // AFS-113: a hosted project with no commit at all (a new flow in an empty project): the
@@ -402,14 +402,12 @@ export async function saveFiles(
       commit,
       project.gitUrl ? { url: project.gitUrl, auth: await deps.sync.auth(project) } : undefined,
     );
-    await recordPushes(
-      deps.db,
-      project.id,
+    await deps.sync.landed(
+      project,
+      { ref: head.branch, from: head.commit, to: commit },
       by,
-      [{ ref: head.branch, from: head.commit, to: commit }],
       'files',
     );
-    await deps.sync.refresh(project.id);
     return { branch: head.branch, commit, files: touched };
   });
 }
@@ -444,8 +442,7 @@ async function firstCommit(
     author: { name: by.name, email: row?.email ?? `${by.login}@users.ansible-flow-server` },
     message: `${subject}\n`,
   });
-  await recordPushes(deps.db, project.id, by, [{ ref: branch, to: commit }], 'files');
-  await deps.sync.refresh(project.id);
+  await deps.sync.landed(project, { ref: branch, to: commit }, by, 'files');
   return { branch, commit, files: touched };
 }
 

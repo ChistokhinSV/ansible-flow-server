@@ -137,6 +137,10 @@ describe('operation headings (AFS-255)', () => {
     expect(runs?.summary).toBe('Runs, newest first');
     expect(runs?.description).toMatch(/`limit`/);
     expect(runs?.description).toMatch(/Who: signed in\.$/);
+    // AFS-566: read access alone decides nothing.
+    expect(doc.paths['/api/v1/runs/{id}/approvals/{node}']?.post?.description).toMatch(
+      /Who: who may decide it \(/,
+    );
     for (const path of Object.values(doc.paths))
       for (const op of Object.values(path)) expect(op.summary).not.toContain('`');
   });

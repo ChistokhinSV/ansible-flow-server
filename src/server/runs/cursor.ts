@@ -29,14 +29,18 @@ export const runCursor = (run: RunCursor): string => `${run.createdAt},${run.num
 
 /**
  * Reads `before`: a plain time (runs made before it, as it always was), or a cursor made by
- * `runCursor`, which has `run` too: the run the page ended at. Undefined: neither.
+ * `runCursor`, which has `run` too: the run the page ended at. Undefined: neither. The times are
+ * compared as texts: one with an offset is written as the runs' own are (AFS-566).
  */
 export function readBefore(
   before: string,
 ): { createdAt: string; run?: { number: number; id: string } } | undefined {
   const parts = before.split(',');
-  if (parts.length === 1) return { createdAt: before };
-  const [createdAt, number, id] = parts;
-  if (parts.length !== 3 || !createdAt || !id || !/^\d+$/.test(number ?? '')) return undefined;
+  const [at = '', number, id] = parts;
+  const time = Date.parse(at);
+  if (Number.isNaN(time)) return undefined;
+  const createdAt = new Date(time).toISOString();
+  if (parts.length === 1) return { createdAt };
+  if (parts.length !== 3 || !id || !/^\d+$/.test(number ?? '')) return undefined;
   return { createdAt, run: { number: Number(number), id } };
 }

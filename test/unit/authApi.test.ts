@@ -95,6 +95,44 @@ describe('the first administrator', () => {
   });
 });
 
+describe('AFS-575: a page of another person', () => {
+  it('is refused in plain words, and does nothing; one that names nobody works as before', async () => {
+    const dana = await signedIn('dana', true);
+    const olga = await signedIn('olga', true);
+    const make = (name: string, person?: string) =>
+      call('POST', '/api/v2/tokens', {
+        cookie: olga.cookie,
+        body: { name },
+        ...(person ? { headers: { 'x-afs-person': person } } : {}),
+      });
+    const refused = await make('north', dana.id);
+    expect(refused.statusCode).toBe(409);
+    expect(refused.headers['x-afs-person']).toBe('other');
+    expect(refused.json()).toMatchObject({
+      error: 'other_person',
+      message: expect.stringMatching(/^Nothing was done: olga is signed in/),
+    });
+    // Dana's page does not sign Olga out either, nor show what Olga reads.
+    const headers = { 'x-afs-person': dana.id };
+    for (const method of ['DELETE', 'GET'] as const)
+      expect(
+        (await call(method, '/api/v2/session', { cookie: olga.cookie, headers })).statusCode,
+      ).toBe(409);
+    expect((await make('south', olga.id)).statusCode).toBe(201);
+    expect((await make('west')).statusCode).toBe(201);
+    const found = await call('GET', '/api/v2/tokens', { cookie: olga.cookie });
+    expect(found.json().map((t: { name: string }) => t.name)).not.toContain('north');
+    // Signed out meanwhile: as ever, not signed in.
+    expect((await call('GET', '/api/v2/tokens', { headers })).statusCode).toBe(401);
+    // The audit log does not say that Olga tried it.
+    const tried = await database.db
+      .selectFrom('audit_entry' as never)
+      .selectAll()
+      .execute();
+    expect(JSON.stringify(tried)).toContain('of another person');
+  });
+});
+
 describe('signing in', () => {
   it('sets a cookie for this site only; with it the server knows who asks', async () => {
     await createUser(database.db, { login: 'dana', name: 'Dana', password: PASSWORD });
@@ -279,6 +317,54 @@ describe('people and groups, for administrators', () => {
       );
       expect((await call(method, url, { cookie, body })).statusCode, `${method} ${url}`).toBe(403);
     }
+  });
+
+  it("an administrator's token gives nobody a password or the administrator right", async () => {
+    const admin = await signedIn('dana', true);
+    const minted = await call('POST', '/api/v2/tokens', {
+      cookie: admin.cookie,
+      body: { name: 'pipeline' },
+    });
+    const headers = { authorization: `Bearer ${minted.json().token}` };
+    for (const more of [{ password: PASSWORD }, { admin: true }, { admin: true, service: true }]) {
+      const made = await call('POST', '/api/v2/users', {
+        headers,
+        body: { login: 'intruder', ...more },
+      });
+      expect(made.statusCode, JSON.stringify(more)).toBe(403);
+      expect(made.json()).toMatchObject({
+        error: 'session_needed',
+        message: expect.stringMatching(/a token may not/),
+      });
+    }
+    // People and service accounts are still added and changed by a pipeline.
+    const omar = await call('POST', '/api/v2/users', { headers, body: { login: 'omar' } });
+    expect(omar.statusCode).toBe(201);
+    const bot = await call('POST', '/api/v2/users', {
+      headers,
+      body: { login: 'bot', service: true, admin: false },
+    });
+    expect(bot.statusCode).toBe(201);
+    const change = (id: string, body: unknown, how: object = { headers }) =>
+      call('PATCH', `/api/v2/users/${id}`, { ...how, body });
+    expect((await change(omar.json().id, { admin: true })).statusCode).toBe(403);
+    expect((await change(omar.json().id, { name: 'Omar', admin: false })).statusCode).toBe(200);
+    // What is so already is no change; and on the pages it goes.
+    expect((await change(admin.id, { admin: true })).statusCode).toBe(200);
+    const up = await change(omar.json().id, { admin: true }, { cookie: admin.cookie });
+    expect(up.json()).toMatchObject({ admin: true });
+    // AFS-570: one who left is disabled by a pipeline, and enabled again on the pages only.
+    expect((await change(omar.json().id, { disabled: true })).statusCode).toBe(200);
+    const back = await change(omar.json().id, { disabled: false });
+    expect(back.statusCode).toBe(403);
+    expect(back.json()).toMatchObject({ error: 'session_needed' });
+    const seen = await call('GET', `/api/v2/users/${omar.json().id}`, { headers });
+    expect(seen.json()).toMatchObject({ admin: true, disabled: true });
+    // Without the right, and somebody who never had it.
+    const plain = await change(omar.json().id, { disabled: false, admin: false });
+    expect(plain.json()).toMatchObject({ admin: false, disabled: false });
+    expect((await change(bot.json().id, { disabled: true })).statusCode).toBe(200);
+    expect((await change(bot.json().id, { disabled: false })).statusCode).toBe(200);
   });
 
   it('an administrator adds, changes, disables and deletes people', async () => {

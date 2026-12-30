@@ -3,6 +3,7 @@
 // through the outbox like every notification (tries again, the delivery log), as channels whose
 // target is `<credential id>|<object>`: the address and token are read from the credential when
 // the message is sent, so neither is ever kept in the outbox.
+import { hideSaid } from '../secrets/said';
 import type { Channel, Message, Sent } from './channels';
 import { unreachable } from './channels';
 
@@ -84,7 +85,9 @@ export function netboxChannel(
       try {
         const said = JSON.parse(body) as Record<string, unknown>;
         why = short(
-          typeof said.detail === 'string' ? said.detail : JSON.stringify(said).slice(0, 200),
+          hideSaid(typeof said.detail === 'string' ? said.detail : JSON.stringify(said), [
+            cred.token,
+          ]),
           200,
         );
       } catch {}
@@ -145,7 +148,12 @@ export function zabbixChannel(
           return {
             ok: false,
             retry: false,
-            error: short(`Zabbix: ${said.error.message ?? ''} ${said.error.data ?? ''}`, 300),
+            error: short(
+              hideSaid(`Zabbix: ${said.error.message ?? ''} ${said.error.data ?? ''}`, [
+                cred.token,
+              ]),
+              300,
+            ),
           };
         return said.result
           ? { ok: true }
