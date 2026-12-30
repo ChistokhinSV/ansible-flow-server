@@ -456,7 +456,7 @@ export async function backup(
     };
     if (key?.text) await writeFile(join(meta, KEY_FILE), key.text, { mode: 0o600 });
     await writeFile(join(meta, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
-    await tar.create({ gzip: true, file: part, cwd: dir, portable: true, mode: 0o600 } as never, [
+    await tar.create({ gzip: true, file: part, cwd: dir, portable: true, mode: 0o600 }, [
       META,
       ...folders,
     ]);
@@ -489,14 +489,10 @@ export async function readManifest(file: string): Promise<Manifest> {
     file,
     maxReadSize: READ_BYTES,
     filter: (path: string) => path === `${META}/manifest.json`,
-    onReadEntry: (entry: { on(e: 'data', f: (b: Buffer) => void): void }) => {
-      const parts: Buffer[] = [];
-      entry.on('data', (b) => parts.push(b));
-      (entry as unknown as { on(e: 'end', f: () => void): void }).on('end', () => {
-        text = Buffer.concat(parts).toString('utf8');
-      });
+    onEntry: async (entry) => {
+      text = await entry.text();
     },
-  } as never);
+  });
   if (!text) throw new BackupError(`${file} is not a backup of Ansible Flow Server`);
   const manifest = JSON.parse(text) as Manifest;
   if (manifest.format !== 1)
@@ -637,7 +633,7 @@ async function unpackRepos(
       preservePaths: false,
       maxReadSize: READ_BYTES,
       filter: checkedFirst,
-    } as never);
+    });
     const repos = join(staging, 'repos');
     for (const folder of [repos, join(repos, 'deleted')])
       for (const e of (await entries(folder)) ?? [])
@@ -786,7 +782,7 @@ export async function restore(
       preservePaths: false,
       maxReadSize: READ_BYTES,
       filter: (path: string) => !checkedFirst(path),
-    } as never);
+    });
 
     // The schema of the rows, the rows, then this server's changes.
     const last = manifest.migrations.at(-1);
