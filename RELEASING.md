@@ -80,7 +80,8 @@ Going back to the release before (a candidate failed and staging must be as user
    version> @ansible-flow/node@… @ansible-flow/designer@… @ansible-flow/assets@…` (the designer
    candidate, or its release when only the server changed); `package.json` and `galaxy.yml` to
    `X.Y.Z-rc.N`; `just check`, `just test`. Commit, push the branch, tag `vX.Y.Z-rc.N` on it,
-   push the tag. Image and Release publish the candidate.
+   push the tag. Image and Release first run every check of CI on the tag, then publish the
+   candidate; when a check fails, nothing is published.
 4. **Deploy to staging** (above), and put the designer candidate into the tester's editors: in
    the designer's checkout `just try X.Y.Z-rc.N` (VS Code and Antigravity IDE), then **Developer:
    Reload Window**.
