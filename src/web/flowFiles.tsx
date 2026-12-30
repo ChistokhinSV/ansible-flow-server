@@ -138,7 +138,7 @@ export function NewFlowForm({
     name.trim() && !SLUG.test(key) ? 'A name with letters or digits is needed.' : undefined;
   const typedFileProblem = path !== undefined && path !== '' ? fileProblem(file, taken) : undefined;
   return (
-    <section className="panel sheet" aria-label="New flow">
+    <section className="panel sheet short" aria-label="New flow">
       <Form
         open
         submit="Make the flow"
@@ -252,7 +252,7 @@ export function FlowFileActions({
   return (
     <>
       {doing === 'copy' && (
-        <section className="panel sheet" aria-label="Copy the flow">
+        <section className="panel sheet short" aria-label="Copy the flow">
           <Form
             open
             submit="Make the copy"

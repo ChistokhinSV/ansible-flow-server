@@ -1,6 +1,6 @@
 // The audit log: who did what, newest first, filtered, a page at
 // a time, and taken away as CSV or JSON with the same filter.
-import { type FormEvent, Fragment, useEffect, useRef, useState } from 'react';
+import { type FormEvent, Fragment, useEffect, useId, useRef, useState } from 'react';
 import { auditActionWords, AUDIT_KINDS as OBJECTS } from '../server/audit/kinds';
 import type { AuditRef } from '../server/audit/refs';
 import { type AuditEntry, type AuditFilter, api, auditExport } from './api';
@@ -240,6 +240,7 @@ const EXPORTED =
 export function AuditPage() {
   const [choices, setChoices] = useState<Choices>(choicesInAddress);
   const filter = filterOf(choices);
+  const ids = useId();
   const [who, setWho] = useState(choices.who);
   const [from, setFrom] = useState(choices.since);
   const [to, setTo] = useState(choices.until);
@@ -329,9 +330,14 @@ export function AuditPage() {
           <input
             value={who}
             onChange={(e) => setWho(e.target.value)}
-            placeholder="login or name, or part of one"
+            placeholder="Login or name"
+            title="Part of a login or name finds it too"
+            aria-describedby={`${ids}-who`}
           />
         </label>
+        <span id={`${ids}-who`} className="sr-only">
+          Part of a login or name finds it too
+        </span>
         <label>
           About
           <select value={choices.about} onChange={(e) => set('about', e.target.value)}>

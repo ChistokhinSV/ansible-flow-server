@@ -214,7 +214,7 @@ export function TokensPanel({
         </Scroll>
       )}
       {add && adding && (
-        <section className="panel sheet" aria-label="Make a token">
+        <section className="panel sheet short" aria-label="Make a token">
           <Form
             submit="Make token"
             onCancel={() => {

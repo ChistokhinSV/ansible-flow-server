@@ -72,7 +72,7 @@ export function Workspaces({ me }: { me: User }) {
         )}
       </PageHead>
       {adding && (
-        <section className="panel sheet" aria-label="Add workspace">
+        <section className="panel sheet short" aria-label="Add workspace">
           <Form
             open
             submit="Add"
@@ -482,7 +482,7 @@ export function Workspace({
       </PageHead>
       <Loading state={space.error ? space : projects} />
       {adding && tab === '' && (
-        <section className="panel sheet" aria-label="Add project">
+        <section className="panel sheet short" aria-label="Add project">
           <Form
             open
             submit="Add"

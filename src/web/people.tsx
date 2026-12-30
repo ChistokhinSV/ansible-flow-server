@@ -347,7 +347,7 @@ export function PeoplePage({ tab }: { tab: 'people' | 'groups' }) {
         ]}
       />
       {open && tab === 'people' && (
-        <section className="panel sheet" aria-labelledby="add-person-head">
+        <section className="panel sheet short" aria-labelledby="add-person-head">
           {/* AFS-356 (R1E1-11): the form is named, on screen too. */}
           <h2 id="add-person-head">Add a person or service account</h2>
           <AddPerson
@@ -357,7 +357,7 @@ export function PeoplePage({ tab }: { tab: 'people' | 'groups' }) {
         </section>
       )}
       {open && tab === 'groups' && (
-        <section className="panel sheet" aria-labelledby="add-group-head">
+        <section className="panel sheet short" aria-labelledby="add-group-head">
           <h2 id="add-group-head">Add a group</h2>
           <AddGroup
             onCancel={cancel}

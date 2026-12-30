@@ -1585,7 +1585,7 @@ ul.plain {
   margin-left: auto;
   white-space: nowrap;
 }
-.file-actions label {
+.file-actions > label {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
@@ -2192,6 +2192,10 @@ textarea.code {
   background: var(--panel);
   border-radius: 14px;
   padding: 20px;
+}
+/* A short form of one column: its box ends where the form does (480px and the padding). */
+.panel.sheet.short {
+  max-width: 520px;
 }
 .panel + .panel.sheet,
 .panel.sheet + .panel {
@@ -3433,6 +3437,16 @@ td.act .actions {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
+  min-width: 0;
+  white-space: nowrap;
+}
+.inline-form > label > input {
+  min-width: 0;
+}
+@media (min-width: 641px) {
+  .inline-form > label > input {
+    width: 360px;
+  }
 }
 /* AFS-144: a tab is as wide open as closed (tab-label reserves the bold width). */
 .tab-label {
@@ -3557,6 +3571,25 @@ ul.found > li {
   .flow-head .page-head > .actions {
     flex: none;
     flex-wrap: nowrap;
+  }
+  /* A button's words stay on one line: the title gives up its room first. */
+  .flow-head .page-head > .actions :is(button, a.button):not(.more-menu-list *, .draft-line *) {
+    flex: none;
+    white-space: nowrap;
+  }
+}
+/* Editing beside the menu on a small laptop: the buttons closer in, so a title is still read. */
+@media (min-width: 641px) and (max-width: 1100px) {
+  .flow-head .page-head > .actions:has(.draft-line) {
+    flex-grow: 0;
+    flex-basis: auto;
+    min-width: min-content;
+  }
+  .flow-head
+    .page-head
+    > .actions:has(.draft-line)
+    :is(button, a.button):not(.more-menu-list *, .draft-line *) {
+    padding-inline: 6px;
   }
 }
 /* ===== end AFS-142 / AFS-144 ===== */
@@ -7480,6 +7513,14 @@ pre.inv-text {
   min-height: 28px;
   font-size: 13px;
 }
+/* The field and the buttons beside it are one height (on a phone they stack). */
+@media (min-width: 641px) {
+  .inv-head :is(input, select),
+  .inv-head .inv-adds button {
+    height: 30px;
+    padding-block: 0;
+  }
+}
 .inv-chips .chip {
   min-height: 24px;
   padding: 0 8px;
@@ -7876,6 +7917,13 @@ button.awx-step.done:hover {
   gap: 12px;
   font-size: 13px;
   min-width: 0;
+}
+/* Its two buttons end where its few fields do, and are as tall as Test beside them. */
+.awx-connect {
+  max-width: 552px;
+}
+.awx-connect :is(.awx-row select, .awx-buttons :is(button, a.button)) {
+  min-height: 40px;
 }
 .awx-choice {
   display: flex;
@@ -9446,6 +9494,10 @@ button[data-run-stop]:hover:not([aria-disabled="true"]),
 .access-rules {
   margin-top: var(--group);
 }
+/* Two fields: a branch's name, and the words to find. */
+.history-filters {
+  max-width: 44rem;
+}
 /* One choice alone is not as wide as the page. */
 .filter-grid > label:only-child {
   flex: 0 1 14rem;
@@ -9497,14 +9549,15 @@ button[data-run-stop]:hover:not([aria-disabled="true"]),
   }
 }
 /* A flow's line of facts: what opens something reads as a link, in the size of the line. */
-.flow-line :is(a, summary).button {
+.flow-line :is(a.button, summary.button, button[data-operations], [data-check-flow]) {
   min-height: 0;
   padding: 0;
+  border-radius: 0;
   background: none;
   color: var(--link);
   font: inherit;
 }
-.flow-line :is(a, summary).button:hover {
+.flow-line :is(a.button, summary.button, button[data-operations], [data-check-flow]):hover {
   background: none;
   color: var(--link-hover);
   text-decoration: underline;
