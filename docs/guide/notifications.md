@@ -44,7 +44,9 @@ operation's page says which of its recipients is gone; it can still be changed a
   `text` line plus `event`, `at`, `server`, `run` (with its `operation`, by name, when it came from
   one) and `approval` (for a waiting approval with its `message` or `intent`, its `hosts`, and the
   [summary](approvals.md#the-summary-a-flow-computes)
-  the flow computed, as text). Every delivery sends:
+  the flow computed, as text). What people typed shows in a chat as they typed it, never as a link
+  or a call to the channel: in `text`, `&`, `<` and `>` are written as `&amp;`, `&lt;` and `&gt;`. A
+  program reads the other fields, which hold the values as they are. Every delivery sends:
   - `X-AFS-Event` (event type, e.g. `approval.waiting`),
   - `X-AFS-Delivery` (unique delivery ID),
   - `X-AFS-Timestamp` (timestamp needed to verify the signature), and
