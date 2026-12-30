@@ -75,6 +75,30 @@ empty):
 - **Archives**: `.zip` or `.tar.gz` (up to 5,000 files and `AFS_ARCHIVE_MAX_MB`, default `50` MB;
   paths outside the project, symlinks and `.git` folders are refused).
 
+### Moving a hosted project to an external repository
+
+A project that started on this server can move to your Git host later and stay the same project: its
+key, Git address on this server, operations, schedules, runs and settings do not change.
+
+1. Make a **new, empty repository** at your Git host, without a README or a licence file.
+2. Add a [credential](credentials.md) that may push to it to the workspace, if it needs one.
+3. On **Settings › Move to an external repository**, give the address and the credential, and press
+   **Push and move…**. This needs [**Manage**](people-and-sign-in.md) on the workspace.
+
+The server pushes every branch in one go, reads them back, and only then follows the new repository:
+from there on the project is a mirrored one, looked at every 300 seconds, and what is saved or pushed
+through the server goes to your Git host.
+
+- **A repository with other content is refused**, naming the branches. Nothing is ever overwritten
+  there. Branches that are already there at the same commit are fine, so a move that was cut short
+  can be tried again.
+- **When something fails**, the project stays on this server and works as before. The reason is shown
+  at the form.
+- **A copy of the repository** as it was hosted is kept under `data/repos/deleted`.
+- **Check first** that your Git host lets the credential push to every branch: later saves are refused
+  where a rule protects a branch.
+- There is no way back to a hosted project yet.
+
 ### Keeping an external repository in sync
 
 External projects sync when added, on demand (**Look at the source now**, `rw`), every

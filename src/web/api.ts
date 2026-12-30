@@ -622,6 +622,9 @@ export const api = {
       acceptLostCommits?: boolean;
     },
   ) => call<Project>('PATCH', `/projects/${id}`, input),
+  /** AFS-526: pushes a hosted project's branches to an external repository, its source from then on. */
+  moveToSource: (id: string, input: { gitUrl: string; gitCredential?: string }) =>
+    call<Project>('POST', `/projects/${id}/move-to-source`, input),
   /** AFS-568: commits the project's source no longer has, the newest first. */
   lostCommits: (id: string) =>
     call<(CommitsLost & { waits?: LostWaits })[]>('GET', `/projects/${id}/lost-commits`),

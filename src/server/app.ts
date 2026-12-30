@@ -295,6 +295,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       library,
       vars,
       ...(deps.masterKey ? { masterKey: deps.masterKey } : {}),
+      get publicUrl() {
+        return deps.publicUrl;
+      },
     });
     // AFS-78: the project's files in the pages.
     const { notifier: teller } = deps;

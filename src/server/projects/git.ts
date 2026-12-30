@@ -305,6 +305,8 @@ export function gitUrlProblem(url: string, allowLocal: boolean): string | undefi
 export { refProblem };
 
 const COMMIT = /^[0-9a-f]{40}$/;
+/** AFS-526: a whole repository's first push, as long as one a client makes (gitHttp.ts). */
+const PUSH_ALL_TIMEOUT_MS = 600_000;
 /** AFS-510: a folder a commit's files are read in. */
 export const INSIDE = 'inside-';
 
@@ -1261,6 +1263,35 @@ export class Git {
       });
     else
       await this.run(['update-ref', '-d', ref, old as string], { cwd, timeoutMs: READ_TIMEOUT_MS });
+  }
+
+  /**
+   * AFS-526: pushes branches to a repository that has none of these names, all or none. The lease
+   * says "not there": a branch somebody made there meanwhile refuses the push and is not touched.
+   */
+  async pushNew(
+    projectId: string,
+    url: string,
+    branches: ReadonlyMap<string, string>,
+    auth?: GitAuth,
+  ): Promise<void> {
+    const problem = gitUrlProblem(url, this.options.allowLocal);
+    if (problem) throw new GitError(problem);
+    const refs = [...branches].map(([branch, commit]) => [`refs/heads/${branch}`, commit]);
+    await this.withSource(url, auth, (env, at) =>
+      this.run(
+        [
+          'push',
+          '--quiet',
+          '--atomic',
+          ...refs.map(([ref]) => `--force-with-lease=${ref}:`),
+          '--',
+          at,
+          ...refs.map(([ref, commit]) => `${commit}:${ref}`),
+        ],
+        { cwd: this.mirror(projectId), timeoutMs: PUSH_ALL_TIMEOUT_MS, env },
+      ),
+    );
   }
 
   /** Every branch of the mirror with the commit it is at. */
@@ -2358,10 +2389,36 @@ export class Git {
   async retire(projectId: string): Promise<string | undefined> {
     const dir = this.mirror(projectId);
     if (!existsSync(dir)) return undefined;
-    const aside = join(this.options.reposDir, 'deleted');
-    mkdirSync(aside, { recursive: true });
-    const to = join(aside, `${projectId}-${new Date().toISOString().replace(/[:.]/g, '-')}.git`);
+    const to = this.asidePath(projectId);
     await rename(dir, to);
     return to;
+  }
+
+  private asidePath(projectId: string): string {
+    const aside = join(this.options.reposDir, 'deleted');
+    mkdirSync(aside, { recursive: true });
+    return join(aside, `${projectId}-${new Date().toISOString().replace(/[:.]/g, '-')}.git`);
+  }
+
+  /**
+   * AFS-526: a copy of a project's branches put where `retire` puts a repository, for one that is
+   * no longer the only copy and follows a source from now on. Its objects are linked, not copied,
+   * where the file system can. Resolves with where it is.
+   */
+  async copyAside(projectId: string): Promise<string> {
+    const to = this.asidePath(projectId);
+    // Under its own name only when it is whole: a backup takes what ends in .git.
+    const part = `${to}.part`;
+    try {
+      await this.run(['clone', '--mirror', '--quiet', '--', this.mirror(projectId), part], {
+        timeoutMs: FETCH_TIMEOUT_MS,
+        env: { GIT_ALLOW_PROTOCOL: 'file' },
+      });
+      await rename(part, to);
+      return to;
+    } catch (e) {
+      await rm(part, { recursive: true, force: true });
+      throw e;
+    }
   }
 }
