@@ -21,7 +21,7 @@ import {
   readdirSync,
   readFileSync,
 } from 'node:fs';
-import { mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { link, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pipeline } from 'node:stream/promises';
@@ -463,9 +463,17 @@ export async function backup(
     // On the disk before it is called written.
     const written = await open(part, 'r+');
     await written.sync().finally(() => written.close());
-    // Another backup to the same file may have been quicker.
-    taken();
-    await rename(part, file);
+    // Another backup to the same file may have been quicker: a link is refused when the name is
+    // taken, where a rename would put this one in its place.
+    await link(part, file).then(
+      () => rm(part as string, { force: true }).catch(() => undefined),
+      async (e: NodeJS.ErrnoException) => {
+        taken();
+        // The file system there knows no links (a share, a USB disk).
+        if (e.code === 'EEXIST') throw e;
+        await rename(part as string, file);
+      },
+    );
     return { file, manifest };
   } catch (e) {
     // AFS-499: what was written of it is no backup, and would be in the way of the next one.
