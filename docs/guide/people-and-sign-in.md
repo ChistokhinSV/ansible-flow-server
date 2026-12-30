@@ -93,7 +93,7 @@ Code extension, scripts and [MCP agents](api-and-mcp.md#agents-mcp) authenticate
   change passwords. An administrator's token adds users and service accounts, but not with a password,
   and makes nobody an administrator. Those require an interactive session.
 - **Scoping options**: restrict a token to **one workspace** (`403 out_of_scope` outside it; the lists of
-  runs, approvals, the queue, the inbox and search give that workspace's only), mark it
+  workspaces, runs, approvals, the queue, the inbox and search give that workspace's only), mark it
   **read-only** (`403 read_only_token` on writes), or explicitly opt in to **MCP approvals**
   (`mcpApprovals`) or **MCP run control / debugging** (`mcpRunControl`).
 
