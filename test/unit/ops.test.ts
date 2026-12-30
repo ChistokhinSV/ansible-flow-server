@@ -259,7 +259,7 @@ describe('backup and restore', () => {
     expect(existsSync(file)).toBe(true);
   });
 
-  it('CR-S1: refuses a database no server has used, and does not make one', async () => {
+  it('AFS-567: refuses a database no server has used, and does not make one', async () => {
     const dir = join(root, 'never');
     const file = join(root, 'never.tar.gz');
     const none = /^No backup was made: there is no database of a server/;

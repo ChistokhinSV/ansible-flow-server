@@ -670,7 +670,7 @@ describe('inventories not named like one (AFS-308)', () => {
   });
 });
 
-describe('ansible.cfg with several inventories (R2T5-3)', () => {
+describe('ansible.cfg with several inventories (AFS-569)', () => {
   it('shows them together first, as a run reads them, and changes the file a thing is in', async () => {
     const made = (
       await call(dana, 'POST', '/api/v2/workspaces/net/projects', {

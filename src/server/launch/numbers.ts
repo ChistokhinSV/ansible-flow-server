@@ -1,4 +1,4 @@
-// R3T1-2: numbers as Ansible has them. JavaScript has no 17.0 and no whole number of 18 digits, so a
+// AFD-560: numbers as Ansible has them. JavaScript has no 17.0 and no whole number of 18 digits, so a
 // version or a serial number read and written again was another one, and a device got it. Such a
 // number is kept as its own text behind a mark: a plain text, that a database, a worker and a copy
 // leave alone. The designer keeps them the same way, so what either has kept the other reads.

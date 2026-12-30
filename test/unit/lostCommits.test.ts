@@ -1,4 +1,4 @@
-// R6T7-3: a project's source that no longer has commits it had (its server put back to an older
+// AFS-568: a project's source that no longer has commits it had (its server put back to an older
 // copy, a forced push, another address whose copy is behind): told, kept and brought back; real
 // runs that nobody starts by hand wait until somebody has read it; an ordinary rebase or merge of a
 // side branch is nobody's loss. On SQLite, and PostgreSQL when AFS_TEST_POSTGRES_URL is set.
@@ -283,7 +283,7 @@ for (const [name, config] of databases) {
         commits: [{ commit: fix, subject: 'Night fix', author: 'Dana Whitfield', savedBy: 'rita' }],
         runs: { project: true },
       });
-      // R7T-2: who may release it (sam by a group), once each; not an operator, nor who edits one flow.
+      // AFS-568: who may release it (sam by a group), once each; not an operator, nor who edits one flow.
       expect((await inbox('rita'))[0]).toMatchObject({
         title: 'Edge: 1 commit that main had is gone from the source',
         commitsLost: { id: one?.id },
@@ -348,7 +348,7 @@ for (const [name, config] of databases) {
       expect((await launch('omar', { mode: 'real', expect: checked.expect })).statusCode).toBe(201);
       await db().deleteFrom('run').execute();
 
-      // R7T-3: its published form says so too when it follows the branch, not at a commit of its own.
+      // AFS-568: its published form says so too when it follows the branch, not at a commit of its own.
       const publish = (body: object) =>
         call('rita', 'PUT', `/operations/${operation}/publication`, {
           title: 'Time servers',

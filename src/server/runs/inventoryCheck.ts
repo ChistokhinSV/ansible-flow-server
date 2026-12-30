@@ -1,4 +1,4 @@
-// R2T6-1: Ansible only warns when it cannot read an inventory to its end: it keeps what came before
+// AFS-569: Ansible only warns when it cannot read an inventory to its end: it keeps what came before
 // the mistake, leaves the rest out and ends with success, so a run said "it went well" and the
 // devices after the mistake were not in it. So the server's own callback, beside the designer's,
 // refuses such a run before its first play, and says which of the devices it was started for are not
@@ -13,14 +13,14 @@ import { hostNames, patternWords } from '../launch/hostNames';
 import { CONTROLLERS, type Run } from './queue';
 
 /**
- * The file of a run's folder with the names it was started for. R6T5-1: never the designer's name
+ * The file of a run's folder with the names it was started for. AFS-571: never the designer's name
  * for it (wanted.json) nor its AFD_WANTED: its runner writes the run's targets there as they are,
  * and a pattern (`edge:!sw-edge-01`) then counted as a device the inventory does not have.
  */
 export const WANTED_FILE = 'afs-wanted.json';
 /** What the server's own check says is an event of its own: the designer's says less of the names. */
 const NAMES_EVENT = 'afs_inventory';
-/** CR-S7: and the one with the counts its inputs are held to (AtMost). */
+/** AFS-573: and the one with the counts its inputs are held to (AtMost). */
 export const AT_MOST_FILE = 'at-most.json';
 
 /** Python of the image's Ansible. It needs no enabling: it works beside the project's callbacks. */
@@ -390,7 +390,7 @@ export interface NamesSaid {
   missing: string[];
   /** Those the run then added itself (add_host, group_by): Ansible warns of these too as it starts. */
   added: string[];
-  /** R4T2-1: the groups that are there and have no host: nothing to do there, and nothing amiss. */
+  /** AFS-569: the groups that are there and have no host: nothing to do there, and nothing amiss. */
   empty: string[];
   /** It looked: whatever it does not name is in the inventory Ansible read. */
   checked: boolean;
@@ -433,7 +433,7 @@ export const missingWords = (names: readonly string[]): string =>
 export const emptyWords = (names: readonly string[]): string =>
   `No hosts in the ${names.length === 1 ? 'group' : 'groups'} ${some(names)}, so nothing ran there`;
 
-/** The words for names the server read as devices and Ansible did not: no failure (R3T2-1). */
+/** The words for names the server read as devices and Ansible did not: no failure (AFS-569). */
 export const onlyReadWords = (names: readonly string[]): string =>
   `Read as devices by the server and not by Ansible, so nothing ran there: ${some(names)}. A file beside the inventory that is no inventory is often why`;
 
@@ -453,7 +453,7 @@ export interface Wanted {
   /** What was asked for by name: that the inventory lacks one is a run that did not do its work. */
   names: string[];
   /**
-   * R3T2-1: more devices the server read of the inventory for those names (all, the hosts of a
+   * AFS-569: more devices the server read of the inventory for those names (all, the hosts of a
    * group). Its reading is not Ansible's: it took the words of a README for hosts. That Ansible has
    * none of a name here is said in the output, and is no failure.
    */

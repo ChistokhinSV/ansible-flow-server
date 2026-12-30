@@ -1,4 +1,4 @@
-// R2T2-5: a file of the commit that was not read is not the same as no file: a device scope names it
+// AFS-573: a file of the commit that was not read is not the same as no file: a device scope names it
 // and refuses. The commit is made of plumbing, so a link is one on every system.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -56,7 +56,7 @@ beforeAll(() => {
 });
 
 describe('the variables of an inventory, for a device scope', () => {
-  it('a host is the one Ansible names, with a port or in quotes too (R2T5-4)', async () => {
+  it('a host is the one Ansible names, with a port or in quotes too (AFS-569)', async () => {
     const ini = '[edge]\nlocalhost:22 ansible_host=192.0.2.7\n"fw-01" ansible_host=192.0.2.8\n';
     const yaml = 'edge:\n  hosts:\n    "[::1]:22": { ansible_host: 192.0.2.9 }\n';
     const { project, commit, tree } = await commitOf({ 'inv/a': ini, 'inv/b.yml': yaml });
@@ -71,7 +71,7 @@ describe('the variables of an inventory, for a device scope', () => {
     expect(defs.ansible_host?.map((d) => d.scope.host)).toEqual(['localhost', 'fw-01', '::1']);
   });
 
-  it('an INI value is read with its escapes too, as Ansible reads it (R6T2-2)', async () => {
+  it('an INI value is read with its escapes too, as Ansible reads it (AFS-573)', async () => {
     const quoted = `alt="{{ '\\\\'' ~ ip ~ '\\\\'' }}"`;
     const { project, commit, tree } = await commitOf({
       'hosts.ini': `${INI}[edge:vars]\n${quoted}\nhex="\\x7b{ ip }}"\n`,
@@ -105,7 +105,7 @@ describe('the variables of an inventory, for a device scope', () => {
     expect(Object.keys(got.defs)).toEqual(expect.arrayContaining(['ansible_user', 'site', 'mtu']));
   });
 
-  it('reads those beside a playbook, and beside a role when ansible.cfg says so (R4T2-2)', async () => {
+  it('reads those beside a playbook, and beside a role when ansible.cfg says so (AFS-573)', async () => {
     const files = {
       'hosts.ini': `${INI}\n[site:children]\nedge\n\n[site:vars]\ntz=utc\n`,
       'pb/group_vars/edge.yml': 'a: 1\n',
@@ -148,7 +148,7 @@ describe('the variables of an inventory, for a device scope', () => {
     ]);
   });
 
-  it('follows a link inside the repository, wherever it stands in the path (R3T2-3)', async () => {
+  it('follows a link inside the repository, wherever it stands in the path (AFS-573)', async () => {
     const evil = "ansible_host: '{{ where }}'\n";
     const prod = 'inventories/prod';
     for (const files of [

@@ -114,11 +114,11 @@ export class WorkHold {
   }
 
   /**
-   * R4T3-1: why this server may not change a repository now, for whoever asked; undefined: it may.
+   * AFS-568: why this server may not change a repository now, for whoever asked; undefined: it may.
    * The commit would be in this server's folder only, and the database would name it to the server
    * that has the work. The database is asked, not `holds`: a machine that slept or was cut off
    * finds out here, before the change. It counts as this server's look, so another one waits anew.
-   * R5T4-1: `unknown` is no answer about whose the work is: never taken for "another server's".
+   * AFS-568: `unknown` is no answer about whose the work is: never taken for "another server's".
    */
   async notChanging(): Promise<string | { unknown: string } | undefined> {
     const unknown = {

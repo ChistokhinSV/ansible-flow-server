@@ -29,7 +29,7 @@ const run = (over: Partial<RunRecord>): RunRecord => ({
   ...over,
 });
 
-describe('R6T6-6: a run of another version of the flow', () => {
+describe('AFS-575: a run of another version of the flow', () => {
   const step = (over: object = {}) => ({
     id: '01J00000000000000000000001',
     key: 'banner',
@@ -137,7 +137,7 @@ describe('the runs of a flow on the canvas', () => {
 
 // AFS-293: a debug run had a pause point at Backup config added on its page; the flow's page that
 // showed the same run said "No pause point". Both now show the run's points while it goes.
-describe('what a page sends to a step-by-step run (R1T7-1)', () => {
+describe('what a page sends to a step-by-step run (AFD-559)', () => {
   it('names the pause on screen for Step, Continue and Retry, and sends none without it', () => {
     for (const command of ['step', 'continue', 'retry'] as const) {
       expect(stepAsk(command, 'p-1')).toEqual({ command, pause: 'p-1' });

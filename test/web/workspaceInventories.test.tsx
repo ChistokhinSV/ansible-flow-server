@@ -118,7 +118,7 @@ describe('the YAML of a workspace inventory', () => {
     expect(button('Save as a new version').disabled).toBe(true);
     fireEvent.click(button('Go on from version 4 with my text'));
     expect(area().value).toBe(MINE);
-    // R6T6-2: the server hears what the text was begun from, and its words are shown.
+    // AFS-569: the server hears what the text was begun from, and its words are shown.
     fireEvent.click(button('Check'));
     expect(await screen.findByText(/Remove host fw-02: this undoes/)).toBeTruthy();
     expect(checked).toEqual([{ base: 4, begun: 3 }]);
@@ -153,7 +153,7 @@ describe('the YAML of a workspace inventory', () => {
       `${MINE}      token: fictional-one\n`,
       `${MINE}      token: (hidden)\n`,
     ],
-  ])('R6T6-3: %s, saved with its answer lost: it says it is saved', async (_n, mine, shown) => {
+  ])('AFS-575: %s, saved with its answer lost: it says it is saved', async (_n, mine, shown) => {
     await open();
     fireEvent.change(area(), { target: { value: mine } });
     version = 4;

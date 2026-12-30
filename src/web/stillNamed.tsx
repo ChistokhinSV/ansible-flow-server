@@ -1,4 +1,4 @@
-// R6T7-7: what still uses a name that a change of an inventory takes away, with where to change it.
+// AFS-569: what still uses a name that a change of an inventory takes away, with where to change it.
 import { Fragment } from 'react';
 import type { NamedBy, StillNamed as Still } from '../server/inventory/stillNamedTypes';
 import { Link } from './router';

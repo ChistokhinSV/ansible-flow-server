@@ -73,7 +73,7 @@ describe('AFS-410: what will happen', () => {
     expect(happensOf(flow(step('collect', { kind: 'script', params: {} }))).contact).toBe('yes');
   });
 
-  it('R5T8-9: a step that changes devices in a check is not also said to be unknown', () => {
+  it('AFS-575: a step that changes devices in a check is not also said to be unknown', () => {
     const said = happensOf(
       flow(
         step('verify', {

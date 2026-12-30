@@ -1,4 +1,4 @@
-// R4T4-1: a source that redirects. A project's credential goes to the origin of the project's
+// AFS-574: a source that redirects. A project's credential goes to the origin of the project's
 // address and to no other, whatever the source answers; a redirect on the same origin (a renamed
 // repository, an address typed without .git) goes on working. Real git against real servers that
 // write down who was sent a sign-in.

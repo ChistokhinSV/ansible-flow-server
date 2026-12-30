@@ -111,7 +111,7 @@ export async function branchHead(
   const name = branch?.trim() || project.gitRef;
   const problem = refProblem(name);
   if (problem) throw new FilesRefused('invalid', problem);
-  // R4T3-3: a repository that is there and cannot be read is no empty project.
+  // AFS-568: a repository that is there and cannot be read is no empty project.
   const refs = deps.git.isThere(project.id)
     ? await deps.git.refs(project.id)
     : new Map<string, string>();
@@ -331,7 +331,7 @@ export async function saveFiles(
     throw new FilesRefused('invalid', `More than ${MAX_CHANGES} changes in one save`);
   return deps.sync.changing(project.id, async () => {
     // A project with a source: where its branch is now, so nothing is pushed over.
-    // R5T4-1: a hosted one: runs follow its branch before "unchanged" is said of it.
+    // AFS-568: a hosted one: runs follow its branch before "unchanged" is said of it.
     if (project.gitUrl) await deps.sync.refresh(project.id);
     else await deps.sync.leveled(project.id);
     const head = await branchHead(deps, project, input.branch);

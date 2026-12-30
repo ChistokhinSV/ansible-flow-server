@@ -342,7 +342,7 @@ describe('a run of a flow with an approval', () => {
 
   it.each([
     ['data-guard', 'fw-01', 'fw-01,localhost', undefined],
-    // R6T5-4: a limit that leaves a device out keeps localhost in, and Ansible is asked whether it did.
+    // AFS-571: a limit that leaves a device out keeps localhost in, and Ansible is asked whether it did.
     ['data-guard-not', 'all:!sw-01', "'all,!sw-01,localhost'", 'all,!sw-01,localhost'],
   ])(
     'AFS-466: asks before Ansible starts whether the localhost it adds is a device, and says why it did not start (%s)',
@@ -378,7 +378,7 @@ describe('a run of a flow with an approval', () => {
       expect((await queue.get(run.id))?.error).toBe(why);
     },
   );
-  it('R6T5-4: is refused at the check with a limit that cannot keep the controller in', async () => {
+  it('AFS-571: is refused at the check with a limit that cannot keep the controller in', async () => {
     const c = (await new LaunchConfigs(database.db, git).get(config)) as NonNullable<
       Awaited<ReturnType<LaunchConfigs['get']>>
     >;
@@ -398,7 +398,7 @@ describe('a run of a flow with an approval', () => {
       expect((await check(request as never)).ok, JSON.stringify(request)).toBe(true);
   });
 
-  it('says which hosts did not get to it, where they fell out and why (R3T6-4)', async () => {
+  it('says which hosts did not get to it, where they fell out and why (AFS-571)', async () => {
     const ex = executor(join(root, 'data-nothere'));
     const run = await launch();
     await ex.start();
@@ -547,7 +547,7 @@ describe('a run of a flow with an approval', () => {
     });
   });
 
-  it('asks nobody when a waiting device has a masked name: nothing runs on made-up devices (R2T1-1)', async () => {
+  it('asks nobody when a waiting device has a masked name: nothing runs on made-up devices (AFD-557)', async () => {
     const masked = { ...carried, afd_hostsets: { flow_gate_waiting: ['********-edge-01'] } };
     ran.length = 0;
     const ex = executor(join(root, 'data-masked'));
@@ -686,7 +686,7 @@ describe('a run of a flow with an approval', () => {
 
   it('waits across a restart; a gate whose time ran out times out, through the timeout port', async () => {
     ran.length = 0;
-    // R3T1-2: what the first part made, as Python writes it.
+    // AFD-560: what the first part made, as Python writes it.
     const raw = (JSON as unknown as { rawJSON(text: string): unknown }).rawJSON;
     const facts = { version: raw('17.0'), id: raw('664280945037056789') };
     startsWith = { ...carried, afd_carried: { 'fw-edge-01': facts } };
@@ -716,7 +716,7 @@ describe('a run of a flow with an approval', () => {
       status: 'timed out',
       by: 'the server',
     });
-    // R4T6-16: as every other decision, in the audit log.
+    // AFS-570: as every other decision, in the audit log.
     expect(
       (await listAudit(database.db, { action: 'approval.time-out' })).entries.map((e) => [
         e.object.id,
@@ -1501,7 +1501,7 @@ describe('a database that is away around an approval', () => {
     (await gatesOf(database.db, run)).map((g) => ({ status: g.status, title: g.node.title }));
   const dir = (name: string) => join(root, `away-${name}`);
 
-  it('opens the approval once it is back: the part that ran is neither failed nor run again (R2T3-3)', async () => {
+  it('opens the approval once it is back: the part that ran is neither failed nor run again (AFS-567)', async () => {
     const run = await launch();
     const ex = executor(dir('open'));
     const back = await away('insert on run_gate');
@@ -1522,7 +1522,7 @@ describe('a database that is away around an approval', () => {
     expect(Object.values(kept.approvals ?? {}).map((a) => a.status)).toEqual(['waiting']);
   });
 
-  it('opens one approval, and asks its people once, when the answer to it was lost (R2T3-3)', async () => {
+  it('opens one approval, and asks its people once, when the answer to it was lost (AFS-567)', async () => {
     const run = await launch();
     const asked: string[] = [];
     const ex = executor(dir('answer'));
@@ -1547,7 +1547,7 @@ describe('a database that is away around an approval', () => {
     expect((await queue.get(run.id))?.state).toBe('waiting');
   });
 
-  it('ends as stopped, asking nobody, when a stop came as it was away (R2T3-3)', async () => {
+  it('ends as stopped, asking nobody, when a stop came as it was away (AFS-567)', async () => {
     const run = await launch();
     const ex = executor(dir('stop'), undefined, { heartbeatMs: 60_000 });
     const back = await away('insert on run_gate');
@@ -1567,7 +1567,7 @@ describe('a database that is away around an approval', () => {
     expect(ran).toHaveLength(1);
   });
 
-  it('says what ran and what did not when the server stops as it waits for it (R2T3-3)', async () => {
+  it('says what ran and what did not when the server stops as it waits for it (AFS-567)', async () => {
     const run = await launch();
     const ex = executor(dir('shutdown'));
     const back = await away('insert on run_gate');
@@ -1600,7 +1600,7 @@ describe('a database that is away around an approval', () => {
     expect(said.statusCode).toBe(200);
   };
 
-  it('goes on after the approval when it was away for a moment (R2T3-7)', async () => {
+  it('goes on after the approval when it was away for a moment (AFS-567)', async () => {
     const { run, ex } = await approved('goes-on');
     const back = await away('insert on api_token', 'new.run_id is not null');
     try {
@@ -1616,7 +1616,7 @@ describe('a database that is away around an approval', () => {
     expect(ran).toHaveLength(2);
   });
 
-  it('never says that nothing ran when the part before the approval did (R2T3-7)', async () => {
+  it('never says that nothing ran when the part before the approval did (AFS-567)', async () => {
     const { run, ex } = await approved('later', { prepareWaitMs: 60 });
     const back = await away('insert on api_token', 'new.run_id is not null');
     try {
@@ -1632,7 +1632,7 @@ describe('a database that is away around an approval', () => {
     expect(ran).toHaveLength(1);
   });
 
-  it('gives the part after the approval the image the part before ran in (R2T3-6)', async () => {
+  it('gives the part after the approval the image the part before ran in (AFS-571)', async () => {
     const registry = await createCredential(database.db, key, project.workspace, {
       name: 'team registry',
       kind: 'registry',

@@ -445,7 +445,7 @@ export function RunAgainMenu({
   const sets = offer?.sets;
   const bad = sets?.notOk.length ?? 0;
   // AFS-438: a server that says why each host is offered: hosts are picked by reason.
-  // R7S-2: who may run only its failed hosts again is not offered what the flow handled.
+  // AFS-570: who may run only its failed hosts again is not offered what the flow handled.
   const reasons = offer?.reasons?.filter(
     (r) => r.code !== 'handled' || offer.may?.again !== false || !offer.may.failed,
   );
@@ -499,7 +499,7 @@ export function RunAgainMenu({
     debug: true,
   };
   const showChange = !!change && may.change;
-  // R7S-2: some may run only its failed hosts again: then those are offered also when all failed.
+  // AFS-570: some may run only its failed hosts again: then those are offered also when all failed.
   const mayFailed = may.again || !!may.failed;
   const rest = may.again ? (sets?.total ?? Number.POSITIVE_INFINITY) : Number.POSITIVE_INFINITY;
   // AFS-309: when no host went well, Only the N hosts is Run again: not offered twice.

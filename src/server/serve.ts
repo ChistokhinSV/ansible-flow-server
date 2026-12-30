@@ -994,7 +994,7 @@ async function startHeld(
       );
     };
     const prune = () => atLeisure(async () => pruneAll());
-    // R5T7-6: repositories grow by some small files a save.
+    // AFS-568: repositories grow by some small files a save.
     packer = projects && new Packer(git, projects, log);
     let packing: Promise<unknown> | undefined;
     const pack = () => {

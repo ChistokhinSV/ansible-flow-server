@@ -251,7 +251,7 @@ describe('execution environments', () => {
     vi.restoreAllMocks();
   });
 
-  it('an image named only: the first pull has none before it, and Delete leaves the image (R4T6-7)', async () => {
+  it('an image named only: the first pull has none before it, and Delete leaves the image (AFS-575)', async () => {
     const image = 'quay.io/example/ee:1';
     const pulling = { ...env.latest, state: 'building', image: undefined, endedAt: undefined };
     routes = {

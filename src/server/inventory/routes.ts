@@ -180,7 +180,7 @@ export function registerInventory(app: FastifyInstance, deps: InventoryRouteDeps
           after.apply(planned.plan);
           return modelOf(after, inventory);
         };
-        // R6T7-7: what still uses a name this change takes away. Never a reason to fail.
+        // AFS-569: what still uses a name this change takes away. Never a reason to fail.
         const names = async (after: () => ReturnType<typeof modelAfter>) => {
           if (planned.created || !takesNames(ops)) return {};
           try {

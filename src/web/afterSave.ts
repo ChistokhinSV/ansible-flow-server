@@ -1,5 +1,5 @@
 // What a save leaves behind, in words: the published operations that go on with an older commit
-// (R3T6-14, R6T7-6), and the values kept for inputs a flow no longer has (R6T7-4).
+// (AFS-575), and the values kept for inputs a flow no longer has (AFS-571).
 import type { KeptUnused } from '../server/actions/afterSave';
 
 /** AFS-186: "A", "A and B", "A, B and C". */

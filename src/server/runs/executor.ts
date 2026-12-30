@@ -1326,7 +1326,7 @@ export class Executor implements Stepper {
      */
     let endedIn: string | undefined;
     let cutOff = false;
-    /** R3T2-8: Ansible began a play and gave up before a task started on any device. */
+    /** AFS-571: Ansible began a play and gave up before a task started on any device. */
     let noTask = false;
     /** AFS-464: this program stopped before the engine said that the container ended. */
     let left = false;
@@ -1397,13 +1397,13 @@ export class Executor implements Stepper {
     let unrecorded: string | undefined;
     // AFS-147: targets Ansible ignored because the inventory does not have them.
     const skipped = new Set<string>();
-    /** R2T6-1: the names the run is started for, and those of them Ansible's inventory lacked. */
+    /** AFS-569: the names the run is started for, and those of them Ansible's inventory lacked. */
     let wanted: Wanted = { names: [], read: [] };
     let lacking: string[] = [];
     const added = new Set<string>();
-    /** R3T2-1: devices only the server read in the inventory. */
+    /** AFS-569: devices only the server read in the inventory. */
     let onlyRead: string[] = [];
-    /** R4T2-1: groups the run was for that have no host. */
+    /** AFS-569: groups the run was for that have no host. */
     const emptyGroups = new Set<string>();
     const noHosts = () =>
       noHostWhy({
@@ -1481,7 +1481,7 @@ export class Executor implements Stepper {
         return;
       }
       await addMissing();
-      // R2T6-1: a device the run was for and that its inventory did not have is no success, and
+      // AFS-569: a device the run was for and that its inventory did not have is no success, and
       // whoever reads how the run ended reads its name.
       const gone = absent();
       if (gone.length && outcome === 'succeeded') {
@@ -1792,7 +1792,7 @@ export class Executor implements Stepper {
           });
       if (controller.signal.aborted) return await finish(...stoppedWhy());
       if (readConfig && !repoConfig) {
-        // CR-S2: with other variables or modules than the repository's, or without a callback it
+        // AFS-571: with other variables or modules than the repository's, or without a callback it
         // requires, the run would do something else and say that it succeeded.
         const without = await needsConfig(workdir.dir);
         const said = `the repository's Ansible config could not be read in the image ${image}${configUnread ? ` (${configUnread.replace(/\.$/, '')})` : ''}`;
@@ -1898,7 +1898,7 @@ export class Executor implements Stepper {
                 }
               : {}),
             signal: controller.signal,
-            // R6T5-1: the server's own check asks for the names. A designer that has one too would
+            // AFS-571: the server's own check asks for the names. A designer that has one too would
             // ask for the targets as they are, patterns among them.
             ...({ wanted: [] } as object),
           },
@@ -1960,7 +1960,7 @@ export class Executor implements Stepper {
               const fromLaunch =
                 !!job.limitHosts?.some((h) => controllers.includes(h)) &&
                 (!!playbookSteps(doc).length || !r.targets.some((t) => controllers.includes(t)));
-              // R6T5-4: nor may the limit leave localhost out again: the run would end at its first
+              // AFS-571: nor may the limit leave localhost out again: the run would end at its first
               // approval, with its first steps done and nobody asked.
               const keep =
                 carries && !job.limitHosts?.length && cutsDown(limit) ? limit : undefined;
@@ -2041,7 +2041,7 @@ export class Executor implements Stepper {
         if (more.length) line(onlyReadWords(more));
         onlyRead = [...onlyRead, ...more];
         for (const name of said.added) added.add(name);
-        // R4T2-1: Ansible itself said which names its inventory has: no other reading counts beside
+        // AFS-569: Ansible itself said which names its inventory has: no other reading counts beside
         // it, which would be asked for on this machine and not on a remote worker.
         if (said.checked) missing = undefined;
         const idle = said.empty.filter((n) => !emptyGroups.has(n));
@@ -2414,7 +2414,7 @@ export class Executor implements Stepper {
         const long = hidden.filter((s) => s.length >= 4);
         const outcome = segmentOutcome(
           current,
-          // R3T1-2: 17.0 and a number of 18 digits must reach the next part as they are.
+          // AFD-560: 17.0 and a number of 18 digits must reach the next part as they are.
           maskEvents(keepNumbers(text), (t) => hide(t, long)),
         );
         const vetted = vetCarried(doc, current.name, outcome.carried, outcome.empty);

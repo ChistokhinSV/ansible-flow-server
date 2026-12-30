@@ -56,7 +56,7 @@ const MIGRATION_TABLES = /^kysely_migration/;
 /** About as much of a table is held in memory at once: a run's row alone can be of megabytes. */
 const PAGE_BYTES = 4 * 1024 * 1024;
 /**
- * R4T3-2: an archive is read this much at a time. By itself tar reads 16 MB and unpacks all of it at
+ * AFS-567: an archive is read this much at a time. By itself tar reads 16 MB and unpacks all of it at
  * once: rows pack so well that this is hundreds of megabytes, and the restore was killed for them.
  */
 const READ_BYTES = 128 * 1024;
@@ -123,7 +123,7 @@ async function tablesInOrder(db: AnyDb, kind: Database['kind']): Promise<string[
  * A table's rows, a page at a time, each page going on where the last one ended: skipping the pages
  * before it (OFFSET, over a sort of every column) made the time grow with the square of the rows.
  * PostgreSQL reads on with a cursor; SQLite by its row numbers, which every table here has. A page
- * is as many rows as the last ones were small (R3T3-7).
+ * is as many rows as the last ones were small (AFS-567).
  */
 async function* pagesOf(
   trx: Transaction<Record<string, Record<string, unknown>>>,
@@ -195,7 +195,7 @@ async function exportRows(
           yield page.join('');
         }
       };
-      // AFS-479: a full disk ends the backup with its reason, not the process. R3T3-7: the next
+      // AFS-479: a full disk ends the backup with its reason, not the process. AFS-567: the next
       // page is read once the file has taken the last one.
       await pipeline(lines, createWriteStream(join(dir, `${name}.jsonl`)));
       tables.push({ name, rows });
@@ -240,7 +240,7 @@ async function projectsIn(dir: string): Promise<ProjectRow[]> {
 interface BrokenRepo {
   project: ProjectRow;
   refs: BrokenRef[];
-  /** R4T3-1: the commit its rows say it is at is missing; the branch is at `newest`. */
+  /** AFS-568: the commit its rows say it is at is missing; the branch is at `newest`. */
   behind?: { newest?: string };
   /** In words: which project, which branch, what is wrong. */
   text: string;
@@ -262,7 +262,7 @@ async function brokenRepos(dir: string, projects: ProjectRow[]): Promise<BrokenR
     }
     const refs = await brokenRefs(repo);
     const own = `refs/heads/${project.git_ref}`;
-    // R4T3-1: the branch may be whole and yet not have what the database says is its newest: every
+    // AFS-568: the branch may be whole and yet not have what the database says is its newest: every
     // operation of the project would then be refused.
     const at = project.commit_id;
     if (at && !refs.some((r) => r.name === own) && (await lacking(repo, [at])).length) {
@@ -377,7 +377,7 @@ export interface BackupResult {
 }
 
 /**
- * CR-S1: refuses a database no server has ever used. The command was given other settings than the
+ * AFS-567: refuses a database no server has ever used. The command was given other settings than the
  * server then, and "0 rows in 0 tables" would be taken for a backup.
  */
 async function serversDatabase({ database: at }: Config): Promise<void> {
@@ -510,7 +510,7 @@ export interface RestoreResult {
   /** Changes the database got after the rows were in (a backup of an older server). */
   migrated: string[];
   keyFile?: string;
-  /** R3T3-1: projects whose repository was not whole in the backup, and what became of each. */
+  /** AFS-567: projects whose repository was not whole in the backup, and what became of each. */
   broken: string[];
   /** Why it could not be told whether a server runs on the data folder. */
   unheld?: string;
@@ -616,7 +616,7 @@ async function noServerOn(database: Database): Promise<void> {
 const checkedFirst = (path: string) => /^(\.\/)?(\.afs-backup|repos)(\/|$)/.test(path);
 
 /**
- * R3T3-1: unpacks the rows and the repositories, and looks through every project's: a backup of an
+ * AFS-567: unpacks the rows and the repositories, and looks through every project's: a backup of an
  * earlier version, taken while somebody saved, can hold a branch without its newest commit.
  * Refused then, saying which project, unless they are to be restored all the same: its branch then
  * goes back to the commit the rows say the project was at, which such a backup has. What became of
@@ -644,7 +644,7 @@ async function unpackRepos(
         if (e.isDirectory() && e.name.endsWith('.git')) await tidyRepo(join(folder, e.name));
 
     const told: string[] = [];
-    // R4T3-1: projects whose rows are to say another commit, one that is there.
+    // AFS-568: projects whose rows are to say another commit, one that is there.
     const back = new Map<string, string | null>();
     for (const { project, refs, behind, text } of await brokenRepos(
       staging,

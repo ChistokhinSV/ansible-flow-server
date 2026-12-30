@@ -27,7 +27,7 @@ export async function pruneRuns(
   now = new Date(),
 ): Promise<number> {
   const cutoff = new Date(now.getTime() - keep.days * 24 * 60 * 60 * 1000).toISOString();
-  // R3T3-2: only what decides is read of every run. The kind is asked for, not read: in SQLite it
+  // AFS-567: only what decides is read of every run. The kind is asked for, not read: in SQLite it
   // stands behind the run's view, which may be of megabytes.
   const endedOf = (kind: 'flow' | 'scenarios') =>
     db
@@ -52,7 +52,7 @@ export async function pruneRuns(
     seen.set(flow, rank);
     if (run.ended < cutoff || rank > keep.perFlow) gone.push(run.id);
   }
-  // R5T7-4: a run's number is never given again, also when no run is left to count from.
+  // AFS-571: a run's number is never given again, also when no run is left to count from.
   if (gone.length)
     for (const top of await db
       .selectFrom('run')

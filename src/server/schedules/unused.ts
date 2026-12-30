@@ -1,4 +1,4 @@
-// R7W-1: a value a schedule keeps for an input the flow it runs no longer takes. It would fail at
+// AFS-572: a value a schedule keeps for an input the flow it runs no longer takes. It would fail at
 // its next time: the pages say it before that.
 import { launchFields } from '@ansible-flow/core/run/launch';
 import type { Kysely } from 'kysely';

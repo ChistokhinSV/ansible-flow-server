@@ -78,7 +78,7 @@ const fed = params.get('feed') === '1' && window.parent !== window;
 const tellPage = (message: { type: string } & Record<string, unknown>) => {
   if (window.parent !== window) window.parent.postMessage(message, window.location.origin);
 };
-// R6T6-1: a run asked for here waits for its answer: the page asks before it is left.
+// AFS-575: a run asked for here waits for its answer: the page asks before it is left.
 const starting = (going: boolean) => tellPage({ type: 'afs-starting', going });
 onStarting(starting);
 window.addEventListener('pagehide', () => starting(false));
@@ -459,7 +459,7 @@ async function start(): Promise<void> {
   let feeding:
     | { id: string; on: (kind: 'run' | 'view' | 'end', data: unknown) => void }
     | undefined;
-  /** R6T6-6: the flow as the canvas shows it, which a run must have run to be drawn on it. */
+  /** AFS-575: the flow as the canvas shows it, which a run must have run to be drawn on it. */
   let here = { commit: flow.data.commit as string, doc: flow.data.snapshot.doc as FlowDocument };
   const fitsHere = runFits(async (at) => {
     const reply = await get(
@@ -565,7 +565,7 @@ async function start(): Promise<void> {
           : undefined;
       const view = who ? { ...seen, step: { ...seen.step, who } } : seen;
       void Promise.all([decidable(id, view), drawable(record)]).then(([approvals, fits]) => {
-        // R6T6-6: another version of the flow: it would say of these steps what others did.
+        // AFS-575: another version of the flow: it would say of these steps what others did.
         if (!fits) {
           if (shown === id) notDrawn(id, record, fits === false);
           return;
@@ -664,14 +664,14 @@ async function start(): Promise<void> {
             ...(g.mayDecide ? { mayDecide: true } : {}),
             // AFS-193: why this person does not decide it (a designer after 1.0.2-rc.3 says it).
             ...(!g.mayDecide && g.why ? { why: g.why } : {}),
-            // R3T6-5: the canvas says "<deciders> decides it".
+            // AFS-571: the canvas says "<deciders> decides it".
             ...(g.nobodyDecides
               ? { deciders: ['Nobody on this server'] }
               : g.deciders
                 ? { deciders: g.deciders }
                 : {}),
             ...(g.hosts?.length ? { hosts: g.hosts } : {}),
-            // R3T6-4: said by a designer that knows it; an older one leaves it out.
+            // AFS-571: said by a designer that knows it; an older one leaves it out.
             ...(g.notHere?.length ? { notHere: g.notHere } : {}),
             ...(g.next ? { next: g.next } : {}),
             // The check it compares with, and its version, which the decision sends back.

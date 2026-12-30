@@ -156,7 +156,7 @@ describe('the changes on SQLite (AFS-475)', () => {
     }
   });
 
-  it('a database of a newer version is said to be one, and is left as it is (R6T5-5)', async () => {
+  it('a database of a newer version is said to be one, and is left as it is (AFS-567)', async () => {
     const { db, close } = openDatabase({ kind: 'sqlite', file: join(dir, 'newer.db') });
     await migrate(db as never);
     await sql`insert into kysely_migration (name, timestamp) values ('9999_later', '2027-01-01T00:00:00.000Z')`.execute(
@@ -178,7 +178,7 @@ describe('the changes on SQLite (AFS-475)', () => {
   });
 });
 
-describe.skipIf(!postgres)('the changes on PostgreSQL (R6T5-5)', { timeout: 60_000 }, () => {
+describe.skipIf(!postgres)('the changes on PostgreSQL (AFS-567)', { timeout: 60_000 }, () => {
   const name = 'afs_test_starts';
   const url = new URL(postgres ?? 'postgres://none');
   url.pathname = `/${name}`;

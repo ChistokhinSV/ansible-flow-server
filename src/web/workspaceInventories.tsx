@@ -469,7 +469,7 @@ function YamlText({
   const [busy, setBusy] = useState(false);
   const land = useFocusLanding();
   const area = useRef<HTMLTextAreaElement>(null);
-  // R6T6-3: what is typed is what is saved: a save whose answer was lost, most often.
+  // AFS-575: what is typed is what is saved: a save whose answer was lost, most often.
   const changed = !!typed && typed.text !== typed.of && typed.text !== newest.text;
   const moved = changed && base < newest.version;
   useUnsaved(changed || !!note.trim());

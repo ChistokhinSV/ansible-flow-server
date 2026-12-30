@@ -51,7 +51,7 @@ export async function runDevices(
 }
 
 /**
- * R2T6-1: the names a run is started for, asked as it is taken: whichever of them the inventory
+ * AFS-569: the names a run is started for, asked as it is taken: whichever of them the inventory
  * Ansible reads does not have did not run. A run that names no inventory takes the one Ansible's own
  * configuration has, which only Ansible knows: its groups are then names, not the devices in them.
  */

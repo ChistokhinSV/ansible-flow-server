@@ -1,4 +1,4 @@
-// R2T6-1: what Ansible 2.19 to 2.21 does with these host names, recorded from it: the hosts, or null
+// AFS-569: what Ansible 2.19 to 2.21 does with these host names, recorded from it: the hosts, or null
 // where it refuses the file.
 import { memoryFs } from '@ansible-flow/core/inventory/memoryFs';
 import { describe, expect, it } from 'vitest';
@@ -87,7 +87,7 @@ describe('host ranges', () => {
     ).toEqual([]);
   });
 
-  it('CR-S10: of a name written twice the last counts, as for Ansible', () => {
+  it('AFS-569: of a name written twice the last counts, as for Ansible', () => {
     const problems = (text: string) => rangeProblems([{ path: 'a.yml', text }]).map((p) => p.line);
     // Only the first `hosts` has the range Ansible refuses, and it does not read that one.
     expect(
@@ -99,7 +99,7 @@ describe('host ranges', () => {
     );
   });
 
-  it('CR-S10: takes time by the hosts, not by their square', () => {
+  it('AFS-569: takes time by the hosts, not by their square', () => {
     const text = (n: number) =>
       `all:\n  hosts:\n${Array.from({ length: n }, (_, i) => `    sw-${i}:\n      site: a\n`).join('')}    sw-[1-2]:\n`;
     const time = (n: number) => {
@@ -115,7 +115,7 @@ describe('host ranges', () => {
   });
 });
 
-it('R5T5-6: afs_credential in a file of the repository is said once per file, and stops nothing', async () => {
+it('AFS-569: afs_credential in a file of the repository is said once per file, and stops nothing', async () => {
   const text =
     'all:\n  vars: {afs_credential: lab-ssh}\n  hosts:\n    fw-01:\n      # afs_credential: x\n      afs_credential: [a, b]\n      note: a # afs_credential: x\n';
   expect(
@@ -140,7 +140,7 @@ it('R5T5-6: afs_credential in a file of the repository is said once per file, an
   expect((await modelOfText(text)).model.problems).toEqual([]);
 });
 
-it('CR-S10: finds the line of an offset', () => {
+it('AFS-569: finds the line of an offset', () => {
   const text = 'a\n\nbc\n';
   const lineOf = lineFinder(text);
   for (let i = 0; i <= text.length; i++)

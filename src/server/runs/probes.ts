@@ -132,7 +132,7 @@ function isThere(name: string, groups: readonly string[], alone: boolean): boole
  * The probe asked about a run's targets item by item: an item with a blank in it goes with a comma
  * after it, as the run's play reads it, and its name comes back without it.
  *
- * R4T2-1: the probe calls every name that takes no host unknown, a group without hosts too. That one
+ * AFS-569: the probe calls every name that takes no host unknown, a group without hosts too. That one
  * is in the inventory: it goes to `noHosts`, as the run itself reads it.
  */
 export function namedTargets<C extends { call(...args: never[]): Promise<unknown> }>(

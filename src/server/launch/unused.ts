@@ -1,4 +1,4 @@
-// R6T7-4: values an operation keeps for inputs its flow no longer has. Left out without a word,
+// AFS-571: values an operation keeps for inputs its flow no longer has. Left out without a word,
 // the run would take the flow's own default in their place: it is stopped before it starts, and
 // the pages say which value it is and take it away or move it.
 

@@ -159,7 +159,7 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
           .send({ error: 'unauthorized', message: 'The token is not valid, or is past its end' });
       }
     }
-    // R6T6-1, R6T6-5: a page says whose it is. When somebody else has signed in in this browser since
+    // AFS-575: a page says whose it is. When somebody else has signed in in this browser since
     // (another tab), nothing is done in their name for the person the page still shows. Programs
     // send no such header.
     const shown = request.headers['x-afs-person'];

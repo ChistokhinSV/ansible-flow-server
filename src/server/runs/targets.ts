@@ -97,7 +97,7 @@ export interface WorkerSnap {
   online: boolean;
   draining: boolean;
   updateNeeded: boolean;
-  /** R1T3-2: it has been heard from: one only added on the Workers page is not in use. */
+  /** AFS-571: it has been heard from: one only added on the Workers page is not in use. */
   heard?: boolean;
   /** AFS-464: online, and takes no run now: why, as words after its name. */
   waits?: string;
@@ -377,7 +377,7 @@ export function waitReason(c: WaitContext): string {
     const full = c.projectFull.checks
       ? `the project ${c.projectFull.name} checks one flow's scenarios at a time`
       : `the project ${c.projectFull.name} runs ${n} of ${n} at once (AFS_MAX_RUNS_PER_PROJECT)`;
-    // R1T3-2: with no worker for it either, its queue wait counts, so that is said too.
+    // AFS-571: with no worker for it either, its queue wait counts, so that is said too.
     const target = c.targets[c.reached];
     if (target && !c.workers.some((w) => takesJobsOf(w, c.targets, c.reached, c.job)))
       return `${full}; ${stateWords(target, c.workers, c.job)}`;
@@ -431,7 +431,7 @@ export function queueWaitFailure(
   reached: number,
   workers: WorkerSnap[],
   job: JobFacts,
-  /** R1T3-2: its first part ran, before an approval. */
+  /** AFS-571: its first part ran, before an approval. */
   begun = false,
 ): string {
   const each = targets.map((t, i) => {

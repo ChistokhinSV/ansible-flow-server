@@ -262,7 +262,7 @@ describe('the Git servers of a token', () => {
     });
   });
 
-  it('a login that names none says so, and its first one asks for the password (R6T2-4)', async () => {
+  it('a login that names none says so, and its first one asks for the password (AFS-574)', async () => {
     const devices = {
       ...gitToken,
       name: 'switches',

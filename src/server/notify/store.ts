@@ -69,7 +69,7 @@ export async function enqueue(
     message: Message;
     run?: string;
     dedupe?: string;
-    /** R4T6-1: nobody can be told: kept in the log as not sent, with why. */
+    /** AFS-572: nobody can be told: kept in the log as not sent, with why. */
     untold?: string;
   },
   to: Outgoing[],

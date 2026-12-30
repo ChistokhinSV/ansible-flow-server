@@ -1,4 +1,4 @@
-// R6T7-5: a commit keeps its own paths. An operation names its flow and its inventory where they
+// AFS-570: a commit keeps its own paths. An operation names its flow and its inventory where they
 // are on its branch now; at an older commit (its published one, a schedule's, a run's) the same
 // files may have another path: the one they had before the commit that moved them.
 import type { Git } from '../projects/git';

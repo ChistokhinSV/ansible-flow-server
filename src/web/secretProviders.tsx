@@ -123,7 +123,7 @@ function ProviderForm({
       )}
     </Labelled>
   );
-  // R2T4-7: the secret part was given for one server: another asks for it again.
+  // AFS-574: the secret part was given for one server: another asks for it again.
   const moved =
     !!draft.id && draft.has.length > 0 && !sameServer(draft.settings.address, d.settings.address);
   const asks = (settings: ProviderSettings) =>
@@ -173,7 +173,7 @@ function ProviderForm({
       field === 'workspaces' && Array.isArray(value) && value.length
         ? value.map((id) => workspaces.find((w) => w.id === id)?.name ?? id).join(', ')
         : field === 'settings' && value && typeof value === 'object'
-          ? // By the names the form gives them, not the keys they are kept under (R3T6-16).
+          ? // By the names the form gives them, not the keys they are kept under (AFS-575).
             settingWords(
               Object.fromEntries(Object.entries(value).map(([k, v]) => [SETTING_LABEL[k] ?? k, v])),
             )

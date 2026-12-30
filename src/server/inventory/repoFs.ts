@@ -1,4 +1,4 @@
-// R3T2-4: the files of a commit as the designer's inventory code reads them. A link is what it leads
+// AFS-569: the files of a commit as the designer's inventory code reads them. A link is what it leads
 // to inside the repository, as in a run's checkout. A file that is there and is not read keeps the
 // reason, so that a page never says "there is nothing" of what a run would find.
 import posix from 'node:path/posix';

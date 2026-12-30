@@ -434,7 +434,7 @@ describe('one line per host (AFS-213)', () => {
     );
   });
 
-  it('a device a check looked at only in part is not said to be unchanged (R1T2-6)', async () => {
+  it('a device a check looked at only in part is not said to be unchanged (AFD-559)', async () => {
     const hosts = ['sw-edge-01', 'sw-edge-02'];
     const run = await ended(
       {
@@ -463,7 +463,7 @@ describe('one line per host (AFS-213)', () => {
     expect(line('sw-edge-02')).not.toHaveProperty('notChecked');
   });
 
-  it('says why a step on the controller failed, by the devices it failed for (R5T5-4)', async () => {
+  it('says why a step on the controller failed, by the devices it failed for (AFS-571)', async () => {
     const devices = ['sw-edge-01', 'sw-edge-02'];
     const msg = 'ticket system says: change window is closed (S3CR3T-VALUE)';
     const summary = {

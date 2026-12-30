@@ -224,7 +224,7 @@ export function registerFiles(app: FastifyInstance, deps: FilesRouteDeps): void 
             },
             'Files saved',
           );
-        // R6T7-6: what it leaves behind; the save went well whatever stops this from being read.
+        // AFS-575: what it leaves behind; the save went well whatever stops this from being read.
         const left = saved.unchanged
           ? {}
           : await afterSave(db, deps.git, project, saved).catch((err) => {

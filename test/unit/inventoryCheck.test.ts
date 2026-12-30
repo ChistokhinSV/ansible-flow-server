@@ -1,4 +1,4 @@
-// R2T6-1: which names a run is started for, and what its check said of them.
+// AFS-569: which names a run is started for, and what its check said of them.
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,7 +17,7 @@ const run = (targets: string[], more = {}) => ({ targets, ...more });
 describe('the names a run is started for', () => {
   const wanted = (...args: Parameters<typeof wantedNames>) => wantedNames(...args);
 
-  it('are those asked for; the hosts of a group are only what the server read (R3T2-1)', () => {
+  it('are those asked for; the hosts of a group are only what the server read (AFS-569)', () => {
     expect(wanted(run(['edge', 'ghost']), undefined, inventory)).toEqual({
       names: ['ghost', 'edge'],
       read: ['fw-01', 'fw-02'],
@@ -40,7 +40,7 @@ describe('the names a run is started for', () => {
     expect(wanted(run(['all']), undefined)).toEqual({ names: [], read: [] });
   });
 
-  it('are also those between the colons of a pattern, when the inventory lacks them (R4T2-1)', () => {
+  it('are also those between the colons of a pattern, when the inventory lacks them (AFS-569)', () => {
     const names = (target: string) => wanted(run([target]), undefined, inventory).names;
     expect(names('fw-01:ghost')).toEqual(['ghost']);
     expect(names('edge:empty')).toEqual([]);
@@ -98,10 +98,10 @@ it('a name the run added itself is not missing at its end', () => {
   });
   lines.push(said(['ghost']));
   expect(missingSaid(lines.join('\n'))).toEqual({ missing: ['ghost'], added: ['new-vm'], ...more });
-  // R6T5-1: what a designer's own check says is about the targets as they are, patterns too.
+  // AFS-571: what a designer's own check says is about the targets as they are, patterns too.
   const other = JSON.stringify({ event: 'inventory', missing: ['edge:!fw-01'] });
   expect(missingSaid([...lines, other].join('\n')).missing).toEqual(['ghost']);
-  // R4T2-1: nothing missing is an answer too; a line cut short is none.
+  // AFS-569: nothing missing is an answer too; a line cut short is none.
   const none = { missing: [], added: [] };
   expect(missingSaid(said([], ['spare']))).toEqual({ ...none, empty: ['spare'], checked: true });
   expect(missingSaid('{"event":"afs_inventory","missi')).toEqual({

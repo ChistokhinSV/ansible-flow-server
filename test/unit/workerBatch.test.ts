@@ -1,4 +1,4 @@
-// CR-S4: what of a batch is in the output already when it comes again.
+// AFS-571: what of a batch is in the output already when it comes again.
 import {
   appendFileSync,
   mkdtempSync,

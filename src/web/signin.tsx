@@ -103,7 +103,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   mappings: 'Groups and administrators',
 };
 
-/** R1T6-2: what the groups of a sign-in mean here, in words: "net-admins: administrator". */
+/** AFS-575: what the groups of a sign-in mean here, in words: "net-admins: administrator". */
 export const mappingWords = (value: unknown, groups: readonly Group[]): string =>
   ((value ?? []) as { value: string; group?: string; admin?: boolean }[])
     .map(
@@ -207,7 +207,7 @@ function ProviderForm({
 }) {
   const [d, setD] = useState(draft);
   const set = (change: Partial<Draft>) => setD((x) => ({ ...x, ...change }));
-  // R2T4-7: the client secret was given for one issuer: another asks for it again.
+  // AFS-574: the client secret was given for one issuer: another asks for it again.
   const moved = !!draft.id && !draft.replaceSecret && !sameServer(draft.issuer, d.issuer);
   const body = (): Partial<ProviderInput> => ({
     key: d.key,

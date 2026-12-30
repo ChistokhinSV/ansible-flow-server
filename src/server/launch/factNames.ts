@@ -1,4 +1,4 @@
-// R7S-5: the names of the facts the code of a module can answer with. Only what is written there as
+// AFS-573: the names of the facts the code of a module can answer with. Only what is written there as
 // a name counts as known: a map with its keys, `dict(...)`, or a variable that only gets such. A
 // name that is put together when it runs, or code that is not followed here, can give any.
 import { masked } from './jinja';

@@ -1,6 +1,6 @@
 /**
  * The line (zero-based) an offset of a text is on. Found by halves: cutting and splitting the text
- * for each host blocked the server for seconds with a few thousand of them (CR-S10).
+ * for each host blocked the server for seconds with a few thousand of them (AFS-569).
  */
 export function lineFinder(text: string): (offset: number) => number {
   let starts: number[] | undefined;

@@ -314,7 +314,7 @@ for (const [name, config] of databases) {
       );
       const handed = await call('dana', 'PATCH', at(`/${s.id}`), { owner: ids.ci });
       expect(handed.json().owner).toEqual({ id: ids.ci, login: 'ci', name: 'CI' });
-      // R4T6-16: the audit log says from whom to whom.
+      // AFS-570: the audit log says from whom to whom.
       expect(
         (await listAudit(db(), { action: 'schedule.change', result: 'ok' })).entries[0]?.detail,
       ).toMatchObject({ changed: ['owner'], from: 'rita', to: 'ci' });
@@ -485,7 +485,7 @@ for (const [name, config] of databases) {
         await call('rita', 'DELETE', at(`/${id}`));
       });
 
-      it('a skipped time says why it was missed (R2T3-10)', async () => {
+      it('a skipped time says why it was missed (AFS-572)', async () => {
         const skipped = async (tick: (server: Schedules, due: number) => Promise<unknown>) => {
           const id = await once('Passed over', { missed: 'skip' });
           const at = Date.now() + 60_000;
@@ -559,7 +559,7 @@ for (const [name, config] of databases) {
         ['queued', 1],
         ['not queued', 0],
       ])(
-        'R2T3-4: the database fell silent as the run was %s: it runs once, and that is said',
+        'AFS-567: the database fell silent as the run was %s: it runs once, and that is said',
         async (what, made) => {
           const id = await once(`Fell silent, ${what}`);
           await due(id);
@@ -741,7 +741,7 @@ for (const [name, config] of databases) {
           .execute();
       };
 
-      it('delays the schedules of its own project only, again and again (R5T7-1)', async () => {
+      it('delays the schedules of its own project only, again and again (AFS-572)', async () => {
         const mine = await add('Behind a silent host');
         const theirs = await add('Elsewhere', { kind: 'cron', cron: '0 3 * * *' }, other);
         // The silent one first, as the database may give them.
@@ -763,7 +763,7 @@ for (const [name, config] of databases) {
         await call('rita', 'DELETE', `/operations/${other}/schedules/${theirs}`);
       });
 
-      it('is late when it is started late: skipped, or run with the time it is made (R5T7-1)', async () => {
+      it('is late when it is started late: skipped, or run with the time it is made (AFS-572)', async () => {
         const once = await add('Late, once');
         const skip = await add('Late, skip', { missed: 'skip' });
         const behind = await add('Late, behind it', { missed: 'skip' });
@@ -794,7 +794,7 @@ for (const [name, config] of databases) {
         expect(String(run?.created_at) >= from).toBe(true);
       });
 
-      it('one due and not started is turned off, deleted or changed (R5T7-1)', async () => {
+      it('one due and not started is turned off, deleted or changed (AFS-572)', async () => {
         const off = await add('Turned off');
         const waits = await add('Turned off as it waits');
         const gone = await add('Deleted');
@@ -850,7 +850,7 @@ for (const [name, config] of databases) {
         for (const id of [moved, nightly]) await call('rita', 'DELETE', at(`/${id}`));
       });
 
-      it('saving one that is due and not taken yet keeps that fire (R5T7-3)', async () => {
+      it('saving one that is due and not taken yet keeps that fire (AFS-572)', async () => {
         const nightly = await add('Backup', { kind: 'cron', cron: '0 3 * * *' });
         const once = await add('Change window');
         const other = await add('Weekly', { kind: 'cron', cron: '0 3 * * 0' });
@@ -958,7 +958,7 @@ for (const [name, config] of databases) {
       expect((await call('rita', 'DELETE', at(`/${s.id}`))).statusCode).toBe(204);
     });
 
-    // R3T7-2: nobody looks at a schedule's page when it launches nothing.
+    // AFS-572: nobody looks at a schedule's page when it launches nothing.
     it('a schedule that launches nothing is told once for a reason, until it launches', async () => {
       const mail = (login: string, email: string | null) =>
         db().updateTable('user_account').set({ email }).where('login', '=', login).execute();
@@ -1050,7 +1050,7 @@ for (const [name, config] of databases) {
       await fire();
       expect(await told()).toEqual(['schedule.refused omar Schedule "Nightly check" did not run']);
       expect((await waits('omar'))[0]?.notLaunched.why).toBe('Its owner rita is disabled');
-      // R4T6-2: the schedule says that it will not run; R4T6-1: the message says why he gets it.
+      // AFS-572: the schedule says that it will not run; AFS-572: the message says why he gets it.
       expect((await call('omar', 'GET', at())).json()).toContainEqual(
         expect.objectContaining({
           id: s.id,
@@ -1079,7 +1079,7 @@ for (const [name, config] of databases) {
       expect(await waits('dana')).toEqual([]);
     });
 
-    it('one its operation tells who is gone does not stop a change of its other settings (R4T6-1)', async () => {
+    it('one its operation tells who is gone does not stop a change of its other settings (AFS-572)', async () => {
       const operation = `/operations/${configId}`;
       const { id } = await createUser(db(), { login: 'noor', name: 'Noor' });
       await createGrant(db(), workspace, { user: 'noor', level: 'ro' }, 'test');
@@ -1108,7 +1108,7 @@ for (const [name, config] of databases) {
       await set({ notify: null, description: null });
     });
 
-    it('R4T3-1: a commit this server lacks is a fault of the server: the schedule stays on', async () => {
+    it('AFS-568: a commit this server lacks is a fault of the server: the schedule stays on', async () => {
       const s = (
         await call('rita', 'POST', at(), {
           name: 'Every hour',
@@ -1143,7 +1143,7 @@ for (const [name, config] of databases) {
       expect(after.enabled).toBe(true);
       expect(after.last).toMatchObject({ result: 'failed' });
       expect(after.last.detail).toMatch(/cannot read commit cccccccccccc.*fault of the server/);
-      // R6T2-6: a limit saved by an earlier version, which no launch takes any more.
+      // AFS-573: a limit saved by an earlier version, which no launch takes any more.
       const limited = (run_limit: string | null) =>
         db()
           .updateTable('launch_config')
@@ -1190,7 +1190,7 @@ for (const [name, config] of databases) {
       expect(await runsOf(s.id)).toEqual([]);
     });
 
-    it('one with a value for an input the flow lost is said, and always turned off (R7W-1)', async () => {
+    it('one with a value for an input the flow lost is said, and always turned off (AFS-572)', async () => {
       const withSite = (input: string) =>
         HELLO.replace(
           '      targets: true\n',

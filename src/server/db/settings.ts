@@ -7,12 +7,12 @@ import type { Schema } from './schema';
 export const INSTANCE = 'instance.id';
 
 /**
- * R5T7-4: the highest run number a project has had, kept when the runs that had it are cleaned up
+ * AFS-571: the highest run number a project has had, kept when the runs that had it are cleaned up
  * (runs/retention.ts): a number names one run for good, in the audit log too.
  */
 export const topNumberKey = (project: string) => `run.number.${project}`;
 
-/** R6T7-3: the commits a project's source lost (projects/lost.ts), by project. */
+/** AFS-568: the commits a project's source lost (projects/lost.ts), by project. */
 export const LOST_COMMITS = 'project.lost-commits.';
 export const lostCommitsKey = (project: string) => `${LOST_COMMITS}${project}`;
 

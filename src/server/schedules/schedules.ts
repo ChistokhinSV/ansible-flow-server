@@ -5,7 +5,7 @@
 // one twice), and launches it as its owner, whose grants are checked then and there, not when it
 // was made.
 //   Each project's schedules are fired one after another, and no project waits for another one: a
-// git host that does not answer holds up only the schedules of its own projects (R5T7-1).
+// git host that does not answer holds up only the schedules of its own projects (AFS-572).
 //   A fire is marked on the schedule until it ended (AFS-478): one that a stopping server gives
 // back, or a killed one leaves, is due again at its own time and goes the way of a missed one.
 //   After downtime (a fire found more than two minutes late): one catch-up run, or none (`missed`).
@@ -172,7 +172,7 @@ function checkedCron(cron: string | undefined, tz: string): string {
 type Row = ScheduleTable;
 
 function of(row: Row, now = new Date()): Schedule {
-  // R5T7-1: a one-time schedule is on until its run is being queued: it can still be turned off.
+  // AFS-572: a one-time schedule is on until its run is being queued: it can still be turned off.
   const starting = row.kind === 'once' && !row.enabled ? startingDue(row) : undefined;
   const enabled = row.enabled === 1 || starting !== undefined;
   const next = starting ?? row.next_at;
@@ -381,7 +381,7 @@ export interface ScheduleDeps extends PrepareDeps {
   /** Whether this server fires them: not beside another one on its database. */
   mayFire?: () => boolean;
   /**
-   * R3T7-2: a fire launched nothing, and its schedule did not ask for that: people are told
+   * AFS-572: a fire launched nothing, and its schedule did not ask for that: people are told
    * (notify/notLaunched.ts). AFS-45: for scenarios that did not pass, once per commit.
    */
   notLaunched?: (told: NotLaunched) => void;
@@ -483,7 +483,7 @@ export class Schedules {
   clock = () => performance.now();
   /** AFS-478: the fires under way here, by schedule. */
   private readonly firings = new Map<string, Going>();
-  /** R5T7-1: the projects whose schedules are being fired here, one after another in each. */
+  /** AFS-572: the projects whose schedules are being fired here, one after another in each. */
   private readonly lanes = new Map<string, Promise<number>>();
   /** Projects that count as starting now, and those that wait for a place. */
   private starting = 0;
@@ -553,7 +553,7 @@ export class Schedules {
     const owners = new Map(users.map((u) => [u.id, u]));
     return list.map((s) => {
       const owner = owners.get(s.owner.id);
-      // R4T6-2: nobody it could run as: its next times are not when it runs.
+      // AFS-572: nobody it could run as: its next times are not when it runs.
       const gone = !owner ? 'deleted' : owner.disabled ? 'disabled' : undefined;
       return {
         ...s,
@@ -689,7 +689,7 @@ export class Schedules {
     change: Partial<ScheduleInput> & { owner?: { id: string; login: string } },
     /** AFS-493: who changes it: they do not decide the approvals of what it then launches. */
     by: { id: string; login: string },
-    /** R1T6-2: the settings the change was made on: refused when one is another by now. */
+    /** AFS-575: the settings the change was made on: refused when one is another by now. */
     was?: Was,
   ): Promise<Schedule> {
     return onNewest(() => this.updateNow(id, change, by, was));
@@ -729,7 +729,7 @@ export class Schedules {
     if (!config) throw new ScheduleError('not_found', 'The schedule’s operation is gone');
     const kind = change.kind ?? (before.kind as ScheduleKind);
     const now = new Date();
-    // R5T7-1, R5T7-3: a time that has come and whose run is not started: still waiting to be taken,
+    // AFS-572: a time that has come and whose run is not started: still waiting to be taken,
     // or taken and being prepared. It is never dropped without a word.
     const taken = startingDue(before);
     const waiting =
@@ -753,7 +753,7 @@ export class Schedules {
       !enabled || (on && (taken ?? waiting) !== undefined),
     );
     // AFS-187: turned on, it must be able to launch, as a new one must; else only what it says.
-    // R7W-1: turned off or handed on, it asks for nothing new, so its flow has no say in it.
+    // AFS-572: turned off or handed on, it asks for nothing new, so its flow has no say in it.
     const asks = change.inputs !== undefined || change.commit !== undefined || !!change.mode;
     if ((enabled && !on) || asks) await this.launchable(config, s, enabled && !on);
     const rule = { kind, cron: s.cron, timezone: s.timezone, once_at: s.onceAt };
@@ -1357,7 +1357,7 @@ export class Schedules {
     const outside = await scopeRefusal(this.deps, config, prepared);
     if (outside) return ended('refused', outside.body.message);
     // AFS-478: given back meanwhile (the server stops), or taken for cut off after a long stall:
-    // the run is queued by whoever fires it next, not by this one too. R5T7-1: nor is it queued
+    // the run is queued by whoever fires it next, not by this one too. AFS-572: nor is it queued
     // when the schedule was turned off, deleted or changed while its project's git was slow.
     const late = this.tooLate(row, clock());
     if (late) return ended('skipped', late);

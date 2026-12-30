@@ -1,4 +1,4 @@
-// R3T3-1, R3T3-3: a backup taken while people save and runs go holds every project whole, or says
+// AFS-567: a backup taken while people save and runs go holds every project whole, or says
 // that it does not; and an archive of an earlier version that lacks a project's newest commit is
 // not restored without a word.
 import { randomBytes } from 'node:crypto';
@@ -249,7 +249,7 @@ describe('a backup beside people who save', () => {
     expect(await opened(dir)).toEqual({ a: known, b: other });
   });
 
-  it('R4T3-1: the commit a project is at is missing on the server: said by the backup and the restore', async () => {
+  it('AFS-568: the commit a project is at is missing on the server: said by the backup and the restore', async () => {
     const s = await server(join(root, 'behind'), ['a', 'b']);
     const [a, b] = s.ids as [string, string];
     const known = await s.save(a);
@@ -276,7 +276,7 @@ describe('a backup beside people who save', () => {
     expect(await opened(dir)).toEqual({ a: known, b: other });
   });
 
-  it('R4T3-2: an archive is unpacked piece by piece, however well it is packed', async () => {
+  it('AFS-567: an archive is unpacked piece by piece, however well it is packed', async () => {
     const dir = join(root, 'large');
     const s = await server(dir, ['a']);
     await s.database.close();
@@ -305,7 +305,7 @@ describe('a backup beside people who save', () => {
     expect(most / 1024 / 1024).toBeLessThan(90);
   }, 120_000);
 
-  it('R4T3-4: a place it cannot write to is said in words, before the work', async () => {
+  it('AFS-567: a place it cannot write to is said in words, before the work', async () => {
     const s = await server(join(root, 'where'), ['a']);
     await s.database.close();
     const none = join(root, 'no-such-folder', 'a.tar.gz');
@@ -320,7 +320,7 @@ describe('a backup beside people who save', () => {
     expect(readdirSync(join(root, 'where')).filter((n) => n.startsWith('.afs'))).toEqual([]);
   });
 
-  it('R4T3-4: of two backups to one file one is made whole and the other says why not', async () => {
+  it('AFS-567: of two backups to one file one is made whole and the other says why not', async () => {
     const s = await server(join(root, 'twice'), ['a']);
     await s.database.close();
     const file = join(root, 'twice.tar.gz');
@@ -338,7 +338,7 @@ describe('a backup beside people who save', () => {
     await s.database.close();
     for (const name of ['.afs-backup', '.afs-backup-dead', '.afs-backup-live'])
       mkdirSync(join(dir, name, 'database'), { recursive: true });
-    // R4T3-4: the half archives they were writing, under names of their own (a date).
+    // AFS-567: the half archives they were writing, under names of their own (a date).
     const halves = ['dead', 'live'].map((n) => join(root, `left-${n}.tar.gz.0a1b2c3d.part`));
     for (const half of halves) {
       writeFileSync(half, 'half');

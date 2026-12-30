@@ -234,7 +234,7 @@ describe('an open stream ends with its reader’s access (AFS-461)', () => {
   }, 60_000);
 });
 
-it('a stream says it is there only when what it looks at could be read (R3T6-3)', () => {
+it('a stream says it is there only when what it looks at could be read (AFS-575)', () => {
   const written: string[] = [];
   const raw = { write: (t: string) => written.push(t) } as never;
   sayAlive(raw);

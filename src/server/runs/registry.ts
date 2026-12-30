@@ -58,7 +58,7 @@ function engine(
   return new Promise((resolve) => {
     const child = spawn(command, args, { windowsHide: true, ...(signal ? { signal } : {}) });
     const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
-    // R4T8-1: before the pipes, which a process that could not be started may not have.
+    // AFS-568: before the pipes, which a process that could not be started may not have.
     child.on('error', (e) => {
       clearTimeout(timer);
       resolve({ code: 127, said: e.message });
@@ -114,7 +114,7 @@ export async function imageIds(
 }
 
 /**
- * CR-S2: the image, pulled when the engine does not have it. Without this the first container made of
+ * AFS-571: the image, pulled when the engine does not have it. Without this the first container made of
  * it pulls it, and what waits for that container (the user it runs as, the repository's config)
  * gives up long before a large image is there. Resolves with why it could not be pulled; an image
  * of the machine's own that the engine does not name is found by the containers themselves.

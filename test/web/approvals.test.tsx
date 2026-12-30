@@ -231,7 +231,7 @@ describe('approvals', () => {
     fireEvent.change(within(yours).getByLabelText(/^Comment/), {
       target: { value: 'Window confirmed' },
     });
-    // R5T8-6: a look at the run asks before the comment goes.
+    // AFS-575: a look at the run asks before the comment goes.
     answer = false;
     fireEvent.click(within(yours).getByRole('link', { name: 'Firewall upgrade #7' }));
     await waitFor(() => expect(questions).toHaveLength(1));
@@ -329,11 +329,11 @@ describe('approvals', () => {
     const found = yours.querySelector('[data-gate-found]') as HTMLElement;
     expect(found.textContent).toMatch(/^This run found/);
     expect(found.textContent).toMatch(/Backups saved on 3 devices/);
-    // R3T6-4: who fell out before it is said where the decision is made, and in its question.
+    // AFS-571: who fell out before it is said where the decision is made, and in its question.
     expect(found.textContent).toContain(
       '1 host did not get here: your decision is not about it.sw-edge-04: unreachable at Precheck (No route to host)',
     );
-    // R4T6-13: who only reads it has no decision to give.
+    // AFS-571: who only reads it has no decision to give.
     expect(
       screen.getByText('sw-edge-05: unreachable at Precheck').closest('div')?.textContent,
     ).toMatch(/1 host did not get here: the decision is not about it/);
@@ -365,7 +365,7 @@ describe('approvals', () => {
     // A gate opened before the rejected path was kept says its rejected step, or that the hosts
     // stop.
     expect(within(others).getByText('The hosts do not go on')).toBeTruthy();
-    // R3T6-5: nobody can decide it: said, with the setting and the way to it.
+    // AFS-571: nobody can decide it: said, with the setting and the way to it.
     expect(others.textContent).toContain('Who decides: nobody can now');
     expect(others.querySelector('[data-nobody-decides]')?.textContent).toMatch(
       /it waits without an answer\..*"Who launched a run may decide its approvals": Govern › Access\./,
@@ -672,7 +672,7 @@ describe('approvals', () => {
     answer = false;
     fireEvent.click(within(yours).getByRole('button', { name: /^Reject…/ }));
     await waitFor(() => expect(questions).toHaveLength(1));
-    // The run and that it is a real one are in the question itself (R1T7-2).
+    // The run and that it is a real one are in the question itself (AFS-575).
     expect(questions[0]).toBe(
       'Reject "Approve the change" of Firewall upgrade #7, a real run? The hosts waiting here go to "Not approved" and do not go on. Your comment: "No NOC slot"',
     );

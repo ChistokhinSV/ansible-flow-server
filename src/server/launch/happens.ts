@@ -30,7 +30,7 @@ export interface Happens {
 
 export function happensOf(doc: FlowDocument, inside?: InsideSteps): Happens {
   const impact = impactOf(doc);
-  // R5T8-9: a step that is known to change devices in a check is not also one it cannot be known of.
+  // AFS-575: a step that is known to change devices in a check is not also one it cannot be known of.
   const inCheck = {
     ...impact,
     unknown: impact.unknown.filter((s) => !impact.runsInCheck.includes(s)),

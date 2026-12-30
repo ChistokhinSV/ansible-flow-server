@@ -106,7 +106,7 @@ export function registerGit(app: FastifyInstance, deps: ProjectDeps): void {
       refuse(reply, 403, 'You may read this project, not push to it');
       return undefined;
     }
-    // R4T3-1: a push taken by a server that has not the work would be missing on the one that has.
+    // AFS-568: a push taken by a server that has not the work would be missing on the one that has.
     const why = push
       ? await git.mayChange().then(
           () => '',
@@ -165,7 +165,7 @@ export function registerGit(app: FastifyInstance, deps: ProjectDeps): void {
       if (!found) return reply;
       const { user, project } = found;
 
-      // R5T4-2: a client may go away while its push waits for its turn: git would then wait for
+      // AFS-568: a client may go away while its push waits for its turn: git would then wait for
       // the rest of the request, and everybody else for git.
       let gone = reply.raw.destroyed;
       let onGone = () => {};
@@ -264,7 +264,7 @@ export function registerGit(app: FastifyInstance, deps: ProjectDeps): void {
           if (!pushed.length) return;
           // For a project with a source this asks the source again: it is the truth.
           if (!(await sync.pushed(project, pushed, user)) && !project.gitUrl) {
-            // R5T4-3: the work went in the moment between the hook's question and the branch.
+            // AFS-568: the work went in the moment between the hook's question and the branch.
             request.log.error(
               { by: user.login, project: project.key },
               'A push came as another server took the work of the database: it is in the repository of this server only',

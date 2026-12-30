@@ -122,7 +122,7 @@ const section = () => {
 };
 
 describe("an action's launch form", () => {
-  it("R5T8-9: a person's full name, as the list shows it, gives it to their login", async () => {
+  it("AFS-575: a person's full name, as the list shows it, gives it to their login", async () => {
     const given: unknown[] = [];
     const users = [
       { id: 'u7', login: 'omar', name: 'Omar Haddad' },
@@ -458,7 +458,7 @@ describe('a pinned publication', () => {
     await waitFor(() => expect(forms()).toBeGreaterThan(before));
   });
 
-  it('R7W-3: the link beside the start values opens what the update brings, and Cancel closes it', async () => {
+  it('AFS-575: the link beside the start values opens what the update brings, and Cancel closes it', async () => {
     routes = {
       ...pageRoutes(true),
       'GET /operations/c1/publication': () => ({
@@ -486,7 +486,7 @@ describe('a pinned publication', () => {
   });
 });
 
-// R1T6-10: an input renamed in the flow took its field off the form without a word.
+// AFS-575: an input renamed in the flow took its field off the form without a word.
 describe('a field the flow has no input for any more', () => {
   it('is said before the update that loses it, and on the form that lost it', async () => {
     const pinned = { ...action, commit: 'a'.repeat(40), follow: false };
@@ -537,7 +537,7 @@ describe('a field the flow has no input for any more', () => {
   });
 });
 
-// R1T6-2: the later save put back the scope and On that somebody else had just changed.
+// AFS-575: the later save put back the scope and On that somebody else had just changed.
 describe('a form somebody else saved meanwhile', () => {
   it('keeps what is typed, says what they changed, and saves it on theirs', async () => {
     const scope = { allow: ['edge'], max: 1 };
@@ -655,7 +655,7 @@ describe("an operation's Settings", () => {
     );
   });
 
-  it('R5T8-7: published, and the person stays for typing elsewhere: it is shown published', async () => {
+  it('AFS-575: published, and the person stays for typing elsewhere: it is shown published', async () => {
     let publication: object | null = null;
     vi.stubGlobal('confirm', () => false);
     routes = {

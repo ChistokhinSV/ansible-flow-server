@@ -1,4 +1,4 @@
-// R1T6-2: a person's own changes made on somebody else's: what only one of them changed is kept.
+// AFS-575: a person's own changes made on somebody else's: what only one of them changed is kept.
 import { expect, it } from 'vitest';
 import { onTheirs, settingWords } from '../../src/web/changedSince';
 
@@ -40,7 +40,7 @@ it('keeps a value set to false, and one emptied, where there was none', () => {
   expect(onTheirs(false, undefined, true)).toBe(true);
 });
 
-it('keeps a list inside a map apart from the next value (R3T6-16)', () => {
+it('keeps a list inside a map apart from the next value (AFS-575)', () => {
   expect(settingWords({ devices: ['h1', 'h2'], vlan: 31 })).toBe('devices: h1, h2; vlan: 31');
 });
 

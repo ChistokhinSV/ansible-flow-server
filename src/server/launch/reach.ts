@@ -190,7 +190,7 @@ const TALKS =
   /^(['"]?)(ansible\.(builtin|netcommon)\.)?(ssh|smart|paramiko(_ssh)?|libssh|network_cli|netconf|httpapi)\1$/;
 
 /**
- * R6T2-7: whether a device that gets this connection is reached at the same place: it goes to
+ * AFS-573: whether a device that gets this connection is reached at the same place: it goes to
  * `ansible_host`, and nothing gives one connection an address, a port or a proxy of its own.
  */
 function onlyTalks(kind: string | undefined, { defs, sets }: Turns): boolean {
@@ -209,7 +209,7 @@ function onlyTalks(kind: string | undefined, { defs, sets }: Turns): boolean {
   );
 }
 
-/** R5T2-5: fixed ssh arguments that only say how to talk to a device; in doubt they are not. */
+/** AFS-573: fixed ssh arguments that only say how to talk to a device; in doubt they are not. */
 function onlyHow(name: string, value: string | undefined): boolean {
   if (!/^ansible_(ssh|scp|sftp)_(common_|extra_)?args$/.test(name)) return false;
   if (value === undefined || /[{}\\$`%]/.test(value)) return false;
@@ -229,7 +229,7 @@ function onlyHow(name: string, value: string | undefined): boolean {
 }
 
 /**
- * R4T2-2: a `group_by` gives a device the variables of a group it was not in. Where an input chooses
+ * AFS-573: a `group_by` gives a device the variables of a group it was not in. Where an input chooses
  * the group, one that sets an address or the way to a device is refused, and what the others set is
  * known only when it runs. A group named by fixed text is the flow's own choice of the way, and of
  * ssh arguments that name no other device, never of the address; one named by what the device says of
@@ -368,7 +368,7 @@ const OWN_MODULE = /^ansible\.builtin\./;
 const OWN_NAMES = new Set(['flow_node_id', 'afd_repo_root']);
 
 /**
- * R5T2-1, -3: the names the generated playbook gives a value to, with it: what it keeps of a step is
+ * AFS-573: the names the generated playbook gives a value to, with it: what it keeps of a step is
  * under names nobody wrote in the flow (`<step>_result`, `afd_<step>__<output>`).
  */
 function generatedNames(doc: FlowDocument): { sets: Assigned; results: Assigned } {
@@ -528,7 +528,7 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
   const approval = [...model.nodes.values()].some(({ node }) => node.type === 'approval');
   const targets = effectiveTargets(model);
   const namedFiles: NamedFile[] = [...(opts.named ?? [])];
-  /** R6T2-7: the inventory's values for the names of files; every device's where a step has its own. */
+  /** AFS-573: the inventory's values for the names of files; every device's where a step has its own. */
   const fixedNow = async () => {
     const inventory = await opts.inventory();
     const picked =
@@ -570,7 +570,7 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
       add(node, 'delegate', 'module_defaults', {
         unknown: 'its module_defaults are known only when it runs',
       });
-    /** R5T2-2: what `module_defaults` gives a module: as if its task were given it. */
+    /** AFS-573: what `module_defaults` gives a module: as if its task were given it. */
     const byDefault = (module: string) =>
       (defaults ?? []).flatMap(([name, args]) => (name === module && args ? [args] : []));
     const preset: Record<string, unknown> = {};
@@ -581,7 +581,7 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
     const sets = line
       ? [...line.matchAll(/([^\s=]+)=/g)].map((m) => m[1] ?? '')
       : Object.keys(given);
-    // R6T2-1: a variable that a parameter names, and the one an include_vars of a role gets.
+    // AFS-573: a variable that a parameter names, and the one an include_vars of a role gets.
     const named = opts.read
       ? [
           ...(impl.kind === 'module' && ref !== 'set_fact' ? namedVariables(params) : []),
@@ -616,7 +616,7 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
       ...vars,
     };
     for (const name of names) assign(assigned, name, fixed[name]);
-    // R5T2-3: a fact that is kept is read as `ansible_facts.<name>` too.
+    // AFS-573: a fact that is kept is read as `ansible_facts.<name>` too.
     if (keepsFacts(preset) || (ref === 'set_fact' && [params, keywords.args].some(keepsFacts)))
       for (const name of [...Object.keys(preset), ...(ref === 'set_fact' ? sets : [])])
         if (name !== 'cacheable') assign(assigned, factName(name), fixed[name]);
@@ -852,7 +852,7 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
     return !got || got.unknown ? undefined : got.hosts;
   });
   if (opts.read) {
-    // R7S-1: what gathers the facts of a device may be a module of the repository too.
+    // AFS-573: what gathers the facts of a device may be a module of the repository too.
     const gather = /^[ \t]*facts_modules[ \t]*[=:][ \t]*(.+)$/m.exec(
       String((await opts.read('ansible.cfg')) ?? ''),
     )?.[1];

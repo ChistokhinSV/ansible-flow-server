@@ -451,7 +451,7 @@ describe('keeping runs', () => {
     expect(await pruneRuns(db, { days: 90, perFlow: 2 }, outputFile, now)).toBe(0);
   });
 
-  it('gives no number twice, also when a clean-up left no run (R5T7-4)', async () => {
+  it('gives no number twice, also when a clean-up left no run (AFS-571)', async () => {
     const who = { id: 'u', login: 'dana' };
     const now = new Date(Date.now() + 100 * 24 * 60 * 60 * 1000);
     const last = await queue.enqueue(launchOf('n.flow.yaml'), {}, who);

@@ -122,7 +122,7 @@ export function launcher(deps: LauncherDeps) {
       /** The host lists those facts are of (hostsAsked); of the newest question, once answered. */
       readFor?: string;
       question?: object;
-      /** R6T6-1: Cancel while a run asked for in it waits for its answer ends the sending. */
+      /** AFS-575: Cancel while a run asked for in it waits for its answer ends the sending. */
       closed: AbortController;
     }
   >();
@@ -328,7 +328,7 @@ export function launcher(deps: LauncherDeps) {
       return renew(
         'Nothing ran: the hosts of what you typed were not read yet. Look at the hosts it names now, then run it.',
       );
-    // R5T8-2: once, though its answer be lost.
+    // AFS-575: once, though its answer be lost.
     const reply = await startOnce(
       `/operations/${encodeURIComponent(dialog.config)}/launch`,
       { ...body, expect, ...stepBody(step, debug) },
@@ -402,7 +402,7 @@ export function launcher(deps: LauncherDeps) {
       notify?: { when: string; to: string[] };
       untold?: { name: string; why: string }[];
     };
-    // R4T6-1: one that is gone cannot be told by a new operation: left out, and said.
+    // AFS-572: one that is gone cannot be told by a new operation: left out, and said.
     const gone = (from.untold ?? []).filter((u) => /^(no longer|has no access)/.test(u.why));
     const to = from.notify?.to.filter((n) => !gone.some((u) => u.name === n)) ?? [];
     const name = await deps.askName(`${from.name} (copy)`);

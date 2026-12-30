@@ -1,4 +1,4 @@
-// R2T3-6: which image a part of a run after an approval may start in when its registry is away.
+// AFS-571: which image a part of a run after an approval may start in when its registry is away.
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -37,7 +37,7 @@ const here = `sha256:${ID} registry.example.net/ee/team@sha256:${DIGEST}\n`;
 const refused =
   'Error response from daemon: Get "https://registry.example.net/v2/": dial tcp 192.0.2.7:443: connect: connection refused';
 
-describe('the image of a part after an approval (R2T3-6)', () => {
+describe('the image of a part after an approval (AFS-571)', () => {
   it('is pulled as for the first part when the registry answers', async () => {
     const got = await part({ ids: here }, [OTHER]);
     expect(got).toMatchObject({ ids: [ID, DIGEST], line: expect.stringMatching(/image pulled$/) });

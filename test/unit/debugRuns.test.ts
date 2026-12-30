@@ -592,7 +592,7 @@ describe('the executor', () => {
       await ex.drive(run.id, { failures: { failed: true, unreachable: true } }, 'wes'),
     ).toEqual({ paused: true, control: { v: 1, command: 'step', points: [], reply: null } });
     expect(failures).toEqual({ failed: true, unreachable: true });
-    // R1T7-1: a command given for another pause than the one it waits at is not sent.
+    // AFD-559: a command given for another pause than the one it waits at is not sent.
     for (const command of ['retry', 'step', 'continue'] as const)
       expect(await ex.drive(run.id, { command, pause: 'p-8' }, 'wes')).toEqual({
         error:

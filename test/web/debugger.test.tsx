@@ -464,7 +464,7 @@ describe('AFS-249: the panel words', () => {
     ).toBe('Stopped after Apply config · 1 host failed, 1 unreachable, 2 stopped after it');
   });
 
-  it('R1T7-1: Retry answers the pause it was asked about, also when the run went on meanwhile', async () => {
+  it('AFD-559: Retry answers the pause it was asked about, also when the run went on meanwhile', async () => {
     const props = {
       run,
       mayDrive: true,
@@ -889,7 +889,7 @@ describe('AFS-258: round 2', () => {
     expect(again.value).toBe('vlan_id + 1');
   });
 
-  it('the Debug Console keeps what was asked before a step, under its pause (R3T6-15)', async () => {
+  it('the Debug Console keeps what was asked before a step, under its pause (AFS-575)', async () => {
     const props = {
       run: { ...run, id: 'r-steps' } as Run,
       mayDrive: true,

@@ -301,7 +301,7 @@ describe('a run the server could not prepare, or was cut off in', () => {
   });
 });
 
-describe('Ansible that left no events (R2T3-8)', () => {
+describe('Ansible that left no events (AFS-571)', () => {
   const outcome = async (id: string) => {
     const run = (await queue.get(id)) as NonNullable<Awaited<ReturnType<RunQueue['get']>>>;
     return { run, lines: await runOutcomes({ git, queue }, run) };
@@ -415,7 +415,7 @@ describe("the repository's Ansible config (AFS-80)", () => {
     );
   });
 
-  it('CR-S2: one that cannot be read stops a run whose repository needs it', async () => {
+  it('AFS-571: one that cannot be read stops a run whose repository needs it', async () => {
     const { ex, seen } = executor(async () => ({ rc: 0 }), {
       repoConfig: async (o) => {
         mkdirSync(join(o.root, 'group_vars'));
@@ -437,7 +437,7 @@ describe("the repository's Ansible config (AFS-80)", () => {
   });
 });
 
-it('R5T5-6: afs_credential in a file of the repository is said in the output', async () => {
+it('AFS-569: afs_credential in a file of the repository is said in the output', async () => {
   const { ex } = executor(async () => ({ rc: 0 }), {
     repoConfig: async (o) => {
       writeFileSync(
@@ -510,7 +510,7 @@ describe('what a run hides', () => {
     writeFileSync(file(request), events.map((e) => `${JSON.stringify(e)}\n`).join(''));
   };
 
-  it('R1T1-7: a credential value an older engine wrote into its events is read and kept masked', async () => {
+  it('AFS-574: a credential value an older engine wrote into its events is read and kept masked', async () => {
     let path = '';
     let during = '';
     const { ex } = executor(async (request, hooks) => {
@@ -570,7 +570,7 @@ describe('what a run hides', () => {
     expect(readdirSync(join(path, '..'))).toEqual(['events.jsonl']);
   });
 
-  it('R1T1-7: the engine gets the values of an environment credential to mask', async () => {
+  it('AFS-574: the engine gets the values of an environment credential to mask', async () => {
     let external: unknown;
     const { ex } = executor(async (request) => {
       const env = request.env.kind === 'container' ? request.env : undefined;
@@ -587,7 +587,7 @@ describe('what a run hides', () => {
     expect(external).toEqual([ENV]);
   });
 
-  it('R1T1-8: an input the flow calls secret is hidden in every form, whatever its name', async () => {
+  it('AFS-574: an input the flow calls secret is hidden in every form, whatever its name', async () => {
     const PIN = 'Fict-pin-4471-aa';
     const { ex } = executor(async (request, hooks) => {
       say(request, [
@@ -785,7 +785,7 @@ describe('a run', () => {
       'The run produced no events: docker: Error response from daemon: dial tcp: lookup x.invalid: no such host.',
     );
 
-    // R3T3-8: an environment's image that is gone (a restore on a new machine) is no login problem.
+    // AFS-571: an environment's image that is gone (a restore on a new machine) is no login problem.
     const lost = executor(async (_request, hooks) => {
       hooks.log?.("Unable to find image 'afs-ee/net-edge:0123abcd' locally");
       hooks.log?.(
@@ -853,7 +853,7 @@ describe('a run', () => {
     await ex.start();
     await ended(run.id);
     await ex.stop();
-    // R2T6-1: it did not do what it was launched for, and says which device it left out.
+    // AFS-569: it did not do what it was launched for, and says which device it left out.
     expect(await queue.get(run.id)).toMatchObject({
       state: 'failed',
       error: 'Not in the inventory Ansible read, so nothing ran there: ghost-01',
@@ -871,7 +871,7 @@ describe('a run', () => {
     expect(questions[0]?.commit).toBe(run.commit);
   });
 
-  it('R4T2-1: what Ansible said of the names counts, not another reading: an empty group is there', async () => {
+  it('AFS-569: what Ansible said of the names counts, not another reading: an empty group is there', async () => {
     const seen: string[] = [];
     const go = async (event: object, hosts: string[], limit?: string) => {
       const { ex } = executor(
@@ -928,7 +928,7 @@ describe('a run', () => {
       state: 'failed',
       error: 'No host ran: fw-edge-01, spare have no hosts in the inventory',
     });
-    // R4T2-6: said once, and the two halves agree.
+    // AFS-566: said once, and the two halves agree.
     const both = await go(
       { event: 'afs_inventory', missing: ['fw-edge-01'], empty: ['spare'] },
       [],
@@ -938,7 +938,7 @@ describe('a run', () => {
     );
   });
 
-  it('R2T6-1: gives the run the names it is for, and says why its inventory refused it', async () => {
+  it('AFS-569: gives the run the names it is for, and says why its inventory refused it', async () => {
     let names: unknown;
     let env: NodeJS.ProcessEnv | undefined;
     queue.wantedOf = async () => ({ names: ['fw-edge-01'], read: ['sw-edge-01'] });
@@ -985,7 +985,7 @@ describe('a run', () => {
     });
   });
 
-  it('R6T5-1: a pattern is no device, whatever file and check of its own the designer has', async () => {
+  it('AFS-571: a pattern is no device, whatever file and check of its own the designer has', async () => {
     const go = async (devices: string, itsMissing: string[], ourMissing: string[]) => {
       let asked: unknown;
       const { ex } = executor(
@@ -1264,7 +1264,7 @@ describe('a run', () => {
     (parseYaml(flow) as FlowDocument).nodes.find((n) => n.key === key)?.id as string;
   const WORD = { msg: 'Command would have run if not in check mode' };
 
-  it('a check that skips a command of the flow’s own steps says it learned nothing (R1T2-6)', async () => {
+  it('a check that skips a command of the flow’s own steps says it learned nothing (AFD-559)', async () => {
     const node = idIn(HELLO, 'hello');
     const task = { event: 'result', node, action: 'ansible.builtin.shell' };
     const { run, view } = await runOf(
@@ -1290,7 +1290,7 @@ describe('a run', () => {
     ['never answers again', undefined, 'failed'],
     ['answers only from the controller', 'ansible.builtin.debug', 'failed'],
     ['answers after its reboot', 'ansible.builtin.wait_for_connection', 'succeeded'],
-  ])('a device lost under ignore_unreachable that %s (R1T2-4)', async (_what, action, state) => {
+  ])('a device lost under ignore_unreachable that %s (AFD-559)', async (_what, action, state) => {
     const step = idIn(WRAP, 'hello');
     const host = 'fw-edge-01';
     const { run } = await runOf(
@@ -1313,7 +1313,7 @@ describe('a run', () => {
     if (state === 'failed') expect(run?.error).toContain('could not be reached: fw-edge-01');
   });
 
-  it('a device Ansible gave up on is not said to have no task in the playbook (R1T2-2)', async () => {
+  it('a device Ansible gave up on is not said to have no task in the playbook (AFD-559)', async () => {
     const step = idIn(WRAP, 'hello');
     const { run, view } = await runOf(
       [
@@ -1367,7 +1367,7 @@ describe('a run', () => {
     });
   });
 
-  it('a target host that failed inside and was rescued there does not fail the run (R5T1-2)', () => {
+  it('a target host that failed inside and was rescued there does not fail the run (AFS-571)', () => {
     const at = (key: string, more: object = {}) => ({ id: key, key, type: 'task', ...more });
     const wire = (from: string, port: string, to: string) => ({
       from: { node: from, port },
@@ -1623,7 +1623,7 @@ describe('a run', () => {
       );
       expect(killed.view).toMatchObject({ cutOff: true, stoppedAt: facts });
     }
-    // R3T2-8: it gave up before any task: nobody has to look at the devices.
+    // AFS-571: it gave up before any task: nobody has to look at the devices.
     const early = await run(
       `${JSON.stringify({ event: 'start', ts: 1 })}\n${JSON.stringify({ event: 'play', name: 'x', node: ping, ts: 1 })}`,
       4,
@@ -1875,7 +1875,7 @@ describe('a run', () => {
     expect(env.secrets).toEqual(['env-S3CR3T-value']);
   });
 
-  it("a credential's variables reach the run, and do not steer the server's own engine client (CR-S9)", async () => {
+  it("a credential's variables reach the run, and do not steer the server's own engine client (AFS-574)", async () => {
     // The engine's client as the server starts it, saying what it was given.
     const script = join(root, 'client.cjs');
     writeFileSync(
@@ -1962,7 +1962,7 @@ describe('a run', () => {
     expect(existsSync(file)).toBe(false);
   });
 
-  it('a variable no run can be given is refused when saved and at launch, and a run that has it says so (R6T2-3)', async () => {
+  it('a variable no run can be given is refused when saved and at launch, and a run that has it says so (AFS-574)', async () => {
     const db = database.db;
     const lines = { DOCKER_AUTH_CONFIG: '{\n"auths": {}\n}' };
     const save = (name: string, secret: Record<string, string>) =>

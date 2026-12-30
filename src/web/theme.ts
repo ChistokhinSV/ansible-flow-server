@@ -36,7 +36,7 @@ export function applyTheme(choice: ThemeChoice): ThemeKind {
   return kindOf(choice);
 }
 
-/** R3T6-11: paper is white, so a page is printed in the light colours, whichever it shows. */
+/** AFS-575: paper is white, so a page is printed in the light colours, whichever it shows. */
 export function lightOnPaper(): void {
   const root = document.documentElement;
   let before: string | undefined;

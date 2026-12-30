@@ -71,7 +71,7 @@ import {
 const SIGN_IN = /^ansible_(user|password|become_(password|method|user))$/;
 
 /**
- * R3T2-1: a word that in a limit is a pattern: every host (`all:` of a Makefile, a README's `*`),
+ * AFS-569: a word that in a limit is a pattern: every host (`all:` of a Makefile, a README's `*`),
  * or an exclusion. No host is called that, and one among the devices would change which others run.
  */
 const isPattern = (n: string) =>
@@ -135,7 +135,7 @@ export interface LaunchRequest {
   /** AFS-422: nobody is there to confirm such a pick (a signed link): it is refused. */
   unattended?: boolean;
   /**
-   * R6T7-3: nobody starts it by hand (a schedule, a signed link, a service account): a real run of
+   * AFS-568: nobody starts it by hand (a schedule, a signed link, a service account): a real run of
    * a branch whose source lost commits is held until somebody has read that. Set by the server.
    */
   automatic?: boolean;
@@ -211,7 +211,7 @@ export interface PreparedLaunch {
   limitHosts?: string[];
   /** The launch named fewer devices than it would run on. */
   narrowed?: true;
-  /** R6T7-1: its commit is the one the operation is published at now, or not; absent: at none. */
+  /** AFS-570: its commit is the one the operation is published at now, or not; absent: at none. */
   publication?: 'pinned' | 'other';
   /** A step runs on the controller: a limit of chosen devices needs localhost beside them. */
   needsController?: true;
@@ -221,7 +221,7 @@ export interface PreparedLaunch {
   stepDevices?: StepDevices[];
   /** AFS-463: the hosts the limit names, when it is names and groups: it narrows `stepDevices`. */
   limitedTo?: string[];
-  /** CR-S7: the counts of its form that only the run can check. */
+  /** AFS-573: the counts of its form that only the run can check. */
   atMost?: AtMost[];
 }
 
@@ -271,11 +271,11 @@ export type FormField = LaunchField & {
 };
 
 export interface LaunchForm {
-  /** R6T7-2: the publication and the commit it is pinned to: who may not change the flow runs that. */
+  /** AFS-570: the publication and the commit it is pinned to: who may not change the flow runs that. */
   published?: { title: string; commit: string };
-  /** R6T7-4: values the operation keeps that this flow has no input for: a launch is refused. */
+  /** AFS-571: values the operation keeps that this flow has no input for: a launch is refused. */
   unused?: UnusedValue[];
-  /** R7W-1: its schedules that are on and keep a value for an input the flow lost. */
+  /** AFS-572: its schedules that are on and keep a value for an input the flow lost. */
   schedulesUnused?: { id: string; name: string; inputs: string[] }[];
   commit: string;
   ref?: string;
@@ -283,7 +283,7 @@ export interface LaunchForm {
   mode: RunMode;
   /** The flow's inputs as a form shows them, starting with the configuration's values. */
   fields: FormField[];
-  /** R6T7-3: the branch's source lost commits, and nobody has read that yet: how many. */
+  /** AFS-568: the branch's source lost commits, and nobody has read that yet: how many. */
   commitsLost?: { branch: string; count: number };
   inventory?: string;
   /** AFS-424: the workspace inventory a run gets. */
@@ -301,7 +301,7 @@ export interface LaunchForm {
   approvals?: {
     title: string;
     approvers: string[];
-    /** R3T6-5: nobody could decide it for a run that this person launches. */
+    /** AFS-571: nobody could decide it for a run that this person launches. */
     nobodyDecides?: NobodyDecides;
   }[];
   /** AFS-410: what the flow does to the devices, for the "What will happen" lines. */
@@ -312,7 +312,7 @@ export interface LaunchForm {
    */
   dynamic?: boolean;
   /**
-   * R2T6-1: why Ansible will not read its inventory to the end (a host range it refuses): a run
+   * AFS-569: why Ansible will not read its inventory to the end (a host range it refuses): a run
    * then ends before its first step. Only on the form route's answer.
    */
   inventoryProblem?: string;
@@ -338,7 +338,7 @@ export type Prepared =
       /**
        * AFS-45: 409 when the only thing in the way is "Real runs need passing scenarios" (the
        * flow's scenarios at this commit did not pass in Ansible); else the problems are the
-       * launch's own (422). R6T7-3: 409 too for a held automatic run.
+       * launch's own (422). AFS-568: 409 too for a held automatic run.
        */
       status?: 409;
       /** AFS-422: the pick only partly survives: the devices are confirmed first. */
@@ -467,7 +467,7 @@ export async function prepareLaunch(
   let project = await getProject(deps.db, config.project);
   if (!project) return fail('The project is gone');
   if (look && project.gitUrl) project = (await deps.sync.sync(project.id)) ?? project;
-  // R5T4-1: never an older commit than the branch the pages show; refused when that cannot be known.
+  // AFS-568: never an older commit than the branch the pages show; refused when that cannot be known.
   project = (await deps.sync.level(project.id)) ?? project;
 
   // Which commit: what the launch says, else what the configuration says, else the project's.
@@ -505,7 +505,7 @@ export async function prepareLaunch(
   }
 
   let flow = await flowAt(deps.git, project.id, commit, config.flowFile);
-  // R6T7-5: a commit of its own has the flow and the inventory where they were then.
+  // AFS-570: a commit of its own has the flow and the inventory where they were then.
   const head = pinned ? () => branchTip(deps, project, config.id) : undefined;
   if (head && 'problem' in flow && !flow.doc && !request.flowFile) {
     const was = await flowPathAt(deps.git, project.id, config.flowFile, commit, await head());
@@ -634,7 +634,7 @@ export async function prepareLaunch(
   for (const name of Object.keys(request.inputs ?? {}))
     if (!known.has(name))
       problems.push({ field: name, message: `The flow has no input ${name.slice(0, 60)}` });
-  // R6T7-4: nor does the operation keep a value the flow would leave out without a word. A run
+  // AFS-571: nor does the operation keep a value the flow would leave out without a word. A run
   // again has its run's inputs; a dev run tries a flow the operation is not told of yet.
   if (!request.exact) {
     const unused = unusedValues(fields, config.inputs, Object.keys(stored));
@@ -841,7 +841,7 @@ export async function prepareLaunch(
   if (playbooks.length) {
     const refs = [...new Set(playbooks.map((n) => n.impl?.ref ?? ''))];
     for (const ref of refs) dirs.add(posix.dirname(posix.normalize(ref)));
-    // R6T2-7: a file named by a value of the inventory is read as one with a fixed name.
+    // AFS-573: a file named by a value of the inventory is read as one with a fixed name.
     let values: Promise<Fixed | undefined> | undefined;
     const fixed = () => {
       values ??= (async () => {
@@ -1018,13 +1018,13 @@ export async function prepareLaunch(
     if ('problem' in held) return refuseDevices(held.problem);
     wrapped = { ...held, narrowed: true };
   }
-  // R6T5-4: with approvals, a limit that leaves the controller out ends the run at the first one,
+  // AFS-571: with approvals, a limit that leaves the controller out ends the run at the first one,
   // with its first steps done. A run held to a file of hosts does not get this limit.
   if (limit && mode === 'real' && approvals.length && !wrapped && !request.heldToHosts) {
     const message = cutsDown(limit) && limitWithoutController(limit, await namesOf());
     if (message) return { ok: false, problems: [{ field: 'limit', message }], form };
   }
-  // R2T2-2, R2T2-3: whether localhost has to be in a limit of chosen devices, and whether it is one.
+  // AFS-571: whether localhost has to be in a limit of chosen devices, and whether it is one.
   const isController = (h: string) => CONTROLLER.has(h);
   const works = onController || !!wrapped?.limitHosts.some(isController);
   const inv = works ? await namesOf() : undefined;

@@ -1,4 +1,4 @@
-// R5T7-2: a project whose git source cannot be read just now runs no branch, whichever way it is
+// AFS-568: a project whose git source cannot be read just now runs no branch, whichever way it is
 // asked: the newest commit known here is not the newest there is. A commit named by its id runs.
 import { mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -133,7 +133,7 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-describe('a git source that cannot be read (R5T7-2)', () => {
+describe('a git source that cannot be read (AFS-568)', () => {
   it('no branch runs, by launch, check, publication, signed link or schedule; a commit does', async () => {
     const { prod, main } = ops;
     const form = { title: 'Say hello', summary: 'Says hello.', mode: 'check', asked: [] };

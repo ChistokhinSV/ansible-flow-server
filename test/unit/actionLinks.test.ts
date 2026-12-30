@@ -330,7 +330,7 @@ describe('links to actions on SQLite', () => {
       missing: ['device'],
       values: { device: '', count: '3', devices: 'sw-edge-01' },
     });
-    // R3T6-2: what the sender emptied on purpose is empty for who opens the link.
+    // AFS-575: what the sender emptied on purpose is empty for who opens the link.
     const emptied = await call(
       'mia',
       'GET',
@@ -640,7 +640,7 @@ describe('links to actions on SQLite', () => {
     }
   });
 
-  it('R3T7-2: a refused signed link tells people, once for a reason, until it runs', async () => {
+  it('AFS-572: a refused signed link tells people, once for a reason, until it runs', async () => {
     const auth = { authorization: `Bearer ${signed}` };
     await db()
       .updateTable('user_account')

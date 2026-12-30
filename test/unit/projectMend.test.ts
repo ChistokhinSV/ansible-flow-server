@@ -1,4 +1,4 @@
-// R5T4-1: what the pages show, what a save answers and what a run executes never stay apart: the
+// AFS-568: what the pages show, what a save answers and what a run executes never stay apart: the
 // database goes away between a branch and the row that says where it is, or left them apart long
 // ago, and it is mended at a launch, at a save, at the start and on the regular look; by the
 // server that has the work only. On PostgreSQL (AFS_TEST_POSTGRES_URL) also with a database that
@@ -200,7 +200,7 @@ for (const [name, config] of [
       expect(await branch()).toBe(next);
     });
 
-    it('R5T4-3: the work goes as a save moves the branch: refused, and the branch is put back', async () => {
+    it('AFS-568: the work goes as a save moves the branch: refused, and the branch is put back', async () => {
       const old = project.commit;
       afterMove(() => {
         hold = OTHERS;

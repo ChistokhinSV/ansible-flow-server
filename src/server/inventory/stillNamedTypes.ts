@@ -1,4 +1,4 @@
-// R6T7-7: what still uses a name an inventory no longer has, as the API and the pages say it.
+// AFS-569: what still uses a name an inventory no longer has, as the API and the pages say it.
 export interface NamedBy {
   operation: { id: string; name: string; project: string; workspace: string };
   /** One of its schedules, else the operation itself. */

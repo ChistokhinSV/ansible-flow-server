@@ -1,4 +1,4 @@
-// The names of an inventory are those Ansible gives (R2T5-2, R2T5-4): wherever a device is shown,
+// The names of an inventory are those Ansible gives (AFS-569): wherever a device is shown,
 // offered, matched or held to a scope. The table is what Ansible 2.19, 2.20 and 2.21 answered.
 import { type InventoryData, readInventory } from '@ansible-flow/core/inventory/files';
 import { memoryFs } from '@ansible-flow/core/inventory/memoryFs';
@@ -258,7 +258,7 @@ describe('a change of an inventory with such names', () => {
     if ('error' in made) return { error: made.error, text: '', renames: [] };
     return { ...made, text: made.writes.find((w) => w.path === path)?.text ?? text };
   };
-  it('a removed group takes no group inside it along, a moved host keeps its address (CR-D9, CR-D10)', async () => {
+  it('a removed group takes no group inside it along, a moved host keeps its address (AFD-563)', async () => {
     // Refused with a designer that cannot do it, done right with one that can.
     const nested =
       'all:\n  children:\n    edge:\n      children:\n        lab:\n          hosts:\n            h01:\n';
@@ -279,7 +279,7 @@ describe('a change of an inventory with such names', () => {
     expect(plain.text).toContain('[a]\nfw-01 ansible_host=192.0.2.1\nx\n');
   });
 
-  it('a moved group changes no address and goes not into itself (R6T1-5, R6T1-6)', async () => {
+  it('a moved group changes no address and goes not into itself (AFD-563)', async () => {
     // Refused with a designer that cannot do it, done right with one that can.
     const two =
       'all:\n  children:\n    site_a:\n      hosts:\n        fw-01:\n          ansible_host: 192.0.2.10\n    dmz:\n      hosts:\n        fw-01:\n          ansible_host: 192.0.2.99\n';

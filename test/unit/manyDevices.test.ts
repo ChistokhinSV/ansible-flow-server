@@ -1,4 +1,4 @@
-// R6T4-2: a launch reads a repository with a variables file per device in a few git processes. One
+// AFS-569: a launch reads a repository with a variables file per device in a few git processes. One
 // process per device took seconds for every check, and more after every commit.
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

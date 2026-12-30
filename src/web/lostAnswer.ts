@@ -1,4 +1,4 @@
-// R6T6-4: a switch whose answer was lost is neither on nor off for sure: it is read again until the
+// AFS-575: a switch whose answer was lost is neither on nor off for sure: it is read again until the
 // server says, never set back by guess.
 import { useCallback, useEffect, useRef } from 'react';
 import { answerLost } from './api';

@@ -183,7 +183,7 @@ describe('what a launch asks for', () => {
   });
 });
 
-describe('R1T7-1: the pause a command was given for', () => {
+describe('AFD-559: the pause a command was given for', () => {
   it('Step, Continue and Retry go only there; none named: the current one; Stop and Pause always', () => {
     const now = { id: 't-2', play: '[reload] Reload the firewall', kind: 'failure' as const };
     for (const c of ['step', 'continue', 'retry'] as StepCommand[]) {
@@ -233,7 +233,7 @@ describe('the API', () => {
     // AFS-205: the reply to Step does not say the run is paused (its record says so a moment
     // later): the page's bar does not stay "Paused before".
     await db().updateTable('run').set({ step_paused: 'Push' }).where('id', '=', run.id).execute();
-    // R1T7-1: pressed for a pause that is over: refused.
+    // AFD-559: pressed for a pause that is over: refused.
     driving.set(run.id, { paused: true, sent: ['step'], at: 't-2' });
     const late = await step('omar', run.id, { command: 'continue', pause: 't-1' });
     expect(late.statusCode).toBe(409);
@@ -457,7 +457,7 @@ describe('MCP', () => {
     const yes = await call(drives, 'run_step', { run, command: 'continue' });
     expect(yes).toEqual({ isError: false, text: expect.stringContaining('continue sent') });
     expect(driving.get(run)?.sent).toEqual(['continue']);
-    // R1T7-1: an agent is told the pause's id, asked to name it, and refused at another one.
+    // AFD-559: an agent is told the pause's id, asked to name it, and refused at another one.
     expect(yes.text).toContain('No pause was named');
     await queue.saveView(run, {
       state: 'running',

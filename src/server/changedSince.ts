@@ -1,4 +1,4 @@
-// R1T6-2: two people with one form open. Every settings form sends all its fields, so the second
+// AFS-575: two people with one form open. Every settings form sends all its fields, so the second
 // save put back whatever the first had changed: a device scope, a limit, Off. A change may now
 // carry `was`: the settings as they were read. When one of them is another by now, nothing is
 // saved, and the refusal says what it is now. Compared by value and not by a time: a worker's
@@ -41,13 +41,13 @@ const inOrder = (field: string, v: unknown) =>
 
 /**
  * Refuses a change made on settings that are not these any more. `fields`: what this change can
- * set and an answer shows. A client may send back the object as it was answered (R2T4-4): what the
+ * set and an answer shows. A client may send back the object as it was answered (AFS-566): what the
  * server works out or adds in it (a last run, who uses it) is no setting, and moves by itself. Which
  * secrets are kept (`has`) moves only when somebody saves one.
  * `bare`: a setting without what is only shown with it (a worker's name beside its id): that may
  * change with no save of these.
  * `sent`: the change itself, in the same words. When all it sets is what is stored already, there
- * is nothing to lose and nothing to refuse (R6T6-3): most often it is the same save once more,
+ * is nothing to lose and nothing to refuse (AFS-575): most often it is the same save once more,
  * whose answer was lost.
  */
 export function refuseChanged(

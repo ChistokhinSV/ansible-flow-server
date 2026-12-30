@@ -9332,7 +9332,7 @@ a.last-run-ago > .muted {
   max-width: 24ch;
   overflow-wrap: anywhere;
 }
-/* R3T6-11: a long name wraps, so the outcome and the error beside it stay on the screen. */
+/* AFS-575: a long name wraps, so the outcome and the error beside it stay on the screen. */
 .device-rows th.long-name {
   min-width: 24ch;
   max-width: 32ch;
@@ -9443,7 +9443,7 @@ button[data-run-stop]:hover:not([aria-disabled="true"]),
     outline-offset: -2px;
   }
 }
-/* R6T7-3: commits the project's source no longer has. */
+/* AFS-568: commits the project's source no longer has. */
 .lost-commits {
   overflow-wrap: anywhere;
 }

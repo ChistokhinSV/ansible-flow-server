@@ -133,7 +133,7 @@ describe('help', () => {
     expect(asked).toBe(1);
   });
 
-  it('R1T7-6: a page that could not be read says why, not that it is not there', async () => {
+  it('AFS-575: a page that could not be read says why, not that it is not there', async () => {
     const down = "The server's database does not answer just now. Try again in a minute.";
     const failed = () => ({ status: 503, body: { error: 'unavailable', message: down } });
     routes = {

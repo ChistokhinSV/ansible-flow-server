@@ -1180,7 +1180,7 @@ function BranchFiles({
         // AFS-232: and the header's commit and "looked at", as the server read them again.
         reread();
       }
-      // R5T8-9: the branch may have the changes: it is read again, and that is said.
+      // AFS-575: the branch may have the changes: it is read again, and that is said.
       const lost = answerLost(e);
       if (lost) listing.reload();
       setSaid({
@@ -1196,7 +1196,7 @@ function BranchFiles({
     }
   };
 
-  // R5T8-5: Ctrl+S saves the change set, as the guide says; in a form of this page (a new name) it
+  // AFS-575: Ctrl+S saves the change set, as the guide says; in a form of this page (a new name) it
   // is that form's.
   useSaveKey(
     canEdit && set.changes.length > 0 && !busy && clashes.length === 0

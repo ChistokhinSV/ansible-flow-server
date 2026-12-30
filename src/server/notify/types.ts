@@ -15,7 +15,7 @@ export const EVENTS = [
   // A schedule launched nothing at its time; a signed link's caller was refused.
   'schedule.refused',
   'link.refused',
-  // R6T7-3: a project's source no longer has commits it had (its managers, who saved them here).
+  // AFS-568: a project's source no longer has commits it had (its managers, who saved them here).
   'project.commits-lost',
   'test',
 ] as const;
@@ -26,7 +26,7 @@ export const CHANNELS = ['email', 'webhook'] as const;
 export const REPLY_CHANNELS = ['netbox', 'zabbix'] as const;
 export type ChannelKind = (typeof CHANNELS)[number] | (typeof REPLY_CHANNELS)[number];
 
-/** R4T6-1: a login or a group nobody is told through now, and why: "ed2", "is disabled". */
+/** AFS-572: a login or a group nobody is told through now, and why: "ed2", "is disabled". */
 export interface Untold {
   name: string;
   why: string;
@@ -44,7 +44,7 @@ export interface Delivery {
   /** Where to: the email address, or the webhook's address without its path (it can hold a secret). */
   target: string;
   subject: string;
-  /** R4T6-1: why this one is told, when those it was for cannot be. */
+  /** AFS-572: why this one is told, when those it was for cannot be. */
   why?: string;
   run?: string;
   status: DeliveryStatus;
@@ -94,7 +94,7 @@ export interface NotifySettings {
 }
 
 /**
- * R2T4-7: the mail server a password is sent to, as an address to compare with another; the
+ * AFS-574: the mail server a password is sent to, as an address to compare with another; the
  * security counts as its scheme, and an unset port is the one it means.
  */
 export const smtpAddress = (s: { host: string; port?: number; security: SmtpSecurity }): string =>

@@ -150,9 +150,9 @@ const INBOX_KINDS = [
   'twice',
   // AFS-426: a dynamic workspace inventory whose newest read failed.
   'inventory',
-  // R3T7-2: a schedule or a signed link that launched nothing.
+  // AFS-572: a schedule or a signed link that launched nothing.
   'not-launched',
-  // R6T7-3: commits a project's source no longer has.
+  // AFS-568: commits a project's source no longer has.
   'commits-lost',
 ];
 
@@ -349,7 +349,7 @@ const LIBRARY_SAVED = obj(
   { notLinked: str, adopt: obj({ design: str, source: open(obj({})) }) },
   'The subflow saved to the library',
 );
-/** R6T7-7: what still uses a name that a change of an inventory takes away. */
+/** AFS-569: what still uses a name that a change of an inventory takes away. */
 const STILL_NAMED = listOf(
   obj(
     {
@@ -370,9 +370,9 @@ const SAVED_FILES = {
   maybe: { commit: str, unchanged: { const: true } },
 };
 
-/** R6T7-4: why a kept value is of no use: no such input, a secret one now, or not one any more. */
+/** AFS-571: why a kept value is of no use: no such input, a secret one now, or not one any more. */
 const UNUSED_WHY = of('gone', 'secret', 'plain');
-/** What a save leaves behind (R6T7-4, R6T7-6). */
+/** What a save leaves behind (AFS-571, AFS-575). */
 const LEFT_BEHIND = {
   stillOn: {
     ...listOf(obj({ name: str, commit: str })),
@@ -1291,7 +1291,7 @@ export const SCHEMAS = {
     },
     {
       ref: str,
-      // R6T7-3: the branch's source lost commits, and nobody has read that yet.
+      // AFS-568: the branch's source lost commits, and nobody has read that yet.
       commitsLost: obj({ branch: str, count: int }),
       inventory: str,
       workspaceInventory: obj({ id: str, name: str, version: int }, { read: int }),
@@ -1329,7 +1329,7 @@ export const SCHEMAS = {
         ),
         limited: bool,
       }),
-      // R6T7-2: the commit its publication is pinned to: who may not change the flow runs that.
+      // AFS-570: the commit its publication is pinned to: who may not change the flow runs that.
       published: obj({ title: str, commit: str }),
       unused: {
         ...listOf(obj({ name: str, why: UNUSED_WHY }, { stored: { const: true } })),
@@ -2299,7 +2299,7 @@ export const ANSWERS = {
       onBranch: bool,
       more: bool,
       moreFiles: int,
-      // R1T6-10
+      // AFS-575
       gone: listOf(obj({ name: str, label: str })),
       added: strings,
       unused: strings,
@@ -2432,7 +2432,7 @@ export const ANSWERS = {
           commit: str,
           pinned: str,
           unsaved: bool,
-          // R1T6-10: fields it asks for that the flow it runs has no input for: not on the form.
+          // AFS-575: fields it asks for that the flow it runs has no input for: not on the form.
           gone: listOf(obj({ name: str, label: str })),
         },
       ),

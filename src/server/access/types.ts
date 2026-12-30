@@ -78,11 +78,11 @@ export interface UserReach {
    * may name approvers too; those are not counted here.
    */
   approves?: boolean;
-  /** R4T6-1: a person's page only: what depends on them; absent when nothing does. */
+  /** AFS-572: a person's page only: what depends on them; absent when nothing does. */
   leaving?: Leaving;
 }
 
-/** R4T6-1: what stops, or whom nobody tells, once a person cannot sign in: by name. */
+/** AFS-572: what stops, or whom nobody tells, once a person cannot sign in: by name. */
 export interface Leaving {
   /** Operations that tell them how runs end, themselves or through a group with nobody else. */
   tells?: string[];

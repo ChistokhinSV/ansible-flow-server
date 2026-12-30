@@ -79,7 +79,7 @@ describe('a scope held against what a launch resolves to', () => {
     ).toBeUndefined();
   });
 
-  it('a limit with a part nobody can read here narrows nothing (CR-C1)', () => {
+  it('a limit with a part nobody can read here narrows nothing (AFS-573)', () => {
     const more = (limit: string) => problem(launch(['all'], { limit }))?.hosts;
     expect(more('fw-01')).toBeUndefined();
     expect(problem(launch(['all'], { limit: 'fw-01,' }))).toBeUndefined();
@@ -98,7 +98,7 @@ describe('a scope held against what a launch resolves to', () => {
     expect(more('edge:fw-02')).toBeUndefined();
   });
 
-  it('holds names with blanks, slashes and any letters, and IPv6 hosts (R3T2-6)', () => {
+  it('holds names with blanks, slashes and any letters, and IPv6 hosts (AFS-573)', () => {
     const groups = ['Zabbix servers', 'Lab/F5 BIG-IP', 'Köln (alt)'];
     const inventory: InventoryNames = {
       hosts: ['fw-01', 'fw-02', 'sw-01', '2001:db8::7'],
@@ -282,7 +282,7 @@ describe('a publication with a scope (AFS-437)', () => {
     expect(dana.scope).toEqual(SCOPE);
   });
 
-  it('is not saved when only the controller is in it; an old one still holds (R5T2-6)', async () => {
+  it('is not saved when only the controller is in it; an old one still holds (AFS-573)', async () => {
     const put = (allow: string[]) =>
       call('dana', 'PUT', `${op()}/publication`, {
         title: 'Reload a firewall',
@@ -356,7 +356,7 @@ describe('a publication with a scope (AFS-437)', () => {
     expect(JSON.parse(entry.detail_json ?? '{}')).toMatchObject({ engineering: true });
   });
 
-  it('a limit does not hide the devices of a launch that starts nothing (CR-C1)', async () => {
+  it('a limit does not hide the devices of a launch that starts nothing (AFS-573)', async () => {
     const runs = async () => (await database.db.selectFrom('run').select('id').execute()).length;
     const before = await runs();
     for (const limit of ['fw-01,@scope.ini', 'fw-01:@scope.ini', '@scope.ini', 'fw-01,ungrouped'])
@@ -437,7 +437,7 @@ describe('a publication with a scope (AFS-437)', () => {
       .execute();
   });
 
-  it('a start on all hosts says which input to fill in, in a schedule too (R3T6-13)', async () => {
+  it('a start on all hosts says which input to fill in, in a schedule too (AFS-572)', async () => {
     const reply = await call('dana', 'POST', `${op()}/schedules`, {
       name: 'All of them',
       kind: 'cron',
@@ -450,7 +450,7 @@ describe('a publication with a scope (AFS-437)', () => {
     );
   });
 
-  it('says that no mail server is set, to who reads whom its runs tell (R3T6-12)', async () => {
+  it('says that no mail server is set, to who reads whom its runs tell (AFS-572)', async () => {
     expect((await call('dana', 'GET', op())).json().noMail).toBe(true);
     await setSmtp(database.db, key, {
       host: 'mail.example.com',
@@ -461,7 +461,7 @@ describe('a publication with a scope (AFS-437)', () => {
     expect((await call('dana', 'GET', op())).json().noMail).toBeUndefined();
   });
 
-  it('a saved flow names the published operation that still runs the old commit (R3T6-14)', async () => {
+  it('a saved flow names the published operation that still runs the old commit (AFS-575)', async () => {
     const row = () =>
       database.db
         .selectFrom('launch_config')
@@ -513,7 +513,7 @@ describe('a publication with a scope (AFS-437)', () => {
     ]);
   });
 
-  it('a count the server cannot check goes with the run, however it starts (CR-S7)', async () => {
+  it('a count the server cannot check goes with the run, however it starts (AFS-573)', async () => {
     const project = (await call('dana', 'GET', op())).json().project;
     const made = await call('dana', 'POST', `/api/v2/projects/${project}/operations`, {
       name: 'Counted',

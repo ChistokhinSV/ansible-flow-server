@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// R6T6-6: the flow's page (viewer.ts itself, with a stand-in for the canvas) and the flow's newest
+// AFS-575: the flow's page (viewer.ts itself, with a stand-in for the canvas) and the flow's newest
 // run, which ran on a branch whose flow has other steps: it is not drawn on this flow.
 import { waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';

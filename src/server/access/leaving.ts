@@ -1,4 +1,4 @@
-// R4T6-1: what stops or goes unheard when a person can no longer sign in, for the question before
+// AFS-572: what stops or goes unheard when a person can no longer sign in, for the question before
 // they are disabled or deleted: nothing else says it until a night without a message.
 import type { Kysely } from 'kysely';
 import { wouldDecide } from '../approvals/gates';

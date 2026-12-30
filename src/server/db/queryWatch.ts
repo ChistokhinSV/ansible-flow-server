@@ -1,4 +1,4 @@
-// R2T3-4: a query whose connection is dead (the database moved to another machine, a firewall
+// AFS-567: a query whose connection is dead (the database moved to another machine, a firewall
 // dropped the connection) gets no answer and no error for many minutes: TCP goes on sending it
 // again. Whoever waits for it, a schedule's look for example, waits as long and does nothing else.
 //

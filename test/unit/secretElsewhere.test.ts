@@ -1,4 +1,4 @@
-// R2T4-7: a secret kept for one server is asked again when its address becomes another server.
+// AFS-574: a secret kept for one server is asked again when its address becomes another server.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -191,7 +191,7 @@ const PLACES: Record<string, Place> = {
   },
 };
 
-describe('a kept secret and an address of another server (R2T4-7)', () => {
+describe('a kept secret and an address of another server (AFS-574)', () => {
   it.each(Object.entries(PLACES))('%s: asks for the secret again', async (_name, place) => {
     const { id } = await made(place.add, place.made);
     const at = `${place.at}/${id}`;

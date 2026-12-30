@@ -45,7 +45,7 @@ export type LastGate = Pick<
  * evidence: the server works it out as the gate opens, never takes it from a run.
  */
 export type GateSpec = Omit<NewGate, 'id' | 'run' | 'deadline' | 'evidence'> & {
-  /** By the worker's clock, for a server before R1T3-1; this one counts `timeoutSeconds` itself. */
+  /** By the worker's clock, for a server before AFS-571; this one counts `timeoutSeconds` itself. */
   deadline?: string;
 };
 

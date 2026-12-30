@@ -28,7 +28,7 @@ describe('hostCounts', () => {
     expect(hostCounts(view)).toEqual({ host_count: 3, failed_count: 2 });
   });
 
-  it('R1T7-3: while the run goes on, a host that failed a step counts; its end counts again', () => {
+  it('AFS-575: while the run goes on, a host that failed a step counts; its end counts again', () => {
     const view = {
       summary: {
         hosts: ['edge-r1', 'edge-r2', 'edge-r3'],
@@ -42,7 +42,7 @@ describe('hostCounts', () => {
     expect(hostCounts(view)).toEqual({ host_count: 3, failed_count: 0 });
   });
 
-  it('counts a device its own step failed on, and those the run never came to (R2T2-10, R2T2-12)', () => {
+  it('counts a device its own step failed on, and those the run never came to (AFS-571)', () => {
     const summary = {
       hosts: ['fw-01', 'sw-01', 'sw-02'],
       outcome: { 'fw-01': 'failed' },

@@ -371,7 +371,7 @@ export function checkSettings(
 function checkedScope(given: unknown) {
   const read = readScope(given);
   if ('error' in read) throw invalid(read.error, read.field);
-  // R5T2-6: the controller is no device of a run, so nothing would ever be inside such a scope. One
+  // AFS-573: the controller is no device of a run, so nothing would ever be inside such a scope. One
   // saved before stays what it is: read as none it would hold nothing.
   const own = read.scope?.allow.find((a) => IMPLICIT.has(a));
   if (own !== undefined && read.scope?.allow.every((a) => IMPLICIT.has(a)))
@@ -987,7 +987,7 @@ export function fillAction(
     if (f.required && !value) missing.push(f.name);
     // Left as it started, empty: not given.
     if (!value && !f.required && given[f.name] === undefined && !f.text.trim()) continue;
-    // R4T2-3: a text of several lines is taken as it is, as every other launch takes it.
+    // AFS-571: a text of several lines is taken as it is, as every other launch takes it.
     const whole = [undefined, 'string', 'any'].includes(f.type) && !f.choices?.length;
     texts[f.name] = value && whole && own.includes('\n') ? own : value;
   }

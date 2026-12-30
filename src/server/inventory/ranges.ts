@@ -1,4 +1,4 @@
-// R2T6-1: host ranges Ansible refuses (sw[01-04] for sw[01:04]). It stops reading the file there and
+// AFS-569: host ranges Ansible refuses (sw[01-04] for sw[01:04]). It stops reading the file there and
 // leaves out every host written after it, so the pages say so before a run is started. The rules are
 // Ansible's own (`expand_hostname_range`), the same on 2.19 to 2.21.
 //

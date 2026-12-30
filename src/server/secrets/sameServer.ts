@@ -1,4 +1,4 @@
-// R2T4-7: a kept secret was given for one server. When the address it goes to becomes another
+// AFS-574: a kept secret was given for one server. When the address it goes to becomes another
 // server, whoever changes it gives the secret again: otherwise someone who may change the address,
 // but was never told the secret, could have it sent to a server of their own. No server code here:
 // the pages ask with the same rule.

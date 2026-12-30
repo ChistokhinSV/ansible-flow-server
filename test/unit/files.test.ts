@@ -578,7 +578,7 @@ describe('the files of a project', () => {
     });
     expect(left.statusCode, left.body).toBe(201);
     const why = 'Its flow flows/motd-x/motd.flow.yaml was moved to flows/motd-x/b.flow.yaml';
-    // R3T7-2: who saved reads it in the answer; the schedule's people are told.
+    // AFS-572: who saved reads it in the answer; the schedule's people are told.
     await notifier.idle();
     const told = await database.db.selectFrom('notification').select('message_json').execute();
     expect(told.map((t) => JSON.parse(t.message_json).subject)).toEqual([
@@ -650,7 +650,7 @@ describe('a repository this server may not use', () => {
   const at = async () => (await getProject(database.db, project.id))?.commit;
   const url = (rest: string) => `/api/v2/projects/${project.id}${rest}`;
 
-  it('R4T3-1: refuses every change while another server has the work, and leaves nothing behind', async () => {
+  it('AFS-568: refuses every change while another server has the work, and leaves nothing behind', async () => {
     const before = { commit: await at(), refs: await git.refs(project.id) };
     const change = { changes: [{ op: 'write', path: 'late.txt', text: 'x' }] };
     const empty = (
@@ -695,7 +695,7 @@ describe('a repository this server may not use', () => {
     expect((await call(omar, 'DELETE', url('/branches?name=mine'))).statusCode).toBeLessThan(300);
   });
 
-  it('R4T3-3: files of another account are an error that says what to do, not an empty project', async () => {
+  it('AFS-568: files of another account are an error that says what to do, not an empty project', async () => {
     const before = await git.refs(project.id);
     // Git's own switch for its tests: every repository then belongs to somebody else.
     const plain = (git as unknown as { env: (x?: object) => object }).env.bind(git);

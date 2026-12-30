@@ -114,7 +114,7 @@ const section = async () =>
   (await screen.findByRole('heading', { name: 'Schedules' })).closest('section') as HTMLElement;
 
 describe('schedules of an operation', () => {
-  it('R1T7-5: a paused one-time schedule reads paused and resumes; done and off take a new time', async () => {
+  it('AFS-572: a paused one-time schedule reads paused and resumes; done and off take a new time', async () => {
     const once = (id: string, name: string, extra: object) => ({
       ...weekdays,
       id,
@@ -289,7 +289,7 @@ describe('schedules of an operation', () => {
     expect(((await rename('4')) as { inputs: object }).inputs).toEqual({ devices: 'fw-edge-01' });
   });
 
-  it('a value for an input the flow lost is said, and moved or removed in the form (R7W-1)', async () => {
+  it('a value for an input the flow lost is said, and moved or removed in the form (AFS-572)', async () => {
     const mine = {
       ...weekdays,
       inputs: { devices: 'fw-edge-01', site: 'production' },
@@ -333,7 +333,7 @@ describe('schedules of an operation', () => {
     );
   });
 
-  it('the Launch tab names the schedules that would launch nothing (R7W-1)', async () => {
+  it('the Launch tab names the schedules that would launch nothing (AFS-572)', async () => {
     const schedulesUnused = [{ id: 's1', name: 'Weekdays at three', inputs: ['site'] }];
     routes = {
       ...page(dana, () => []),
@@ -368,7 +368,7 @@ describe('schedules of an operation', () => {
     );
   });
 
-  it('R5T8-8: an add with no answer says it is not known, shows the list, and asks before a second', async () => {
+  it('AFS-575: an add with no answer says it is not known, shows the list, and asks before a second', async () => {
     let list: Record<string, unknown>[] = [];
     const questions: string[] = [];
     let yes = false;
@@ -565,7 +565,7 @@ describe('schedules of an operation', () => {
     await waitFor(() => expect(within(box).queryByRole('alert')).toBeNull());
   });
 
-  it('one whose owner cannot sign in does not run: why, and the way on (R4T6-2)', async () => {
+  it('one whose owner cannot sign in does not run: why, and the way on (AFS-572)', async () => {
     const gone = (how: string) => ({ ...weekdays, owner: { id: 'u9', login: 'rita', gone: how } });
     routes = { ...page(dana, () => [gone('deleted')]), 'GET /users': () => ({ body: [dana] }) };
     show(dana);

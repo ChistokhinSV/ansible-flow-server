@@ -128,7 +128,7 @@ describe('Run on the canvas', () => {
     });
   });
 
-  it('R5T8-2: a launch with no answer says it is not known, and a run it made is not made again', async () => {
+  it('AFS-575: a launch with no answer says it is not known, and a run it made is not made again', async () => {
     vi.useFakeTimers();
     try {
       const { l, sent, launched } = setUp([config('c1', 'Edge')]);
@@ -159,7 +159,7 @@ describe('Run on the canvas', () => {
     }
   });
 
-  it('R6T6-1: Cancel while the launch waits for its answer ends the sending', async () => {
+  it('AFS-575: Cancel while the launch waits for its answer ends the sending', async () => {
     vi.useFakeTimers();
     try {
       const { l, sent, launched } = setUp([config('c1', 'Edge')]);
@@ -314,7 +314,7 @@ describe('Run on the canvas', () => {
       level: 'info',
       text: expect.stringMatching(/Edge, core only/),
     });
-    // R4T6-1: one who is gone is left out of the copy, which the server would refuse, and named.
+    // AFS-572: one who is gone is left out of the copy, which the server would refuse, and named.
     const got = (routes['GET /operations/c1'] as () => { body: object })();
     routes['GET /operations/c1'] = () => ({
       body: { ...got.body, untold: [{ name: 'network-oncall', why: 'no longer exists' }] },

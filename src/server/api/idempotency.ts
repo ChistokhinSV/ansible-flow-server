@@ -65,7 +65,7 @@ export function registerIdempotency(
 ): void {
   const { db } = deps;
   /**
-   * R6T4-1: the keys a request of this server is at work with, and since when. A key without a run
+   * AFS-571: the keys a request of this server is at work with, and since when. A key without a run
    * that is not here is nobody's: its request ended with an error, or with the server before. It
    * may be taken over at once. A request at work on another server of the same database is not known
    * here: taking its key over leaves it without one, and it makes no run (`tieKey`).
@@ -112,7 +112,7 @@ export function registerIdempotency(
     }
     const first = await row();
     if (!first || !free || first.status !== null || first.answer !== null) return first;
-    // R6T4-1: later than the hold before, whatever the clock says, so that one is over.
+    // AFS-571: later than the hold before, whatever the clock says, so that one is over.
     const later = new Date(Math.max(now, Date.parse(first.created_at) + 1)).toISOString();
     // The database answers this once a run that is being written with the key is there or is not.
     const taken = await db
@@ -219,7 +219,7 @@ export function registerIdempotency(
           .where('answer', 'is', null)
           .execute();
     } catch (e) {
-      // R6T4-1: the answer is as true without it. The row says whether a run was made: a resend
+      // AFS-571: the answer is as true without it. The row says whether a run was made: a resend
       // gets that run, or takes the key over.
       log.error({ err: e }, 'What a request with an Idempotency-Key was answered was not kept');
     } finally {

@@ -100,7 +100,7 @@ export function holdUnsaved(
   else unsaved.delete(form);
 }
 
-/** R6T6-1: something under way that leaving ends: `words` asks, `left` is called on a yes. */
+/** AFS-575: something under way that leaving ends: `words` asks, `left` is called on a yes. */
 export function holdLeaving(of: object, hold: { words: string; left(): void } | undefined): void {
   if (hold) unsaved.set(of, hold);
   else unsaved.delete(of);

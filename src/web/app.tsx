@@ -74,7 +74,7 @@ type Session =
   | { state: 'setup' }
   | { state: 'signed-out' }
   | { state: 'signed-in'; user: User }
-  /** R6T6-5: somebody else signed in in this browser: the page was this person's. */
+  /** AFS-575: somebody else signed in in this browser: the page was this person's. */
   | { state: 'other-person'; was: string };
 
 const THEME_LABEL: Record<ThemeChoice, string> = {

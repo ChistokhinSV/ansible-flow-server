@@ -91,7 +91,7 @@ export function problemsOf(
 }
 
 /**
- * CR-S7: the counts of these values nobody can check here: a name that is not a host of an
+ * AFS-573: the counts of these values nobody can check here: a name that is not a host of an
  * inventory only the run reads whole may be a group. Its run checks them before its first step.
  */
 export function atMostOf(

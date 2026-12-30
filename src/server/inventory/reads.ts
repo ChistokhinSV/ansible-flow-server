@@ -1,4 +1,4 @@
-// R3T6-1, R3T6-9, R3T6-10: how Ansible reads what looks wrong in an inventory (2.19 to 2.21, compared
+// AFS-569: how Ansible reads what looks wrong in an inventory (2.19 to 2.21, compared
 // with ansible-inventory). The designer has these rules after 2.0.0-rc.10; until the pin moves the
 // server gives it files it reads the same way, and says the rest itself. A designer that knows them
 // gets the files as they are.

@@ -645,7 +645,7 @@ export class WorkerRegistry {
       .orderBy('claimed_at')
       .execute();
     // Which ones first, from the index alone, and then those: a run's view may be of megabytes,
-    // and in SQLite the newer columns stand behind it (R3T3-2).
+    // and in SQLite the newer columns stand behind it (AFS-567).
     const last = await mine
       .select('id')
       .where('state', 'in', ['succeeded', 'failed', 'cancelled', 'lost'])

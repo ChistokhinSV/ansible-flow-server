@@ -89,7 +89,7 @@ describe('AWX import words', () => {
     );
   });
 
-  it('says what a schedule has of its own, and what of it is left out (CR-S6)', () => {
+  it('says what a schedule has of its own, and what of it is left out (AFS-569)', () => {
     const base = { name: 'Nightly', enabledInAwx: true, limit: 'fw-01', vars: ['site'] };
     expect(scheduleOwnWords({ ...base, cron: '0 2 * * *', notInputs: ['dry_run'] }, 'edge')).toBe(
       'on an operation of its own, limited to fw-01; with site; dry_run left out (not an input of the flow)',
@@ -98,7 +98,7 @@ describe('AWX import words', () => {
     expect(scheduleOwnWords({ ...base, unsupported: 'x', secretVars: ['token'] })).toBe(
       'its limit is fw-01; it sets site; token left out (looks like a secret)',
     );
-    // R6T1-4: one AWX runs as a check, on the template's limit.
+    // AFS-569: one AWX runs as a check, on the template's limit.
     expect(
       scheduleOwnWords(
         { ...base, cron: '0 2 * * *', vars: [], check: true, leftSettings: ['verbosity 2'] },

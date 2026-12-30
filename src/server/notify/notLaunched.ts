@@ -1,4 +1,4 @@
-// R3T7-2: a schedule or a signed link that did not launch has nobody in front of it. Those who are
+// AFS-572: a schedule or a signed link that did not launch has nobody in front of it. Those who are
 // told of a failed run of the operation are told, with who the runs are of; when none of them can
 // be reached, the flow's operators, then the administrators. Once for each reason, until it
 // launches again or somebody changes the schedule.

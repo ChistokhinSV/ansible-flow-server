@@ -28,14 +28,14 @@ export interface Database {
 export const SERVER_NAME = 'ansible-flow-server';
 
 /**
- * R3T3-4: the address without a name of its own, which would win over the server's: by its name a
+ * AFS-567: the address without a name of its own, which would win over the server's: by its name a
  * restore sees that a server runs, and the server asks PostgreSQL after its own queries.
  */
 export const unnamed = (url: string): string =>
   url.replace(/([?&])application_name=[^&]*(&|$)/g, '$1').replace(/[?&]$/, '');
 
 /**
- * R3T3-5: PostgreSQL asks after a connection it hears nothing of only after two hours (Linux'
+ * AFS-567: PostgreSQL asks after a connection it hears nothing of only after two hours (Linux'
  * own time), and keeps it, with its locks, until then: a server whose machine died still "uses the
  * database". Asked for on each connection, it is gone after some 90 seconds. Not in the address
  * (`options`): poolers refuse that. Nothing to a PostgreSQL that cannot do it.

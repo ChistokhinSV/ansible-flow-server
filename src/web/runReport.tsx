@@ -180,7 +180,7 @@ const cellText = (v: unknown) => {
   return t === undefined ? '' : t;
 };
 
-/** R5T8-9: a run keeps no host keys from one run to the next: where the guide says what to do. */
+/** AFS-575: a run keeps no host keys from one run to the next: where the guide says what to do. */
 export function HostKeyHelp({ texts }: { texts: readonly (string | undefined)[] }) {
   return texts.some((t) => t?.includes('Host key verification failed')) ? (
     <p className="muted" data-host-key-help>

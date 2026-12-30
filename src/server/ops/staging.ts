@@ -1,4 +1,4 @@
-// R3T3-1: where a backup puts together what it packs. The server writes while a backup reads, so
+// AFS-567: where a backup puts together what it packs. The server writes while a backup reads, so
 // the live folders are not packed themselves: every file is linked (or copied, where the file
 // system has no links) into a folder of the backup's own within a moment, and the archive is made
 // from there however long it takes. What goes meanwhile is no error: it belongs to a moment.
@@ -47,7 +47,7 @@ async function sweep(dataDir: string): Promise<void> {
       // One that goes on beside this one keeps its own.
       if (state === 'taken') continue;
       if (state === 'unknown' && Date.now() - (await lstat(dir)).mtimeMs < DAY_MS) continue;
-      // R4T3-4: and the half archive it was writing, wherever that is.
+      // AFS-567: and the half archive it was writing, wherever that is.
       const half = await readFile(join(dir, WRITING), 'utf8').catch(() => '');
       if (half.endsWith(HALF)) await rm(half, { force: true }).catch(() => undefined);
       await rm(dir, { recursive: true, force: true });
@@ -89,7 +89,7 @@ export async function openStaging(dataDir: string): Promise<Staging> {
 }
 
 /**
- * R4T3-4: where an archive is written until it is whole: a name of its own, so two backups to one
+ * AFS-567: where an archive is written until it is whole: a name of its own, so two backups to one
  * file do not write into each other's, made at once, so a place that cannot be written to is known
  * before the work, and noted, so the next backup removes it when this one is killed.
  */

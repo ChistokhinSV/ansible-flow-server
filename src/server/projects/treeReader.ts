@@ -1,4 +1,4 @@
-// R6T4-2: the files of a commit, read many in one git process. A repository with a host_vars file per
+// AFS-569: the files of a commit, read many in one git process. A repository with a host_vars file per
 // device had one process per device, seconds for each check of a launch. The first file asked for
 // brings the others that are read with it: all variables of hosts and groups, else its own folder.
 // A blob is kept by its object, which never changes: after a commit only what the commit changed is

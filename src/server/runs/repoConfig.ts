@@ -3,7 +3,7 @@
 // callbacks the config enables and which module, module_utils and plugin paths it gives (its
 // `run_config`). The run then adds the repository's own library/, module_utils/ and plugin folders
 // after those, and loads the root's group_vars/host_vars (designer AFD-291), as a run from VS Code
-// does. CR-S2: without an answer, after a few tries, the run goes on only when the repository has
+// does. AFS-571: without an answer, after a few tries, the run goes on only when the repository has
 // nothing of these (`needsConfig`): other variables or modules than its own would reach devices.
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';

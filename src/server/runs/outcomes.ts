@@ -159,7 +159,7 @@ interface ViewOfOutcomes extends Omit<ViewOfEnd, 'summary' | 'step'> {
   notChecked?: string[];
   /** Devices a check run skipped a task for and looked at with another one. */
   partlyChecked?: string[];
-  /** R2T6-1: what the run was for and the inventory Ansible read did not have. */
+  /** AFS-569: what the run was for and the inventory Ansible read did not have. */
   notInInventory?: string[];
   onlyRead?: string[];
 }
@@ -182,7 +182,7 @@ export async function runResults(
   run: Run,
   view?: unknown,
   /**
-   * R3T6-4: the approval (its step's id) this run waits at: read as a run that stopped there, so
+   * AFS-571: the approval (its step's id) this run waits at: read as a run that stopped there, so
    * the hosts that fell out before it say where and why.
    */
   waitsAt?: string,
@@ -207,7 +207,7 @@ export async function runResults(
   const seen = v?.summary;
   v = devicesOnly(v, run.controllerSteps);
   if (!v?.summary) return undefined;
-  // R5T5-4: what went wrong on the controller is why the devices left that step by its fail port.
+  // AFS-571: what went wrong on the controller is why the devices left that step by its fail port.
   const why =
     run.controllerSteps && seen
       ? (({ failures, problems, targetFailed }: RunSummary & { targetFailed?: unknown }) => ({
@@ -221,9 +221,9 @@ export async function runResults(
   );
   const doc: FlowDocument | undefined = flow && 'doc' in flow ? flow.doc : undefined;
   if (!doc) return undefined;
-  // R3T2-1: what the server took for a device and Ansible did not have is none.
+  // AFS-569: what the server took for a device and Ansible did not have is none.
   const skipped = new Set([...(run.skippedTargets ?? []), ...(v.onlyRead ?? [])]);
-  // R2T6-1: a device the run was for is a line of its results, though its inventory lacked it.
+  // AFS-569: a device the run was for is a line of its results, though its inventory lacked it.
   const lacking = new Set(run.state === 'succeeded' ? [] : (v.notInInventory ?? []));
   // AFS-432: every device of the limit file, read in full: `hostLimit` keeps 20 names for the
   // pages, so a 21st host never reached went missing, and localhost (there for a wrapped
@@ -495,7 +495,7 @@ export async function countEnded(deps: { git: Git; queue: RunQueue }, id: string
 /** AFS-407: the designer's counts, an end keyed by its key (its id says nothing to a reader). */
 export function countsOf(doc: FlowDocument, outcomes: readonly HostOutcome[]): OutcomeCount[] {
   const ends = new Map(doc.nodes.filter((n) => n.type === 'end').map((n) => [`end:${n.id}`, n]));
-  // R4T7-5: a designer before 2.0.0-rc.11 counts a host whose rollback failed as rolled back.
+  // AFD-559: a designer before 2.0.0-rc.11 counts a host whose rollback failed as rolled back.
   const lost = outcomes.filter(recoveryFailed);
   const counted = outcomeCounts(
     doc,
@@ -644,7 +644,7 @@ function targetWorkers(doc: Pick<FlowDocument, 'nodes'>): Map<string, string> {
  * step's rescue routes its hosts on to a rollback, and no later play runs, the outcome play
  * neither). Those hosts did not go well: the outcome play would have failed them.
  *
- * R5T1-2: a host an Inventory target names works for the hosts that arrived and leaves by no wire of
+ * AFS-571: a host an Inventory target names works for the hosts that arrived and leaves by no wire of
  * the flow. What it had a problem with is over once those have left the step (or the subflow whose
  * target's hosts go through it themselves): the run went on behind it.
  */

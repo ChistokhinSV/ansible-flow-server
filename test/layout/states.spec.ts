@@ -95,7 +95,7 @@ test("a trusted summary's styles stay in its box", async ({ page }) => {
   expect(found).toEqual({ out: [], classes: 0 });
 });
 
-test('a double tap on Approve… or Reject… at 390 x 844 decides nothing (R1T7-2)', async ({
+test('a double tap on Approve… or Reject… at 390 x 844 decides nothing (AFS-575)', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });

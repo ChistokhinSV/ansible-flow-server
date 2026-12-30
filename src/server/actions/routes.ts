@@ -306,7 +306,7 @@ async function whomToAsk(
     .where('disabled', '=', 0)
     .orderBy('name')
     .execute();
-  // R4T6-6: nor one who cannot sign in any more.
+  // AFS-575: nor one who cannot sign in any more.
   const there =
     action?.owner && action.owner.login !== viewer
       ? await deps.db
@@ -515,7 +515,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
 
   type Got = NonNullable<Awaited<ReturnType<typeof runnable>>>;
 
-  /** R6T7-4: a start value of the form's own (hosts it begins with) the flow has no input for. */
+  /** AFS-571: a start value of the form's own (hosts it begins with) the flow has no input for. */
   const startGone = (action: Action, form: LaunchForm): string | undefined => {
     const [name] = startsGone(action.asked, new Set(form.fields.map((f) => f.name)));
     return name === undefined
@@ -585,7 +585,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
               ? orWords(holders)
               : 'an administrator';
           happens.push(`It waits at ${node.title} until ${who} decides.`);
-          // R3T6-5: as the launch page says it, before anyone starts a run that nobody can let on.
+          // AFS-571: as the launch page says it, before anyone starts a run that nobody can let on.
           const where = await approvalPlace(
             db,
             { id: place.project, workspace: place.workspace },
@@ -1090,7 +1090,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         return { plan: runnerPlan(plan), expect: fingerprintOf(plan) };
       },
     );
-    /** R3T7-2: a refused signed link is told to people too, not to its caller only. */
+    /** AFS-572: a refused signed link is told to people too, not to its caller only. */
     const linkRefused = async (request: FastifyRequest, reply: FastifyReply, payload: unknown) => {
       const link = /^action-token:(.+)$/.exec(request.user?.session ?? '')?.[1];
       if (!link || reply.statusCode < 400 || !deps.notLaunched) return payload;
@@ -1497,7 +1497,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       .where('project_id', '=', place.project)
       .where('file', '=', place.file)
       .executeTakeFirst();
-    // R1T6-10: fields it asks for that the flow it runs does not take.
+    // AFS-575: fields it asks for that the flow it runs does not take.
     const inputs = action && config ? await inputsAt(config, action) : undefined;
     const gone = action && inputs?.fields ? goneOf(action, inputs.fields) : [];
     return {
@@ -1542,7 +1542,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       undefined,
       given,
     );
-    // R1T6-2: what is not sent stays as it is, as the scope and the pin do: a client that did
+    // AFS-575: what is not sent stays as it is, as the scope and the pin do: a client that did
     // not know of a switch turned an operation that was off on again.
     const sent: ActionSettings = {
       confirm: before?.confirm ?? false,
@@ -1550,7 +1550,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       ...(before?.reply ? { reply: before.reply } : {}),
       ...given,
     };
-    // R7W-1: only turned off, it is what it was: neither its flow nor its inventory has a say.
+    // AFS-572: only turned off, it is what it was: neither its flow nor its inventory has a say.
     const asIt = (k: string) =>
       sameSetting(
         (given as Record<string, unknown>)[k],
@@ -1650,7 +1650,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
   };
 
   /**
-   * R1T6-10: the flow's inputs at a commit, as the publication's form reads them; or why the flow
+   * AFS-575: the flow's inputs at a commit, as the publication's form reads them; or why the flow
    * cannot be read there.
    */
   const inputsAt = async (config: LaunchConfig, action: Action, commit?: string) => {
@@ -1713,7 +1713,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         date: c.date,
       }));
       const files = await deps.git.changedFiles(config.project, pinned, latest).catch(() => []);
-      // R1T6-10: an input renamed or removed takes its field off the form, and with it what the
+      // AFS-575: an input renamed or removed takes its field off the form, and with it what the
       // field allowed: said before, not found out by a runner.
       const next = await inputsAt(config, action, latest);
       const now = await inputsAt(config, action);
@@ -1776,7 +1776,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         title: action.title,
         from: action.commit ?? 'branch',
         to: latest,
-        // R1T6-10: the fields its form lost with it.
+        // AFS-575: the fields its form lost with it.
         ...(gone.length ? { gone: gone.map((g) => g.name) } : {}),
       };
       return (await getAction(db, config.id)) as Action;
@@ -1932,7 +1932,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       count: u.count,
       lastAt: u.last_at,
     }));
-    // R6T7-4: kept from before the upgrade, and a run is refused for them now.
+    // AFS-571: kept from before the upgrade, and a run is refused for them now.
     const unusedValues = await everyUnused(db, deps.git, head);
     return { publications, schedules, unscoped, unusedValues, v1Use };
   });

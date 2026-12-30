@@ -274,7 +274,7 @@ describe('run again', () => {
         begin select raise(abort, 'the server died'); end`.execute(db());
       const cut = await call(path, name, body);
       await sql`drop trigger dies`.execute(db());
-      // R6T4-1: the run is made, and its answer says so though it could not be kept.
+      // AFS-571: the run is made, and its answer says so though it could not be kept.
       expect([name, cut.status, await count()]).toEqual([name, 201, before + 1]);
       const again = await call(path, name, body);
       const made = (await again.json()) as { id: string; number: number };
@@ -310,7 +310,7 @@ describe('run again', () => {
     expect(offer.sets.failed[0]?.title).toBe('Check the host answers');
   });
 
-  it('a run that left no events names its hosts as stopped, and says to look first (R2T3-8)', async () => {
+  it('a run that left no events names its hosts as stopped, and says to look first (AFS-571)', async () => {
     const run = await queue.get((await ended()).id);
     if (!run) throw new Error('gone');
     const none = { id: run.id, mode: 'real', state: 'error', cutOff: true, error: NO_EVENTS };
@@ -400,7 +400,7 @@ describe('run again', () => {
     });
   });
 
-  it('offers the hosts an end that stops the run left behind (R1T2-7)', async () => {
+  it('offers the hosts an end that stops the run left behind (AFS-571)', async () => {
     const run = await ended({
       ...VIEW,
       summary: {
@@ -500,7 +500,7 @@ describe('run again', () => {
     );
   });
 
-  it('a step on the controller: localhost is no device, and Run again keeps its step (R2T2-2, R2T2-3)', async () => {
+  it('a step on the controller: localhost is no device, and Run again keeps its step (AFS-571)', async () => {
     const NOTE = '01M6GPM99KC9TX091MCH61REQV';
     source.commit({
       'flows/note.flow.yaml': FLOW.replace(
@@ -602,7 +602,7 @@ describe('run again', () => {
     expect((await post(run.id, { reasons: [] })).status).toBe(400);
   });
 
-  it('R2T4-1: a run whose record has a masked name is not run again by it', async () => {
+  it('AFS-574: a run whose record has a masked name is not run again by it', async () => {
     const swap = (v: unknown) => JSON.parse(JSON.stringify(v).replaceAll('fw-a', '********-a'));
     const run = await ended(swap(VIEW));
     for (const body of [{ hosts: 'failed' }, { hosts: ['********-a'] }, { reasons: ['failed'] }]) {

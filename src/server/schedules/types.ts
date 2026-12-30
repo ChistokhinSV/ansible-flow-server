@@ -25,7 +25,7 @@ export interface Schedule {
   mode?: 'check' | 'real';
   /** Input values, as typed, over the configuration's start values. Never a secret. */
   inputs: Record<string, string>;
-  /** R7W-1: those of them its flow no longer takes: it launches nothing until they are settled. */
+  /** AFS-572: those of them its flow no longer takes: it launches nothing until they are settled. */
   unused?: UnusedValue[];
   /** The same of values its operation keeps, for which its launches are refused too. */
   operationUnused?: UnusedValue[];
@@ -34,7 +34,7 @@ export interface Schedule {
   missed: MissedPolicy;
   overlap: OverlapPolicy;
   /** AFS-153: `name` is the owner's name, for the pages to show (absent when they have none). */
-  /** R4T6-2: `gone`: the owner cannot sign in any more, so every fire is refused. */
+  /** AFS-572: `gone`: the owner cannot sign in any more, so every fire is refused. */
   owner: { id: string; login: string; name?: string; gone?: 'disabled' | 'deleted' };
   /** When it fires next; absent while disabled or after a one-time schedule fired. */
   next?: string;

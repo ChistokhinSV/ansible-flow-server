@@ -16,7 +16,7 @@ export const CHECK_MS = 1000;
 export const KEEP_ALIVE_MS = 15_000;
 
 /**
- * R3T6-3: a page cannot tell a silent line from a quiet run, so it is told: `alive`. Not when what
+ * AFS-575: a page cannot tell a silent line from a quiet run, so it is told: `alive`. Not when what
  * the stream looks at could not be read since the last one (`looked`, the time of the last look
  * that went well): the line is there then, but what the page shows may be old.
  */
@@ -66,7 +66,7 @@ export function watchStream(
   raw: ServerResponse,
   may: (now: FastifyRequest) => Promise<boolean>,
 ): void {
-  // R4T8-1: something written just after the stream ended (the server closing, a page going away)
+  // AFS-568: something written just after the stream ended (the server closing, a page going away)
   // is an error of the stream; one nobody listens to ends the server.
   raw.on('error', () => undefined);
   if (!request.user) return;

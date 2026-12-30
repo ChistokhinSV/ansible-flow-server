@@ -437,7 +437,7 @@ for (const [name, config] of databases) {
       expect(mail).toContain(`https://flows.example.net/runs/${run.id}`);
       // AFS-146: what the approver needs to decide: the inputs, secret-looking ones as ***.
       expect(mail).toContain('Inputs:');
-      // R3T6-4: and who did not get there.
+      // AFS-571: and who did not get there.
       expect(mail.replace(/\r/g, '')).toContain(
         'Did not get to this approval (1):\n  sw-edge-02: unreachable at Read the version (No route to host)',
       );
@@ -456,7 +456,7 @@ for (const [name, config] of databases) {
       expect(JSON.stringify(receiver.got.slice(calls))).not.toContain('hunter2');
 
       // omar launches: he may not decide his own run, so he is not asked. gary, the other one who
-      // may, has no address: the administrator is asked (R4T6-3).
+      // may, has no address: the administrator is asked (AFS-571).
       const own = await launch('omar');
       notifier.approvalWaiting(own.id, (await gate(own.id)).id);
       await notifier.idle();
@@ -496,7 +496,7 @@ for (const [name, config] of databases) {
       expect(mail).toContain('2 hosts go from 17.6 to 17.9');
       expect(mail).not.toContain('<b>');
       expect(mail).toContain('Hosts (2) waiting: fw-edge-01, fw-edge-02');
-      // R4T6-12: what happens when nobody decides.
+      // AFS-571: what happens when nobody decides.
       expect(mail).toMatch(
         /Nobody deciding by .+: it times out and the hosts go to "Not approved"\./,
       );
@@ -612,7 +612,7 @@ for (const [name, config] of databases) {
       await finishOne('succeeded');
       expect(sentTo(mails)).toEqual([]);
       // AFS-145: the NOC has no grant (taken back after the list was saved): it is not told. Whose
-      // the run is hears of it in its place, and why (R4T6-1).
+      // the run is hears of it in its place, and why (AFS-572).
       await finishOne('failed');
       expect(sentTo(mails)).toEqual(['dana@example.net']);
       expect(readable(smtp.received.at(-1)?.data ?? '')).toContain(
@@ -660,7 +660,7 @@ for (const [name, config] of databases) {
       expect(said).not.toContain('Run failed');
     });
 
-    describe('when nobody a message is for can be told (R4T6-1, R4T6-3)', () => {
+    describe('when nobody a message is for can be told (AFS-572, AFS-571)', () => {
       let robot: string;
       let before: string | null;
       let ed: string;
@@ -785,7 +785,7 @@ for (const [name, config] of databases) {
         ).toContain('dana');
       });
 
-      it('the approval mails name the operation, not the flow alone (R6T7-8)', async () => {
+      it('the approval mails name the operation, not the flow alone (AFS-571)', async () => {
         const run = await queue.enqueue(
           launchOf(project),
           {},
@@ -832,7 +832,7 @@ for (const [name, config] of databases) {
       });
     });
 
-    it('every message of a check run says it was one, however it ended (R3T2-2)', async () => {
+    it('every message of a check run says it was one, however it ended (AFS-571)', async () => {
       const told = async (mode: 'check' | 'real', state: 'succeeded' | 'failed' | 'cancelled') => {
         const { id } = await launch('dana');
         await db()

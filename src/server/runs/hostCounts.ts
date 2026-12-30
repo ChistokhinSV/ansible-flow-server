@@ -32,7 +32,7 @@ export function hostCounts(
   }
   const summary = v?.summary;
   if (!summary || !Array.isArray(summary.hosts)) return {};
-  // R2T2-10: a step's own target failed, and the device went on from nowhere: it failed there.
+  // AFS-571: a step's own target failed, and the device went on from nowhere: it failed there.
   const wentOn = new Set(
     Object.values(summary.nodes ?? {}).flatMap((ports) => Object.values(ports).flat()),
   );

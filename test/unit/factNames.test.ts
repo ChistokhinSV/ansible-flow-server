@@ -1,4 +1,4 @@
-// R7S-5: which facts the code of a module can answer with; undefined: any.
+// AFS-573: which facts the code of a module can answer with; undefined: any.
 import { expect, it } from 'vitest';
 import { factNames } from '../../src/server/launch/factNames';
 

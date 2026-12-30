@@ -457,7 +457,7 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
           gitRef: text(200, 1),
           pollSeconds: { type: 'integer', minimum: 0 },
           library: { type: 'boolean' },
-          // R6T7-3: the caller knows that the new address has not all the commits.
+          // AFS-568: the caller knows that the new address has not all the commits.
           acceptLostCommits: { type: 'boolean' },
         }),
       },

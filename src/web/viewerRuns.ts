@@ -51,7 +51,7 @@ export function runToShow(
 /** What of a step a run does not depend on. */
 const ONLY_SAID = new Set(['title', 'description']);
 /**
- * R6T6-6: whether two versions of a flow have the same steps, wired the same: only then does a run
+ * AFS-575: whether two versions of a flow have the same steps, wired the same: only then does a run
  * of one say anything of the other. Notes, places and titles may differ.
  */
 export function sameSteps(a: FlowDocument, b: FlowDocument): boolean {
@@ -63,7 +63,7 @@ export function sameSteps(a: FlowDocument, b: FlowDocument): boolean {
 }
 
 /**
- * R6T6-6: whether a run may be drawn on the flow shown: it ran these very steps. undefined: the
+ * AFS-575: whether a run may be drawn on the flow shown: it ran these very steps. undefined: the
  * flow it ran cannot be read, so it is not known. `docAt` reads the flow at a commit.
  */
 export function runFits(docAt: (commit: string) => Promise<FlowDocument | undefined>) {
@@ -180,7 +180,7 @@ export const pastRunOf = (run: RunRecord): PastRun =>
     hosts: run.hosts?.total ?? 0,
     failed: run.hosts?.failed ?? 0,
     flowVersion: run.flow.version,
-    // R6T6-6: which flow it ran (a designer after 2.0.0-rc.10 says it in the list).
+    // AFS-575: which flow it ran (a designer after 2.0.0-rc.10 says it in the list).
     ...(placeOf(run) ? { place: placeOf(run) } : {}),
     ...(going(run.state) ? { running: true } : {}),
     // AFS-147: how one that did not finish ended, in the list's word (a designer after 1.0.1-rc.7).
@@ -207,7 +207,7 @@ export const runnerOf = (run: RunRecord) => ({
     // The canvas's key (the designer names it `config`); the server's reply says `operation`.
     config: run.operation?.name ?? '',
   },
-  // R6T6-6: which flow it ran, on the panel's line "Where".
+  // AFS-575: which flow it ran, on the panel's line "Where".
   ...(placeOf(run) ? { environment: placeOf(run) } : {}),
   // AFS-189: "In this run" on a flow input a step reads directly (a designer after 1.0.2-rc.3
   // reads it; an older one ignores it).

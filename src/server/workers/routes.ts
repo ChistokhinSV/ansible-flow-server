@@ -544,7 +544,7 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
         return reply
           .code(503)
           .send({ error: 'no_jobs', message: 'This server gives no jobs to workers' });
-      // CR-S4: a report kept here would be in this server's folder only, and counted as kept for
+      // AFS-571: a report kept here would be in this server's folder only, and counted as kept for
       // the server that has the work. The worker keeps it and asks again.
       if (deps.works?.() === false)
         return reply.code(503).header('retry-after', '10').send({

@@ -78,7 +78,7 @@ for (const [name, config] of databases) {
       expect((await listWorkspaces(db()))[0]?.projects).toBe(1);
       await expect(deleteWorkspace(db(), net.id)).rejects.toMatchObject({ code: 'not_empty' });
       await deleteProject(db(), (await listProjects(db(), net.id))[0]?.id ?? '');
-      // R3T7-5: a credential left behind is named, not a "could not do this".
+      // AFS-566: a credential left behind is named, not a "could not do this".
       const at = new Date().toISOString();
       await db()
         .insertInto('credential')
@@ -389,7 +389,7 @@ describe('bringing a project up to date', () => {
     expect((await getProject(database.db, silent.id))?.commit).toBe(commit);
   });
 
-  // R6T4-3: at most 8 looks were begun each 15 seconds, so many projects waited for minutes.
+  // AFS-568: at most 8 looks were begun each 15 seconds, so many projects waited for minutes.
   it('looks at all that are due in one round, 8 at once, and silent ones keep one place each', async () => {
     const first = await project({ pollSeconds: 60 });
     const more = (key: string) =>

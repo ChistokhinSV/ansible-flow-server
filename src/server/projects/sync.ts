@@ -26,11 +26,11 @@ const TICK_MS = 15_000;
 const LOOKS = 8;
 /** Of those, how many may go to sources that failed the last time: each may be silent for minutes. */
 const FAILED_LOOKS = LOOKS / 2;
-/** R5T4-1: how often every project's commit is held against its branch. */
+/** AFS-568: how often every project's commit is held against its branch. */
 const MEND_MS = 5 * 60_000;
 
 /**
- * R5T4-1: a branch moved, and the database went away before that was written down. Not "nothing
+ * AFS-568: a branch moved, and the database went away before that was written down. Not "nothing
  * was changed": the change is there, and the server brings the rest to it by itself.
  */
 export class NotWritten extends RepoClosed {
@@ -51,10 +51,10 @@ export class ProjectSync {
   private timer: NodeJS.Timeout | undefined;
   /** The projects the timer looks at now: a source that does not answer holds back no other. */
   private readonly looking = new Map<string, { failed: boolean }>();
-  /** R6T4-3: those it has to look at yet, the one looked at longest ago first. */
+  /** AFS-568: those it has to look at yet, the one looked at longest ago first. */
   private due: Project[] = [];
   private mending = false;
-  /** R5T4-1: projects whose commit may not be the one their branch is at. */
+  /** AFS-568: projects whose commit may not be the one their branch is at. */
   private readonly doubted = new Set<string>();
   /** When every project was last held against its branch; none yet: at the first look. */
   private mended?: number;
@@ -65,7 +65,7 @@ export class ProjectSync {
    */
   onNewCommit?: (projectId: string, commit: string) => Promise<unknown>;
 
-  /** R6T7-3: tells of commits a source no longer has. */
+  /** AFS-568: tells of commits a source no longer has. */
   readonly lost: LostCommits;
 
   constructor(
@@ -114,7 +114,7 @@ export class ProjectSync {
   }
 
   /**
-   * R4T3-1: `exclusive` for work that ends in a commit or moves a branch: refused before anything
+   * AFS-568: `exclusive` for work that ends in a commit or moves a branch: refused before anything
    * is read while another server has the work of the database (what is read here may be old).
    */
   changing<T>(projectId: string, work: () => Promise<T>): Promise<T> {
@@ -190,8 +190,8 @@ export class ProjectSync {
       await recordSync(this.db, project.id, { commit });
       if (commit !== project.commit) this.moved(project, commit);
     } catch (e) {
-      // R4T3-1: where a project is at, or why its source fails, is for the server that has the
-      // work to say: the commit may be in this one's folder only. R5T4-1: whose it is may also be
+      // AFS-568: where a project is at, or why its source fails, is for the server that has the
+      // work to say: the commit may be in this one's folder only. AFS-568: whose it is may also be
       // not known: that is no other server, and whoever asked hears of it.
       if (e instanceof NotOurs) return { project, ours: false };
       if (!(e instanceof GitError || e instanceof NotOwner)) throw e;
@@ -203,7 +203,7 @@ export class ProjectSync {
         },
       );
       if (!ours) return { project, ours };
-      // R5T4-1: a push the source took is in the server's copy, also when the source is silent now.
+      // AFS-568: a push the source took is in the server's copy, also when the source is silent now.
       if (project.gitUrl && e instanceof GitError)
         await this.follow(project, pushed).catch((why) => {
           if (!(why instanceof RepoClosed)) throw why;
@@ -234,7 +234,7 @@ export class ProjectSync {
     );
   }
 
-  /** R5T4-1: writes down where the server's copy of a source is; the work must be this server's. */
+  /** AFS-568: writes down where the server's copy of a source is; the work must be this server's. */
   private async follow(project: Project, pushed = false): Promise<void> {
     const commit = await this.ahead(project);
     if (!commit) return;
@@ -245,7 +245,7 @@ export class ProjectSync {
   }
 
   /**
-   * R5T4-1: the commit the project's branch is at in its repository here, when the project's row
+   * AFS-568: the commit the project's branch is at in its repository here, when the project's row
    * should say it and does not. The branch is what the pages show. Undefined too when the row
    * names a commit this folder has not: that one is newer somewhere else, and is never replaced
    * by an older one unasked.
@@ -270,7 +270,7 @@ export class ProjectSync {
   }
 
   /**
-   * R5T4-1: the project with the commit its branch is at. Whatever stopped the server or the
+   * AFS-568: the project with the commit its branch is at. Whatever stopped the server or the
    * database between a branch and the row that says where it is, it ends here: before a launch, at
    * a save, at the start and on the regular look. No source is asked. Rejects (503) when the two
    * differ and the database cannot say whose the work is; when it is another server's, the row is
@@ -309,7 +309,7 @@ export class ProjectSync {
   }
 
   /**
-   * R5T4-1: writes down what a change from the pages did to a branch, for a caller that holds the
+   * AFS-568: writes down what a change from the pages did to a branch, for a caller that holds the
    * project (`exclusive`) and has just moved it. Resolves only when that is written: a change is
    * never answered as made while the runs may stay behind it.
    */
@@ -339,7 +339,7 @@ export class ProjectSync {
   }
 
   /**
-   * R5T4-3: `landed` for a push git has answered already. False: another server has the work, and
+   * AFS-568: `landed` for a push git has answered already. False: another server has the work, and
    * nothing was written down.
    */
   async pushed(
@@ -366,7 +366,7 @@ export class ProjectSync {
   }
 
   /**
-   * R5T4-1: levels the projects in doubt, and now and then all of them. `looks` gets the ones that
+   * AFS-568: levels the projects in doubt, and now and then all of them. `looks` gets the ones that
    * ask a source: a silent one must not hold up the rest.
    */
   private async mend(at: Date, looks: Promise<unknown>[]): Promise<void> {
@@ -419,7 +419,7 @@ export class ProjectSync {
   }
 
   /**
-   * Looks at every project that is due, as many at once as there are places. R6T4-3: a look that
+   * Looks at every project that is due, as many at once as there are places. AFS-568: a look that
    * ends takes the next one, so that many projects do not wait for the timer; a source that does
    * not answer keeps one place.
    */

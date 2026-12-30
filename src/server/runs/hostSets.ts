@@ -313,7 +313,7 @@ export function hostSets(
   };
 
   /**
-   * R2T6-7: the step of a host the outcome play failed though no task of it did (its role ended
+   * AFS-575: the step of a host the outcome play failed though no task of it did (its role ended
    * it, `meta: end_host`): the one it was on its way to, else the flow's first.
    */
   const endedIn = (host: string): string | undefined => {
@@ -721,7 +721,7 @@ export interface RelaunchOffer {
 export interface RelaunchMay {
   /** Run again, and Only the hosts that did not go well. */
   again: boolean;
-  /** R7S-2: not all of it (`why`), but its hosts that did not go well, as they ran. */
+  /** AFS-570: not all of it (`why`), but its hosts that did not go well, as they ran. */
   failed?: boolean;
   /** False: a check run that this person may not run for real. */
   real?: boolean;
@@ -729,7 +729,7 @@ export interface RelaunchMay {
   change: boolean;
   /** Debug this failure. */
   debug: boolean;
-  /** R6T7-1: Change and run keeps the run's commit: the published one. */
+  /** AFS-570: Change and run keeps the run's commit: the published one. */
   commit?: boolean;
   /** Why they may not run it again, in words. */
   why?: string;

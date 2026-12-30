@@ -1,4 +1,4 @@
-// R3T6-1, R3T2-4: an inventory Ansible reads is read here too, or it is said why not; and what
+// AFS-569: an inventory Ansible reads is read here too, or it is said why not; and what
 // Ansible refuses is not called an inventory with no hosts.
 import { describe, expect, it } from 'vitest';
 import { hostsAnswer, inventoryOf, problemsOf } from '../../src/server/actions/form';
@@ -186,7 +186,7 @@ describe('files beside the inventories of a folder', () => {
   const at = (files: Record<string, string>) =>
     Object.fromEntries(Object.entries(files).map(([name, text]) => [`site/${name}`, text]));
 
-  it('that are no inventory stop nothing before the launch either, and give no hosts (R3T2-1)', async () => {
+  it('that are no inventory stop nothing before the launch either, and give no hosts (AFS-569)', async () => {
     const { index, answer, refused, overlay } = await read(
       at({ 'hosts.yml': HOSTS_YML, ...PAPERS }),
       'site',

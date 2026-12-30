@@ -367,7 +367,7 @@ for (const [name, config] of databases) {
       await call(omar, 'run_stop', { run: second.run });
     });
 
-    it('an argument that is no id reaches no other route (CR-S5)', async () => {
+    it('an argument that is no id reaches no other route (AFS-566)', async () => {
       const omar = await agent(tokens.omar as string);
       const runs = async () => (await db().selectFrom('run').select('id').execute()).length;
       const before = await runs();

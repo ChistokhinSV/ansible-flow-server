@@ -473,7 +473,7 @@ for (const [name, config] of databases) {
       return (await build(env.id)).image as string;
     };
 
-    it('an image a run still needs is kept, and goes once it has ended (R2T3-5)', async () => {
+    it('an image a run still needs is kept, and goes once it has ended (AFS-571)', async () => {
       const env = await own('kept-for-a-run');
       const first = (await build(env.id)).image;
       const run = await runIn(first);
@@ -486,7 +486,7 @@ for (const [name, config] of databases) {
       expect(removed(first)).toBe(1);
     });
 
-    it('is not deleted while a run needs its image, and says which (R2T3-5)', async () => {
+    it('is not deleted while a run needs its image, and says which (AFS-571)', async () => {
       const { id } = await own('for-a-run');
       const { image } = await build(id);
       const run = await runIn(image);
@@ -494,7 +494,7 @@ for (const [name, config] of databases) {
       expect(refused.statusCode).toBe(409);
       expect(refused.json().message).toContain(`Run #${run.number} of`);
       await stop(run);
-      // R2T3-9: a container that is on its way out still holds it: it is removed later.
+      // AFS-571: a container that is on its way out still holds it: it is removed later.
       busy.add(image);
       expect((await call('rita', 'DELETE', `/environments/${id}`)).statusCode).toBe(204);
       expect(removed(image)).toBe(1);
@@ -505,7 +505,7 @@ for (const [name, config] of databases) {
       expect(removed(image)).toBe(2);
     });
 
-    it('an old image that was in use when it was its turn is removed later (R2T3-9)', async () => {
+    it('an old image that was in use when it was its turn is removed later (AFS-571)', async () => {
       const env = await own('in-use');
       const first = await rebuilt(env, ['netaddr', 'textfsm']);
       busy.add(first);

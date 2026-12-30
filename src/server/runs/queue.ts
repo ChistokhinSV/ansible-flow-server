@@ -382,11 +382,11 @@ export interface Job {
   inputs: Record<string, unknown>;
   /** AFS-240: the hosts the run is limited to (its limit file), when it is a run again of some. */
   limitHosts?: string[];
-  /** R2T6-1: a remote worker's: the names it is started for (`wantedOf`). */
+  /** AFS-569: a remote worker's: the names it is started for (`wantedOf`). */
   wanted?: string[];
-  /** R3T2-1: and the devices the server read of the inventory for those names (`Wanted.read`). */
+  /** AFS-569: and the devices the server read of the inventory for those names (`Wanted.read`). */
   alsoRead?: string[];
-  /** CR-S7: the counts it holds its inputs to, on the inventory Ansible has read. */
+  /** AFS-573: the counts it holds its inputs to, on the inventory Ansible has read. */
   atMost?: AtMost[];
   /** AFS-424: the text of its workspace inventory, at the version it was launched with. */
   inventoryText?: string;
@@ -522,7 +522,7 @@ export interface WorkerTargets {
 
 type Db = Kysely<Schema>;
 type Row = Schema['run'];
-/** A run as lists read it: its view alone may be of megabytes, and no list shows it (R3T3-2). */
+/** A run as lists read it: its view alone may be of megabytes, and no list shows it (AFS-567). */
 type Listed = Omit<Row, 'view_json' | 'inputs_enc'>;
 const LISTED = Object.keys({
   id: 1,
@@ -658,13 +658,13 @@ export const ranInOf = (segments: readonly { image?: string[] }[]): string[] =>
 const QUEUE_PAGE = 500;
 /** How many runs one tick moves or ends: each is told and audited; the next tick goes on. */
 const TICK_CHANGES = 500;
-/** When a server last looked at the waiting runs (R3T3-6), and how long two looks may be apart. */
+/** When a server last looked at the waiting runs (AFS-571), and how long two looks may be apart. */
 const LOOKED = 'queue.looked';
 const LOOK_GAP_MS = 2 * 60_000;
 const LOOK_WRITE_MS = 25_000;
 /** `worker_wait_from` of a run that waits for its project's place alone. */
 const HELD = 'held';
-/** R5T7-5: a queued run made this much after now was made while the clock was ahead. */
+/** AFS-571: a queued run made this much after now was made while the clock was ahead. */
 const AHEAD_MS = 60_000;
 
 /** The number of a project's next run. AFS-343: scenario checks count down from -1. */
@@ -835,7 +835,7 @@ export class RunQueue {
   flowOf?: (run: Pick<Run, 'project' | 'commit' | 'flow'>) => Promise<FlowDocument | undefined>;
   /** The devices a run was for, where it said no word of them itself (the app sets it too). */
   devicesOf?: (run: Run) => Promise<string[]>;
-  /** R2T6-1: the names a run is started for, to say which the inventory Ansible reads lacks. */
+  /** AFS-569: the names a run is started for, to say which the inventory Ansible reads lacks. */
   wantedOf?: (run: Run, limitHosts?: readonly string[]) => Promise<Wanted>;
 
   /**
@@ -1294,7 +1294,7 @@ export class RunQueue {
     now = new Date(),
     /** AFS-467: the request's Idempotency-Key row, tied to the run as it is made. */
     key?: string,
-    /** Its plan: with the run from the start, as a worker takes a run at once (CR-S7). */
+    /** Its plan: with the run from the start, as a worker takes a run at once (AFS-573). */
     plan?: RunPlan,
   ): Promise<Run> {
     return this.locked(async (trx) => {
@@ -1752,7 +1752,7 @@ export class RunQueue {
   }
 
   /**
-   * R1T3-5: every queued run, oldest first, a page at a time; with `places`, without those whose
+   * AFS-571: every queued run, oldest first, a page at a time; with `places`, without those whose
    * project has no place now (the database leaves them out: usually they are most of a long queue).
    */
   private async *queuedPages(db: Db, places?: Places): AsyncGenerator<QueuedRow[]> {
@@ -1807,7 +1807,7 @@ export class RunQueue {
         return undefined;
       const places = await this.places(trx);
       let next: QueuedRow | undefined;
-      // R1T3-5: however many wait for something else, the ones behind them are looked at too.
+      // AFS-571: however many wait for something else, the ones behind them are looked at too.
       for await (const queued of this.queuedPages(trx, places)) {
         const facts = await this.factsOf(trx, queued);
         const behind = await this.behind(trx, queued);
@@ -2031,7 +2031,7 @@ export class RunQueue {
         } else {
           await trx
             .updateTable('run')
-            // R1T3-2: a worker had taken it: its wait for one begins again.
+            // AFS-571: a worker had taken it: its wait for one begins again.
             .set({ ...released, state: 'queued', worker_wait_from: iso(now) })
             .where('id', '=', row.id)
             .execute();
@@ -2984,7 +2984,7 @@ export class RunQueue {
           target_held_since: null,
           queued_at: iso(now),
           worker_wait_from: null,
-          // R1T3-6: this part of the run was given to no worker yet: the attempts are its own.
+          // AFS-571: this part of the run was given to no worker yet: the attempts are its own.
           attempts: 0,
           updated_at: iso(now),
         })
@@ -3091,7 +3091,7 @@ export class RunQueue {
   }
 
   /**
-   * R5T7-5: runs queued while the server's clock was ahead would wait behind every later one once
+   * AFS-571: runs queued while the server's clock was ahead would wait behind every later one once
    * the clock is right, on a busy server for as long as it was ahead. Their times move back
    * together, so that the newest of them was made now.
    */
@@ -3141,12 +3141,12 @@ export class RunQueue {
    * once the next target's condition held of the reached one for its wait without a break; each
    * move is recorded on the run and in the audit (`run.fallback`).
    *
-   * The queue wait is the time a run waits for a worker (R1T3-2), counted from `worker_wait_from`.
+   * The queue wait is the time a run waits for a worker (AFS-571), counted from `worker_wait_from`.
    * It does not count, and begins anew after, while a worker is there for the run and only its
    * project's limit holds it. Nor while no remote worker is in use (added, but never started) and
    * the built-in one takes its runs: as before workers, they wait for its slots.
    *
-   * R3T3-6: nor does time count in which no server looked (it was off, or its database away), for
+   * AFS-571: nor does time count in which no server looked (it was off, or its database away), for
    * the queue wait and for a move's wait: no worker could ask for the run then, nor be seen.
    */
   async advance(now = new Date()): Promise<{ moved: number; failed: number }> {
@@ -3368,7 +3368,7 @@ export class RunQueue {
     });
   }
 
-  /** R1T3-5: how many queued runs someone may see, beside the ones the view shows. */
+  /** AFS-571: how many queued runs someone may see, beside the ones the view shows. */
   async queuedCount(visible?: Visible, workspace?: string): Promise<number> {
     if (visible && !visible.workspaces.length && !visible.flows.length) return 0;
     let query = this.db
@@ -3869,7 +3869,7 @@ export function pausedGoneView(viewJson: string, title: string, why = pausedGone
 }
 
 /** AFS-147: a person's name by their login; the login when they have no name (or are gone). */
-/** R3T6-8: a stop over a secret kept at an approval names the run's secrets, wherever it ran. */
+/** AFD-557: a stop over a secret kept at an approval names the run's secrets, wherever it ran. */
 async function secretsSaid(
   db: Db,
   row: { inputs_shown_json: string; credentials_json: string },

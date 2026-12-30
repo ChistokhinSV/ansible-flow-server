@@ -101,7 +101,7 @@ export class ServerSettings {
   }
 
   /**
-   * R7U-2: the config the values saved and in use give, and the names with one waiting for this
+   * AFS-567: the config the values saved and in use give, and the names with one waiting for this
    * start; nothing is applied or written.
    */
   static async asSaved(

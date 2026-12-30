@@ -88,7 +88,7 @@ export function scopeProblem(
       lists.push({ field: f.name, names: asList(launch.inputs[f.name]) });
   const typed = new Set(launch.typedHosts?.hosts ?? []);
   const devices = new Set<string>();
-  /** The input that names a device, to say where to change it (R3T6-13). */
+  /** The input that names a device, to say where to change it (AFS-572). */
   const namedBy = new Map<string, string>();
   const starts = fields.find((f) => f.targets)?.name;
   for (const list of lists) {

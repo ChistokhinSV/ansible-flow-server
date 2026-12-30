@@ -190,7 +190,7 @@ export async function inboxFor(
     .where('kind', '=', 'flow')
     .select([...light])
     .where('requested_by', '=', who.id)
-    // Said by itself too: an index finds the few runs in these states (R3T3-2).
+    // Said by itself too: an index finds the few runs in these states (AFS-567).
     .where('state', 'in', ['running', 'waiting'])
     .where((eb) =>
       eb.or([
@@ -289,10 +289,10 @@ export async function inboxFor(
   // AFS-332: runs out of contact, and hosts changed by both a lost run and its run again.
   items.push(...(await contactItems(db, who, now, places, levelOn, runOf, reads)));
 
-  // R3T7-2: schedules and signed links whose newest try launched nothing.
+  // AFS-572: schedules and signed links whose newest try launched nothing.
   items.push(...(await notLaunchedItems(db, who, now, places, levelOn, reads)));
 
-  // R6T7-3: commits a project's source no longer has, to who may say that they read it (then it is
+  // AFS-568: commits a project's source no longer has, to who may say that they read it (then it is
   // read for everybody: real runs that nobody starts by hand waited for that).
   for (const [id, lost] of await allLost(db)) {
     const place = places.get(id);
@@ -432,7 +432,7 @@ export async function inboxFor(
     if (latest) newest.draft = latest;
   }
   const listed = trimmed(items);
-  // R5T5-3: what the list leaves out is said, by kind.
+  // AFS-575: what the list leaves out is said, by kind.
   const unlisted = Object.fromEntries(
     Object.entries(counts)
       .map(([kind, n]) => [kind, n - listed.filter((i) => i.kind === kind && !i.read).length])

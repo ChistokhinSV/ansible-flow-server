@@ -119,7 +119,7 @@ for (const [name, config] of databases) {
       expect(told).toEqual([id]);
     });
 
-    it('a stop over a kept secret names the secrets of the run, never a value (R3T6-8)', async () => {
+    it('a stop over a kept secret names the secrets of the run, never a value (AFD-557)', async () => {
       const q = queue();
       const said =
         'The run stops before the approval: "Upgrade" reads what holds the text of a secret';
@@ -334,7 +334,7 @@ for (const [name, config] of databases) {
       };
       const stateNow = async (q: RunQueue, id: string) => (await q.get(id))?.state;
 
-      it('ahead past the contact limit: a run whose worker is heard goes on (R2T3-1)', async () => {
+      it('ahead past the contact limit: a run whose worker is heard goes on (AFS-571)', async () => {
         const { q, pass } = clocks();
         const { id, token } = await elsewhere(q);
         await q.expire();
@@ -349,7 +349,7 @@ for (const [name, config] of databases) {
         }
       });
 
-      it('ahead: one whose worker is gone is still lost, at its limit by the time that passed (R2T3-1)', async () => {
+      it('ahead: one whose worker is gone is still lost, at its limit by the time that passed (AFS-571)', async () => {
         const { q, pass } = clocks();
         const { id } = await elsewhere(q);
         await q.expire();
@@ -364,7 +364,7 @@ for (const [name, config] of databases) {
         expect(await stateNow(q, id)).toBe('lost');
       });
 
-      it('set back: a run of a server that was killed is lost a lease later, not an hour (R2T3-2)', async () => {
+      it('set back: a run of a server that was killed is lost a lease later, not an hour (AFS-571)', async () => {
         const { q, pass } = clocks();
         const [run] = await fill(q, [a]);
         const job = await q.claim('server');
@@ -380,7 +380,7 @@ for (const [name, config] of databases) {
         expect(Date.parse(lost?.lost?.lastContact as string)).toBeLessThanOrEqual(Date.now());
       });
 
-      it('set back: a worker last heard in the future is not in contact (R2T3-2)', () => {
+      it('set back: a worker last heard in the future is not in contact (AFS-571)', () => {
         const now = new Date(T0);
         expect(seenNow(T0.getTime() + HOUR, now)).toBe(false);
         expect(seenNow(T0.getTime() - 10_000, now)).toBe(true);
@@ -525,7 +525,7 @@ for (const [name, config] of databases) {
       const again = await q.claim('w3', at(22));
       expect(again?.run).toMatchObject({
         id: gate?.id,
-        // The part after the decision counts its own (R1T3-6).
+        // The part after the decision counts its own (AFS-571).
         attempts: 1,
         startedAt: at(11).toISOString(),
       });
@@ -534,7 +534,7 @@ for (const [name, config] of databases) {
       expect((await q.cancel(gate?.id as string, 'dana', at(24)))?.state).toBe('cancelled');
     });
 
-    it('R1T3-6: each part of a run is given to a worker up to three times, whatever ran before', async () => {
+    it('AFS-571: each part of a run is given to a worker up to three times, whatever ran before', async () => {
       const q = queue();
       const run = await q.enqueue(launchOf(a), {}, DANA, 'Nightly', T0);
       for (let part = 0; part < 2; part++) {
@@ -611,7 +611,7 @@ for (const [name, config] of databases) {
       expect(await idsOf({ q: 'oma' })).toEqual([two.id]);
       expect(await idsOf({ q: `#${three.number}`, project: b })).toEqual([three.id]);
       expect(await idsOf({ q: '%' })).toEqual([]);
-      // R4T2-5: letters outside ASCII, in any case.
+      // AFS-575: letters outside ASCII, in any case.
       const north = await q.enqueue(launchOf(a), {}, DANA, 'VLAN Østfold', at(3));
       for (const words of ['Østfold', 'østfold', 'VLAN ØST'])
         expect(await idsOf({ q: words })).toEqual([north.id]);
@@ -843,7 +843,7 @@ describe('launching over HTTP', () => {
     expect((await since(new Date(Date.now() - 60_000).toISOString())).json()).toHaveLength(1);
     expect((await since(new Date(Date.now() + 60_000).toISOString())).json()).toEqual([]);
     expect((await since('yesterday')).statusCode).toBe(400);
-    // R4T2-6: `before` is held to a time as well, whatever its offset.
+    // AFS-566: `before` is held to a time as well, whatever its offset.
     const older = (at: string) =>
       call('GET', `/api/v2/runs?before=${encodeURIComponent(at)}`, { cookie: member });
     const offset = (ms: number) =>

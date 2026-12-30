@@ -126,7 +126,7 @@ describe("a workspace's access", () => {
     [true, /^Saved: who launched a run may decide its approvals on\./],
     [false, /^Not saved: who launched a run may decide its approvals is still off\./],
   ])(
-    'R6T6-4: a switch whose answer is lost is not known until read again (saved: %s)',
+    'AFS-575: a switch whose answer is lost is not known until read again (saved: %s)',
     async (saved, says) => {
       const panel = await open();
       const box = () =>
@@ -312,7 +312,7 @@ describe("a workspace's access", () => {
     expect(asked.some((a) => a.key === 'DELETE /grants/g2')).toBe(true);
   });
 
-  it('R5T8-6: a choice in the Give form is asked about before the page is left', async () => {
+  it('AFS-575: a choice in the Give form is asked about before the page is left', async () => {
     const questions: string[] = [];
     window.confirm = (question) => {
       questions.push(question ?? '');

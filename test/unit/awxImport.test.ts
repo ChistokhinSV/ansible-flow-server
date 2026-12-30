@@ -329,7 +329,7 @@ for (const [dbName, config] of databases)
         eeImage: 'registry.example.com/ee/network:2.19',
         credentials: [sshCred],
       });
-      // CR-S6: its limit and its variables, not the template's.
+      // AFS-569: its limit and its variables, not the template's.
       const own = done.operations[1].id;
       expect((await call(omar, 'GET', `/api/v2/operations/${own}`)).json()).toMatchObject({
         limit: 'fw-01',
@@ -502,7 +502,7 @@ for (const [dbName, config] of databases)
       expect(config.inventory).toBe('inventories/lab-firewalls.yml');
     });
 
-    it('R6T1-4: a schedule AWX runs as a check, in part or elsewhere is no ordinary one', async () => {
+    it('AFS-569: a schedule AWX runs as a check, in part or elsewhere is no ordinary one', async () => {
       const exported = JSON.parse(readFileSync(join(FIXTURES, 'export.json'), 'utf8'));
       const schedule = (name: string, set: object) => ({
         name,
@@ -581,7 +581,7 @@ describe('AWX mappings in words', () => {
     });
   });
 
-  it("R6T1-4: reads a schedule's own settings with a designer that does not, over the API", async () => {
+  it("AFS-569: reads a schedule's own settings with a designer that does not, over the API", async () => {
     const row = { name: 'Dry', rrule: 'x', job_type: 'check', inventory: 5, diff_mode: true };
     const { reader, raw } = keepingSchedules({
       get: async <T>() => ({}) as T,

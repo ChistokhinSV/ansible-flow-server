@@ -253,7 +253,7 @@ export function registerWorkspaceInventories(
         ...(body.begun !== undefined ? { begun: body.begun } : {}),
         ...(body.note ? { note: body.note } : {}),
       };
-      // R6T7-7: what still uses a name this change takes away. Never a reason to fail.
+      // AFS-569: what still uses a name this change takes away. Never a reason to fail.
       const still = async (gone?: Gone[]) => {
         if (!gone || !git) return {};
         const found = await stillNamed({ db, git }, { inventory: request.params.id }, gone).catch(

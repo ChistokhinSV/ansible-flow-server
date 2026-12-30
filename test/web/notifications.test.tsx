@@ -180,7 +180,7 @@ describe('the Notifications page, round 1', () => {
     createdAt: new Date(Date.UTC(2026, 10, 1, 0, 0, 0) + n * 60_000).toISOString(),
     ...more,
   });
-  it('says why somebody else was told, and that a message reached nobody (R4T6-1)', async () => {
+  it('says why somebody else was told, and that a message reached nobody (AFS-572)', async () => {
     const line = (id: string, extra: object) => ({
       id,
       event: 'run.ended',

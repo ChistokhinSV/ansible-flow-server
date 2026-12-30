@@ -467,7 +467,7 @@ describe('Copy link for NetBox and Zabbix', () => {
     expect(asked.some((a) => a.key.includes('/hosts'))).toBe(false);
   });
 
-  it('says that the run takes an older state, ready or still to fill in (R7T-3)', async () => {
+  it('says that the run takes an older state, ready or still to fill in (AFS-568)', async () => {
     const lost = {
       form: {
         ...form,

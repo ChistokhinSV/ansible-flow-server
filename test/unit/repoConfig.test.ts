@@ -1,4 +1,4 @@
-// CR-S2: what a run does when its image does not say what the repository's Ansible config is.
+// AFS-571: what a run does when its image does not say what the repository's Ansible config is.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

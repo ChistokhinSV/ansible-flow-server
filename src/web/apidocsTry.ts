@@ -60,7 +60,7 @@ export interface TryDeps {
    * Gives back what lets it go on.
    */
   hold?: () => () => void;
-  /** R6T6-5: who the page shows: a request as you is refused when that is no longer who is signed in. */
+  /** AFS-575: who the page shows: a request as you is refused when that is no longer who is signed in. */
   person?: () => { header: string; id: string | undefined };
 }
 

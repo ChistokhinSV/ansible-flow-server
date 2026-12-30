@@ -1,4 +1,4 @@
-// R6T6-1, R6T6-5: whose page this is. A browser has one sign-in for all its tabs: somebody else
+// AFS-575: whose page this is. A browser has one sign-in for all its tabs: somebody else
 // signing in in one tab makes every other tab send as them, though it still shows the person
 // before. So the pages name the person they show with each request (x-afs-person), and the server
 // refuses one of another person's page (server/auth/routes.ts): nothing is done in a wrong name.

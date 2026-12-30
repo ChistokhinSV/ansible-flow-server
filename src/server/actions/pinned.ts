@@ -1,5 +1,5 @@
-// R6T7-1, R6T7-2: a published operation that is pinned to a commit runs that commit for everyone
-// who may not change its flow, whichever way they start it. R7S-2, R7S-3: and who may run what
+// AFS-570: a published operation that is pinned to a commit runs that commit for everyone
+// who may not change its flow, whichever way they start it. AFS-570: and who may run what
 // again (`againRule`).
 import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
@@ -91,7 +91,7 @@ export interface AgainAsked {
 }
 
 /**
- * R7S-2, R7S-3: the one rule of running a run again: never more than this person could start now.
+ * AFS-570: the one rule of running a run again: never more than this person could start now.
  * The guide has it as a table (runs.md, "Who may run what again"). `held`: its values and devices
  * must be what they could launch now, too; else it is the run's own values on hosts it had.
  */

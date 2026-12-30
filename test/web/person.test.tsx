@@ -1,4 +1,4 @@
-// R6T6-1, R6T6-5: a page is one person's. Leaving it while a run is asked for asks first; somebody
+// AFS-575: a page is one person's. Leaving it while a run is asked for asks first; somebody
 // else signing in in another tab ends it.
 
 import { readdirSync, readFileSync } from 'node:fs';

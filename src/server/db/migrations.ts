@@ -9,7 +9,7 @@ import { type Migration, type MigrationProvider, Migrator } from 'kysely/migrati
 import { hostCounts } from '../runs/hostCounts';
 
 const MIGRATIONS: Record<string, Migration> = {
-  // R3T3-2: what the pages ask of the runs again and again, without reading every run for it (in
+  // AFS-567: what the pages ask of the runs again and again, without reading every run for it (in
   // SQLite each with its view, which stands before the newer columns in the row): the newest runs,
   // of all and of a project, and the counts of a day by state; the runs of a worker; the few runs
   // with a report that came late.
@@ -38,7 +38,7 @@ const MIGRATIONS: Record<string, Migration> = {
         .execute();
     },
   },
-  // R1T3-2: from when a queued run's wait for a worker counts (schema.ts `worker_wait_from`): the
+  // AFS-571: from when a queued run's wait for a worker counts (schema.ts `worker_wait_from`): the
   // time it waited for its project's place alone is not that wait.
   '0073_run_worker_wait': {
     async up(db: Kysely<unknown>) {
@@ -1776,14 +1776,14 @@ export interface MigrateOptions {
   /** Called once when another server, or a command, is changing the database. */
   waiting?: () => void;
   /**
-   * R7U-2: asked under the lock before the changes are made, with the names of those the database
+   * AFS-567: asked under the lock before the changes are made, with the names of those the database
    * has; not when it has them all, or is of a newer version. What it throws leaves it as it was.
    */
   before?: (db: Kysely<unknown>, applied: string[]) => Promise<void>;
 }
 
 /**
- * R6T5-5: Kysely locks only once it has listed the tables. A server started beside one that was
+ * AFS-567: Kysely locks only once it has listed the tables. A server started beside one that was
  * upgrading then asked PostgreSQL after a table that was just renamed, and ended. So the lock is
  * taken before anything is asked, on the connection that makes the changes.
  */

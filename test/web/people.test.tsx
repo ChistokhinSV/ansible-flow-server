@@ -332,7 +332,7 @@ describe('People and groups', () => {
     // AFS-366 (R3E1-5): the question names the person, with the login people sign in with.
     expect(questions[0]).toMatch(/^Delete Omar Haddad \(omar\)\?/);
     expect(window.location.pathname).toBe('/admin/people');
-    // R4T6-1: nothing depends on them that was read: said, not passed over.
+    // AFS-572: nothing depends on them that was read: said, not passed over.
     expect(questions[0]).toContain('What depends on them could not be read.');
 
     // What stops or goes unheard with them is in the question; the rest is not.
@@ -356,7 +356,7 @@ describe('People and groups', () => {
     expect(questions[1]).not.toContain('Signed links');
   });
 
-  it('R6T6-4: Disable whose answer is lost shows what the server says of them after', async () => {
+  it('AFS-575: Disable whose answer is lost shows what the server says of them after', async () => {
     let disabled = false;
     routes = {
       'GET /session': () => ({ body: dana }),

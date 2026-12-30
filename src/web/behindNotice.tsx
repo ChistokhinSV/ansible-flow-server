@@ -1,4 +1,4 @@
-// R3T6-3: said over the page while what it follows is not heard of; goes away by itself.
+// AFS-575: said over the page while what it follows is not heard of; goes away by itself.
 import { useEffect } from 'react';
 import { BEHIND_MESSAGE, sayBehind, sayUpToDate, useBehind } from './behind';
 import { useRefused } from './refusedNotice';

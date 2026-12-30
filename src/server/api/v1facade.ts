@@ -7,7 +7,7 @@
 //   - only the fields 1.3.1 had: what came later is left out, never renamed into an old field;
 //   - `putBack` on each host, true only when it rolled back and its recovery was verified;
 //   - a host the flow rolled back to an end that did not fail is `failed` and `ok`, as 1.3.1 said
-//     it (R6T5-3), but not when its recovery failed;
+//     it (AFS-566), but not when its recovery failed;
 //   - what 1.3.1 cannot say (an outcome or a state it did not have) is refused, 409
 //     `unrepresentable`, never answered wrongly.
 // An unknown `?config=` is refused, never widened to every run.
@@ -188,7 +188,7 @@ function run131(run: Json): Json {
 }
 
 /**
- * A host's outcome with `putBack`. R6T5-3: 2.0 says `ok` of no host a rollback ran for; 1.3.1 said
+ * A host's outcome with `putBack`. AFS-566: 2.0 says `ok` of no host a rollback ran for; 1.3.1 said
  * it where the rollback took the host to an end that did not fail. A recovery known to have failed
  * is never called well.
  */

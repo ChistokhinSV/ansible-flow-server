@@ -36,7 +36,7 @@ describe('what two sides make together', () => {
   const step = (text: string, id: string) => nodesOf(text).find((n) => n.id === id);
   const tested = run(BASE, { kind: 'markTested', id: HELLO, reason: 'Ran in the lab' });
 
-  it('a step tested on one side and changed on the other is implemented again (CR-D7)', () => {
+  it('a step tested on one side and changed on the other is implemented again (AFD-561)', () => {
     // As a merge field by field leaves it.
     const both = run(BASE, { kind: 'updateNode', id: HELLO, patch: { settings: { retries: 2 } } });
     const merged = tested.replace(
@@ -53,7 +53,7 @@ describe('what two sides make together', () => {
     expect(testedAsMerged([BASE, merged], `${merged}# end\n`)).toBe(`${merged}# end\n`);
   });
 
-  it('a name one side reads and the other renamed is new, one that was gone is not (CR-D8)', () => {
+  it('a name one side reads and the other renamed is new, one that was gone is not (AFD-561)', () => {
     const read = (from: string) =>
       run(BASE, {
         kind: 'setContractField',
@@ -76,7 +76,7 @@ describe('what two sides make together', () => {
   });
 });
 
-describe('wiresLeftOut (R4T5-1)', () => {
+describe('wiresLeftOut (AFD-561)', () => {
   it('a wire that leaves by the port of a new subflow is still there', () => {
     expect(wiresLeftOut(BASE, BASE, grouped, grouped)).toEqual([]);
     expect(wiresLeftOut(BASE, grouped, BASE, grouped)).toEqual([]);

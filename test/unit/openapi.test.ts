@@ -137,7 +137,7 @@ describe('operation headings (AFS-255)', () => {
     expect(runs?.summary).toBe('Runs, newest first');
     expect(runs?.description).toMatch(/`limit`/);
     expect(runs?.description).toMatch(/Who: signed in\.$/);
-    // R4T6-21: read access alone decides nothing.
+    // AFS-566: read access alone decides nothing.
     expect(doc.paths['/api/v1/runs/{id}/approvals/{node}']?.post?.description).toMatch(
       /Who: who may decide it \(/,
     );

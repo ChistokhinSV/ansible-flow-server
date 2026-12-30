@@ -1,4 +1,4 @@
-// Reads the service's settings file as systemd reads an EnvironmentFile (CR-S1), for the
+// Reads the service's settings file as systemd reads an EnvironmentFile (AFS-567), for the
 // ansible-flow-server command and install.sh. A shell reads it by other rules: with `&`, `$` or `#`
 // in a value the command got other settings than the service, and worked on another database.
 //   node env-file.cjs <file>          every setting, as `export` lines for a shell's eval

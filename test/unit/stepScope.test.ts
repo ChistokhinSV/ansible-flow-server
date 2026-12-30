@@ -127,7 +127,7 @@ describe('the devices the steps reach on their own', () => {
     ).toMatch(/another device/);
   });
 
-  it('a value is written as Ansible writes it, a secret address counts (R2T2-4)', async () => {
+  it('a value is written as Ansible writes it, a secret address counts (AFS-573)', async () => {
     const one = async (...args: Parameters<typeof reached>) => (await reached(...args))[0];
     // True, not true: an inventory with both names must not be read as the other one.
     const both = { ...INVENTORY, hosts: [...INVENTORY.hosts, 'sw-true', 'sw-True'] };
@@ -143,7 +143,7 @@ describe('the devices the steps reach on their own', () => {
     });
   });
 
-  it('after an approval, set_stats takes the place of an input (R2T2-4)', async () => {
+  it('after an approval, set_stats takes the place of an input (AFS-573)', async () => {
     const doc = parse(DELEGATE('{{ where }}')) as FlowDocument;
     const steps = doc.nodes.filter((n) => n.type === 'task');
     const say = steps.at(-1);
@@ -386,7 +386,7 @@ describe('the devices the steps reach on their own', () => {
     expect(await why(HELLO, {}, ssh(local, { value: '127.0.0.1' }))).toBe('');
   });
 
-  it('the way to a device is known before the run: fixed, or no value of the run turns it (R3T2-5)', async () => {
+  it('the way to a device is known before the run: fixed, or no value of the run turns it (AFS-573)', async () => {
     const files: Record<string, string> = { 'pb/a.yml': '- hosts: all\n  tasks: []\n' };
     const read = async (path: string) => files[path];
     const why = async (text: string, vars: Record<string, string>, inputs = {}, more = {}) =>
@@ -434,7 +434,7 @@ describe('the devices the steps reach on their own', () => {
       { ansible_host: "{{ ['a'] | map('extract', hostvars, 'mgmt_ip') | first }}" },
       { ansible_host: "{{ mgmt_ip.split('/')[0] }}", mgmt_ip: '192.0.2.1/24' },
       { ansible_ssh_common_args: "{{ '-J hop' if 'hop' in hostvars else '' }}" },
-      // Which driver talks to a device says nothing of which device that is (R6T2-7).
+      // Which driver talks to a device says nothing of which device that is (AFS-573).
       { ansible_connection: 'network_cli', ansible_network_os: '{{ where }}' },
     ] as Record<string, string>[])
       expect(await why(HELLO, vars), JSON.stringify(vars)).toBe('');
@@ -504,7 +504,7 @@ describe('the devices the steps reach on their own', () => {
     expect(await playbook(play("  vars: {ansible_port: '{{ where }}'}\n"))).toMatch(from);
   });
 
-  it('a group chosen by an input gives a device no other address or way (R4T2-2)', async () => {
+  it('a group chosen by an input gives a device no other address or way (AFS-573)', async () => {
     const files: Record<string, string> = {};
     type Def = { scope: { kind: string; group?: string }; value?: string; template?: string };
     const inGroup = (group: string, value: string): Def[] => [
@@ -684,7 +684,7 @@ describe('the devices the steps reach on their own', () => {
     };
     const play = (tasks: string) => `- hosts: all\n  tasks:\n${tasks.replace(/^(?=.)/gm, '    ')}`;
 
-    it('what the run keeps of a step, under the name its code gives it (R5T2-1, R5T2-3)', async () => {
+    it('what the run keeps of a step, under the name its code gives it (AFS-573)', async () => {
       const out = HELLO.replace(
         'title: Check the host answers\n',
         'title: Check the host answers\n  outputs: {addr: {type: string}}\n',
@@ -707,14 +707,14 @@ describe('the devices the steps reach on their own', () => {
         expect(await reach(out, vars)).toBe('');
     });
 
-    it('a fact that is kept is read from ansible_facts (R5T2-3)', async () => {
+    it('a fact that is kept is read from ansible_facts (AFS-573)', async () => {
       const kept = (more: string) => step('ansible.builtin.set_fact', `{alt: "{{ x }}"${more}}`);
       const reads = ['ansible_facts.alt', "ansible_facts['alt']", "ansible_facts.get('alt')"];
       for (const read of [...reads, 'ansible_facts | dict2items', 'ansible_facts[where2]']) {
         expect(await reach(kept(', cacheable: true'), host(read)), read).toMatch(
           /from ansible_facts\.alt, which the run sets/,
         );
-        // Not kept, it is not there: what else can be is no fact the run may turn (R7S-1).
+        // Not kept, it is not there: what else can be is no fact the run may turn (AFS-573).
         for (const more of [', cacheable: false', ''])
           expect(await reach(kept(more), host(read)), read).toMatch(
             /from (ansible_alt, a fact that a step can write|a fact it names when it runs)/,
@@ -734,7 +734,7 @@ describe('the devices the steps reach on their own', () => {
       }
     });
 
-    it('module_defaults count as what the task is given (R5T2-2)', async () => {
+    it('module_defaults count as what the task is given (AFS-573)', async () => {
       const vars = host('alt_ip');
       const chosen = /group chosen by the input where|builds ansible_host from alt/;
       const group = '{module_defaults: {ansible.builtin.group_by: {key: "{{ where }}"}}}';
@@ -768,7 +768,7 @@ describe('the devices the steps reach on their own', () => {
         );
     });
 
-    it('a name behind a quote in a text, a comment or a raw block is read (R6T2-2)', async () => {
+    it('a name behind a quote in a text, a comment or a raw block is read (AFS-573)', async () => {
       const q = `'\\''`;
       for (const value of [
         `{{ (${q} ~ (where | default(mgmt_ip)) ~ ${q}) | replace(${q}, '') }}`,
@@ -812,7 +812,7 @@ describe('the devices the steps reach on their own', () => {
       ).toMatch(/the step sets ansible_host/);
     });
 
-    it('a variable that a parameter of a module names (R6T2-1)', async () => {
+    it('a variable that a parameter of a module names (AFS-573)', async () => {
       const parse = (more: string) =>
         `{text: '{"a": "{{ where }}"}', parser: {name: ansible.utils.json}${more}}`;
       const CP = 'ansible.utils.cli_parse';
@@ -857,7 +857,7 @@ describe('the devices the steps reach on their own', () => {
       );
     });
 
-    it('a module that is not known can set any variable from an input (R6T2-1)', async () => {
+    it('a module that is not known can set any variable from an input (AFS-573)', async () => {
       const FX = 'module.exit_json(changed=False, ansible_facts={key: value})\n';
       const files = { 'library/fx.py': FX };
       const why =
@@ -938,7 +938,7 @@ describe('the devices the steps reach on their own', () => {
         expect(await playbook(play(tasks), {}, {}, partly), tasks).toBe('');
     });
 
-    it('an address read outside the inventory is not known before the run (R6T2-8)', async () => {
+    it('an address read outside the inventory is not known before the run (AFS-573)', async () => {
       const from = (what: string) =>
         new RegExp(`the inventory builds ansible_\\w+ from ${what}.*: give ansible_\\w+ a value`);
       for (const [value, what] of [
@@ -982,7 +982,7 @@ describe('the devices the steps reach on their own', () => {
         { ansible_host: "{{ lookup('dict', nets) | first }}", file: 'x' },
         { ansible_host: '{{ file | default(mgmt_ip) }}', file: 'x' },
         { ansible_become_password: "{{ lookup('env', 'ENABLE_SECRET') }}" },
-        // R7S-5: the server and its credentials give a run its environment.
+        // AFS-573: the server and its credentials give a run its environment.
         { ansible_host: "{{ lookup('env', 'NAT_IP') or mgmt_ip }}" },
         { ansible_port: "{{ q('ansible.builtin.env', 'SSH_PORT', default='22') | first }}" },
         {
@@ -1001,7 +1001,7 @@ describe('the devices the steps reach on their own', () => {
       );
     });
 
-    it('a fact that a step can write on the device is not known before the run (R7S-1)', async () => {
+    it('a fact that a step can write on the device is not known before the run (AFS-573)', async () => {
       const why = /from ansible_\w+, a fact that a step can write|can be a fact that a step can/;
       const WRITE = '- copy: {content: "{{ where }}", dest: /etc/ansible/facts.d/addr.fact}\n';
       const GATHER = '- setup: {fact_path: /tmp/fx}\n';
@@ -1054,7 +1054,7 @@ describe('the devices the steps reach on their own', () => {
       expect(await reach(group('os_{{ ansible_distribution }}'), host('alt_ip'))).toBe('');
     });
 
-    it('a module of the repository counts for the facts its code names (R7S-5)', async () => {
+    it('a module of the repository counts for the facts its code names (AFS-573)', async () => {
       const own = { ansible_host: '{{ mgmt_ip }}', mgmt_ip: '192.0.2.1' };
       const fx = (facts: string) => ({
         'library/fx.py': `module.exit_json(changed=False, ansible_facts=${facts})\n`,
@@ -1099,7 +1099,7 @@ describe('the devices the steps reach on their own', () => {
       ).toBe('');
     });
 
-    it('a file named by a value of the inventory is read as one with a fixed name (R6T2-7)', async () => {
+    it('a file named by a value of the inventory is read as one with a fixed name (AFS-573)', async () => {
       const PINGS = '- ping: {}\n';
       const AWAY = '- set_fact: {ansible_host: 192.0.2.9}\n';
       const files = {
@@ -1217,7 +1217,7 @@ describe('the devices the steps reach on their own', () => {
         await run(play('- include_tasks: "{{ ansible_os_family | default(\'x\') }}.yml"\n'), {}),
       ).toMatch(/names its file only when it runs/);
 
-      // R7S-4: its files by that name are all read, wherever they can be; the strictest counts.
+      // AFS-573: its files by that name are all read, wherever they can be; the strictest counts.
       const byFacts = (name: string, given: Record<string, string>, defs = {}) =>
         run('- hosts: all\n  roles: [{role: ntp}]\n', defs, {
           more: {
@@ -1420,7 +1420,7 @@ describe('the devices the steps reach on their own', () => {
         expect(await groups({ [name]: def(value, 'site_a') }), name).toMatch(
           new RegExp(`the group site_a sets ${name}, so it may connect`),
         );
-      // Asked for its system, a device gets the connection for it: to the same address (R6T2-7).
+      // Asked for its system, a device gets the connection for it: to the same address (AFS-573).
       const conn = (value: string, more: Record<string, string> = {}) =>
         groups({
           ansible_connection: def(value, 'site_a'),
@@ -1506,7 +1506,7 @@ describe('the devices the steps reach on their own', () => {
       expect(await stepDevicesOf({ doc, inputs: { where: 'core' }, inventory })).toEqual([]);
     });
 
-    it('a fixed choice and a word that is no variable stay (R5T2-5)', async () => {
+    it('a fixed choice and a word that is no variable stay (AFS-573)', async () => {
       const old = step('ansible.builtin.group_by', '{key: old}');
       expect(await reach(old, {})).toBe('');
       const withArgs = (args: string) => ({
@@ -1770,7 +1770,7 @@ describe('a scope holds for every step (R1T2-4)', () => {
     expect(own.statusCode, own.body).toBe(201);
   });
 
-  it('variables that were not read are named, on every path (R2T2-5)', async () => {
+  it('variables that were not read are named, on every path (AFS-573)', async () => {
     const vars = { 'group_vars/all.yml': `note: ${'x'.repeat(300_000)}\n` };
     await save(HELLO, vars);
     const pick = { inputs: { devices: 'fw-01' } };
@@ -1788,7 +1788,7 @@ describe('a scope holds for every step (R1T2-4)', () => {
     expect((await call('omar', 'POST', `${published()}/run`, pick)).statusCode).toBe(201);
   });
 
-  it('variables beside a wrapped playbook count as those at the root (R4T2-2)', async () => {
+  it('variables beside a wrapped playbook count as those at the root (AFS-573)', async () => {
     const wrapped = HELLO.replace(
       `    kind: module\n${PING}`,
       '    kind: playbook\n    ref: pb/site.yml\n',
@@ -1819,7 +1819,7 @@ describe('a scope holds for every step (R1T2-4)', () => {
     expect((await run()).statusCode).toBe(201);
   });
 
-  it('a playbook with a file for each system of the inventory runs, with a scope and without (R6T2-7, R7S-4)', async () => {
+  it('a playbook with a file for each system of the inventory runs, with a scope and without (AFS-573)', async () => {
     const wrapped = HELLO.replace(
       `    kind: module\n${PING}`,
       '    kind: playbook\n    ref: pb/site.yml\n',

@@ -1,4 +1,4 @@
-// CR-S1: the native install's command has the settings the service has. What is expected here is
+// AFS-567: the native install's command has the settings the service has. What is expected here is
 // what systemd 255 gave a unit with this EnvironmentFile.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

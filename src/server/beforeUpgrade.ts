@@ -1,4 +1,4 @@
-// R7U-2: what refuses a start is looked at before the first change to the database: once it is
+// AFS-567: what refuses a start is looked at before the first change to the database: once it is
 // changed, the version before does not start on it any more, and a mistyped master key would have
 // cost the way back. Asked under the lock of the changes, of a database of any earlier version:
 // only tables it has are read, and nothing is written there.

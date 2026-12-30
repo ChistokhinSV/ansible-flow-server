@@ -99,7 +99,7 @@ function DirectoryForm({
 }) {
   const [d, setD] = useState(draft);
   const set = (change: Partial<Draft>) => setD((x) => ({ ...x, ...change }));
-  // R2T4-7: the password was given for one server: another asks for it again. Left empty, the server
+  // AFS-574: the password was given for one server: another asks for it again. Left empty, the server
   // says so; only "Replace it" with nothing typed takes the password away.
   const moved = !!draft.id && !draft.replacePassword && !sameServer(draft.url, d.url);
   const body = (): Partial<DirectoryInput> => {

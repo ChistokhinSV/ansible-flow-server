@@ -1,4 +1,4 @@
-// R6T2-1: what gives a device a variable that the code does not name as one. Lists of the ways to
+// AFS-573: what gives a device a variable that the code does not name as one. Lists of the ways to
 // set a variable have been too short time and again, so a module nothing is known of counts as one
 // that can: any module may answer with `ansible_facts`, and each of those is a variable then, over
 // the inventory's own. It counts only where a value of the run goes into it: what it makes of
@@ -17,7 +17,7 @@ export interface ModuleTask {
 export interface OpenNames {
   /** A module that can answer with facts of any name: any variable, in words. */
   any?: string;
-  /** R7S-5: the facts whose names the code of a module of the repository has. */
+  /** AFS-573: the facts whose names the code of a module of the repository has. */
   names?: ReadonlyMap<string, string>;
   /** A module that cannot be read here: only variables the inventory leaves out. */
   missing?: string;
@@ -124,7 +124,7 @@ export async function openNames(
     const from = await by(texts);
     let why = `which the module ${module} can set from ${from}`;
     if (!from) {
-      // R7S-1: what it reads on the device, a step may have written there with an input.
+      // AFS-573: what it reads on the device, a step may have written there with an input.
       if (!code || code.public || loads) continue;
       anywhere ??= by(tasks.flatMap((t) => t.texts));
       const input = await anywhere;
@@ -148,7 +148,7 @@ const CONNECTING =
   /^ansible_(connection|become\w*|(\w+_)?(user|pass(word)?|port|host|timeout|private_key_file|executable|transport|scheme|args|path|proxy\w*|control_path\w*|validate_certs|pipelining))$/;
 
 /**
- * R7S-1: a fact that a step of the run can have written on the device before it was gathered, by
+ * AFS-573: a fact that a step of the run can have written on the device before it was gathered, by
  * its name. `own`: only what is surely written there (its fact files, environment and name).
  * `given`: the inventory has a variable of that name, which is no fact unless it is one of those.
  */

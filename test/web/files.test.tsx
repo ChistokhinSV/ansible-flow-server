@@ -164,7 +164,7 @@ describe('the files page', () => {
     expect(screen.queryByText(/Changes not saved/)).toBeNull();
   });
 
-  it('R5T8-5: Ctrl+S saves the change set; in the new-file form it is that form', async () => {
+  it('AFS-575: Ctrl+S saves the change set; in the new-file form it is that form', async () => {
     window.history.replaceState(null, '', '/w/net/core/files?path=templates%2Fweb.conf.j2');
     render(<App />);
     await screen.findByText(/last changed by/);
@@ -187,7 +187,7 @@ describe('the files page', () => {
     expect(sent('POST /projects/p1/files')).toHaveLength(1);
   });
 
-  it('R5T8-9: a save with no answer says it is not known, keeps the changes and reads the list again', async () => {
+  it('AFS-575: a save with no answer says it is not known, keeps the changes and reads the list again', async () => {
     window.history.replaceState(null, '', '/w/net/core/files?path=templates%2Fweb.conf.j2');
     render(<App />);
     await screen.findByText(/last changed by/);
@@ -430,7 +430,7 @@ describe('the files page', () => {
     );
   });
 
-  it('the pane has a name before a file is picked (R4T6-20)', async () => {
+  it('the pane has a name before a file is picked (AFS-575)', async () => {
     window.history.replaceState(null, '', '/w/net/core/files');
     render(<App />);
     const pane = (await screen.findByText(/Pick a file to read it/)).closest('section');

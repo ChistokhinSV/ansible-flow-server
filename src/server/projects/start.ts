@@ -233,7 +233,7 @@ function unzip(bytes: Buffer, limits: Limits): StartFiles {
           chunks.push(chunk);
           if (!final) return;
           const whole = Buffer.concat(chunks);
-          // R3T6-6: the zip of Windows PowerShell 5.1 ends a folder's name with a backslash.
+          // AFS-568: the zip of Windows PowerShell 5.1 ends a folder's name with a backslash.
           if (entry.name.endsWith('\\') && !whole.length) return;
           files.set(path, { bytes: whole });
         } catch (e) {
@@ -280,7 +280,7 @@ async function untar(bytes: Buffer, limits: Limits): Promise<StartFiles> {
   const reader = extract();
   const done = new Promise<void>((resolve, reject) => {
     reader.on('entry', (header, stream, next) => {
-      // R4T8-1: whatever ends the reader early ends this entry with the same error, and an error
+      // AFS-568: whatever ends the reader early ends this entry with the same error, and an error
       // nobody listens to ends the server. It is heard once, below, on the reader.
       stream.on('error', () => undefined);
       try {

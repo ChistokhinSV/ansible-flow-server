@@ -1,4 +1,4 @@
-// R5T8-1, -3, -4: a section whose page goes on to another person or workspace starts anew: nothing
+// AFS-575: a section whose page goes on to another person or workspace starts anew: nothing
 // typed, ticked or said for the first is shown, sent or saved for the second.
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -46,7 +46,7 @@ afterEach(() => {
 
 const me = dana as unknown as User;
 
-it('R5T8-3: a password typed for one person is not there for the next', async () => {
+it('AFS-575: a password typed for one person is not there for the next', async () => {
   const { rerender } = render(<UserPage id="u2" me={me} />);
   const box = () => screen.findByLabelText('New password') as Promise<HTMLInputElement>;
   fireEvent.change(await box(), { target: { value: 'typed-for-olga-42' } });
@@ -55,7 +55,7 @@ it('R5T8-3: a password typed for one person is not there for the next', async ()
   expect((await box()).value).toBe('');
 });
 
-it('R5T8-1: the access switches are the workspace on show', async () => {
+it('AFS-575: the access switches are the workspace on show', async () => {
   const { rerender } = render(<Workspace me={me} workspace="network" tab="-/access" />);
   const box = () =>
     screen.findByRole('checkbox', {
@@ -67,7 +67,7 @@ it('R5T8-1: the access switches are the workspace on show', async () => {
   expect((await box()).checked).toBe(false);
 });
 
-it('R5T8-1: a switch saved is still on after another tab', async () => {
+it('AFS-575: a switch saved is still on after another tab', async () => {
   const page = (tab: '' | '-/access') => <Workspace me={me} workspace="datacentre" tab={tab} />;
   const { rerender } = render(page('-/access'));
   const box = () =>
@@ -86,7 +86,7 @@ it.each([
   ['credentials', 'Add credential'],
   ['environments', 'Add environment'],
   ['inventories', 'Add inventory'],
-] as const)('R5T8-4: the open form of %s does not move to another workspace', async (tab, add) => {
+] as const)('AFS-575: the open form of %s does not move to another workspace', async (tab, add) => {
   const { rerender } = render(<Workspace me={me} workspace="network" tab={`-/${tab}`} />);
   fireEvent.click(await screen.findByRole('button', { name: add }));
   const name = await screen.findByLabelText('Name');

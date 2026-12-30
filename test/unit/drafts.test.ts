@@ -198,7 +198,7 @@ describe('editing a flow together', () => {
     expect((await call('lena', 'POST', `/drafts/${draft}/save`, {})).status).toBe(403);
   });
 
-  it('R4T3-1: Save is refused while another server has the work, and the draft stays', async () => {
+  it('AFS-568: Save is refused while another server has the work, and the draft stays', async () => {
     const head = async () =>
       (await call('mia', 'GET', `/projects/${project.id}/files`)).json.commit;
     const before = await head();
@@ -326,7 +326,7 @@ describe('editing a flow together', () => {
         .executeTakeFirstOrThrow()
     ).text;
 
-  it('comments pushed while a draft is open stay after Save; one without a place is named (R3T5-4)', async () => {
+  it('comments pushed while a draft is open stay after Save; one without a place is named (AFD-561)', async () => {
     let id = await open();
     await call('mia', 'POST', `/drafts/${id}/commands`, retitle(HELLO, 'Say hi again'));
     colleague((t) =>
@@ -365,7 +365,7 @@ describe('editing a flow together', () => {
     expect(titleIn(blob(named.json.commit), extra as string)).toBeUndefined();
   });
 
-  it('a merge that would break the flow is refused, the branch and the draft stay (R3T5-6)', async () => {
+  it('a merge that would break the flow is refused, the branch and the draft stay (AFD-561)', async () => {
     const id = await open();
     await call('mia', 'POST', `/drafts/${id}/commands`, {
       command: { kind: 'updateNode', id: HELLO, patch: { key: 'same-key' } },
@@ -392,7 +392,7 @@ describe('editing a flow together', () => {
     expect((await call('mia', 'POST', `/drafts/${id}/save`, {})).status).toBe(200);
   });
 
-  it('a step someone tested on the branch and the draft changed is not tested after Save (CR-D7)', async () => {
+  it('a step someone tested on the branch and the draft changed is not tested after Save (AFD-561)', async () => {
     const id = await open();
     await call('mia', 'POST', `/drafts/${id}/commands`, {
       command: { kind: 'updateNode', id: HELLO, patch: { settings: { retries: 2 } } },
@@ -413,7 +413,7 @@ describe('editing a flow together', () => {
     expect(step.tested).toBeUndefined();
   });
 
-  it('an undo that takes away a value someone reads since is refused, with the name (CR-D8)', async () => {
+  it('an undo that takes away a value someone reads since is refused, with the name (AFD-561)', async () => {
     const id = await open();
     const FACTS = '01M6GPM99KC9TX091MCH61REQV';
     const set = (target: string, side: string, name: string, field: object) => ({
@@ -429,7 +429,7 @@ describe('editing a flow together', () => {
     expect(await textOf(id)).toBe(mine);
   });
 
-  it('steps grouped by one and wired by the other: every wire is in the result, or nothing is saved (R4T5-1)', async () => {
+  it('steps grouped by one and wired by the other: every wire is in the result, or nothing is saved (AFD-561)', async () => {
     const FACTS = '01M6GPM99KC9TX091MCH61REQV';
     const made = createIdFactory();
     const between = (text: string): FlowCommand => ({
@@ -510,7 +510,7 @@ describe('editing a flow together', () => {
     }
   }, 90_000);
 
-  it('one library copy updated by two people is saved once, or not at all (R3T5-6)', async () => {
+  it('one library copy updated by two people is saved once, or not at all (AFD-561)', async () => {
     const made = createIdFactory();
     const [first, second, at] = [made(), made(), made()];
     const version = (v: number) => {

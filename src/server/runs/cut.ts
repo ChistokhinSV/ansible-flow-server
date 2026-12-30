@@ -11,7 +11,7 @@ import type { HostOutcome } from '@ansible-flow/core/run/outcome';
 export const NO_EVENTS = 'The run produced no events';
 
 /**
- * R3T3-8: the image of an environment was never anywhere but on the machine it was built on, so an
+ * AFS-571: the image of an environment was never anywhere but on the machine it was built on, so an
  * engine that does not have it (a restore on a new machine, a clean-up) asks a public registry and
  * speaks of a login. Said is what helps; undefined: the engine's words are about something else.
  */

@@ -256,7 +256,7 @@ export async function inputOrigins(
 }
 
 /**
- * R3T6-7: "No step reads it" is not known when a role, a playbook, a task file or a template of the
+ * AFD-558: "No step reads it" is not known when a role, a playbook, a task file or a template of the
  * flow sees every input. The designer after 2.0.0-rc.10 says it itself (`mayReadInputs`), and its
  * words are left as they are: when the server moves to it, this goes.
  */
@@ -283,7 +283,7 @@ export function mayBeRead(text: string, nodes: readonly FlowNode[]): string {
   return text.replace(unread, `No step names it, but ${who} may read it`);
 }
 
-/** R6T4-2: what `repoRefusal` found, by commit and inventory: a commit never changes. */
+/** AFS-569: what `repoRefusal` found, by commit and inventory: a commit never changes. */
 const refusals = new WeakMap<object, Map<string, string | undefined>>();
 const REFUSALS_KEPT = 64;
 
@@ -372,7 +372,7 @@ export function registerLaunch(
     return false;
   };
   /**
-   * R6T7-2: the operation as this person launches it: who may not change its flow runs the
+   * AFS-570: the operation as this person launches it: who may not change its flow runs the
    * commit it is published at, when it is pinned to one.
    */
   const asLaunched = async (request: FastifyRequest, config: LaunchConfig) => {
@@ -531,7 +531,7 @@ export function registerLaunch(
         : {}),
       // AFS-338 (ADR-0041 §2): where its runs go now, with its targets' workers as they stand.
       ...(where ? { where } : {}),
-      // R3T6-12: its runs may tell somebody, and the server cannot send mail.
+      // AFS-572: its runs may tell somebody, and the server cannot send mail.
       ...((await smtpSettings(deps.db)) ? {} : { noMail: true }),
       ...(untold.length ? { untold } : {}),
     };
@@ -701,7 +701,7 @@ export function registerLaunch(
           !!project &&
           (access?.admin === true ||
             atLeast(access?.onFlow(project.workspace, project.id, config.flowFile), 'rw'));
-        // R3T6-5: an approval that nobody could decide is said before the launch, not after it.
+        // AFS-571: an approval that nobody could decide is said before the launch, not after it.
         const place = project && (await approvalPlace(deps.db, project, config.flowFile));
         const approvals =
           place &&
@@ -728,7 +728,7 @@ export function registerLaunch(
           ...(read ? { origins: read.origins } : {}),
           ...(read?.dynamic ? { dynamic: true } : {}),
           ...(read?.inventoryProblem ? { inventoryProblem: read.inventoryProblem } : {}),
-          // R6T7-2: the page says whether this is the published commit or another.
+          // AFS-570: the page says whether this is the published commit or another.
           ...(action && pinOf(action)
             ? { published: { title: action.title, commit: pinOf(action) } }
             : {}),
@@ -863,7 +863,7 @@ export function registerLaunch(
     if (!('refused' in again)) hold.held = again;
     return 'refused' in again ? again.refused : undefined;
   };
-  /** CR-S7: the counts of the form that only the run can check, kept with the launch. */
+  /** AFS-573: the counts of the form that only the run can check, kept with the launch. */
   const keepCounts = (launch: PreparedLaunch, hold: Awaited<ReturnType<typeof formHold>>) => {
     if (hold && 'atMost' in hold.held && hold.held.atMost) launch.atMost = hold.held.atMost;
   };
@@ -957,7 +957,7 @@ export function registerLaunch(
       keepCounts(prepared.launch, hold);
       // AFS-436: the plan as facts, and its fingerprint to launch it with (`expect`).
       const plan = planOf(prepared.launch, prepared.form);
-      // R2T5-11: said to who may read the project's files, as on the launch page.
+      // AFS-569: said to who may read the project's files, as on the launch page.
       const project = await getProject(deps.db, config.project);
       const access = await accessOf(deps.db, request);
       const inventoryProblem =

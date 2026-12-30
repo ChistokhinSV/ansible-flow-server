@@ -291,7 +291,7 @@ export function awxReader(url: string, token: string, timeoutMs = 20_000) {
         });
         const location = reply.headers.get('location');
         if (reply.status < 300 || reply.status > 399 || !location || hops >= 5) break;
-        // R4T4-1: the token, and the trust in what is read, are for this address only.
+        // AFS-574: the token, and the trust in what is read, are for this address only.
         const next = new URL(location, at);
         if (next.origin !== new URL(base).origin)
           throw new StartFromError(

@@ -347,7 +347,7 @@ const VERB_WORDS: Record<InboxVerb, string> = {
   replace: 'Replace',
 };
 
-/** R5T5-3: what the inbox does not list, by kind, and the page that has them (drafts have none). */
+/** AFS-575: what the inbox does not list, by kind, and the page that has them (drafts have none). */
 const UNLISTED: Record<InboxItem['kind'], { one: string; many: string; to?: string }> = {
   approval: { one: 'newer approval', many: 'newer approvals', to: '/approvals' },
   request: { one: 'newer run', many: 'newer runs', to: '/runs?state=waiting' },

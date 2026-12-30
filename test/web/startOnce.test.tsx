@@ -1,4 +1,4 @@
-// R5T8-2: a start whose answer is lost. The server here makes one run per Idempotency-Key and
+// AFS-575: a start whose answer is lost. The server here makes one run per Idempotency-Key and
 // loses the answers it is told to.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../src/web/api';
@@ -113,7 +113,7 @@ it('two starts that were answered are two runs, with no question', async () => {
   expect(asked).toEqual([]);
 });
 
-describe('R6T6-1: a run is asked for only while its person is on the page', () => {
+describe('AFS-575: a run is asked for only while its person is on the page', () => {
   /** The line is broken: nothing reaches the server; `sends` counts the tries, with who sent. */
   let sends: (string | undefined)[];
   let broken: boolean;

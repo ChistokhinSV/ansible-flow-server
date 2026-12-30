@@ -1,4 +1,4 @@
-// R6T6-2: what a text edit of an inventory changes, in words: every host, group, place and value,
+// AFS-569: what a text edit of an inventory changes, in words: every host, group, place and value,
 // by name. A value is said only where the page would show it.
 import type { InventoryModel, ModelVar } from '@ansible-flow/core/inventory/model';
 import { parseDocument } from 'yaml';

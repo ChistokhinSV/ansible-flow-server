@@ -95,7 +95,7 @@ describe('the first administrator', () => {
   });
 });
 
-describe('R6T6-5: a page of another person', () => {
+describe('AFS-575: a page of another person', () => {
   it('is refused in plain words, and does nothing; one that names nobody works as before', async () => {
     const dana = await signedIn('dana', true);
     const olga = await signedIn('olga', true);
@@ -353,7 +353,7 @@ describe('people and groups, for administrators', () => {
     expect((await change(admin.id, { admin: true })).statusCode).toBe(200);
     const up = await change(omar.json().id, { admin: true }, { cookie: admin.cookie });
     expect(up.json()).toMatchObject({ admin: true });
-    // R6T2-5: one who left is disabled by a pipeline, and enabled again on the pages only.
+    // AFS-570: one who left is disabled by a pipeline, and enabled again on the pages only.
     expect((await change(omar.json().id, { disabled: true })).statusCode).toBe(200);
     const back = await change(omar.json().id, { disabled: false });
     expect(back.statusCode).toBe(403);

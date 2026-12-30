@@ -4,7 +4,7 @@ import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
 
 /**
- * R6T4-1: a request's hold on a key: its row and when the hold began. A key that is taken over from
+ * AFS-571: a request's hold on a key: its row and when the hold began. A key that is taken over from
  * a request that ended has a newer beginning, so the one before cannot make a run with it any more.
  */
 export const heldKey = (id: string, since: string): string => `${id} ${since}`;

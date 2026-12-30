@@ -308,7 +308,7 @@ export function WorkspaceAccess({
   // AFS-356 (R1E1-1): a workspace switch saves at once: it says so, and a refusal is said beside
   // the switches (the page's other error shows only inside the Give form).
   const [switched, setSwitched] = useState<{ ok: boolean; text: string }>();
-  // R6T6-4: a switch whose answer was lost: which way it is is not known until it is read again.
+  // AFS-575: a switch whose answer was lost: which way it is is not known until it is read again.
   const [unknown, setUnknown] = useState(false);
   const readAgain = useReadAgain();
   const flip = async (
@@ -466,7 +466,7 @@ export function WorkspaceAccess({
   const [level, setLevel] = useState<Level>('ro');
   // AFS-84: giving access is opened when wanted; who can do what is what the page is read for.
   const [giving, setGiving] = useState(false);
-  // R5T8-6: a choice made in the open form is asked about before the page is left.
+  // AFS-575: a choice made in the open form is asked about before the page is left.
   useUnsaved(giving && !!(input.principal || input.project));
   const id = useId();
   const reload = () => {

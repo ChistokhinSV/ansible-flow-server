@@ -62,7 +62,7 @@ export const KIND_NAME: Record<CredentialKind, string> = {
   zabbix: 'Zabbix token',
 };
 
-/** R2T4-7: the field of a kind that says which server its secret is sent to. */
+/** AFS-574: the field of a kind that says which server its secret is sent to. */
 export const ADDRESS_FIELD: Partial<Record<CredentialKind, string>> = {
   registry: 'host',
   awx: 'url',
@@ -203,7 +203,7 @@ const RUN_VARIABLES = [
 ];
 
 /**
- * CR-S9: names the docker and podman clients read for themselves, the programs they start read (ssh
+ * AFS-574: names the docker and podman clients read for themselves, the programs they start read (ssh
  * for an engine reached over it, netavark), and what the loader, the C library and Go take at any
  * program's start. A credential's variable of such a name goes to the container only. No more than
  * these: they go by a file with one line for each, and a team's own SSH_PRIVATE_KEY has many.

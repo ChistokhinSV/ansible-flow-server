@@ -1,4 +1,4 @@
-// R2T2-3: a step on the controller (an inventory target `localhost`, a play of a wrapped playbook)
+// AFS-571: a step on the controller (an inventory target `localhost`, a play of a wrapped playbook)
 // puts localhost among the hosts of the run's records. It is no device unless the inventory or the
 // launch names it: not counted, not listed, not offered to run again. The run's error says when it
 // failed. Pure: the pages use it too.

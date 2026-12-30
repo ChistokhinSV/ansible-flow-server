@@ -179,7 +179,7 @@ describe('host sets', () => {
     expect(hostSets(view, NODES, true).notOk).toEqual(['fw-a', 'fw-b', 'fw-c']);
   });
 
-  it('R2T6-7: a host its role ended is failed at the step it was in, by its last port or the first step', () => {
+  it('AFS-575: a host its role ended is failed at the step it was in, by its last port or the first step', () => {
     const summary = (nodes: Record<string, Record<string, string[]>>) => ({
       hosts: [h1, h2],
       nodes,
@@ -397,7 +397,7 @@ describe('what Ansible itself decided about a host', () => {
     nodes: { [APPLY]: { ok_hosts: [h1, h2] }, [VERIFY]: { ok_hosts: [h1] } },
   };
 
-  it('a host Ansible gave up on with another one stopped, though the run went on (R1T2-2)', () => {
+  it('a host Ansible gave up on with another one stopped, though the run went on (AFD-559)', () => {
     const sets = hostSets(
       { summary: { ...summary, hosts: [h1, h2], dropped: [h2] } },
       NODES,
@@ -408,7 +408,7 @@ describe('what Ansible itself decided about a host', () => {
     expect(sets.notOk).toEqual([h2]);
   });
 
-  it('a host of a step’s own target failed at that step (R1T2-5)', () => {
+  it('a host of a step’s own target failed at that step (AFD-559)', () => {
     const problems = { [APPLY]: { [h3]: { task: 'drain', status: 'failed', msg: 'busy' } } };
     const sets = hostSets(
       { summary: { ...summary, problems, targetFailed: { [APPLY]: [h3] } } },

@@ -1,4 +1,4 @@
-// R3T6-3: a page that follows something live and has had no word of it for a while says so, until
+// AFS-575: a page that follows something live and has had no word of it for a while says so, until
 // the server is heard again: "running" is then how it was, not how it is. Each thing followed (a
 // stream, a list read again and again) says for itself when it was heard last.
 import { useSyncExternalStore } from 'react';

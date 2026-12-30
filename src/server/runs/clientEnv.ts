@@ -1,4 +1,4 @@
-// CR-S9: a container's variables are given by name (`-e NAME`), their values in the environment of
+// AFS-574: a container's variables are given by name (`-e NAME`), their values in the environment of
 // the engine's client, so they are in no argument. But the client reads some names itself: a
 // credential's DOCKER_HOST would send the run, with its secrets, to another machine's engine.
 // Those go to the container through a file of the server's user alone, and never to the client.

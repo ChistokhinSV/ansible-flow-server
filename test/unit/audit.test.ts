@@ -267,7 +267,7 @@ for (const [name, config] of databases) {
       ).json() as { entries: AuditEntry[] };
       expect((second.entries[0]?.at as string) <= (first.entries[1]?.at as string)).toBe(true);
       expect(second.entries.map((e) => e.id)).not.toContain(first.entries[1]?.id);
-      // R4T2-6: a time pages too, and what is neither is refused: it answered the newest entries.
+      // AFS-566: a time pages too, and what is neither is refused: it answered the newest entries.
       const from = async (before: string) => {
         const url = `/api/v2/audit?limit=1000&before=${encodeURIComponent(before)}`;
         return app.inject({ method: 'GET', url, headers: { cookie: admin } });

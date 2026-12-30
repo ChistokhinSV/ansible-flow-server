@@ -79,7 +79,7 @@ describe('the controller in the limit of a run with approvals', () => {
     }
   });
 
-  it('is added to a pattern, one that leaves devices out as well (R6T5-4)', async () => {
+  it('is added to a pattern, one that leaves devices out as well (AFS-571)', async () => {
     expect(await runLimit('fw-01,edge', undefined, '.', { controller: true })).toBe(
       'fw-01,edge,localhost',
     );
@@ -92,7 +92,7 @@ describe('the controller in the limit of a run with approvals', () => {
     expect(withController(undefined)).toBeUndefined();
   });
 
-  it('cannot stay in a limit that cuts down to others: said where the inventory tells it (R6T5-4)', () => {
+  it('cannot stay in a limit that cuts down to others: said where the inventory tells it (AFS-571)', () => {
     const inventory = (hosts: string[]) => ({
       hosts,
       groups: { edge: { hosts, parents: [] }, lab: { hosts: ['fw-01'], parents: [] } },

@@ -557,7 +557,7 @@ export function inboxText(inbox: Inbox, origin: string): string {
     ...needs.map((i) => inboxLine(i, origin)),
   ];
   const { request, ...more } = inbox.unlisted ?? {};
-  // R5T5-3: which are missing is said: what waits is listed from the oldest, the rest from the newest.
+  // AFS-575: which are missing is said: what waits is listed from the oldest, the rest from the newest.
   const left = Object.entries(more).map(
     ([kind, n]) =>
       `${n} ${kind} (${LISTED_OLDEST.has(kind) ? 'newer' : 'older'} than those listed)`,
@@ -612,7 +612,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
     };
     const get = async (url: string) => api(authorization, 'GET', url);
 
-    /** An id goes into the path of a route: nothing but an id is taken for one (CR-S5). */
+    /** An id goes into the path of a route: nothing but an id is taken for one (AFS-566). */
     const plainId = (text: string) => (/^[\w-]{1,100}$/.test(text) ? text : undefined);
     /** A project named <workspace>/<project>, or its id. */
     const projectId = async (name: string): Promise<string | undefined> => {
@@ -864,7 +864,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
           lostReport?: LostReport;
           lateReport?: { receivedAt: string; outcome?: string };
         };
-        // R1T3-5: the run's own answer says it, however long the queue is.
+        // AFS-571: the run's own answer says it, however long the queue is.
         const place = runJson.waits;
         return json({
           ...(r.json as object),

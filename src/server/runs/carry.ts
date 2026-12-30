@@ -210,7 +210,7 @@ export function without(
 }
 
 /**
- * R4T1-1: a value the engine also carries as YAML (`afd_exact`), for its number keys and dates, goes
+ * AFD-560: a value the engine also carries as YAML (`afd_exact`), for its number keys and dates, goes
  * whole when a part of it holds a secret: the YAML has the secret in it, and without the YAML the
  * rest would be read with other keys.
  */
@@ -353,7 +353,7 @@ export function resumedCarry(
 }
 
 /**
- * R3T6-8: such a refusal with the names of the secrets the run had, never their values: which of
+ * AFD-557: such a refusal with the names of the secrets the run had, never their values: which of
  * them it was is not known, as the engine leaves out the value and says only where it stood.
  */
 export function withSecretsNamed(
@@ -374,7 +374,7 @@ export function withSecretsNamed(
 }
 
 /**
- * R4T1-1: data of a set_stats step is kept as JSON, whose keys are all text. An output is carried as
+ * AFD-560: data of a set_stats step is kept as JSON, whose keys are all text. An output is carried as
  * it is; a value only set_stats has is not, so a step that reads it would find other keys.
  */
 const otherKeys = (reader: string, name: string) =>

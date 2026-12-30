@@ -90,7 +90,7 @@ export function ActionValues({
   configPage: string;
   action: Action;
   inputs: ValueInput[];
-  /** R6T7-4: values it keeps that the flow has no input for. */
+  /** AFS-571: values it keeps that the flow has no input for. */
   unused?: UnusedValue[] | undefined;
   /** The commit the inputs were read at. */
   commit?: string | undefined;

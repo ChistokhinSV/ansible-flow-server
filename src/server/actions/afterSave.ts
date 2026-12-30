@@ -1,6 +1,6 @@
 // What a save to a branch leaves behind: the published operations that go on with an older commit
-// of what it changed (R3T6-14, R6T7-6), and the values kept for inputs its flows no longer have
-// (R6T7-4). Told by the save, as nothing says it later until a run is made.
+// of what it changed (AFS-575), and the values kept for inputs its flows no longer have
+// (AFS-571). Told by the save, as nothing says it later until a run is made.
 import { posix } from 'node:path';
 import { defaultInventory } from '@ansible-flow/core/inventory/origins';
 import { launchFields } from '@ansible-flow/core/run/launch';
@@ -317,7 +317,7 @@ export async function afterSave(
   };
 }
 
-/** R6T7-4: every value kept for an input its flow no longer has, for the Upgrade report. */
+/** AFS-571: every value kept for an input its flow no longer has, for the Upgrade report. */
 export async function everyUnused(
   db: Kysely<Schema>,
   git: Git,

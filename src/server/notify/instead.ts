@@ -1,4 +1,4 @@
-// R4T6-1: a message whose every recipient is gone, disabled or without an address is told to
+// AFS-572: a message whose every recipient is gone, disabled or without an address is told to
 // somebody else, never to nobody in silence: whose the run is, else the flow's operators, else the
 // administrators. The message says why they get it, and so does the delivery log; when nobody at
 // all can be told, that is in the log too.

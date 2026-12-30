@@ -212,7 +212,7 @@ export function progressOf(p: ProgressInput): ActionProgress {
   } else if (run.state === 'failed' || run.state === 'lost')
     failed = withoutCodes(
       view?.summary && doc
-        ? // R2T6-1: devices its inventory lacked are in the run's own words, with what failed.
+        ? // AFS-569: devices its inventory lacked are in the run's own words, with what failed.
           (view as { notInInventory?: string[] }).notInInventory?.length && run.error
           ? run.error
           : failedWhy(view, doc.nodes, view.rc, view.error ?? run.error)

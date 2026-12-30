@@ -375,7 +375,7 @@ describe('a debug run on a remote worker', () => {
     await until(async () => (await queue.get(run.id))?.pausedBefore === 'Check the host answers');
     await until(() => outputOf(run.id).includes('Step by Dana Whitfield'));
 
-    // R1T7-1: pressed for the pause before: the worker refuses it at this one.
+    // AFD-559: pressed for the pause before: the worker refuses it at this one.
     const late = await onB('POST', `/api/v2/runs/${run.id}/step`, {
       command: 'continue',
       pause: 'p-1',
@@ -430,7 +430,7 @@ describe('a debug run on a remote worker', () => {
       })
       .where('id', '=', run.id)
       .execute();
-    // R1T7-1: a worker not of the server's version does not check the pause a command names: the
+    // AFD-559: a worker not of the server's version does not check the pause a command names: the
     // server refuses by the view it kept, without asking it.
     await queue.saveView(run.id, {
       state: 'running',

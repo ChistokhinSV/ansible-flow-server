@@ -621,7 +621,7 @@ export interface Said {
   answer: InspectAnswer;
   /** AFS-365: braces typed on one side only, left out (as Watch says it). */
   note?: string;
-  /** R3T6-15: the pause it was asked at, and the step the run stood at then. */
+  /** AFS-575: the pause it was asked at, and the step the run stood at then. */
   pause?: string;
   at?: string;
 }
@@ -720,7 +720,7 @@ export function useDebugSession({
   const [watches, setWatches] = useState<string[]>([]);
   const [watched, setWatched] = useState<InspectAnswer['results']>();
   const pauseId = pause?.id;
-  // R3T6-15: one console for the whole run, so before and after a step can be compared.
+  // AFS-575: one console for the whole run, so before and after a step can be compared.
   const keptKey = run.id;
   const [kept, setKept] = useState<ConsoleKept>(
     () => consoleKept.get(keptKey) ?? { expr: '', said: [] },

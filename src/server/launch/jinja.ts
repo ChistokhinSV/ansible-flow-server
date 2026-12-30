@@ -1,4 +1,4 @@
-// R6T2-2: the code of a value's templates, found the way Jinja finds it: texts in both quotes with
+// AFS-573: the code of a value's templates, found the way Jinja finds it: texts in both quotes with
 // their escapes, braces inside braces, comments and raw blocks. What only looks for a quote or the
 // next `}}` takes code for text behind an escaped quote, and the name of an input in it is lost.
 

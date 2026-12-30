@@ -1,4 +1,4 @@
-// R6T7-7: renaming a group or host in an inventory names the operations, forms and schedules that
+// AFS-569: renaming a group or host in an inventory names the operations, forms and schedules that
 // still use the old name; its variables are still there in the preview. On SQLite, and PostgreSQL
 // when AFS_TEST_POSTGRES_URL is set.
 import { execFileSync } from 'node:child_process';
@@ -188,7 +188,7 @@ for (const [name, config] of databases)
           name: 'firewalls',
           now: 'fw_prod',
           by: [
-            // R7W-2: its form runs the older commit with these: they wait for its next update.
+            // AFS-569: its form runs the older commit with these: they wait for its next update.
             'Monthly rules: its limit (pinned)',
             'Monthly rules: its start value of devices (pinned)',
             'Monthly rules: its form offers the hosts of it for Firewalls (pinned)',

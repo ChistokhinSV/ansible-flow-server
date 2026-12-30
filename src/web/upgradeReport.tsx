@@ -96,7 +96,7 @@ function UnscopedRows({ items }: { items: Unscoped[] }) {
   );
 }
 
-/** R6T7-4: values kept for inputs flows no longer have: their runs are refused since 2.0. */
+/** AFS-571: values kept for inputs flows no longer have: their runs are refused since 2.0. */
 function UnusedRows({ items }: { items: Kept[] }) {
   if (!items.length)
     return (

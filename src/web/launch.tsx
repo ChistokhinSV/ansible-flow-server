@@ -160,7 +160,7 @@ export function fillFrom(
       continue;
     }
     const text = valueText(run.inputs[f.name], f.type);
-    // R6T7-1: what its form asks starts with the form's own text (a host list: none picked).
+    // AFS-570: what its form asks starts with the form's own text (a host list: none picked).
     const start = form.launchForm?.fields.find((a) => a.name === f.name)?.text ?? f.text;
     if (text !== start) texts[f.name] = text;
   }
@@ -174,7 +174,7 @@ export function fillFrom(
   const commit = run.commit !== form.commit && mayPickCommit ? run.commit : undefined;
   if (commit) {
     differs.push(`commit ${short}`);
-    // R5T8-9: who has just saved the fix would run the old files again. The line below says it of
+    // AFS-575: who has just saved the fix would run the old files again. The line below says it of
     // a published operation, with the way there.
     if (!form.published)
       notes.push(
@@ -208,7 +208,7 @@ export function fillFrom(
 }
 
 /**
- * R6T7-2: an operation pinned to a published commit: which commit this launch runs, that one or
+ * AFS-570: an operation pinned to a published commit: which commit this launch runs, that one or
  * another, and for who may choose, the other one press away.
  */
 function WhichCommit({
@@ -1092,7 +1092,7 @@ function approvalWords(approvals: NonNullable<LaunchForm['approvals']>, real: bo
     .join('; ');
 }
 
-/** R6T6-8: what a form read again after a refusal has that the one on the page had not. */
+/** AFS-575: what a form read again after a refusal has that the one on the page had not. */
 function formMovedWords(was: LaunchForm, now: LaunchForm, own: ReadonlySet<string>): string {
   const names = (of: LaunchForm) => of.fields.map((f) => f.name);
   const gone = names(was).filter((n) => !names(now).includes(n));
@@ -1307,7 +1307,7 @@ function EnvironmentWords({ config: c, workspace }: { config: LaunchConfig; work
   );
 }
 
-/** R3T6-12: a recipient set, and no way to send mail. */
+/** AFS-572: a recipient set, and no way to send mail. */
 const NO_MAIL =
   'No mail server is set on this server (Govern › Settings › Notifications), so nobody is told by mail.';
 
@@ -1315,7 +1315,7 @@ const NO_MAIL =
 const notifyWords = (notify: NonNullable<LaunchConfig['notify']>) =>
   `${notify.to.join(', ')}, ${notify.when === 'failed' ? 'when a run fails' : 'whenever a run ends'}`;
 
-/** R4T6-1: those it tells that cannot be told any more, and who is told when that is all of them. */
+/** AFS-572: those it tells that cannot be told any more, and who is told when that is all of them. */
 export const untoldText = (c: Pick<LaunchConfig, 'notify' | 'untold'>): string | undefined => {
   if (!c.notify || !c.untold?.length) return undefined;
   const who = c.untold.map((u) => `${u.name} ${u.why}`).join(', ');
@@ -1633,7 +1633,7 @@ export function LaunchConfigPage({
   const [problems, setProblems] = useState<Problem[]>([]);
   const [error, setError] = useState<string>();
   /**
-   * R6T6-7, R6T6-8: the form as it was when the server refused, for its reading after that: the
+   * AFS-575: the form as it was when the server refused, for its reading after that: the
    * server judges the newest commit, and this form may be of the one before.
    */
   const refusedOn = useRef<LaunchForm>(undefined);
@@ -1837,7 +1837,7 @@ export function LaunchConfigPage({
     if (!fromRun) return undefined;
     const [run, offer] = await Promise.all([
       api.run(fromRun).catch(() => undefined),
-      // R6T7-1: who may not pick a commit keeps the run's when it was a published one.
+      // AFS-570: who may not pick a commit keeps the run's when it was a published one.
       api.relaunchOffer(fromRun).catch(() => undefined),
     ]);
     return run && { ...run, keepsCommit: !!offer?.may?.commit };
@@ -1871,7 +1871,7 @@ export function LaunchConfigPage({
     setFilledFrom(plan.line);
   }, [source, form.data, config.data, accessKnown, access, me.admin]);
 
-  /** R1T6-2: the start values were kept from another page while these were typed. */
+  /** AFS-575: the start values were kept from another page while these were typed. */
   const flowFields = form.data?.fields ?? [];
   const typedInputs = (texts: Record<string, string>) => {
     const kept = flowFields.filter((f) => !f.secret && (texts[f.name] ?? '').trim() !== '');
@@ -3052,7 +3052,7 @@ export function LaunchConfigPage({
                           data-refusal-run-scenarios
                           onClick={async () => {
                             setCheckingScenarios(true);
-                            // R6T6-7: the commit a run would take now, not the one this form
+                            // AFS-575: the commit a run would take now, not the one this form
                             // was read at.
                             const now = await api
                               .launchForm(c.id, {
@@ -3309,7 +3309,7 @@ function ConfigForm(props: {
   onSaved(saved: LaunchConfig): void;
   onCancel?(): void;
 }) {
-  // R1T6-2: read again after somebody else's change, its fields start from what is saved.
+  // AFS-575: read again after somebody else's change, its fields start from what is saved.
   const [again, setAgain] = useState<{ config: LaunchConfig; saved: boolean; turn: number }>();
   return (
     <ConfigFields

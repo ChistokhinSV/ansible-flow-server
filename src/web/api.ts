@@ -198,7 +198,7 @@ export interface LaunchCheck {
   expect: string;
 }
 
-/** R1T6-2: the settings a change was made on, as they were read (null: not set). */
+/** AFS-575: the settings a change was made on, as they were read (null: not set). */
 export type OnWas = { was?: Record<string, unknown> };
 
 export class ApiError extends Error {
@@ -223,9 +223,9 @@ export class ApiError extends Error {
       run?: { id: string; number: number; progress: string };
       /** AFS-436: the plan as it is now, when the one shown changed (`plan_changed`). */
       plan?: Record<string, unknown>;
-      /** R1T6-2: what somebody else changed since (`changed_since`), as it is now. */
+      /** AFS-575: what somebody else changed since (`changed_since`), as it is now. */
       now?: Record<string, unknown>;
-      /** R6T7-3: what a new address has not (`commits_lost`). */
+      /** AFS-568: what a new address has not (`commits_lost`). */
       lost?: Pick<CommitsLost, 'branch' | 'count' | 'commits'>[];
     } = {},
   ) {
@@ -259,7 +259,7 @@ export async function call<T>(
     throw new ApiError(
       0,
       'unreachable',
-      // R6T6-4: a change may have been made all the same. A POST may only ask: it says its own.
+      // AFS-575: a change may have been made all the same. A POST may only ask: it says its own.
       /^(PATCH|PUT|DELETE)$/.test(method)
         ? 'The server did not answer: it is not known whether this was done. Check your connection, and look before you do it again.'
         : NO_ANSWER,
@@ -275,7 +275,7 @@ export async function call<T>(
 const unansweredMakes = new Set<string>();
 
 /**
- * R5T8-8: makes something (a schedule, a credential). With the answer lost it may be there already:
+ * AFS-575: makes something (a schedule, a credential). With the answer lost it may be there already:
  * the page says that it does not know, and asks before the same is sent a second time.
  */
 export async function create<T>(path: string, input: unknown): Promise<T> {
@@ -309,7 +309,7 @@ export const answerLost = (e: unknown): boolean =>
   e instanceof ApiError && (e.code === 'unreachable' || (e.status >= 500 && e.code === 'error'));
 
 /**
- * R5T8-2: starts a run (a POST that takes an Idempotency-Key), once: see startOnce.ts. `again`: the
+ * AFS-575: starts a run (a POST that takes an Idempotency-Key), once: see startOnce.ts. `again`: the
  * body of another run, when the person asks for one.
  */
 async function start<T>(
@@ -618,11 +618,11 @@ export const api = {
       gitUrl?: string;
       name?: string;
       description?: string | null;
-      /** R6T7-3: the new address has not all the commits, and that is known. */
+      /** AFS-568: the new address has not all the commits, and that is known. */
       acceptLostCommits?: boolean;
     },
   ) => call<Project>('PATCH', `/projects/${id}`, input),
-  /** R6T7-3: commits the project's source no longer has, the newest first. */
+  /** AFS-568: commits the project's source no longer has, the newest first. */
   lostCommits: (id: string) =>
     call<(CommitsLost & { waits?: LostWaits })[]>('GET', `/projects/${id}/lost-commits`),
   lostCommitsSeen: (id: string, lost: string) =>
@@ -712,9 +712,9 @@ export const api = {
       unchanged?: boolean;
       repointed?: { id: string; name: string; from: string; to: string }[];
       turnedOff?: { id: string; name: string; why: string }[];
-      /** R6T7-6: the published operations that go on with an older commit of what changed. */
+      /** AFS-575: the published operations that go on with an older commit of what changed. */
       stillOn?: { name: string; commit: string }[];
-      /** R6T7-4: values kept for inputs the flows saved no longer have. */
+      /** AFS-571: values kept for inputs the flows saved no longer have. */
       unusedValues?: KeptUnused[];
     }>('POST', `/projects/${id}/files`, input),
   flows: (id: string) => call<FlowList>('GET', `/projects/${id}/flows`),
@@ -805,11 +805,11 @@ export const api = {
           coAuthors?: string[];
           /** AFS-173: the files a start from a sample added with the flow. */
           added?: string[];
-          /** R3T5-4: comments that found no place in the flow merged with the branch. */
+          /** AFD-561: comments that found no place in the flow merged with the branch. */
           leftOut?: string[];
-          /** R3T6-14: the published operations of the flow that go on with an older commit. */
+          /** AFS-575: the published operations of the flow that go on with an older commit. */
           stillOn?: { name: string; commit: string }[];
-          /** R6T7-4: values kept for inputs the flow no longer has. */
+          /** AFS-571: values kept for inputs the flow no longer has. */
           unusedValues?: KeptUnused[];
           conflicts?: undefined;
         }
@@ -1205,7 +1205,7 @@ export const api = {
       onBranch?: boolean;
       more?: boolean;
       moreFiles?: number;
-      /** R1T6-10: what its form loses, what the flow takes anew, start values without an input. */
+      /** AFS-575: what its form loses, what the flow takes anew, start values without an input. */
       gone?: { name: string; label: string }[];
       added?: string[];
       unused?: string[];
@@ -1225,7 +1225,7 @@ export const api = {
       unscoped?: Unscoped[];
       /** AFS-435: calls to /api/v1 by route and caller (absent: an older server). */
       v1Use?: V1Use[];
-      /** R6T7-4: values kept for inputs flows no longer have (absent: an older server). */
+      /** AFS-571: values kept for inputs flows no longer have (absent: an older server). */
       unusedValues?: (KeptUnused & { workspaceKey: string; projectKey: string })[];
     }>('GET', '/upgrade-report'),
   grantAction: (config: string, who: { user: string } | { group: string }) =>

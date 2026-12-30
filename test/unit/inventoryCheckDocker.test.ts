@@ -1,4 +1,4 @@
-// R2T6-1: a run whose inventory Ansible cannot read to its end does not start, and one for a device
+// AFS-569: a run whose inventory Ansible cannot read to its end does not start, and one for a device
 // Ansible does not have is no success, in the real engine with the designer's probe as installed.
 // AFS_TEST_STEP_IMAGE=afd-ee:2.19 npx vitest run test/unit/inventoryCheckDocker.test.ts (and
 // 2.20, 2.21). Skipped otherwise.
@@ -48,7 +48,7 @@ const PAPERS: Record<string, string> = {
 };
 const HELLO = readFileSync(join(__dirname, '../fixtures/hello.flow.yaml'), 'utf8');
 
-describe.skipIf(!image)('the inventory of a run in the engine (R2T6-1)', () => {
+describe.skipIf(!image)('the inventory of a run in the engine (AFS-569)', () => {
   const root = mkdtempSync(join(tmpdir(), 'afs-inventory-docker-'));
   let database: Database;
   let sync: ProjectSync;
@@ -69,16 +69,16 @@ describe.skipIf(!image)('the inventory of a run in the engine (R2T6-1)', () => {
     queue = new RunQueue(db, 'sqlite', key, { maxRuns: 2, perProject: 2 });
     source = testRepo({
       'typo.yml': hosts('sw-edge-01', 'sw-[01-04]', 'sw-edge-03'),
-      // R2T5-11: a comment INI does not have behind a host: the group's variables are after it.
+      // AFS-569: a comment INI does not have behind a host: the group's variables are after it.
       'half.ini':
         '[web]\nsw-edge-01 ansible_connection=local\nsw-edge-02 ansible_connection=local ; spare\n\n[web:vars]\nchange=safe\n',
-      // R4T2-1: groups without a host in them, and one that holds only such.
+      // AFS-569: groups without a host in them, and one that holds only such.
       'empty.yml': `${hosts('sw-edge-01')}    spare:\n    later:\n      children:\n        spare:\n`,
       'lab/a.yml': hosts('sw-edge-01', 'sw-[01:02]'),
       'lab/README.md': 'Our lab: the hosts live here\n',
       'lab/requirements.yml': '- name: community.general\n',
       'flows/hello.flow.yaml': HELLO,
-      // R3T2-1: a folder as teams keep it. The server's reader takes words of these for hosts.
+      // AFS-569: a folder as teams keep it. The server's reader takes words of these for hosts.
       'site/hosts.yml': hosts('sw-edge-01', 'sw-edge-02'),
       ...Object.fromEntries(Object.entries(PAPERS).map(([name, text]) => [`site/${name}`, text])),
       // A program that is no inventory: run by Ansible, and its answer is none.
@@ -95,7 +95,7 @@ describe.skipIf(!image)('the inventory of a run in the engine (R2T6-1)', () => {
       'pb/all.yml':
         '- hosts: all\n  gather_facts: false\n  tasks:\n    - ansible.builtin.debug: {msg: hi}\n',
       'ign/hosts.yml': hosts('sw-edge-01'),
-      // CR-S7: groups only Ansible finds.
+      // AFS-573: groups only Ansible finds.
       'grown/hosts.yml': hosts('sw-edge-01', 'sw-edge-02', 'sw-edge-03'),
       'grown/more.yml':
         'plugin: ansible.builtin.constructed\ngroups:\n  found: "true"\n  lone: inventory_hostname == "sw-edge-02"\n',
@@ -210,7 +210,7 @@ describe.skipIf(!image)('the inventory of a run in the engine (R2T6-1)', () => {
     expect(one.run.state, one.run.error ?? '').toBe('succeeded');
   }, 300_000);
 
-  it('counts the hosts of an input that takes a number of them, and starts nothing (CR-S7)', async () => {
+  it('counts the hosts of an input that takes a number of them, and starts nothing (AFS-573)', async () => {
     const counted = (devices: string, max: number) =>
       run('grown', devices, undefined, undefined, max);
     for (const [devices, max, why] of [
@@ -241,7 +241,7 @@ describe.skipIf(!image)('the inventory of a run in the engine (R2T6-1)', () => {
     expect(r.error).toBe('Not in the inventory Ansible read, so nothing ran there: sw-07');
   }, 300_000);
 
-  it('goes well beside a group without hosts, and not on one alone (R4T2-1)', async () => {
+  it('goes well beside a group without hosts, and not on one alone (AFS-569)', async () => {
     for (const devices of ['access, spare', 'access, later', 'access:spare', 'access:!spare']) {
       const { run: r, summary } = await run('empty.yml', devices);
       expect(r.state, `${devices}: ${r.error}`).toBe('succeeded');
@@ -259,7 +259,7 @@ describe.skipIf(!image)('the inventory of a run in the engine (R2T6-1)', () => {
     }
   }, 900_000);
 
-  it('goes well beside files that are no inventory, on all, a group and a playbook (R3T2-1)', async () => {
+  it('goes well beside files that are no inventory, on all, a group and a playbook (AFS-569)', async () => {
     for (const [devices, flow] of [
       ['all', undefined],
       ['access', undefined],

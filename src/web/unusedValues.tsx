@@ -1,4 +1,4 @@
-// R6T7-4: values an operation keeps for inputs its flow no longer has: said where its values are,
+// AFS-571: values an operation keeps for inputs its flow no longer has: said where its values are,
 // with a press to take each away or to move it to an input that has none. Nothing runs meanwhile:
 // the flow's own default would go to the devices in their place.
 import { useState } from 'react';
@@ -79,7 +79,7 @@ export function UnusedValues({
   /** The commit its form is pinned to, when it is. */
   published?: string | undefined;
   mayChange: boolean;
-  /** R7W-3: the commit these fields are of, in words, when it is not the only one that counts. */
+  /** AFS-575: the commit these fields are of, in words, when it is not the only one that counts. */
   at?: string;
   /** What a press would do is not known yet: none is offered. */
   waiting?: boolean;

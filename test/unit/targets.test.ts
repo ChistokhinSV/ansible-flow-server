@@ -247,7 +247,7 @@ for (const [name, config] of databases) {
       expect((await q.claim('server:test', min(1)))?.run.id).toBe(old.id);
     });
 
-    it('runs queued while the clock was a day ahead do not wait behind later ones (R5T7-5)', async () => {
+    it('runs queued while the clock was a day ahead do not wait behind later ones (AFS-571)', async () => {
       const q = queue();
       const day = 24 * 60;
       const before = await q.enqueue(launchOf('none'), {}, DANA, undefined, T0);
@@ -461,7 +461,7 @@ for (const [name, config] of databases) {
       expect((await q.get(waiting.id))?.state).toBe('queued');
     });
 
-    it('R3T3-6: time in which no server looked counts for no wait, however often it was off', async () => {
+    it('AFS-571: time in which no server looked counts for no wait, however often it was off', async () => {
       await addWorker('dc-east-1', ['site-a'], { seen: T0, slots: 1 });
       await addConfig('waits', [{ worker: 'dc-east-1' }], 'none');
       await addConfig('moves', [{ worker: 'dc-east-1' }]);
@@ -500,7 +500,7 @@ for (const [name, config] of databases) {
       return { id: run.id, token: job?.token as string };
     };
 
-    it("R1T3-2: waiting for the project's place alone is no wait for a worker", async () => {
+    it("AFS-571: waiting for the project's place alone is no wait for a worker", async () => {
       limits.perProject = 1;
       await addWorker('dc-east-1', ['site-a'], { seen: T0, slots: 1 });
       await addConfig('main', [{ worker: 'dc-east-1' }], 'none');
@@ -527,7 +527,7 @@ for (const [name, config] of databases) {
       expect((await q.get(first.id))?.state).toBe('running');
     });
 
-    it('R1T3-2: a place that comes free, or a worker that let it go, begins the wait anew', async () => {
+    it('AFS-571: a place that comes free, or a worker that let it go, begins the wait anew', async () => {
       limits.perProject = 1;
       await addWorker('dc-east-1', ['site-a'], { seen: T0, slots: 2 });
       await addConfig('main', [{ worker: 'dc-east-1' }], 'none');
@@ -551,7 +551,7 @@ for (const [name, config] of databases) {
       expect(await q.advance(min(225))).toEqual({ moved: 0, failed: 1 });
     });
 
-    it('R1T3-2: a run approved half-way waits for its place too, and says what ran when it ends', async () => {
+    it('AFS-571: a run approved half-way waits for its place too, and says what ran when it ends', async () => {
       limits.perProject = 1;
       await addWorker('dc-east-1', ['site-a'], { seen: T0 });
       await addConfig('main', [{ worker: 'dc-east-1' }], 'none');
@@ -571,7 +571,7 @@ for (const [name, config] of databases) {
       );
     });
 
-    it('R1T3-2: a remote worker that never started brings no queue wait to the built-in one', async () => {
+    it('AFS-571: a remote worker that never started brings no queue wait to the built-in one', async () => {
       limits.maxRuns = 1;
       await addConfig('there', [{ worker: 'dc-new-1' }], 'none');
       await addWorker('dc-new-1', ['site-a'], { state: 'waiting' });
@@ -599,7 +599,7 @@ for (const [name, config] of databases) {
       );
     });
 
-    it('R1T3-5: however many runs wait for a worker, the ones behind them run, move and are shown', async () => {
+    it('AFS-571: however many runs wait for a worker, the ones behind them run, move and are shown', async () => {
       await addWorker('dc-east-1', ['site-a']);
       await addConfig('away', [{ worker: 'dc-east-1' }], 'none');
       await addConfig('moves', [{ worker: 'dc-east-1' }], null, b);

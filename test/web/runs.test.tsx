@@ -1153,7 +1153,7 @@ describe('a run', () => {
     expect(screen.getByText(/1 not approved/)).toBeTruthy();
     cleanup();
 
-    // R4T6-4: a host that was not reached did not get to the approval: it is not counted there.
+    // AFS-575: a host that was not reached did not get to the approval: it is not counted there.
     routes['GET /runs/r1/view'] = () => {
       const seen = view({ localhost: 'Ended at [not-approved] Not approved (outcome: failed)' });
       return {
@@ -2044,7 +2044,7 @@ describe('Problems at a failure pause', () => {
     ]);
   });
 
-  it('R1T7-3: a host that failed a step reads so while the run goes on, not in progress', () => {
+  it('AFS-575: a host that failed a step reads so while the run goes on, not in progress', () => {
     const view = {
       id: 'x',
       mode: 'real',
@@ -2399,7 +2399,7 @@ describe('AFS-269: states and modes', () => {
     expect(shown).toEqual(['fw-01']);
   });
 
-  it('R5T8-9: a failed host key check links to where the guide says what to do', () => {
+  it('AFS-575: a failed host key check links to where the guide says what to do', () => {
     const why = (msg: string) => [
       { host: 'fw-01', words: 'not reachable', tone: 'bad-text', why: { task: 'Facts', msg } },
     ];

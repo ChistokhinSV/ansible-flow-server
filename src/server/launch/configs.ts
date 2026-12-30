@@ -119,17 +119,17 @@ export interface LaunchConfig {
    * the image a launch gets now, or why it gets none.
    */
   credentialNames?: string[];
-  /** R3T6-12: read by id only: this server has no mail server, so nobody is told by mail. */
+  /** AFS-572: read by id only: this server has no mail server, so nobody is told by mail. */
   noMail?: true;
   /**
-   * R4T6-1: read by id only: of `notify.to`, those nobody is told through now, and why. When it is
+   * AFS-572: read by id only: of `notify.to`, those nobody is told through now, and why. When it is
    * all of them, whose the run is is told, else the flow's operators, else the administrators.
    */
   untold?: Untold[];
   environmentInfo?: { name: string; image?: string; why?: string };
   /** AFS-147: in the list and read by id: the flow is not in the repository any more. */
   flowGone?: string;
-  /** R6T7-5: with `flowGone`: the commit its pinned form goes on with, which has the flow. */
+  /** AFS-570: with `flowGone`: the commit its pinned form goes on with, which has the flow. */
   formGoesOn?: string;
   /** AFS-338: read by id only: where its runs go now, with its targets' workers as they stand. */
   where?: WhereNow;
@@ -200,7 +200,7 @@ const SETTINGS = Object.keys({
 type Db = Kysely<Schema>;
 type Row = Selectable<Schema['launch_config']>;
 const now = () => new Date().toISOString();
-/** R7W-1: a change that only turns something off: its flow, broken or gone, has no say in it. */
+/** AFS-572: a change that only turns something off: its flow, broken or gone, has no say in it. */
 function onlyOff(change: Partial<LaunchConfigInput>, current: LaunchConfig): boolean {
   const changed = changedKeys(change, current, change);
   return (
@@ -255,7 +255,7 @@ export function pathProblem(path: string): string | undefined {
     : undefined;
 }
 
-/** R4T3-1: the server's own copy of the repository cannot give a commit its database names. */
+/** AFS-568: the server's own copy of the repository cannot give a commit its database names. */
 export const commitGone = (commit: string) =>
   `This server cannot read commit ${commit.slice(0, 12)}, which its database names: the project's repository on the server lacks it, or cannot be read. That is a fault of the server, not of the flow. The project goes on from the newest commit that is there once a file is saved in it, or its source is looked at`;
 
@@ -277,7 +277,7 @@ export async function flowAt(
   if (pathProblem(file) || !/\.flow\.ya?ml$/i.test(file))
     return { problem: 'A flow is a file named *.flow.yaml in the repository' };
   const bytes = await git.read(projectId, commit, file).catch(unlessClosed(undefined));
-  // R4T3-1: nothing is known of the flow then: it must not read as deleted.
+  // AFS-568: nothing is known of the flow then: it must not read as deleted.
   if (!bytes && !(await git.hasCommit(projectId, commit))) return { problem: commitGone(commit) };
   if (!bytes) return { problem: `There is no flow ${file} at commit ${commit.slice(0, 12)}` };
   const { summary, doc, errors } = checkFlow(file, bytes.toString('utf8'));
@@ -544,7 +544,7 @@ export class LaunchConfigs {
     );
     for (const [key, value] of doc ? Object.entries(inputs) : []) {
       const field = fields.get(key);
-      // R6T7-4: one kept from before the flow changed does not stop a change of the other
+      // AFS-571: one kept from before the flow changed does not stop a change of the other
       // settings: its launches are, and its page takes it away or moves it.
       if (
         (!field || field.secret) &&
@@ -598,7 +598,7 @@ export class LaunchConfigs {
       if (input.notify.when !== 'failed' && input.notify.when !== 'ended')
         throw invalid('Runs tell when they fail, or whenever they end', 'notify');
       if (to.length > 20) throw invalid('At most 20 people or groups are told', 'notify');
-      // R4T6-1: one it told already and that is gone since does not stop a change of the other
+      // AFS-572: one it told already and that is gone since does not stop a change of the other
       // settings: the pages say so beside the name, and who is told in their place.
       const kept = new Set(current?.notify?.to.map((n) => n.toLowerCase()));
       const added = to.filter((n) => !kept.has(n.toLowerCase()));
@@ -761,7 +761,7 @@ export class LaunchConfigs {
     change: Partial<LaunchConfigInput>,
     /** AFS-493: who changes it: they do not approve what it then runs unattended. */
     by?: { id: string; login: string },
-    /** R1T6-2: the settings the change was made on: refused when one is another by now. */
+    /** AFS-575: the settings the change was made on: refused when one is another by now. */
     was?: Was,
   ): Promise<LaunchConfig> {
     return onNewest(() => this.updateNow(id, change, by, was));

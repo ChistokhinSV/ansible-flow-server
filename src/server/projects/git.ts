@@ -86,7 +86,7 @@ const POINTER =
 /** Commits whose answer is remembered (a commit never changes). */
 const NOT_HELD_KEPT = 500;
 
-/** R6T7-3: commits a branch lost: counted up to this many, their changes compared up to this. */
+/** AFS-568: commits a branch lost: counted up to this many, their changes compared up to this. */
 const GONE_MOST = 5000;
 const GONE_COMPARED = 1000;
 
@@ -217,13 +217,13 @@ export class RepoClosed extends Error {
   readonly statusCode = 503;
 }
 
-/** R4T3-1: the work of the database is another server's: no repository is changed here. */
+/** AFS-568: the work of the database is another server's: no repository is changed here. */
 export class NotOurs extends RepoClosed {}
 
-/** R5T4-1: whose the work is cannot be known now (the database does not answer). */
+/** AFS-568: whose the work is cannot be known now (the database does not answer). */
 export class NotKnown extends RepoClosed {}
 
-/** R4T3-3: git takes no repository of another account than the one it runs as. */
+/** AFS-568: git takes no repository of another account than the one it runs as. */
 export class NotOwner extends RepoClosed {
   constructor() {
     super(
@@ -258,7 +258,7 @@ export interface GitOptions {
   caBundle?: string;
   /** AFS-60: told when the server trusts an SSH host it had not seen (trust on first use). */
   onTrusted?: (host: string, fingerprints: string[]) => void;
-  /** R4T3-1: why no repository may be changed now (another server has the work); undefined: it may. */
+  /** AFS-568: why no repository may be changed now (another server has the work); undefined: it may. */
   notChanging?: () => Promise<string | { unknown: string } | undefined>;
 }
 
@@ -350,7 +350,7 @@ const shellPath = (path: string) => `"${path.replace(/\\/g, '/').replace(/"/g, '
  * How a sign-in reaches git for one call: as a setting in the call's own environment, for the
  * source's own address only. It is in no file, no argument list and no address.
  *
- * R4T4-1: git keeps such a header for the whole call. By itself it follows a redirect of its first
+ * AFS-574: git keeps such a header for the whole call. By itself it follows a redirect of its first
  * request, takes the new address for all others and sends them the header too, whatever host that
  * is (seen with 2.47 and 2.49). So a call that signs in follows none: `follow` looks where the
  * source points, and goes there only on the same origin. Both settings are named for the source's
@@ -370,7 +370,7 @@ export function authEnv(url: string, auth: GitAuth | undefined): Record<string, 
 }
 
 /**
- * R4T4-1: the repository a source's redirect names, when it is on the source's own origin (a
+ * AFS-574: the repository a source's redirect names, when it is on the source's own origin (a
  * renamed repository, an address typed without `.git`). Anything else is refused with where it
  * goes: the project's credential was given for the origin of the project's address only.
  */
@@ -409,7 +409,7 @@ export function redirectedTo(url: string, location: string): string {
 }
 
 /**
- * R6T8-2: ends a git with all it started: its hook, the hook's own `git push`, the program that
+ * AFS-568: ends a git with all it started: its hook, the hook's own `git push`, the program that
  * talks to the source. Ending git alone left those at work, and what was said to have failed
  * arrived at the source minutes later. Resolves when they are gone. `group`: it leads one.
  */
@@ -432,9 +432,9 @@ export interface ServeOptions {
   upstream?: string;
   /** The sign-in for that source. */
   auth?: GitAuth;
-  /** R4T4-1: why the push cannot be passed on (`pushTarget`): it is refused with these words. */
+  /** AFS-574: why the push cannot be passed on (`pushTarget`): it is refused with these words. */
   refused?: string;
-  /** R5T4-3: where the hook asks before the branches move (`pushGuard`). */
+  /** AFS-568: where the hook asks before the branches move (`pushGuard`). */
   ask?: string;
 }
 
@@ -445,7 +445,7 @@ export interface ServeOptions {
  * - the branch that runs is not deleted and its history is not rewritten
  * - for a project with an external source the push is passed on first, with the old commits as
  *   the condition: what the source refuses, the mirror never holds
- * - R5T4-3: the server is asked last whether the work of the database is still its own; without
+ * - AFS-568: the server is asked last whether the work of the database is still its own; without
  *   an answer in some 30 seconds nothing moves
  */
 const PRE_RECEIVE = `#!/bin/sh
@@ -536,7 +536,7 @@ export class Git {
     chmodSync(hook, 0o755);
   }
 
-  /** R4T3-3: git refused one of the server's own repositories for its owner (not a source's). */
+  /** AFS-568: git refused one of the server's own repositories for its owner (not a source's). */
   private othersRepo(said: string): boolean {
     const at = /detected dubious ownership in repository at '([^']+)'/.exec(said)?.[1];
     const plain = (p: string) => p.replaceAll('\\', '/').toLowerCase();
@@ -548,7 +548,7 @@ export class Git {
     return existsSync(join(this.mirror(projectId), 'HEAD'));
   }
 
-  /** R4T3-1: refuses a change while the work of the database is another server's. */
+  /** AFS-568: refuses a change while the work of the database is another server's. */
   async mayChange(): Promise<void> {
     const why = await this.options.notChanging?.();
     if (typeof why === 'object') throw new NotKnown(why.unknown);
@@ -556,7 +556,7 @@ export class Git {
   }
 
   /**
-   * R5T4-3: lets the hook of a push ask, right before the branches move, whether this server may
+   * AFS-568: lets the hook of a push ask, right before the branches move, whether this server may
    * still change them: files in a folder of the push's own, as a hook has no other way back that
    * works on every system. Undefined when no other server can have the work.
    */
@@ -592,7 +592,7 @@ export class Git {
     };
   }
 
-  /** R5T4-1: puts a branch back that moved here after the work had gone to another server. */
+  /** AFS-568: puts a branch back that moved here after the work had gone to another server. */
   async takeBack(
     projectId: string,
     branch: string,
@@ -716,7 +716,7 @@ export class Git {
   }
 
   /**
-   * R4T4-1: `call` at the source's address, and at the one it redirects to on the same origin. Git
+   * AFS-574: `call` at the source's address, and at the one it redirects to on the same origin. Git
    * itself follows no redirect of a call that signs in; one without a sign-in has nothing to give
    * away and goes as git does it.
    */
@@ -764,7 +764,7 @@ export class Git {
   }
 
   /**
-   * R4T4-1: where a push to a project is passed on to. The hook runs git once and cannot look where
+   * AFS-574: where a push to a project is passed on to. The hook runs git once and cannot look where
    * a source points, so that is done before. A source that cannot be read now is the hook's to
    * tell.
    */
@@ -1128,7 +1128,7 @@ export class Git {
     return [...(await this.remoteHeads(url, auth)).keys()].sort();
   }
 
-  /** R6T7-3: as `remoteBranches`, with the commit each is at there. */
+  /** AFS-568: as `remoteBranches`, with the commit each is at there. */
   async remoteHeads(url: string, auth?: GitAuth): Promise<Map<string, string>> {
     const problem = gitUrlProblem(url, this.options.allowLocal);
     if (problem) throw new GitError(problem);
@@ -1443,7 +1443,7 @@ export class Git {
       [...this.base(), '--git-dir', this.mirror(projectId), 'archive', '--format=tar.gz', commit],
       { windowsHide: true, env: this.env() },
     );
-    // R4T8-1: git's own output has ended by the time git says that it failed: what is handed out
+    // AFS-568: git's own output has ended by the time git says that it failed: what is handed out
     // ends only after that, or an archive cut short passes for a whole one.
     const out = new PassThrough();
     const timer = setTimeout(() => child.kill(), FETCH_TIMEOUT_MS);
@@ -1594,7 +1594,7 @@ export class Git {
   }
 
   /**
-   * R6T7-3: the commits `old` has and none of `still` has, the newest first. Empty too when one of
+   * AFS-568: the commits `old` has and none of `still` has, the newest first. Empty too when one of
    * `like` has their changes in other commits: rebased, squashed into one, or written again with
    * the same files. Merges are not counted where others are: they change nothing of their own.
    */
@@ -1667,7 +1667,7 @@ export class Git {
     return left;
   }
 
-  /** R6T7-3: keeps commits a branch lost, under refs/afs/lost/<id>: on no branch, shown to nobody. */
+  /** AFS-568: keeps commits a branch lost, under refs/afs/lost/<id>: on no branch, shown to nobody. */
   async keepLost(projectId: string, id: string, commit: string): Promise<void> {
     if (!/^[A-Za-z0-9-]{1,64}$/.test(id) || !COMMIT.test(commit))
       throw new GitError('Not a commit');
@@ -1772,7 +1772,7 @@ export class Git {
   }
 
   /**
-   * R6T7-5: the commits between two that added something at a path (a file or a folder), newest
+   * AFS-570: the commits between two that added something at a path (a file or a folder), newest
    * first, each with the commit before it on its branch.
    */
   async addedIn(
@@ -1808,7 +1808,7 @@ export class Git {
       });
   }
 
-  /** R6T7-5: the files moved between two commits; `same`: without a change of a byte. */
+  /** AFS-570: the files moved between two commits; `same`: without a change of a byte. */
   async moves(
     projectId: string,
     from: string,

@@ -2459,7 +2459,7 @@ const NEEDS: Record<string, Who> = {
   'GET /api/v1/projects/:id/script-fields': 'rw on the workspace',
   // AFS-240: another branch or commit than its configuration names, a dev run, and a debug run
   // need rw on the flow: checked by the handler.
-  // R6T7-1: and who was given its form to run, for a run of that form: checked by the handler.
+  // AFS-570: and who was given its form to run, for a run of that form: checked by the handler.
   'POST /api/v1/runs/:id/relaunch/check': 'ro',
   'POST /api/v1/runs/:id/relaunch': 'ro',
   // An approver sees what they decide: approve counts as ro; deciding is checked by the handler
@@ -2469,7 +2469,7 @@ const NEEDS: Record<string, Who> = {
 };
 const RELAUNCHERS =
   'operator on its flow, or ro and the published form it was started with; never more than this person could start now (the guide, "Who may run what again"); rw for any other commit, mode or value';
-/** R4T6-21: who may, where the level a route asks for is not enough: its handler decides. */
+/** AFS-566: who may, where the level a route asks for is not enough: its handler decides. */
 const WHO_SAYS: Record<string, string> = {
   'POST /api/v1/runs/:id/approvals/:node':
     'who may decide it (the approval names them, else those with Approve on the flow; administrators always), other than who launched the run unless the workspace allows that',
@@ -2950,7 +2950,7 @@ declare module 'fastify' {
 }
 
 /**
- * R4T4-2: what a request is in the catalog. Fastify answers HEAD with the GET route by itself: it is
+ * AFS-570: what a request is in the catalog. Fastify answers HEAD with the GET route by itself: it is
  * the same question, so the same rules are asked. Looked up by its own name it had none, and told
  * who may not see a project that it is there, and how long its answer is.
  */
@@ -2989,7 +2989,7 @@ export function registerCatalog(app: FastifyInstance, deps: { db: Kysely<Schema>
     }
   });
 
-  // R4T4-2: who is not signed in is told so here, for every route that is not for them, before
+  // AFS-570: who is not signed in is told so here, for every route that is not for them, before
   // anything of the request is looked at. Left to each handler, one that forgot to ask gave a
   // workspace's people to whoever knew its key. Git clients are asked by their own routes, in
   // their own way (gitHttp.ts).
@@ -3004,7 +3004,7 @@ export function registerCatalog(app: FastifyInstance, deps: { db: Kysely<Schema>
     return reply.code(401).send(SIGN_IN);
   });
 
-  // R4T4-2: a stream has no head to give without being opened: asked for one, it would stay open
+  // AFS-570: a stream has no head to give without being opened: asked for one, it would stay open
   // and go on listening for nobody. Said before anything is looked up, so it tells of no run.
   app.addHook('preValidation', async (request, reply) => {
     if (request.method !== 'HEAD') return;

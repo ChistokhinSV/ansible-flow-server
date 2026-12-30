@@ -198,7 +198,7 @@ for (const [name, config] of databases) {
         changedBy: [{ login: 'pat', name: 'PAT', what: 'schedule' }],
         mayDecide: true,
         gate: { deciders: ['SAM (change-board)'] },
-        // R4T6-5: that a schedule started it, not dana by hand.
+        // AFS-571: that a schedule started it, not dana by hand.
         schedule: 'Nightly',
       });
       expect((await call('sam', 'GET', `/runs/${run}/approvals`)).json()[0].schedule).toBe(
@@ -232,7 +232,7 @@ for (const [name, config] of databases) {
       await end(last);
     });
 
-    it('says when nobody can decide, before the launch and at the approval (R3T6-5)', async () => {
+    it('says when nobody can decide, before the launch and at the approval (AFS-571)', async () => {
       const form = async (who: string) =>
         (await call(who, 'GET', `/operations/${operation}/form?mode=real`)).json().approvals[0];
       expect((await form('dana')).nobodyDecides).toBeUndefined();

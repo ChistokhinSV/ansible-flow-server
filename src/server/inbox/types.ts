@@ -16,9 +16,9 @@ export type InboxKind =
   | 'twice'
   // AFS-426: a dynamic workspace inventory whose newest read failed (to who may change it).
   | 'inventory'
-  // R3T7-2: a schedule, or a signed link's caller, whose newest try launched nothing.
+  // AFS-572: a schedule, or a signed link's caller, whose newest try launched nothing.
   | 'not-launched'
-  // R6T7-3: commits a project's source no longer has, until somebody has read it.
+  // AFS-568: commits a project's source no longer has, until somebody has read it.
   | 'commits-lost';
 export type InboxVerb =
   | 'review'
@@ -96,7 +96,7 @@ export interface InboxItem {
   setting?: { refused: { name: string; label: string; why: string }[] };
   /** AFS-426: the inventory, why its newest read failed, and when its last good one was. */
   inventory?: { id: string; name: string; error: string; lastGood?: string };
-  /** R3T7-2: which schedule or signed link, why, and how many tries were refused for it. */
+  /** AFS-572: which schedule or signed link, why, and how many tries were refused for it. */
   notLaunched?: {
     by: 'schedule' | 'link';
     id: string;
@@ -142,7 +142,7 @@ export interface Inbox {
   newest: Partial<Record<InboxKind, string>>;
   items: InboxItem[];
   /**
-   * R5T5-3: how many unread items of a kind are not in `items`. Of what waits for somebody
+   * AFS-575: how many unread items of a kind are not in `items`. Of what waits for somebody
    * (approval, request, paused, contact) the newest are left out, of the rest the oldest.
    */
   unlisted?: Partial<Record<InboxKind, number>>;

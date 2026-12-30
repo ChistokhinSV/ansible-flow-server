@@ -1,4 +1,4 @@
-// R6T7-4: a value an operation keeps for an input its flow no longer has is said, and one press
+// AFS-571: a value an operation keeps for an input its flow no longer has is said, and one press
 // removes it or moves it; a save says it too.
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';

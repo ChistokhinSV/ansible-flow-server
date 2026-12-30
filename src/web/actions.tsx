@@ -354,7 +354,7 @@ export function ActionsPage({ home }: { home?: boolean }) {
     try {
       await api.star(card.id, on);
     } catch (e) {
-      // R6T6-4: refused, or not known: the server's list says which it is.
+      // AFS-575: refused, or not known: the server's list says which it is.
       setStars(({ [card.id]: _asked, ...others }) => others);
       setProblem(messageOf(e));
       if (answerLost(e)) actions.reload();
@@ -993,7 +993,7 @@ export function ActionFormView({
     f.fields.map((x) => [x.name, typed[x.name] ?? start?.[x.name] ?? x.text]),
   );
   const given = only ? f.fields.filter((x) => !only.includes(x.name)) : [];
-  // R5T8-6: what was typed or picked is asked about before the page is left, as on other forms.
+  // AFS-575: what was typed or picked is asked about before the page is left, as on other forms.
   const release = useUnsaved(f.fields.some((x) => values[x.name] !== (start?.[x.name] ?? x.text)));
 
   const showMoved = (now: ActionFormData) => {
@@ -1395,7 +1395,7 @@ function PublicationCommit({
   const box = useRef<HTMLDivElement>(null);
   const at = (what: string) => () => box.current?.querySelector<HTMLElement>(what);
   const data = state.data;
-  // R7W-3: the notice on the values (publishedValues.tsx) leads here with the preview open.
+  // AFS-575: the notice on the values (publishedValues.tsx) leads here with the preview open.
   const asked = useHash() === `#${UPDATE_LATEST}` && !!data?.pinned && data.latest !== data.pinned;
   useEffect(() => {
     if (!asked) return;
@@ -1680,7 +1680,7 @@ export function ConfigActionSection({
     scope: allow.length ? { allow, max } : null,
   });
   const body = () => bodyOf(settings, rows, names(scopeAllow), Number(scopeMax));
-  /** R1T6-2: the publication as it was when the form was opened, and what untouched it sends. */
+  /** AFS-575: the publication as it was when the form was opened, and what untouched it sends. */
   const [base, setBase] = useState<{
     was: Record<string, unknown>;
     opened: Record<string, unknown>;
@@ -1692,7 +1692,7 @@ export function ConfigActionSection({
     send: (b) => {
       // Unpublished meanwhile: published again as it stands here, not half of it.
       const all: Record<string, unknown> = b.title ? b : { ...body(), was: b.was };
-      // R7W-1: only turned off, it keeps what it asks, also what the flow no longer has.
+      // AFS-572: only turned off, it keeps what it asks, also what the flow no longer has.
       if (all.enabled === false && JSON.stringify(all.asked) === JSON.stringify(base.opened.asked))
         all.asked = action?.asked ?? all.asked;
       return api.setConfigAction(config, all as unknown as ActionSettings);
@@ -1702,7 +1702,7 @@ export function ConfigActionSection({
       close();
       state.reload();
       onChange?.();
-      // AFS-413: a first publish ends on the operation's form as its runners see it. R5T8-7: a
+      // AFS-413: a first publish ends on the operation's form as its runners see it. AFS-575: a
       // person may stay (typing elsewhere on this page), so the section is read again first.
       if (!action && now.enabled) navigate(`/operations/${encodeURIComponent(config)}#published`);
     },
@@ -2396,7 +2396,7 @@ function ActionGrants({
     setBusy(true);
     setNote(undefined);
     try {
-      // R5T8-9: a person's full name, as the list beside it shows, stands for their login when it
+      // AFS-575: a person's full name, as the list beside it shows, stands for their login when it
       // is one person's.
       const typed = who.trim();
       const named = people?.users.some((u) => u.login === typed)

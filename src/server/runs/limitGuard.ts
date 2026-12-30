@@ -28,7 +28,7 @@ export interface GuardFacts {
   inventory?: string;
   /** The limit before localhost was added; absent when it is a list of names without it. */
   limit?: string;
-  /** R6T5-4: the whole limit the run gets, when it may leave localhost out again. */
+  /** AFS-571: the whole limit the run gets, when it may leave localhost out again. */
   keep?: string;
   /** What the run's plays name as their hosts. */
   hosts: string[];

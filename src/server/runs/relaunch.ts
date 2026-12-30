@@ -251,7 +251,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
   };
   const nodesAt = async (run: Run, commit?: string, file?: string): Promise<Node[] | undefined> =>
     (await docAt(run, commit, file))?.nodes;
-  /** The operation's flow is the run's: at its path, or (R6T7-5) moved from there since. */
+  /** The operation's flow is the run's: at its path, or (AFS-570) moved from there since. */
   const sameFlow = async (config: LaunchConfig, run: Run, project: Project) =>
     config.flowFile === run.flow.file ||
     (await flowPathAt(
@@ -543,7 +543,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
   });
 
   /**
-   * R7S-3: the run's values and devices as a launch by this person now: held to the published form
+   * AFS-570: the run's values and devices as a launch by this person now: held to the published form
    * by the check a filled form gets, then prepared as that launch is. Undefined: they could start
    * it; else why not. `atMost` goes to the run.
    */
@@ -653,7 +653,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       : `${what}${own ? '. People' : ': people'} who may change this flow run it again`;
   };
 
-  /** R6T7-1: a run of an operation's form, seen by someone who was given that form to run. */
+  /** AFS-570: a run of an operation's form, seen by someone who was given that form to run. */
   const runsItsForm = async (request: FastifyRequest, run: Run, action: Action | undefined) =>
     !!run.published &&
     !!action?.enabled &&
@@ -747,7 +747,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
         403,
         `Run #${old.number} ran another branch than its operation names: running it again needs rw on ${old.flow.file}`,
       );
-    // R7S-2, R7S-3: never more than this person could start now.
+    // AFS-570: never more than this person could start now.
     const onlyFailed = await wentBadly(old, body);
     const rule = againRule(
       who,
@@ -1020,7 +1020,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     // AFS-432: the hosts chosen are devices; a wrapped playbook whose plays work on the
     // controller needs localhost in the limit file too, as the launch worked it out at the
     // commit that runs, or those plays would match nothing.
-    // R2T2-2: as does a step whose own target is the controller.
+    // AFS-571: as does a step whose own target is the controller.
     const limitFile = names && [
       ...names,
       ...[...(launch.limitHosts ?? []), ...(launch.needsController ? ['localhost'] : [])].filter(

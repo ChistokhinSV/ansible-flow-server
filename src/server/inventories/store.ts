@@ -132,7 +132,7 @@ export interface InventoryChange {
   base: number;
   ops?: InventoryChangeOp[];
   text?: string;
-  /** R6T6-2: the version the text was typed from, when it goes over a newer one. */
+  /** AFS-569: the version the text was typed from, when it goes over a newer one. */
   begun?: number;
   note?: string;
 }
@@ -144,7 +144,7 @@ export interface InventoryPlanned {
   model: InventoryModel;
   /** The text after the change, masked. */
   text: string;
-  /** R6T7-7: the names the change takes away; what still uses them (the route finds it). */
+  /** AFS-569: the names the change takes away; what still uses them (the route finds it). */
   gone?: Gone[];
   stillNamed?: StillNamed[];
 }
@@ -172,7 +172,7 @@ function kept<T>(of: Map<string, Promise<T>>, max: number, key: string, make: ()
 }
 
 /**
- * CR-S10: a text's tree to be shown, read once: a list reads every inventory of the workspace, and
+ * AFS-569: a text's tree to be shown, read once: a list reads every inventory of the workspace, and
  * thousands of hosts take a second each time. Kept by the text itself, so never an old one, and
  * masked: no value it hides stays in memory for this. Not to be changed by who gets it.
  */
@@ -485,7 +485,7 @@ export class WorkspaceInventories {
         'The inventory was changed by someone else since: begin again from it',
       );
     if (input.updatedAt !== undefined && input.updatedAt !== row.updated_at) {
-      // R6T6-3: all it sets is so already: its answer was lost, most often.
+      // AFS-575: all it sets is so already: its answer was lost, most often.
       const is: [unknown, unknown][] = [
         [input.name?.trim(), row.name],
         [
@@ -573,7 +573,7 @@ export class WorkspaceInventories {
     change: InventoryChange,
   ): Promise<InventoryPlanned & { next: string }> {
     if (change.base !== row.version) {
-      // R6T6-3: this very change is what is stored: most often it was saved and the answer lost.
+      // AFS-575: this very change is what is stored: most often it was saved and the answer lost.
       if (await this.storedAlready(row, change))
         return {
           base: row.version,

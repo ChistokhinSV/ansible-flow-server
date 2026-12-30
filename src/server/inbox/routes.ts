@@ -166,7 +166,7 @@ export function registerInbox(app: FastifyInstance, deps: InboxDeps): void {
         if (scoped) query = query.where('project.workspace_id', '=', scoped);
         for (const r of await query.execute()) own.push({ kind: 'twice', id: r.id });
       }
-      // R3T7-2: a schedule or a signed link that is there, `<its id>.<why>`: as above, only the
+      // AFS-572: a schedule or a signed link that is there, `<its id>.<why>`: as above, only the
       // asker's own list changes.
       for (const id of ids('not-launched')) {
         const of = id.split('.')[0] as string;

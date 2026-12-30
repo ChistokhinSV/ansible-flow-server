@@ -1,4 +1,4 @@
-// R7S-2, R7S-3: the whole table of who may run what again: every person, what the run's commit is
+// AFS-570: the whole table of who may run what again: every person, what the run's commit is
 // now, the mode asked, all or only its failed hosts. The guide has the same table (runs.md).
 import { describe, expect, it } from 'vitest';
 import {

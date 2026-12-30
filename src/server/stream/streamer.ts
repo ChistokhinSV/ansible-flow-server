@@ -13,7 +13,7 @@
 // AFS-248: a destination that cannot take anything waits as a whole (5 s doubling to a minute),
 // its rows stay due: when it works again, or an administrator changes it or a test reaches it,
 // what waits goes at once, oldest first, in batches of 500.
-// CR-S3: each destination has a lane of its own: one that hangs holds back no other.
+// AFS-571: each destination has a lane of its own: one that hangs holds back no other.
 import { hostname } from 'node:os';
 import type { Kysely } from 'kysely';
 import { auditEntries, recordAudit } from '../audit/store';

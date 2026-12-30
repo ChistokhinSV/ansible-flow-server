@@ -1,4 +1,4 @@
-// R3T2-3: the symbolic links of a commit, followed as Ansible follows them on the checkout. Git's
+// AFS-573: the symbolic links of a commit, followed as Ansible follows them on the checkout. Git's
 // list of a commit's files has a link as one file, and nothing of what is behind it: a reader of
 // that list saw no `group_vars` where the run has them. A link is followed only inside the commit,
 // so what was read is what runs; one that leaves it, leads nowhere or in a circle stays a link.

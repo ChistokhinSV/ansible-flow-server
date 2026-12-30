@@ -60,7 +60,7 @@ for (const [name, config] of [
     });
     afterAll(() => database?.close());
 
-    it('R4T3-1: a server without the work may change nothing, and learns so when it is asked', async () => {
+    it('AFS-568: a server without the work may change nothing, and learns so when it is asked', async () => {
       const one = await server('one');
       expect(await one.notChanging()).toBeUndefined();
       const two = await server('two');

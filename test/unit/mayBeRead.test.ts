@@ -1,4 +1,4 @@
-// R3T6-7: an input that only a role or a template reads is not said to be unread.
+// AFD-558: an input that only a role or a template reads is not said to be unread.
 import type { FlowNode } from '@ansible-flow/core/flow/types';
 import { expect, it } from 'vitest';
 import { mayBeRead } from '../../src/server/launch/routes';

@@ -72,7 +72,7 @@ interface Held {
   mode: string;
   size: number;
   text?: string;
-  /** R6T7-7: where the commit has it: a file a plan renames is read from its old place. */
+  /** AFS-569: where the commit has it: a file a plan renames is read from its old place. */
   at: string;
 }
 
@@ -406,7 +406,7 @@ async function withReasons(model: InventoryModel, fs: Partial<RepoFs>): Promise<
 }
 
 /**
- * R2T6-1, R2T5-11: why a run with this inventory will not start: the first line at which Ansible
+ * AFS-569: why a run with this inventory will not start: the first line at which Ansible
  * stops reading one of its files (2.19 to 2.21), leaving out the hosts and variables after it.
  * Empty `inventory`: what ansible.cfg names.
  */

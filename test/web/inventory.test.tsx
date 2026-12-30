@@ -250,7 +250,7 @@ describe('the inventory tab', () => {
     await waitFor(() => expect(screen.queryByText('2 changes')).toBeNull());
   });
 
-  it('names what still uses a group it renames, before the save and after it (R6T7-7)', async () => {
+  it('names what still uses a group it renames, before the save and after it (AFS-569)', async () => {
     const before = routes['POST /projects/p1/inventory/changes'];
     const operation = { id: 'c1', name: 'Monthly rules', project: 'edge', workspace: 'net' };
     routes['POST /projects/p1/inventory/changes'] = (body) => {
@@ -661,7 +661,7 @@ describe('the inventory change set (AFS-302)', () => {
     expect(within(v).getByRole('alert').textContent).toMatch(/A variable name has letters/);
   });
 
-  it('R6T6-9: a preview whose answer is lost is asked for again: Save comes back by itself', async () => {
+  it('AFS-575: a preview whose answer is lost is asked for again: Save comes back by itself', async () => {
     const preview = routes['POST /projects/p1/inventory/changes'] as (b?: unknown) => object;
     routes['POST /projects/p1/inventory/changes'] = () => {
       throw new TypeError('Failed to fetch');
@@ -897,7 +897,7 @@ describe('the inventory change set (AFS-302)', () => {
 });
 
 // AFS-357 R1E2-5: a host added into a folded group is shown: its groups unfold, up to `all`.
-describe('the question before a group is removed (CR-D9)', () => {
+describe('the question before a group is removed (AFD-563)', () => {
   it('names the hosts that leave the inventory and the groups that stay', () => {
     const model = {
       groups: [],

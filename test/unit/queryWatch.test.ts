@@ -1,4 +1,4 @@
-// R2T3-4: a query over a dead connection must end, and one that is only slow must not be cut. The
+// AFS-567: a query over a dead connection must end, and one that is only slow must not be cut. The
 // PostgreSQL here is a few lines that can fall silent as a machine does that went away.
 import { type AddressInfo, createServer, type Socket } from 'node:net';
 import { sql } from 'kysely';
@@ -223,7 +223,7 @@ describe('a query that gets no answer', () => {
     expect((await next).rows).toEqual([{ n: '1' }]);
   });
 
-  it('R3T3-4, R3T3-5: goes by the name of the server, and asks PostgreSQL to notice its end', async () => {
+  it('AFS-567: goes by the name of the server, and asks PostgreSQL to notice its end', async () => {
     const db = await start({}, '?application_name=mine&connect_timeout=5');
     const asked = sql`select 1 as n`.execute(db);
     const pid = await waiting();
@@ -299,7 +299,7 @@ describe.skipIf(!url)('the same on a real PostgreSQL', () => {
     expect((await sql`select 1 as n`.execute(db)).rows).toEqual([{ n: 1 }]);
   });
 
-  it('R3T3-4, R3T3-5: has the name and the settings of the server, whatever its address says', async () => {
+  it('AFS-567: has the name and the settings of the server, whatever its address says', async () => {
     const at = `${url}${url?.includes('?') ? '&' : '?'}application_name=mine`;
     const database = openDatabase({ kind: 'postgres', url: at }, 'afs watch name', {});
     opened.push(database);

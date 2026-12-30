@@ -1,4 +1,4 @@
-// R6T7-3: commits a project's source no longer has, as the API and the pages say them. This file
+// AFS-568: commits a project's source no longer has, as the API and the pages say them. This file
 // imports nothing: the pages read it too.
 
 /** How long the server keeps them. */

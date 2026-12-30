@@ -196,7 +196,7 @@ export async function listAudit(
   return rows.length > limit && last ? { entries, next: `${last.at}_${last.id}` } : { entries };
 }
 
-/** Reads `before`; undefined: it names no place in the log (R4T2-6: never the newest page then). */
+/** Reads `before`; undefined: it names no place in the log (AFS-566: never the newest page then). */
 export function auditCursor(text: string): { at: string; id: string } | undefined {
   const [at = '', id = ''] = text.split(/_(.*)/s);
   const time = Date.parse(at);

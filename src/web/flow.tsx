@@ -982,7 +982,7 @@ export function FlowPage({
                     <Link to={`/runs/${r.id}`}>
                       #{r.number} <RunWords state={shownState(r)} against={r.decidedAgainst} />
                     </Link>
-                    {/* R6T6-6: a run of another branch ran another version of the flow, maybe. */}
+                    {/* AFS-575: a run of another branch ran another version of the flow, maybe. */}
                     {r.ref && r.ref !== project?.gitRef ? ` on ${r.ref}` : ''}
                   </span>
                 ))}

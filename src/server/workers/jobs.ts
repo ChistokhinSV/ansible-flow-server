@@ -105,10 +105,10 @@ export interface WorkerJob {
   /** The inputs, the secret ones left out (they come with the secrets, once). */
   inputs: Record<string, unknown>;
   limitHosts?: string[];
-  /** R2T6-1: the names it is started for. An older worker does not look for them. */
+  /** AFS-569: the names it is started for. An older worker does not look for them. */
   wanted?: string[];
   alsoRead?: string[];
-  /** CR-S7: the counts it holds its inputs to. */
+  /** AFS-573: the counts it holds its inputs to. */
   atMost?: Job['atMost'];
   /** AFS-424: its workspace inventory's text, at the version it was launched with. */
   inventoryText?: string;
@@ -647,7 +647,7 @@ export class WorkerJobs {
   }
 
   /**
-   * CR-S4: keeps a batch, then says that it is kept. The other way round a batch the disk did not
+   * AFS-571: keeps a batch, then says that it is kept. The other way round a batch the disk did not
    * take, or a server killed in it, was lost: the worker was told that the server has it.
    */
   private async keepBatch(
@@ -981,7 +981,7 @@ export class WorkerJobs {
   }
 
   /**
-   * R1T3-1: a worker of an earlier version sends only the deadline by its own clock, which may have
+   * AFS-571: a worker of an earlier version sends only the deadline by its own clock, which may have
    * passed before the gate opens here. The approval's time is read from the flow instead. When it
    * cannot be (a run of files that are in no commit), the gate waits until someone decides: its
    * timed out path must not run when nobody was asked.

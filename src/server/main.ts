@@ -80,7 +80,7 @@ async function serve(config: Config): Promise<void> {
   try {
     server = await startServer(config, log, { env: process.env });
   } catch (e) {
-    // R4T3-4: a driver's own words do not say what did not answer.
+    // AFS-567: a driver's own words do not say what did not answer.
     const away = config.database.kind === 'postgres' && isOutage(e);
     log.fatal(
       { err: e },
@@ -107,7 +107,7 @@ async function serve(config: Config): Promise<void> {
   process.on('SIGTERM', () => stop('SIGTERM'));
 }
 
-/** R7U-2: a command of a new version upgrades the database too: never with another master key. */
+/** AFS-567: a command of a new version upgrades the database too: never with another master key. */
 const keyFirst = (config: Config): MigrateOptions => ({
   before: async (db, applied) => void (await checkKeyBefore(config, db as never, applied)),
 });

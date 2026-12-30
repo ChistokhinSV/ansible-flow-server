@@ -259,7 +259,7 @@ describe('Run again ▾', () => {
     expect(screen.queryByRole('button', { name: /^Run again/ })).toBeNull();
   });
 
-  it('who may run only the failed hosts again is offered those, also when all failed (R7S-2)', async () => {
+  it('who may run only the failed hosts again is offered those, also when all failed (AFS-570)', async () => {
     const at = (host: string) => ({ host, node: APPLY, title: 'Apply config' });
     routes['GET /runs/r1/relaunch'] = () => ({
       body: {
@@ -371,7 +371,7 @@ describe('Change and run', () => {
       stepped: true,
       line: 'Filled in from run #41: unlike the operation, step by step. Run #41 ran on only edge-02: this launch runs on every host its limit takes.',
     });
-    // R6T7-1: a published form asks its hosts with none picked: the run's are, also when they are
+    // AFS-570: a published form asks its hosts with none picked: the run's are, also when they are
     // the operation's start value; which commit it is, the page says by the published one.
     const published = {
       ...form,

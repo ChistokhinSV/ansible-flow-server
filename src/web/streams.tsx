@@ -114,7 +114,7 @@ function SinkForm({ sink, onDone }: { sink?: Sink; onDone(saved?: Sink): void })
   const [headers, setHeaders] = useState<Header[]>(
     ot?.headers.map((h, i) => ({ key: i, name: h, value: '', kept: true })) ?? [],
   );
-  // R2T4-7: a header's value was given for one collector: another asks for it again.
+  // AFS-574: a header's value was given for one collector: another asks for it again.
   const moved = !!ot && !sameServer(ot.endpoint, endpoint);
   const again = moved ? headers.find((h) => h.kept && !h.value) : undefined;
   const [maxBacklog, setMaxBacklog] = useState(String(sink?.maxBacklog ?? 100000));

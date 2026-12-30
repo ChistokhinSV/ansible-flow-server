@@ -1,4 +1,4 @@
-// R6T7-3: commits the project's source no longer has: on the project's page until somebody has read
+// AFS-568: commits the project's source no longer has: on the project's page until somebody has read
 // it, with a branch to get them back; a new address without them is asked about first.
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';

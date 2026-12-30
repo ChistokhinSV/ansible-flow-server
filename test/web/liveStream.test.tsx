@@ -298,7 +298,7 @@ function List() {
   return <p>{list.data}</p>;
 }
 
-describe('a page that is not up to date says so (R3T6-3)', () => {
+describe('a page that is not up to date says so (AFS-575)', () => {
   it('when the line is refused, but not for a short break, and until it is back', () => {
     render(<BehindNotice />);
     stream();

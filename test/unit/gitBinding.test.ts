@@ -228,7 +228,7 @@ describe('a git token nobody named a server for', () => {
     expect(theirs.sent).toEqual([]);
   });
 });
-describe('a login made for devices (R6T2-4)', () => {
+describe('a login made for devices (AFS-574)', () => {
   const login = (more: object = {}) =>
     credential({
       kind: 'login',
@@ -277,7 +277,7 @@ describe('a login made for devices (R6T2-4)', () => {
   });
 });
 
-it('a check that opens a repository binds the token as a project does (R6T2-4)', async () => {
+it('a check that opens a repository binds the token as a project does (AFS-574)', async () => {
   const token = await credential();
   expect((await check(ours.url, token.id)).body).toMatchObject({ ok: true });
   expect((await call('GET', `/credentials/${token.id}`)).body.servers).toEqual([ours.origin]);

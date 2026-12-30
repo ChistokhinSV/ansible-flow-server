@@ -257,7 +257,7 @@ for (const [name, config] of databases) {
       expect(Date.parse(paused?.pause?.stopsAt ?? '') - Date.now()).toBeGreaterThan(3500_000);
       expect(paused?.pause?.after).toBeUndefined();
       expect(paused?.title).toContain('is paused before Apply the change');
-      // R1T7-1: the pause has its id, for Step and Continue to answer that one; a record that still
+      // AFD-559: the pause has its id, for Step and Continue to answer that one; a record that still
       // names the step before does not name it for this pause.
       const view = (paused: object) =>
         db()
@@ -531,7 +531,7 @@ for (const [name, config] of databases) {
       const { body } = await inbox('nina');
       expect(body.items.filter((i) => i.kind === 'paused').map((i) => i.run?.id)).toEqual([run.id]);
       // The list shows a few; the count says them all.
-      // R5T5-3: the newest of them, and how many are left out.
+      // AFS-575: the newest of them, and how many are left out.
       const numbers = body.items.filter((i) => i.kind === 'failed').map((i) => i.run?.number);
       expect(numbers).toEqual(Array.from({ length: 20 }, (_, i) => 9046 + i));
       expect(body.count).toBe(66);
@@ -548,7 +548,7 @@ for (const [name, config] of databases) {
       expect(withRead.unlisted).toEqual({ failed: 43 });
     });
 
-    it('R5T5-3: what waits for somebody is listed far past 20, and said past that', async () => {
+    it('AFS-575: what waits for somebody is listed far past 20, and said past that', async () => {
       const approvals = async () =>
         (await inbox('omar')).body.items.filter((i) => i.kind === 'approval');
       const had = (await approvals()).length;

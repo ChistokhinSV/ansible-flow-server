@@ -139,7 +139,7 @@ describe('a draft whose flow is gone from the branch (AFS-506)', () => {
   });
 });
 
-it('after Save, names the published operations it changes nothing for (R3T6-14)', () => {
+it('after Save, names the published operations it changes nothing for (AFS-575)', () => {
   const one = { name: 'Reload', commit: '62500aad17020000' };
   expect(stillOnWords(undefined)).toBe('');
   expect(stillOnWords([one])).toContain('Reload still runs 62500aad1702, without this change');

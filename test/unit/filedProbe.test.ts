@@ -11,7 +11,7 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-it("a probe's values are in a file only while its container starts, each time it does (R6T2-9)", async () => {
+it("a probe's values are in a file only while its container starts, each time it does (AFS-574)", async () => {
   // As the engine's client: it reads the file once, starts, then answers; "die" ends it.
   const script = join(dir, 'client.cjs');
   writeFileSync(

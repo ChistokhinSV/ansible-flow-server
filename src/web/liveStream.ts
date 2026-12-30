@@ -14,7 +14,7 @@
 // 404 or 410): the stream is over then, and the page says so. Each stream is refused by itself; a
 // sign-in that ended concerns all of them, so the others, in every tab, ask whether theirs did.
 //
-// R3T6-3: a line can also go silent without an error. The server says `alive` every 15 s; a stream
+// AFS-575: a line can also go silent without an error. The server says `alive` every 15 s; a stream
 // that is held and hears nothing for longer is opened again, and the page says that it is not up to
 // date (behind.ts) until it is.
 import { sayBehind, sayUpToDate } from './behind';

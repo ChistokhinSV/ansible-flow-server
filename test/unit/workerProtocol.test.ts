@@ -1396,7 +1396,7 @@ describe('AFS-472: a refused report, a lost answer, a full disk', () => {
   it.each([
     ['a run', {}, /^Not started: .*nothing ran on any device/],
     [
-      'the part after an approval (R2T3-7)',
+      'the part after an approval (AFS-567)',
       { later: true as const },
       /^Stopped before its next part: .*stands, and nothing after them ran/,
     ],
@@ -1531,12 +1531,12 @@ describe('AFS-472: a refused report, a lost answer, a full disk', () => {
       expect(
         (await post(url, { name: 'start', dir: 'seg-1', image: ['a1'] }, job.token)).statusCode,
       ).toBe(200);
-    // R2T3-6: with the image it runs in, which the part after an approval may need to know.
+    // AFS-571: with the image it runs in, which the part after an approval may need to know.
     expect(job.ranIn).toEqual([]);
     expect(await queue.segments(run.id)).toMatchObject([{ name: 'start', image: ['a1'] }]);
   });
 
-  it("a remote worker's run knows the names asked for from those only read here (R3T2-1)", async () => {
+  it("a remote worker's run knows the names asked for from those only read here (AFS-569)", async () => {
     const w = await registered('dc-east-31');
     queue.wantedOf = async () => ({ names: ['fw-01'], read: ['README', 'sw-edge-01'] });
     const spec = { command: 'docker', args: ['run', 'img', 'sh', '-c', 'ansible-playbook x'] };
@@ -1570,7 +1570,7 @@ describe('AFS-472: a refused report, a lost answer, a full disk', () => {
     expect(outputOf(run.id)).toContain('README');
   }, 30_000);
 
-  it('a run that left no record of what it did names its devices as unknown (R2T3-8)', async () => {
+  it('a run that left no record of what it did names its devices as unknown (AFS-571)', async () => {
     const w = await registered('dc-east-29');
     const spent = await app.inject({
       method: 'POST',
@@ -1598,7 +1598,7 @@ describe('AFS-472: a refused report, a lost answer, a full disk', () => {
     ]);
   });
 
-  it("R1T3-1: an approval's time counts from when it opens here, whatever the worker's clock says", async () => {
+  it("AFS-571: an approval's time counts from when it opens here, whatever the worker's clock says", async () => {
     const w = await registered('dc-east-26');
     const spent = await app.inject({
       method: 'POST',
@@ -1644,7 +1644,7 @@ describe('AFS-472: a refused report, a lost answer, a full disk', () => {
     expect(await reach({})).toBeUndefined();
   });
 
-  it('R2T3-3: an approval the database did not take at once opens once, and asks its people once', async () => {
+  it('AFS-567: an approval the database did not take at once opens once, and asks its people once', async () => {
     const w = await registered('dc-east-28');
     const spent = await app.inject({
       method: 'POST',
@@ -1722,7 +1722,7 @@ describe('AFS-472: a refused report, a lost answer, a full disk', () => {
     }
   };
 
-  it('CR-S4: a batch the disk did not take is not said to be kept, and comes again once', async () => {
+  it('AFS-571: a batch the disk did not take is not said to be kept, and comes again once', async () => {
     const { run, say, seq, folder } = await begun('dc-crops-1');
     const batch = [
       { kind: 'output', text: 'TASK [one] ü\n' },
@@ -1800,7 +1800,7 @@ describe('AFS-472: a refused report, a lost answer, a full disk', () => {
     expect(readFileSync(file, 'utf8')).toContain('play');
   });
 
-  it('CR-S4: the first batch of a late report that comes again is under one line of its own', async () => {
+  it('AFS-571: the first batch of a late report that comes again is under one line of its own', async () => {
     const { run, say } = await begun('dc-crops-2');
     await database.db
       .updateTable('run')
@@ -1819,7 +1819,7 @@ describe('AFS-472: a refused report, a lost answer, a full disk', () => {
     expect((await queue.contactRecord(run.id)).late?.events).toBe(2);
   });
 
-  it('CR-S4: a server without the work of its database takes no report', async () => {
+  it('AFS-571: a server without the work of its database takes no report', async () => {
     const { run, say, seq } = await begun('dc-crops-3');
     let works = false;
     const second = buildApp({
@@ -1857,7 +1857,7 @@ describe('AFS-472: a refused report, a lost answer, a full disk', () => {
     }
   });
 
-  it('R2T1-1: masked names from a worker of an earlier version open no approval: the run ends', async () => {
+  it('AFD-557: masked names from a worker of an earlier version open no approval: the run ends', async () => {
     const w = await registered('dc-east-27');
     const spent = await app.inject({
       method: 'POST',

@@ -109,7 +109,7 @@ const endedWords = (run: RunFacts): string =>
       ? 'not decided in time'
       : (ENDED_WORDS[run.state] ?? run.state);
 
-/** R3T2-2: what a check run is, in every message of one: a mail alone read as a real upgrade. */
+/** AFS-571: what a check run is, in every message of one: a mail alone read as a real upgrade. */
 const isCheck = (run: RunFacts) => run.mode !== 'real';
 const CHECK_LINE =
   "It was a check run (Ansible's check mode): it shows what would change. Only steps set to run even in a check did anything.";
@@ -134,7 +134,7 @@ const ENDED_WORDS = STATE_WORDS;
 const operationLine = (run: { configName?: string | null }) =>
   run.configName ? [`Operation: ${run.configName}.`] : [];
 
-/** R3T6-4: the devices an approval's mail names as not there, the first 20. */
+/** AFS-571: the devices an approval's mail names as not there, the first 20. */
 const absentLines = (absent: readonly AbsentHost[]): string[] =>
   absent.length
     ? [
@@ -170,7 +170,7 @@ export class Notifier {
     | undefined
   >;
 
-  /** R3T6-4: the devices that did not get to a waiting approval (approvals/notHere.ts). */
+  /** AFS-571: the devices that did not get to a waiting approval (approvals/notHere.ts). */
   notHere?:
     | ((gate: Pick<Gate, 'run' | 'status' | 'hosts' | 'node'>) => Promise<AbsentHost[]>)
     | undefined;
@@ -475,7 +475,7 @@ export class Notifier {
       place,
       selfApprove ? [] : behind.map((b) => b.id),
     );
-    // R4T6-3: when nobody but an administrator can decide it, or none of those who can is told, the
+    // AFS-571: when nobody but an administrator can decide it, or none of those who can is told, the
     // administrators are asked. Who may decide is the same as before.
     const admins =
       granted && placesOf(approvers).length
@@ -613,7 +613,7 @@ export class Notifier {
         summary?: string;
         next?: Gate['next'];
       };
-      // R4T6-12: without a timeout path of its own the run takes the rejected one.
+      // AFS-571: without a timeout path of its own the run takes the rejected one.
       const after = approval.next?.timeout ?? approval.next?.rejected;
       const asked = await this.asked(run, approval);
       // AFS-395: what the flow found for the approvers, as text (a mail shows no HTML of it).
@@ -1011,7 +1011,7 @@ export class Notifier {
     });
   }
 
-  /** R3T7-2: a schedule or a signed link launched nothing (notLaunched.ts). */
+  /** AFS-572: a schedule or a signed link launched nothing (notLaunched.ts). */
   notLaunched(told: NotLaunched): void {
     this.track(told.link ? 'link.refused' : 'schedule.refused', () =>
       tellNotLaunched(
@@ -1023,7 +1023,7 @@ export class Notifier {
     );
   }
 
-  /** R6T7-3: a project's source no longer has commits it had. */
+  /** AFS-568: a project's source no longer has commits it had. */
   commitsLost(project: string, lost: CommitsLost, waits: LostWaits): void {
     this.track('project.commits-lost', () =>
       tellCommitsLost(

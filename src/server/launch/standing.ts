@@ -1,4 +1,4 @@
-// R3T7-2: what a program (a schedule, a signed link) was to launch and did not. Every try is in the
+// AFS-572: what a program (a schedule, a signed link) was to launch and did not. Every try is in the
 // audit log; this reads from it whether the newest one launched and, when not, since when it is
 // refused for the same reason. The notification and the inbox item are one per reason, not one per
 // try, and both end when it launches again.

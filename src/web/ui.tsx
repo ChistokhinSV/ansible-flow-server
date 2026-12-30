@@ -53,7 +53,7 @@ const saysNothing = (error: unknown): boolean =>
   error.status >= 500;
 
 /**
- * R3T6-3: what is read again on a timer and gets no answer (nor an error) is not up to date. One
+ * AFS-575: what is read again on a timer and gets no answer (nor an error) is not up to date. One
  * unanswered question may be followed by others: the first of them counts.
  */
 function useAnswers() {

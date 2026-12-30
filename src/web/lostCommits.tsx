@@ -1,4 +1,4 @@
-// R6T7-3: commits the project's source no longer has: on every tab of the project until somebody
+// AFS-568: commits the project's source no longer has: on every tab of the project until somebody
 // says that they read it, and on its Branches tab for as long as the server keeps them.
 import { useState } from 'react';
 import {

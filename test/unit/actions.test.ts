@@ -84,7 +84,7 @@ describe('a text given to an action', () => {
     required: true,
     text: '',
   });
-  it('of several lines keeps its indentation and last line end; of one line not (R4T2-3)', () => {
+  it('of several lines keeps its indentation and last line end; of one line not (AFS-571)', () => {
     const lines = '  description uplink\n  mtu 9000\n!\n';
     const got = (type: string | undefined, note: string) => fillAction([field(type)], { note });
     for (const type of ['string', 'any', undefined])
@@ -684,7 +684,7 @@ for (const [name, config] of databases) {
         inputs: { devices: 'sw-core-01' },
       });
       expect(outside.status).toBe(400);
-      // A JSON list is read as names, never refused as the wrong kind of value (R1T2-10).
+      // A JSON list is read as names, never refused as the wrong kind of value (AFS-572).
       const both = await call('mia', 'POST', `/api/v2/operations/published/${edge}/run`, {
         inputs: { devices: ['sw-edge-02', 'sw-core-01'] },
       });
@@ -799,7 +799,7 @@ for (const [name, config] of databases) {
         'Say hello',
       ]);
       expect((mine.body.ask as string[])[0]).toMatch(/wanda \(who published this operation\)/);
-      // R4T6-6: nobody is sent to a person who cannot sign in.
+      // AFS-575: nobody is sent to a person who cannot sign in.
       const wanda = (disabled: 0 | 1) =>
         db().updateTable('user_account').set({ disabled }).where('login', '=', 'wanda').execute();
       await wanda(1);

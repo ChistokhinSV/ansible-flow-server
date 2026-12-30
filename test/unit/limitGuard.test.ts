@@ -163,7 +163,7 @@ describe.skipIf(!python)(
         expect(await check(inventory as never, facts as never)).toEqual({ starts: true, said: '' });
     });
 
-    it('does not start it when the limit leaves localhost out again, naming the limit (R6T5-4)', async () => {
+    it('does not start it when the limit leaves localhost out again, naming the limit (AFS-571)', async () => {
       const plain = { groups: { edge: ['fw-01'], lab: ['fw-01'] }, vars: { 'fw-01': {} } };
       const own = {
         groups: { edge: ['fw-01', 'localhost'], lab: ['fw-01'] },
@@ -215,7 +215,7 @@ describe('the check in the run command (AFS-466)', () => {
     expect(() => withGuard(run('ls'))).toThrow();
   });
 
-  // R7T-1: the words are the designer's, and changed: its own builder, of the version installed.
+  // AFS-571: the words are the designer's, and changed: its own builder, of the version installed.
   it.each([
     [false, false],
     [true, false],

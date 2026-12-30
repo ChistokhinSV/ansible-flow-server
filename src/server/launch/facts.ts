@@ -5,7 +5,7 @@ import type { LaunchFacts } from '@ansible-flow/core/run/launch';
 
 /** What the launch dialog needs to know of a launch's inventory. */
 export interface InventoryAnswer {
-  /** `empty`: R4T2-1: the targets that are groups of the inventory without a host. */
+  /** `empty`: AFS-569: the targets that are groups of the inventory without a host. */
   facts?: LaunchFacts & { empty?: string[] };
   /** Why there are no facts: the targets are empty, nothing matches, the image did not answer. */
   factsError?: string;

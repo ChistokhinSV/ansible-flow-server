@@ -1,4 +1,4 @@
-// R6T6-1: a run was asked for and the server has not answered yet. Leaving the page then ends the
+// AFS-575: a run was asked for and the server has not answered yet. Leaving the page then ends the
 // sending (startOnce.ts), so it asks first, and the next page says that it is not known whether the
 // run started.
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';

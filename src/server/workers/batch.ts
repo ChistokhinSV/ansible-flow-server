@@ -1,4 +1,4 @@
-// CR-S4: one batch of what a remote job says, kept whole or sent again. Its number moves last
+// AFS-571: one batch of what a remote job says, kept whole or sent again. Its number moves last
 // (jobs.ts), so a batch that was kept half-way (a full disk, a server that was killed) comes again:
 // a note beside the output says where in it that batch begins, and what is there already is not
 // written twice. The server writes lines of its own in the same file (out of contact, back again),

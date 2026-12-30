@@ -52,7 +52,7 @@ export function registerQueue(
     };
     return {
       runs: runs.map((r) => ({ ...r, run: forReader(r.run, me), mayStop: mayStop(r.run) })),
-      // R1T3-5: the oldest 500 are listed; the answer says when there are more.
+      // AFS-571: the oldest 500 are listed; the answer says when there are more.
       ...(more ? { more } : {}),
       ...(me.admin && !scoped ? { workers: await queue.workerSlots() } : {}),
     };

@@ -59,7 +59,7 @@ function DecideForm({
   // The visible words first (label in name), then the run.
   const named = (words: string) => (of ? { 'aria-label': `${words} for ${of}` } : {});
   const [comment, setComment] = useState('');
-  // R5T8-6: a comment begun is asked about before the page is left (the run's link on this card).
+  // AFS-575: a comment begun is asked about before the page is left (the run's link on this card).
   useUnsaved(!!comment.trim());
   const unsent = useRef<{ comment: string; tell: (comment: string) => void }>(undefined);
   /** What was sent is on the record, not lost. */
@@ -256,7 +256,7 @@ function EarlierCheck({ evidence }: { evidence: NonNullable<Gate['evidence']> })
 /** AFS-146: who may decide a gate, by name, as a phrase. */
 export function decidersText(gate: Gate): string {
   const names = gate.deciders ?? gate.approvers;
-  // R4T6-13: administrators may always, and were not in the line.
+  // AFS-571: administrators may always, and were not in the line.
   return decidersWords(
     gate.administrators && names.length ? [...names, 'an administrator'] : names,
   );
@@ -305,7 +305,7 @@ const STATUS_TONE: Record<string, string> = {
  */
 const gateWord = (status: string): string => (status === 'cancelled' ? 'run stopped' : status);
 
-/** R3T6-5: nobody can decide: said where it matters, with the setting and the way to it. */
+/** AFS-571: nobody can decide: said where it matters, with the setting and the way to it. */
 export function NobodyDecides({
   of,
   launching = false,
@@ -330,7 +330,7 @@ export function NobodyDecides({
   );
 }
 
-/** R3T6-4: the devices that fell out before the approval: a yes is not for them. */
+/** AFS-571: the devices that fell out before the approval: a yes is not for them. */
 function NotHere({ hosts, yours }: { hosts: NonNullable<Gate['notHere']>; yours: boolean }) {
   const [all, setAll] = useState(false);
   const shown = all ? hosts : hosts.slice(0, 5);

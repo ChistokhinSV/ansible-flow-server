@@ -1,4 +1,4 @@
-// R3T3-1: the projects' repositories in a backup. A save writes its objects and then moves the
+// AFS-567: the projects' repositories in a backup. A save writes its objects and then moves the
 // branch, so a repository copied file by file while somebody saves can hold a branch whose commit
 // was not there yet when the objects were read: it opens nowhere. Here the branches are read
 // first and the objects after them (nothing the server does takes objects away; projects/pack.ts moves some into a pack), and git goes

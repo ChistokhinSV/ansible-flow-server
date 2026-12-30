@@ -282,7 +282,7 @@ describe('a project the server hosts', () => {
     expect((await getProject(database.db, project.id))?.commit).toBe(second);
   });
 
-  it('R4T3-1: takes no push while another server has the work, and is read all the same', async () => {
+  it('AFS-568: takes no push while another server has the work, and is read all the same', async () => {
     const project = await hosted();
     const dir = await clone(project, admin, 'other');
     await must(dir, 'checkout', '--quiet', '-B', 'main');
@@ -298,7 +298,7 @@ describe('a project the server hosts', () => {
     expect(await git.branches(project.id)).toEqual(['main']);
   });
 
-  it('R5T4-3: the work goes while a push is on its way: refused before a branch moves', async () => {
+  it('AFS-568: the work goes while a push is on its way: refused before a branch moves', async () => {
     const project = await hosted();
     const dir = await clone(project, admin, 'late');
     await must(dir, 'checkout', '--quiet', '-B', 'main');
@@ -316,7 +316,7 @@ describe('a project the server hosts', () => {
     expect(await listPushes(database.db, project.id)).toEqual([]);
   });
 
-  it('R5T4-3: the work goes in the moment a push moves the branch: git is not told that it went well', async () => {
+  it('AFS-568: the work goes in the moment a push moves the branch: git is not told that it went well', async () => {
     const project = await hosted();
     const dir = await clone(project, admin, 'moment');
     await must(dir, 'checkout', '--quiet', '-B', 'main');
@@ -326,7 +326,7 @@ describe('a project the server hosts', () => {
     expect((await listAudit(database.db, { action: 'git.push' })).entries).toEqual([]);
   });
 
-  it('R5T4-1: the database is silent as a push ends: the runs follow the branch by themselves', async () => {
+  it('AFS-568: the database is silent as a push ends: the runs follow the branch by themselves', async () => {
     const project = await hosted();
     const dir = await clone(project, admin, 'silent');
     await must(dir, 'checkout', '--quiet', '-B', 'main');
@@ -343,7 +343,7 @@ describe('a project the server hosts', () => {
     expect((await getProject(database.db, project.id))?.commit).toBe(first);
   });
 
-  it('R5T4-2: a push given up while it waits for its turn holds nobody up', async () => {
+  it('AFS-568: a push given up while it waits for its turn holds nobody up', async () => {
     const project = await hosted();
     let go: () => void = () => {};
     const before = sync.exclusive(project.id, () => new Promise<void>((done) => (go = done)));
@@ -607,7 +607,7 @@ describe('a project with an external source', () => {
     await new Promise((done) => setTimeout(done, 4_000));
   };
 
-  it('R6T8-2: a push the client gave up is not passed on to the source later', async () => {
+  it('AFS-568: a push the client gave up is not passed on to the source later', async () => {
     const bare = bareSource();
     const source = await silentSource(bare.dir);
     const project = await external(source.url);
@@ -650,7 +650,7 @@ describe('a project with an external source', () => {
     }
   });
 
-  it('R6T8-2: a save given up while it was being sent does not reach the source later', async () => {
+  it('AFS-568: a save given up while it was being sent does not reach the source later', async () => {
     const bare = bareSource();
     const source = await silentSource(bare.dir, 'POST');
     const project = await external(source.url);

@@ -857,7 +857,7 @@ for (const [width, height] of SIZES)
     expect(found, `the inbox at ${width}px`).toEqual([]);
   });
 
-// R6T7-3: commits gone from the source, on the project's page: long subjects, and its two buttons.
+// AFS-568: commits gone from the source, on the project's page: long subjects, and its two buttons.
 for (const [width, height] of SIZES)
   test(`commits gone from the source at ${width}px${height === 720 ? ` x ${height}` : ''}`, async ({
     page,

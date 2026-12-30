@@ -423,7 +423,7 @@ describe("an operation's tabs (AFS-85)", () => {
     expect(screen.queryByRole('heading', { name: 'What the flow needs' })).toBeNull();
   });
 
-  it('Launch: says that nobody is told by mail without a mail server (R3T6-12)', async () => {
+  it('Launch: says that nobody is told by mail without a mail server (AFS-572)', async () => {
     routes = {
       ...common(dana),
       'GET /operations/c1': () => ({ body: { ...config, noMail: true } }),
@@ -434,7 +434,7 @@ describe("an operation's tabs (AFS-85)", () => {
     );
   });
 
-  it('Launch: says who of those it tells is gone, and who is told instead (R4T6-1)', async () => {
+  it('Launch: says who of those it tells is gone, and who is told instead (AFS-572)', async () => {
     const untold = [{ name: 'ops', why: 'has nobody in it who can be told' }];
     routes = {
       ...common(dana),
@@ -466,7 +466,7 @@ describe("an operation's tabs (AFS-85)", () => {
     expect((limit.closest('details') as HTMLDetailsElement).open).toBe(true);
   });
 
-  it('an older operation whose limit no launch takes says so (R6T2-6)', async () => {
+  it('an older operation whose limit no launch takes says so (AFS-573)', async () => {
     const message =
       'A limit cannot take its hosts from a file (@): name the hosts or groups in the limit';
     routes = {
@@ -640,7 +640,7 @@ describe("an operation's tabs (AFS-85)", () => {
     expect(asked.some((a) => a.key === 'DELETE /operations/c1')).toBe(true);
   });
 
-  it('R1T6-2: Settings saved over somebody else keeps the typing and their limit', async () => {
+  it('AFS-575: Settings saved over somebody else keeps the typing and their limit', async () => {
     let now: Record<string, unknown> = { ...config, limit: undefined };
     routes = {
       ...common(dana),
@@ -1545,14 +1545,14 @@ describe('suggestions for a list of names (AFS-99)', () => {
     expect(toggleName('', 'web')).toBe('web');
     expect(toggleName('db,  web', 'web')).toBe('db');
     expect(toggleName('db', 'web')).toBe('db, web');
-    // R1T2-1: a name with a blank stays one name, picked or taken out.
+    // AFD-564: a name with a blank stays one name, picked or taken out.
     expect(toggleName('', 'core 01')).toBe('["core 01"]');
     expect(toggleName('["core 01"]', 'web')).toBe('["core 01","web"]');
     expect(toggleName('["core 01","web"]', 'core 01')).toBe('web');
   });
 });
 
-describe('what a form gives a run (R1T2-8)', () => {
+describe('what a form gives a run (AFD-560)', () => {
   it('a field emptied goes empty; one that started empty and stayed so is not given', () => {
     const fields = [
       { name: 'backup', text: '192.0.2.7' },
@@ -1565,7 +1565,7 @@ describe('what a form gives a run (R1T2-8)', () => {
     });
   });
 
-  it('an emptied number or yes or no says the value it runs with (R2T2-6)', () => {
+  it('an emptied number or yes or no says the value it runs with (AFS-571)', () => {
     const count = { name: 'count', label: 'Count', type: 'integer', text: '5' };
     expect(runsWhenEmpty(count, '')).toBe('5');
     expect(runsWhenEmpty(count, '3')).toBeUndefined();
@@ -1680,7 +1680,7 @@ describe('AFS-208: launching says what it is about', () => {
     expect(questions[0]).toMatch(/^Run Firewall upgrade for real at commit bbbbbbb of branch lab/);
   });
 
-  it('R7W-3: the Launch tab says that the published form is stopped, though its own commit fits', async () => {
+  it('AFS-575: the Launch tab says that the published form is stopped, though its own commit fits', async () => {
     const OLD = 'c'.repeat(40);
     const pinned = { ...form, published: { title: 'Upgrade', commit: OLD } };
     routes = {
@@ -1904,7 +1904,7 @@ describe('AFS-272: what will run, and the run Launch starts', () => {
         'It waits for change-board at Change approval',
       ),
     );
-    // R3T6-5: nobody could decide it: said before the launch, with the way to the setting.
+    // AFS-571: nobody could decide it: said before the launch, with the way to the setting.
     const nobody = (await summary()).querySelector('[data-nobody-decides]') as HTMLElement;
     expect(nobody.textContent).toMatch(/it would wait without an answer/);
     expect(within(nobody).getByRole('link').getAttribute('href')).toBe('/w/net/-/access');
@@ -1979,7 +1979,7 @@ describe('AFS-272: what will run, and the run Launch starts', () => {
     expect(aside.querySelector('[data-will-hosts]')?.textContent).toBe(
       'The devices are decided when it runs',
     );
-    // R2T6-1: said before anything is started.
+    // AFS-569: said before anything is started.
     expect(aside.querySelector('[data-inventory-problem]')?.textContent).toBe(
       'A run will not start: sw-[01-04]: no range',
     );
@@ -2086,7 +2086,7 @@ describe('the launch form refused for its scenarios (AFS-45)', () => {
     expect(asked.some((a) => a.key === 'POST /operations/c1/launch')).toBe(false);
   });
 
-  it('R6T6-7: a newer commit refused it: Run scenarios checks that one, and its verdict is said', async () => {
+  it('AFS-575: a newer commit refused it: Run scenarios checks that one, and its verdict is said', async () => {
     const NEW = 'a6bb71f'.padEnd(40, '0');
     const at = (commit: string, passed: boolean) => ({
       body: {
@@ -2150,7 +2150,7 @@ describe('the launch form refused for its scenarios (AFS-45)', () => {
     );
   });
 
-  it('R6T6-8: an input taken out of the flow meanwhile is said, and the rest of the form stays', async () => {
+  it('AFS-575: an input taken out of the flow meanwhile is said, and the rest of the form stays', async () => {
     const NEW = 'a6bb71f'.padEnd(40, '0');
     let moved = false;
     routes = {

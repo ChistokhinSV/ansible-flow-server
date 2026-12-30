@@ -41,7 +41,7 @@ import { SettleValue } from './unusedValues';
 interface Takes {
   pinned?: string;
   branch: string;
-  /** R6T7-2: the commit its publication is pinned to, which a schedule does not follow. */
+  /** AFS-570: the commit its publication is pinned to, which a schedule does not follow. */
   published?: { title: string; commit: string };
 }
 
@@ -244,7 +244,7 @@ function ScheduleForm({
   // otherwise, and saving another name put that value back.
   const [typedIn, setTypedIn] = useState<ReadonlySet<string>>(new Set());
   const givenEmpty = (name: string) => editing?.inputs[name] === '' && !typedIn.has(name);
-  // R7W-1: what it keeps for inputs the flow lost, until it is removed or moved here and saved.
+  // AFS-572: what it keeps for inputs the flow lost, until it is removed or moved here and saved.
   const left = (editing?.unused ?? []).filter((u) => u.name in inputs);
   const land = useFocusLanding();
   const settle = (name: string, to?: string) => {
@@ -317,7 +317,7 @@ function ScheduleForm({
       onSubmit={async () => {
         if (editing) return changed.save();
         await api.addSchedule(config, body()).catch((e: unknown) => {
-          // R5T8-8: it may be there: the list below says so once it is read again.
+          // AFS-575: it may be there: the list below says so once it is read again.
           if (answerLost(e)) onUnknown?.();
           throw e;
         });
@@ -499,7 +499,7 @@ const lostWords = (u: { why: string }) =>
       ? ', which is not a secret input now'
       : ', and its flow has no such input';
 
-/** R7W-1: said before its next time, which would fail. */
+/** AFS-572: said before its next time, which would fail. */
 function KeepsUnused({ schedule: s, mayManage }: { schedule: Schedule; mayManage: boolean }) {
   const own = s.unused ?? [];
   const operation = s.operationUnused ?? [];
@@ -531,7 +531,7 @@ function KeepsUnused({ schedule: s, mayManage }: { schedule: Schedule; mayManage
   );
 }
 
-/** R4T6-2: why one whose owner cannot sign in does not run, and what makes it run again. */
+/** AFS-572: why one whose owner cannot sign in does not run, and what makes it run again. */
 function OwnerGone({ schedule: s, me }: { schedule: Schedule; me: User }) {
   const who = s.owner.name || s.owner.login;
   return (
@@ -563,7 +563,7 @@ function HandOver({
   const [error, setError] = useState<string>();
   const id = useId();
   const services = (people.data ?? []).filter((u) => u.service && !u.disabled);
-  // R4T6-2: one that has no owner is yours to take, so there is a way on without a service account.
+  // AFS-572: one that has no owner is yours to take, so there is a way on without a service account.
   const takers = schedule.owner.gone ? [...services, me] : services;
   if (!takers.length) return null;
   return (
@@ -673,7 +673,7 @@ export function SchedulesSection({
       list.reload();
     } catch (e) {
       setError(messageOf(e));
-      // R6T6-4: done or not, the list says it once it is read.
+      // AFS-575: done or not, the list says it once it is read.
       if (answerLost(e)) list.reload();
     }
   };

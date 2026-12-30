@@ -30,7 +30,7 @@ export const runCursor = (run: RunCursor): string => `${run.createdAt},${run.num
 /**
  * Reads `before`: a plain time (runs made before it, as it always was), or a cursor made by
  * `runCursor`, which has `run` too: the run the page ended at. Undefined: neither. The times are
- * compared as texts: one with an offset is written as the runs' own are (R4T2-6).
+ * compared as texts: one with an offset is written as the runs' own are (AFS-566).
  */
 export function readBefore(
   before: string,

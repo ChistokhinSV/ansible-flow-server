@@ -1,4 +1,4 @@
-// R4T8-1: the last guard. An error that nothing in the server expected (an `error` event nobody
+// AFS-568: the last guard. An error that nothing in the server expected (an `error` event nobody
 // listens to, a throw in a timer) leaves it in a state nobody knows, so it does not go on: it says
 // what happened and stops in order, as it does when it is told to. Runs that go are then ended and
 // recorded, where a process that simply ends leaves them to be found at the next start. The

@@ -85,7 +85,7 @@ export interface PublicationScope {
 }
 
 /**
- * CR-S7: a count of devices only the run can check: its inventory is a dynamic one (or was not read
+ * AFS-573: a count of devices only the run can check: its inventory is a dynamic one (or was not read
  * whole), so a name given may be a group. It is counted on the inventory Ansible has read.
  */
 export interface AtMost {
@@ -98,7 +98,7 @@ export interface AtMost {
 export const SCOPE_ENTRIES_MAX = 20;
 export const SCOPE_COUNT_MAX = 1000;
 /**
- * R3T2-6: a name as an inventory may have it ("Zabbix servers", "Lab/F5"), or one with `*` and `?`.
+ * AFS-573: a name as an inventory may have it ("Zabbix servers", "Lab/F5"), or one with `*` and `?`.
  * Not what Ansible reads as more than a name: a union, an exclusion, a range, a regular expression.
  */
 const ENTRY = /^[\p{L}\p{N}_.*?](?:[\p{L}\p{M}\p{N}_.*?@+()#%/' -]{0,199})$/u;
@@ -293,7 +293,7 @@ export interface ActionForm {
   /** AFS-481: for who may read the flow: the commit it runs, and its inventory. */
   commit?: string;
   inventory?: string;
-  /** R7T-3: it follows a branch that lost commits nobody has read of yet: it runs the older state. */
+  /** AFS-568: it follows a branch that lost commits nobody has read of yet: it runs the older state. */
   commitsLost?: { branch: string; count: number };
   /**
    * AFS-481: the fingerprint of what this form shows and would run (mode, commit, inventory,
@@ -426,7 +426,7 @@ export interface PublishedStanding {
   commit?: string;
   pinned?: string;
   unsaved?: boolean;
-  /** R1T6-10: fields it asks for that the flow it runs has no input for: not on the form. */
+  /** AFS-575: fields it asks for that the flow it runs has no input for: not on the form. */
   gone?: { name: string; label: string }[];
 }
 

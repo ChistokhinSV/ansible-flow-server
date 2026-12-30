@@ -65,7 +65,7 @@ export const cutsDown = (limit: string | undefined): boolean =>
   !!limit && patternWords(limit).some((w) => /^[!&]/.test(w));
 
 /**
- * R6T5-4: why a run with approvals cannot keep localhost in this limit, where the inventory tells
+ * AFS-571: why a run with approvals cannot keep localhost in this limit, where the inventory tells
  * it for sure; a part it cannot tell is asked of Ansible before the first step.
  */
 export function limitWithoutController(

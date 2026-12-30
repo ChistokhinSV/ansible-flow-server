@@ -32,7 +32,7 @@ it('takes the requirements pip takes, and no option, address or command', () => 
     expect(accepts(bad), bad).toBe(false);
 });
 
-it('refuses a long wrong one at once (CR-S8)', () => {
+it('refuses a long wrong one at once (AFS-571)', () => {
   const started = performance.now();
   for (const part of ['!', '1!1', '>1 ', '>1,'])
     expect(accepts(`a>${part.repeat(25)};`), part).toBe(false);

@@ -1,4 +1,4 @@
-// R3T6-4: the devices of a waiting run that did not get to its approval, for whoever decides: "yes"
+// AFS-571: the devices of a waiting run that did not get to its approval, for whoever decides: "yes"
 // to one switch of a pair is another decision when the other one could not be reached.
 import type { Git } from '../projects/git';
 import { outcomePhrase, runResults } from '../runs/outcomes';

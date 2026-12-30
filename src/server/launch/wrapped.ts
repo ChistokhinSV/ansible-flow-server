@@ -114,20 +114,20 @@ export interface PlaybookReading {
   prompts?: { name: string; at: string }[];
   /** AFS-463: every name its code may give a value to (more than it does), with those it writes. */
   sets?: Assigned;
-  /** R3T2-5: where its code sets the way to a device by a template. */
+  /** AFS-573: where its code sets the way to a device by a template. */
   ways?: WaySet[];
   /** The names it gives `set_stats`: after an approval they take the place of the run's inputs. */
   stats?: Set<string>;
   /** The folders of the playbooks read: Ansible reads the group_vars and host_vars in each. */
   dirs?: Set<string>;
-  /** R4T2-2: where it puts devices into groups, and what its loops go over, by their variable. */
+  /** AFS-573: where it puts devices into groups, and what its loops go over, by their variable. */
   groupBys?: GroupBy[];
   loopTexts?: Assigned;
   /** What the results of its tasks can be made of, by the names they are kept under. */
   results?: Assigned;
-  /** R6T2-1: its tasks by their modules: one that is not known may set any variable. */
+  /** AFS-573: its tasks by their modules: one that is not known may set any variable. */
   modules?: ModuleTask[];
-  /** R6T2-7: the files it names by a template whose values are known, asked once more later. */
+  /** AFS-573: the files it names by a template whose values are known, asked once more later. */
   named?: NamedFile[];
 }
 
@@ -143,7 +143,7 @@ export interface CodeReading {
   refused: string[];
   /** Every name the code may give a value to (more than it does), with the values it writes. */
   sets: Assigned;
-  /** R3T2-5: where it sets the way to a device by a template. */
+  /** AFS-573: where it sets the way to a device by a template. */
   ways: WaySet[];
   /** The names it gives `set_stats`: after an approval they take the place of the run's inputs. */
   stats: Set<string>;
@@ -227,7 +227,7 @@ const ofFacts = (template: string, own: ReadonlySet<string>) =>
           // An argument's name (paths=) is no variable.
           .matchAll(/(?<![\w.])[A-Za-z_]\w*(?!\w*\s*=(?!=))/g),
       ].every(([w]) => FACT.test(w) || FILTERS.test(w) || own.has(w)) &&
-      // R7S-1: a fact file of the device holds what a step wrote there, also the way to a file.
+      // AFS-573: a fact file of the device holds what a step wrote there, also the way to a file.
       factsRead(code).every((f) => f !== ANY && !f.test('ansible_local') && !f.test('env')),
   );
 
@@ -238,7 +238,7 @@ export const factWords = (template: string) =>
     .filter((w) => FACT.test(w));
 
 /**
- * R7S-4: the files of the commit that a name made of the facts of a device can be, in these
+ * AFS-573: the files of the commit that a name made of the facts of a device can be, in these
  * folders: what is fixed in it holds, and a fact is no path. Undefined: it is made of more.
  */
 export function filesByFacts(
@@ -338,7 +338,7 @@ function anchored(n: unknown): boolean {
 }
 
 /**
- * R5T2-4: a file as Ansible reads it: of a key written twice the last one counts (it only warns),
+ * AFS-573: a file as Ansible reads it: of a key written twice the last one counts (it only warns),
  * and every merge (`<<`) does, the last one first.
  */
 function asAnsible(text: string, lineCounter?: LineCounter): Document {
@@ -517,7 +517,7 @@ function codeReader(
   /** A file path an import or include names, or undefined (said) when it cannot be known now. */
   const fileGiven = (n: Node | undefined) =>
     (isMap(n) ? text(n.get('file', true)) : text(n))?.replace(/^file=/, '');
-  /** R6T2-7: the files a template names, where the inventory or the code fixes its values. */
+  /** AFS-573: the files a template names, where the inventory or the code fixes its values. */
   const filesOf = async (given: string, where: string, what: string, turns: Own = {}) => {
     const known = await fixed?.();
     const { sets, groupBys } = code ?? out;
@@ -542,7 +542,7 @@ function codeReader(
       });
     return values;
   };
-  /** R7S-4: every file of tasks that a name made of the facts of a device can be. */
+  /** AFS-573: every file of tasks that a name made of the facts of a device can be. */
   const byFacts = async (given: string, folders: string[], file: string, where: string) => {
     const { play, role } = from;
     const name = given
@@ -676,7 +676,7 @@ function codeReader(
   /** The facts of `set_fact` the code does not keep, and whether a `module_defaults` keeps all. */
   const loose: [string, unknown][] = [];
   let keepsAll = false;
-  /** R5T2-3: a fact that is kept is read as `ansible_facts.<name>` too. */
+  /** AFS-573: a fact that is kept is read as `ansible_facts.<name>` too. */
   const facts = (fact: Node, args: Node | undefined, defaults: boolean) => {
     const given = [plain(fact), args && plain(args)];
     const kept = given.some(keepsFacts);
@@ -726,7 +726,7 @@ function codeReader(
       for (const [name, value] of loose) assign((code ?? out).sets, factName(name), value);
   };
   /**
-   * R5T2-2: `module_defaults` of a play, a block, a task or a role: each is what a task under it is
+   * AFS-573: `module_defaults` of a play, a block, a task or a role: each is what a task under it is
    * given, so it is read as one.
    */
   const defaults = async (item: YAMLMap, file: string, where: string) => {
@@ -747,7 +747,7 @@ function codeReader(
         ? ['file', 'dir', '_raw_params'].some((k) => node.has(k))
         : module === 'include_vars';
       if (module !== 'include_vars' || named) await effects(task, file, where, true);
-      // R6T2-1: the name alone goes to every one under it.
+      // AFS-573: the name alone goes to every one under it.
       else note((isMap(node) && text(node.get('name', true))) || '');
     }
   };
@@ -762,7 +762,7 @@ function codeReader(
     // A loop's variable has a value per turn.
     if (!code) for (const name of loopsOf(item)) note(name);
   };
-  /** R6T2-1: the variables a parameter of its module names, with what they are made of. */
+  /** AFS-573: the variables a parameter of its module names, with what they are made of. */
   const named = (item: YAMLMap, where: string) => {
     for (const name of namedVariables(data(item)))
       if (TEMPLATED.test(name))
@@ -834,7 +834,7 @@ function codeReader(
       .map((n) => (isMap(n) ? n.get('name', true) : undefined))
       .find((n) => n !== undefined) as Node | undefined;
     const took = await includedFiles(item, vars, file, where, files);
-    // R6T2-1: `name:` puts them into one variable, which is set as they are.
+    // AFS-573: `name:` puts them into one variable, which is set as they are.
     if (under === undefined) return;
     const name = text(under) ?? '{{ name }}';
     if (TEMPLATED.test(name))

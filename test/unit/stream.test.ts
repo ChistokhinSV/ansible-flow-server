@@ -265,7 +265,7 @@ describe('the syslog connection', () => {
     await expect(writing).rejects.toThrow('closed');
   });
 
-  it('CR-S3: closes a receiver that takes nothing, and not a slow one', async () => {
+  it('AFS-571: closes a receiver that takes nothing, and not a slow one', async () => {
     const wires = [new FakeWire(), new FakeWire()];
     let at = 0;
     const link = new SyslogLink(async () => wires[at++] as FakeWire, 60);
@@ -1358,7 +1358,7 @@ for (const [name, config] of databases) {
       }
     });
 
-    it('CR-S3: a receiver that stops reading holds back no other, and its own rows wait, said', async () => {
+    it('AFS-571: a receiver that stops reading holds back no other, and its own rows wait, said', async () => {
       await clear();
       const rx = await receiver();
       const stuck = new FakeWire();
@@ -1407,7 +1407,7 @@ for (const [name, config] of databases) {
       }
     });
 
-    it('CR-S3: a stop does not wait for a receiver that takes nothing: its rows stay due', async () => {
+    it('AFS-571: a stop does not wait for a receiver that takes nothing: its rows stay due', async () => {
       await clear();
       const stuck = new FakeWire();
       stuck.full = true;

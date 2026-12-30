@@ -1,4 +1,4 @@
-// R5T5-6: `afs_credential` is read in workspace inventories only. In a file of the repository it is a
+// AFS-569: `afs_credential` is read in workspace inventories only. In a file of the repository it is a
 // variable like any other: its hosts connect without that credential, and somebody has to say so.
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
 import { join, sep } from 'node:path';

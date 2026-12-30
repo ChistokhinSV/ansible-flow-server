@@ -156,7 +156,7 @@ export function registerSchedules(
           before,
           changed,
         ),
-        // R4T6-16: to whom it was handed.
+        // AFS-570: to whom it was handed.
         ...(owner ? { from: before.owner.login, to: owner.login } : {}),
       };
       request.log.info(

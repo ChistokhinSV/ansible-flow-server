@@ -1,4 +1,4 @@
-// R5T7-6: a repository of many saves is packed while people save, read and back it up: every commit
+// AFS-568: a repository of many saves is packed while people save, read and back it up: every commit
 // stays, also those no branch names (a draft, a dev run, a save of this moment).
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

@@ -176,7 +176,7 @@ describe('workspace inventories', () => {
     );
   });
 
-  it('R6T6-2: a text over a colleague’s version: Check and the note say what it undoes', async () => {
+  it('AFS-569: a text over a colleague’s version: Check and the note say what it undoes', async () => {
     const lab = (address: string) => `all:\n  hosts:\n    fw-01: { ansible_host: ${address} }\n`;
     const made = await call('POST', `/workspaces/${workspace}/inventories`, {
       name: 'Undone',
@@ -197,7 +197,7 @@ describe('workspace inventories', () => {
     expect((await call('GET', `${at}/versions`)).json[0].note).toBe(`${undoes} Add host fw-02.`);
   });
 
-  it('R6T6-3: the same change once more, its answer lost, is saved; another one is refused', async () => {
+  it('AFS-575: the same change once more, its answer lost, is saved; another one is refused', async () => {
     const lab = 'all:\n  hosts:\n    fw-01: { ansible_password: fictional-one }\n';
     const made = await call('POST', `/workspaces/${workspace}/inventories`, {
       name: 'Lost answer',
@@ -324,7 +324,7 @@ describe('workspace inventories', () => {
     expect((await call('DELETE', `/inventories/${id}`)).status).toBe(200);
   });
 
-  it('CR-S10: a large inventory is read once per version, not for each request', async () => {
+  it('AFS-569: a large inventory is read once per version, not for each request', async () => {
     const text = (n: number) =>
       `all:\n  hosts:\n${Array.from({ length: n }, (_, i) => `    sw-${i}:\n      site: a\n`).join('')}`;
     const store = new WorkspaceInventories(db());

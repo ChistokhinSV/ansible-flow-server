@@ -80,7 +80,7 @@ describe('readPlaybook', () => {
     ]);
   });
 
-  it('reads a key written twice as Ansible does: the last one counts (R5T2-4)', async () => {
+  it('reads a key written twice as Ansible does: the last one counts (AFS-573)', async () => {
     const of = (files: Record<string, string>) =>
       readPlaybook(repo(files), 'site.yml', async () => Object.keys(files));
     const task = (more: string) =>
@@ -113,7 +113,7 @@ describe('readPlaybook', () => {
       expect(await refused(more), more).toMatch(/is not YAML that can be read/);
   });
 
-  it('names the prompts nobody can answer, in an imported playbook too (R1T2-9)', async () => {
+  it('names the prompts nobody can answer, in an imported playbook too (AFD-560)', async () => {
     const read = repo({
       'site.yml': '- import_playbook: plays/snmp.yml\n',
       'plays/snmp.yml':

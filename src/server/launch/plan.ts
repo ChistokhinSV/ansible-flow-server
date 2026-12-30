@@ -32,7 +32,7 @@ export interface RunPlan {
   /** The launch named those devices, fewer than it would run on: a run again keeps to them. */
   narrowed?: true;
   /**
-   * R6T7-1: whether the commit is the one its operation was published at then (absent: it was
+   * AFS-570: whether the commit is the one its operation was published at then (absent: it was
    * pinned to none). Kept for Run again, and not a fact: it is not in the fingerprint.
    */
   publication?: 'pinned' | 'other';
@@ -41,7 +41,7 @@ export interface RunPlan {
    * delegates to, or why that is known only when it runs. Absent: no step does.
    */
   stepDevices?: StepDevices[];
-  /** CR-S7: the counts of its form that the run checks on its inventory before its first step. */
+  /** AFS-573: the counts of its form that the run checks on its inventory before its first step. */
   atMost?: AtMost[];
   /** Some steps run on the controller, which is none of its devices (runs/controller.ts). */
   controllerSteps?: true;

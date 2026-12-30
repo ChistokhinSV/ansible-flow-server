@@ -1,4 +1,4 @@
-// R7U-2: a start that is refused leaves the database of the version before as it was, so that
+// AFS-567: a start that is refused leaves the database of the version before as it was, so that
 // version still starts on it. PostgreSQL when AFS_TEST_POSTGRES_URL names a database whose server
 // the tests may make another one on.
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';

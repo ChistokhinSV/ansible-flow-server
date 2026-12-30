@@ -150,7 +150,7 @@ for (const [name, config] of databases) {
       await expect(tie('gone', 'run-3')).rejects.toMatchObject({ statusCode: 409 });
     });
 
-    describe('R6T4-1: a launch cut off by its server or its database', () => {
+    describe('AFS-571: a launch cut off by its server or its database', () => {
       type Cut = 'before' | 'inside' | 'after';
       const servers: FastifyInstance[] = [];
       let made: string[] = [];

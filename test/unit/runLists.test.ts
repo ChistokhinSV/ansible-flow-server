@@ -1,4 +1,4 @@
-// R3T3-2: on SQLite one question that reads every run with its view (72 KB each with 600 hosts)
+// AFS-567: on SQLite one question that reads every run with its view (72 KB each with 600 hosts)
 // stops the whole server for seconds, and the pages ask again and again. So what they ask is found
 // by an index, and no list reads the views.
 import { mkdtempSync, rmSync } from 'node:fs';

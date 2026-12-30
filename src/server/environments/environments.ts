@@ -121,7 +121,7 @@ export type Runner = (
 const spawnRunner: Runner = (command, args, { log, timeoutMs, input }) =>
   new Promise((resolve) => {
     const child = spawn(command, args, { windowsHide: true });
-    // R4T8-1: first of all: without a free file handle the process has no pipes, and what follows
+    // AFS-568: first of all: without a free file handle the process has no pipes, and what follows
     // throws before a later line would listen; an error nobody listens to ends the server.
     child.on('error', (e) => {
       clearTimeout(timer);

@@ -524,7 +524,7 @@ function SetPassword({ user }: { user: User }) {
 }
 
 /**
- * R4T6-1: what depends on a person, as sentences for the question before they are disabled or
+ * AFS-572: what depends on a person, as sentences for the question before they are disabled or
  * deleted; empty when nothing does.
  */
 export function leavingWords(leaving: Leaving | undefined): string {

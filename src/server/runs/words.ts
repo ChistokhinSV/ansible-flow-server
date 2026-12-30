@@ -109,7 +109,7 @@ export function noHostWhy(run: {
   if (run.limit && !named && run.targets.some((n) => !skipped.includes(n)))
     return `No host ran: the limit ${run.limit} matched none of the targets (${list(run.targets)}) in ${inventory}`;
   if (!run.targets.length) return 'No host ran: the flow has no targets';
-  // R3T2-7: only a name Ansible does not know is not there; a group without hosts is.
+  // AFS-571: only a name Ansible does not know is not there; a group without hosts is.
   const held = run.limitHosts?.length ? run.limitHosts : named ? limited : undefined;
   const asked = held ?? run.targets;
   const gone = asked.filter((n) => skipped.includes(n));
@@ -146,7 +146,7 @@ export const EXIT_CODES: Readonly<Record<number, string>> = {
   250: 'Ansible stopped on an unexpected error',
 };
 
-/** R2T2-12: "fw-01: non-zero return code" of a failed task's line, whose rest is its whole result. */
+/** AFS-571: "fw-01: non-zero return code" of a failed task's line, whose rest is its whole result. */
 function plainFatal(line: string | undefined): string | undefined {
   const at = /^fatal: \[([^\]]+)\]: FAILED! => \{.*?"msg": "((?:[^"\\]|\\.)+)"/s.exec(line ?? '');
   return at ? `${at[1]}: ${at[2]?.replace(/\\n/g, ' ').replace(/\\(["\\])/g, '$1')}` : line;
@@ -276,7 +276,7 @@ export function failedWhy(
     // The step's own target failed: the devices that arrived there leave by its fail port.
     ...Object.values(s.targetFailed ?? {}).flat(),
   ]);
-  // R2T2-3: the controller did a step of its own beside the devices: named, not counted as one.
+  // AFS-571: the controller did a step of its own beside the devices: named, not counted as one.
   const beside = asideIn(s, nodes);
   const besideFailed = beside.filter((h) => failed.delete(h));
   if (!failed.size) {
@@ -361,7 +361,7 @@ export const notBegun = (why: string, later: boolean, first?: string): string =>
     : `Not started: ${why}, so nothing ran on any device. ${first ? `${first}, then run` : 'Run'} it again`;
 
 /**
- * R3T2-8: Ansible gave up by itself before a task started on any device (variables it cannot
+ * AFS-571: Ansible gave up by itself before a task started on any device (variables it cannot
  * decrypt, say): its events have a play, and no host that started or answered. Of one that was
  * killed nothing is said: its last lines may not have been written.
  */

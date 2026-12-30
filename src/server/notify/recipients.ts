@@ -200,7 +200,7 @@ export const eachOnce = (names: readonly string[]): string[] => {
 };
 
 /**
- * R4T6-1: of these logins and group names, the ones nobody is told through now, and why: the same
+ * AFS-572: of these logins and group names, the ones nobody is told through now, and why: the same
  * rules as `contactsOfNames`, for the pages and for the message to who is told instead.
  */
 export async function untoldNames(db: Db, names: string[], place: FlowPlace): Promise<Untold[]> {
@@ -302,7 +302,7 @@ export async function adminContacts(db: Db): Promise<Contact[]> {
   return rows.map((r) => ({ label: r.login, email: r.email, webhook_url: r.webhook_url }));
 }
 
-/** R7T-2: who may change a workspace (the Edit or Manage grant on it, theirs or a group's). */
+/** AFS-568: who may change a workspace (the Edit or Manage grant on it, theirs or a group's). */
 export async function editorContacts(db: Db, workspace: string): Promise<Contact[]> {
   const grants = await db
     .selectFrom('access_grant')
@@ -317,7 +317,7 @@ export async function editorContacts(db: Db, workspace: string): Promise<Contact
   return [...(await usersById(db, of('user'))), ...(await groupContacts(db, of('group')))];
 }
 
-/** R7T-2: of these people (by login), who may change the workspace, administrators too. */
+/** AFS-568: of these people (by login), who may change the workspace, administrators too. */
 export async function editorsOf(db: Db, logins: string[], workspace: string): Promise<Contact[]> {
   if (!logins.length) return [];
   const users = await db

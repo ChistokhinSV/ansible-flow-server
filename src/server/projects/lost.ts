@@ -1,4 +1,4 @@
-// R6T7-3: a source can lose commits: its server was restored from an older copy, somebody forced a
+// AFS-568: a source can lose commits: its server was restored from an older copy, somebody forced a
 // push, or the project was given another address whose copy is behind. The project follows its
 // source, as it must (a forced push is legal), so what is gone is told, and kept: a ref of the
 // server's own (refs/afs/lost/<id>: never shown to a git client, never pushed) holds the commits
@@ -276,7 +276,7 @@ export class LostCommits {
       actor: null,
       source: 'server',
       action: 'project.commits-lost',
-      // R7T-4: named as in every other entry, so that a look for its name finds it.
+      // AFS-568: named as in every other entry, so that a look for its name finds it.
       object: { type: 'project', id: project.id, name: `${ws?.key ?? ''}/${project.key}` },
       result: 'ok',
       detail: {

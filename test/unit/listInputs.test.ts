@@ -1,4 +1,4 @@
-// R1T2-10: a JSON list of devices, taken by a launch, was refused by schedules and published runs.
+// AFS-572: a JSON list of devices, taken by a launch, was refused by schedules and published runs.
 import Fastify from 'fastify';
 import { expect, it } from 'vitest';
 import { INPUT_VALUE, listInputs } from '../../src/server/launch/listInputs';
@@ -30,7 +30,7 @@ it('a list of an input is read as its JSON text, of one item too; other kinds ar
   expect(got.json().inputs).toEqual({
     two: '["fw-01","core 01"]',
     one: '["core 01"]',
-    // Given empty, whatever its kind; null is not given (R2T2-8, R2T2-11).
+    // Given empty, whatever its kind; null is not given (AFS-566).
     none: '',
     text: 'fw-01',
   });

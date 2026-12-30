@@ -145,7 +145,7 @@ export function notesOnce(notes: readonly string[]): string[] {
   return [...own, ...[...shared].map(([rest, steps]) => `${quoted(steps)}: ${rest}`)];
 }
 
-/** CR-S6: what a schedule has of its own in AWX, and what becomes of it. */
+/** AFS-569: what a schedule has of its own in AWX, and what becomes of it. */
 export function scheduleOwnWords(s: PreviewItem['schedules'][number], limit?: string): string {
   const own = s.limit && s.limit !== limit;
   const said = s.unsupported

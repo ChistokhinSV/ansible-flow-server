@@ -1056,7 +1056,7 @@ const stoppedWord = (h: Pick<HostAt, 'after' | 'waiting' | 'inside'>) =>
 
 interface HostLine {
   host: string;
-  /** R4T6-4: its approval let it go no further: nothing went wrong there. */
+  /** AFS-575: its approval let it go no further: nothing went wrong there. */
   notApproved?: 'rejected' | 'timed out';
   words: string;
   tone: string;
@@ -1065,7 +1065,7 @@ interface HostLine {
 }
 
 /**
- * R4T6-4: how many hosts did not get to a good end, each in its own words: the ones an approval
+ * AFS-575: how many hosts did not get to a good end, each in its own words: the ones an approval
  * stopped are not the ones that failed or were not reached.
  */
 export function badHostWords(lines: readonly HostLine[]): string {
@@ -1172,14 +1172,14 @@ export function hostLines(
           why: said,
         });
     }
-  // R2T6-7: a host its role ended (`meta: end_host`) has no failed task: the step it was in, and
+  // AFS-575: a host its role ended (`meta: end_host`) has no failed task: the step it was in, and
   // what Ansible left, is all there is to say, and it is said.
   for (const h of against ? [] : (sets?.failed ?? [])) {
     const line = problem.get(h.host);
     if (line && !line.why && h.title && h.msg && !h.notApproved)
       line.why = { task: h.title, msg: plainWhy(h.msg) };
   }
-  // R2T6-1: a device the run was for, and its inventory did not have.
+  // AFS-569: a device the run was for, and its inventory did not have.
   const lacking = new Set((view as { notInInventory?: string[] }).notInInventory ?? []);
   const stopped = new Map((sets?.stopped ?? []).map((h) => [h.host, h]));
   const never = new Set((sets?.notReached ?? []).map((h) => h.host));

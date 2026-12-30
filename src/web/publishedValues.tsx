@@ -1,4 +1,4 @@
-// R7W-3: an operation published at one commit and launched at a newer one keeps one set of start
+// AFS-575: an operation published at one commit and launched at a newer one keeps one set of start
 // values for both. What is unused is worked out at both commits, so each tab says when the values
 // fit only one of them, and settling it for the newest never undoes itself at the published one:
 // from there the only way on is Update to latest.

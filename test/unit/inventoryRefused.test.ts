@@ -1,4 +1,4 @@
-// R2T6-1, R2T5-11: the launch page and the check say what will stop a run, and only that. What
+// AFS-569: the launch page and the check say what will stop a run, and only that. What
 // Ansible 2.19 to 2.21 does with each file was recorded from it: true where it stops reading.
 import { memoryFs } from '@ansible-flow/core/inventory/memoryFs';
 import { describe, expect, it } from 'vitest';

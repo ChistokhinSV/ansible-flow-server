@@ -69,7 +69,7 @@ export interface ScheduleItem {
   unsupported?: string;
   /** The schedule's own limit: it is made on an operation of its own, which has it. */
   limit?: string;
-  /** R6T1-4: AWX runs it as a check, its template not: an operation of its own, in mode Check. */
+  /** AFS-569: AWX runs it as a check, its template not: an operation of its own, in mode Check. */
   check?: true;
   /** Other settings of its own that are left out, in words ("verbosity 2"). */
   leftSettings?: string[];

@@ -12,7 +12,7 @@ import { parseYaml } from '@ansible-flow/core/yaml/parse';
 import { YamlTransaction } from '@ansible-flow/core/yaml/transaction';
 
 /**
- * CR-D8: a name read that is gone is a warning while a flow is drawn. New in a merge, it is a
+ * AFD-561: a name read that is gone is a warning while a flow is drawn. New in a merge, it is a
  * rename on one side and a reader on the other: hosts would fail there.
  */
 const LOST_NAMES = new Set(['from-unresolved', 'binding-unknown-var']);
@@ -47,7 +47,7 @@ export function newLostNames(draft: string, branch: string, merged: string): str
 }
 
 /**
- * CR-D7: tested says that this very step ran. A step tested on one side and changed on the other is
+ * AFD-561: tested says that this very step ran. A step tested on one side and changed on the other is
  * a third one, which nobody ran: implemented again, with the subflows around it.
  */
 export function testedAsMerged(sides: readonly string[], merged: string): string {

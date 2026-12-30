@@ -111,7 +111,7 @@ export interface NewGate {
   /** The host sets the segment carried: what the next segment starts with. */
   carried: Record<string, unknown>;
   deadline?: Date;
-  /** R1T3-1: how long to wait for a decision, counted from when the gate opens here. */
+  /** AFS-571: how long to wait for a decision, counted from when the gate opens here. */
   timeoutSeconds?: number;
   approval?: ApprovalFields;
   /** AFS-146: where each decision sends the waiting hosts, by the next step's title. */
@@ -137,7 +137,7 @@ const LONGEST_SECONDS = 100 * 366 * 86_400;
 
 /**
  * A run reached an approval: the gate waits. Its time to decide counts by this server's clock from
- * now (R1T3-1): a worker reaches it earlier when it is cut off, and its clock may be wrong. A run
+ * now (AFS-571): a worker reaches it earlier when it is cut off, and its clock may be wrong. A run
  * waits at one approval at a time: a gate left open by a report cut short before the run waited
  * gives way to the one its report sent again opens.
  */
@@ -755,7 +755,7 @@ export async function decidersOf(
   const ids = except.map((e) => e.id);
   if (gate.approvers.length) {
     const names = await namesOf(db, gate.approvers);
-    // R4T6-13: one who is deleted or disabled since does not decide it.
+    // AFS-571: one who is deleted or disabled since does not decide it.
     const wanted = gate.approvers.map((a) => a.toLowerCase());
     const [people, groups] = await Promise.all([
       db
@@ -912,7 +912,7 @@ export async function wouldDecide(
 }
 
 /**
- * R3T6-5: nobody on the server may decide this approval now, administrators counted in: then its
+ * AFS-571: nobody on the server may decide this approval now, administrators counted in: then its
  * run waits without an answer. The rule of `whyNot`, asked of everyone who can sign in. `except`:
  * who launched the run and who shaped it, where the workspace does not let them decide.
  */
@@ -934,7 +934,7 @@ export async function nobodyDecides(
 }
 
 /**
- * R4T6-3: whether anybody who can sign in may decide it by a grant, not only as an administrator:
+ * AFS-571: whether anybody who can sign in may decide it by a grant, not only as an administrator:
  * without one the administrators are asked, who are told of no other approval.
  */
 export async function grantedDecides(
@@ -1093,7 +1093,7 @@ export const timeOutGate = (queue: GateQueue, gate: Gate, now = new Date()): Pro
     now,
   );
 
-/** R4T6-16: the audit log has who decided every other approval: that nobody did is there too. */
+/** AFS-570: the audit log has who decided every other approval: that nobody did is there too. */
 export async function timeOutSaid(db: Db, gate: Gate, now = new Date()): Promise<void> {
   const run = await db
     .selectFrom('run')

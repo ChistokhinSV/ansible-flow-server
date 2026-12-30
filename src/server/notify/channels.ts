@@ -14,7 +14,7 @@ export interface Message {
   text: string;
   /** The event as data, for programs: a webhook's body. Never a secret value. */
   payload: Record<string, unknown>;
-  /** R4T6-1: why it goes to somebody it was not for; in the text already, here for the log. */
+  /** AFS-572: why it goes to somebody it was not for; in the text already, here for the log. */
   why?: string;
 }
 

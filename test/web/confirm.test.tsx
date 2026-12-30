@@ -63,7 +63,7 @@ describe('ask', () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(run));
   });
 
-  it('R1T7-2: a question that settles does not take the second tap of a double tap as its yes', async () => {
+  it('AFS-575: a question that settles does not take the second tap of a double tap as its yes', async () => {
     let said: boolean | undefined;
     const answer = ask('Approve the change?', {
       yes: 'Approve',

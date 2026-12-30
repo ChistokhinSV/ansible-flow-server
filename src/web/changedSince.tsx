@@ -1,4 +1,4 @@
-// R1T6-2: a form left open while somebody else saved the same settings. It sends every field it
+// AFS-575: a form left open while somebody else saved the same settings. It sends every field it
 // has, with what it was opened with (`was`), and the server refuses to put an old value back over
 // theirs. Nothing typed is lost: the form stays as it is, what they changed is said beside it, and
 // the person's own changes can be saved on top of theirs, or dropped.

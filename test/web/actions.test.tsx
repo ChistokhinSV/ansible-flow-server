@@ -299,7 +299,7 @@ describe('actions', () => {
     ).toContain('Runs');
   });
 
-  it('R5T8-6: a value picked in the form is asked about before the page is left', async () => {
+  it('AFS-575: a value picked in the form is asked about before the page is left', async () => {
     const confirm = vi.fn((_question: string) => false);
     vi.stubGlobal('confirm', confirm);
     routes = { ...actionOnly(), 'GET /operations/published/c1': () => ({ body: form }) };
@@ -338,7 +338,7 @@ describe('actions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'sw-edge-02' }));
     fireEvent.click(screen.getByRole('button', { name: 'Run' }));
     await waitFor(() => expect(window.location.pathname).toBe('/operations/runs/r1'));
-    // R5T8-6: a run started is not typing lost: only Run's own question.
+    // AFS-575: a run started is not typing lost: only Run's own question.
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(confirm.mock.calls[0]?.[0]).toMatch(
       /Run "Restart the edge switch" for real now\? Switch on 1 host: sw-edge-02/,

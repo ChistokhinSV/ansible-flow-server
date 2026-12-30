@@ -463,7 +463,7 @@ function CredentialForm({
   /** Whether any secret part is kept here (not all read from a provider). */
   const storedHere =
     kind === 'env' ? variables.some((v) => !v.ref) : spec.secret.some((f) => !refs[f]);
-  // R2T4-7: a secret given for one server is asked again for another.
+  // AFS-574: a secret given for one server is asked again for another.
   const at = ADDRESS_FIELD[kind];
   const moved = !!editing && !!at && storedHere && !sameServer(editing.fields[at], fields[at]);
   // The same for the Git servers a token or a login is for: one more, or no longer any.

@@ -168,7 +168,7 @@ afterEach(() => {
 });
 
 describe('home, the inbox', () => {
-  it('one not decided in time is not said to be rejected (R4T6-14)', async () => {
+  it('one not decided in time is not said to be rejected (AFS-575)', async () => {
     routes = {
       ...PROJECTS,
       'GET /session': () => ({ body: dana }),
@@ -434,7 +434,7 @@ describe('home, the inbox', () => {
     }
   });
 
-  it('R1T7-1: Step answers the pause the row shows; refused at another, the row is read again', async () => {
+  it('AFD-559: Step answers the pause the row shows; refused at another, the row is read again', async () => {
     const item = ITEMS.find((i) => i.kind === 'paused') as (typeof ITEMS)[number];
     let shown: object[] = [item];
     const stepped: unknown[] = [];
@@ -471,7 +471,7 @@ describe('home, the inbox', () => {
     expect(screen.queryByRole('button', { name: /^(Step|Continue):/ })).toBeNull();
   });
 
-  it('R3T7-2: a schedule and a signed link that launched nothing say why, and open their page', async () => {
+  it('AFS-572: a schedule and a signed link that launched nothing say why, and open their page', async () => {
     const place = { workspace: lab, project: { id: 'p2', key: 'core', name: 'Core' } };
     const of = (by: 'schedule' | 'link', name: string, times: number) => ({
       kind: 'not-launched',
@@ -504,7 +504,7 @@ describe('home, the inbox', () => {
         'li',
       ) as HTMLElement;
     const schedule = await row('At three');
-    // R4T6-14: "nothing waits" is not said beside two that do.
+    // AFS-575: "nothing waits" is not said beside two that do.
     const needs = screen.getByText('Needs you', { selector: '.label' }).closest('li');
     expect(needs?.textContent).toMatch(/oldest 3 h/);
     expect(schedule.textContent).toMatch(
@@ -589,7 +589,7 @@ describe('home, the inbox', () => {
     }
   });
 
-  it('R5T5-3: says what is not listed, with where it is', async () => {
+  it('AFS-575: says what is not listed, with where it is', async () => {
     routes = {
       ...PROJECTS,
       'GET /session': () => ({ body: dana }),

@@ -207,7 +207,7 @@ for (const [name, dbConfig] of databases) {
       await database?.close();
     });
 
-    it('its runs are run again, all or the failed hosts, by who may run it (R6T7-1)', async () => {
+    it('its runs are run again, all or the failed hosts, by who may run it (AFS-570)', async () => {
       const first = await end(await runForm('olga', op));
       expect(await commitOf(first)).toBe(reviewed);
       const may = (await call('olga', 'GET', `/runs/${first}/relaunch`)).body.may;
@@ -229,7 +229,7 @@ for (const [name, dbConfig] of databases) {
         expect((await call('mia', 'POST', `/runs/${first}/relaunch`, more)).status).toBe(403);
     });
 
-    it('a commit it was published at before: its failed hosts run again, one it never was does not (R6T7-1, R7S-3)', async () => {
+    it('a commit it was published at before: its failed hosts run again, one it never was does not (AFS-570)', async () => {
       const id = await operation({ name: 'Older pin' });
       await publish(id);
       const pin = (await call('dana', 'GET', `/operations/${id}/publication`)).body.publication
@@ -262,7 +262,7 @@ for (const [name, dbConfig] of databases) {
         });
         expect(third.status, JSON.stringify(third.body)).toBe(201);
         await end(third.body.id);
-        // R7S-3: no more than that: not all of it, not a host that went well, no other mode.
+        // AFS-570: no more than that: not all of it, not a host that went well, no other mode.
         expect((await call('olga', 'GET', `/runs/${run}/relaunch`)).body.may).toMatchObject({
           again: false,
           failed: true,
@@ -292,7 +292,7 @@ for (const [name, dbConfig] of databases) {
       await end(off.body.id);
     });
 
-    it('who may not change the flow launches the published commit, who may takes the newest (R6T7-2)', async () => {
+    it('who may not change the flow launches the published commit, who may takes the newest (AFS-570)', async () => {
       const head = (await call('dana', 'GET', `/operations/${op}/form`)).body;
       expect(head.commit).not.toBe(reviewed);
       expect(head.published).toEqual({ title: 'Monthly rules', commit: reviewed });
@@ -319,7 +319,7 @@ for (const [name, dbConfig] of databases) {
       expect(await commitOf(pinned.body.id)).toBe(reviewed);
     });
 
-    it("a schedule's run beside a pin: its failed hosts, in its own mode (R7S-2)", async () => {
+    it("a schedule's run beside a pin: its failed hosts, in its own mode (AFS-570)", async () => {
       const id = await operation({ name: 'Nightly look' });
       await publish(id);
       const next = (await save([{ op: 'write', path: 'NOTES.md', text: 'not reviewed\n' }])).commit;
@@ -359,7 +359,7 @@ for (const [name, dbConfig] of databases) {
       await end(newest.body.id);
     });
 
-    describe('a run again is held to the form as it is now (R7S-3)', () => {
+    describe('a run again is held to the form as it is now (AFS-570)', () => {
       let id: string;
       let run: string;
       const devices = { name: 'devices', label: 'Firewalls' };
@@ -480,7 +480,7 @@ for (const [name, dbConfig] of databases) {
       });
     });
 
-    it('one not published, or that follows its branch, runs the newest for everyone (R6T7-2)', async () => {
+    it('one not published, or that follows its branch, runs the newest for everyone (AFS-570)', async () => {
       const id = await operation({ name: 'Not published' });
       const head = (await call('dana', 'GET', `/operations/${id}/form`)).body.commit;
       expect((await call('olga', 'GET', `/operations/${id}/form`)).body.commit).toBe(head);
@@ -490,7 +490,7 @@ for (const [name, dbConfig] of databases) {
       expect(await commitOf(ran.body.id)).toBe(head);
     });
 
-    it('a value kept for an input the flow lost stops every start, until it is moved (R6T7-4)', async () => {
+    it('a value kept for an input the flow lost stops every start, until it is moved (AFS-571)', async () => {
       const file = 'flows/site/site.flow.yaml';
       const at = (input: string) =>
         FLOW.replace('  key: rules', '  key: site').replace('    site:', `    ${input}:`);
@@ -553,7 +553,7 @@ for (const [name, dbConfig] of databases) {
       await end(ran.body.id);
     });
 
-    it('a flow and an inventory that moved leave the pinned form working (R6T7-5)', async () => {
+    it('a flow and an inventory that moved leave the pinned form working (AFS-570)', async () => {
       const file = 'flows/ntp/ntp.flow.yaml';
       const hosts = 'inventories/fw/hosts.ini';
       await save([
@@ -596,7 +596,7 @@ for (const [name, dbConfig] of databases) {
       await end(head.body.id);
     });
 
-    it('an inventory of the same name elsewhere is not taken for the moved one (R6T7-5)', async () => {
+    it('an inventory of the same name elsewhere is not taken for the moved one (AFS-570)', async () => {
       const id = await operation({ name: 'Other hosts' });
       await publish(id);
       await save([
@@ -612,7 +612,7 @@ for (const [name, dbConfig] of databases) {
       ]);
     });
 
-    it('a save names the pinned operations that read what it changed, and no other (R6T7-6)', async () => {
+    it('a save names the pinned operations that read what it changed, and no other (AFS-575)', async () => {
       const file = 'flows/base/base.flow.yaml';
       const role = FLOW.replace('  key: rules', '  key: base').replace(
         'kind: module\n    ref: ansible.builtin.ping',

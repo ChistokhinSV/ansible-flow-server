@@ -296,7 +296,7 @@ describe("the draft's frame", () => {
       document.body.append(root);
       editDraft({ root, draft: 'd5', me: 'dana', theme: 'dark', stateKey: 'k', tab: 't' });
       const source = FakeSource.last as FakeSource;
-      // It answered: one that does not is opened again after 20 s (R3T6-3).
+      // It answered: one that does not is opened again after 20 s (AFS-575).
       source.emit('open', null);
       const beats = () => calls.filter((c) => c.key === 'POST /api/v2/drafts/d5/here').length;
       expect(beats()).toBe(1);

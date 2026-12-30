@@ -1,4 +1,4 @@
-// R3T6-11: a page is printed in the light colours, and is as it was afterwards.
+// AFS-575: a page is printed in the light colours, and is as it was afterwards.
 import { afterEach, expect, it } from 'vitest';
 import { applyTheme, lightOnPaper } from '../../src/web/theme';
 

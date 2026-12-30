@@ -1,4 +1,4 @@
-// R4T4-2: every route of the server, with every method Fastify registers for it (it adds HEAD to a
+// AFS-570: every route of the server, with every method Fastify registers for it (it adds HEAD to a
 // GET by itself), has somebody's decision on who may call it, and HEAD is told what GET is told.
 // The routes are taken from Fastify itself, not from the catalog that is tested.
 import { mkdtempSync, rmSync } from 'node:fs';

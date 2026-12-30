@@ -106,7 +106,7 @@ for (const [name, config] of databases) {
         'flows/firewall-upgrade.flow.yaml': fixture('firewall-upgrade.flow.yaml'),
         'broken.flow.yaml': 'flow: [this is not\n',
         'inventory/prod/hosts.yaml': 'all:\n  hosts:\n    fw-edge-01: {}\n',
-        // R2T5-11: Ansible stops at the semicolon, before the group's variables.
+        // AFS-569: Ansible stops at the semicolon, before the group's variables.
         'inventory/half.ini':
           '[web]\nfw-edge-01\nfw-edge-02 ansible_host=192.0.2.2 ; spare\n\n[web:vars]\nchange=safe\n',
         'README.md': 'Flows\n',
@@ -271,7 +271,7 @@ for (const [name, config] of databases) {
       );
       expect(await make({ mode: 'dry' })).toMatch(/^invalid\/mode/);
       expect(await make({ limit: 'a\nb' })).toMatch(/^invalid\/limit/);
-      // R6T2-6: what no launch takes is not saved.
+      // AFS-573: what no launch takes is not saved.
       expect(await make({ limit: 'edge,@limits.txt' })).toMatch(/^invalid\/limit: .* from a file/);
       const inventory = 'inventory/prod';
       expect(await make({ inventory, limit: 'core 01' })).toMatch(/^invalid\/limit: .* may be one/);
@@ -341,7 +341,7 @@ for (const [name, config] of databases) {
       await configs.delete(pinned.id);
     });
 
-    it('a limit no launch takes stays on an older operation until it is changed (R6T2-6)', async () => {
+    it('a limit no launch takes stays on an older operation until it is changed (AFS-573)', async () => {
       const made = await configs.create(project.id, {
         name: 'Old limit',
         flowFile: 'ping.flow.yaml',
@@ -434,7 +434,7 @@ for (const [name, config] of databases) {
         targets: ['fw-edge-09'],
       });
 
-      // CR-C1: Ansible adds the hosts of the file, which nothing here reads.
+      // AFS-573: Ansible adds the hosts of the file, which nothing here reads.
       for (const at of ['@hosts.ini', 'fw-edge-01,@hosts.ini', 'fw-edge-01:@hosts.ini'])
         expect(await prepareLaunch(deps(), config as never, { limit: at }), at).toMatchObject({
           ok: false,
@@ -534,7 +534,7 @@ for (const [name, config] of databases) {
       const got = await prepareLaunch(deps(), saved, {});
       if (!got.ok) throw new Error(JSON.stringify(got.problems));
       expect(got.launch.inputs).toMatchObject({ on: false, num: 5, vlans: [{ id: 1 }] });
-      // R3T1-2: numbers JavaScript has not are kept as they were typed, and shown so.
+      // AFD-560: numbers JavaScript has not are kept as they were typed, and shown so.
       const id = '664280945037056789';
       const long = await prepareLaunch(deps(), saved, {
         inputs: { num: id, vlans: '[17.0, 3]' },
@@ -554,7 +554,7 @@ for (const [name, config] of databases) {
       ).rejects.toThrow(/send it as a text/);
     });
 
-    it('an input given empty reaches the run empty; one not given takes its start value (R1T2-8)', async () => {
+    it('an input given empty reaches the run empty; one not given takes its start value (AFD-560)', async () => {
       source.commit(
         {
           'empty.flow.yaml': fixture('hello.flow.yaml').replace(
@@ -589,7 +589,7 @@ for (const [name, config] of databases) {
         note: '',
         count: 4,
       });
-      // A number has no empty value: emptied, it runs with its default, as the form says (R2T2-6).
+      // A number has no empty value: emptied, it runs with its default, as the form says (AFS-571).
       expect(
         await inputs({ inputs: { backup_ip: '', servers: '', comment: '', count: '' } }),
       ).toEqual({
@@ -611,7 +611,7 @@ for (const [name, config] of databases) {
       ]);
     });
 
-    it('an emptied number or yes or no runs with its start value; a secret given empty is empty (R2T2-6, R2T2-7)', async () => {
+    it('an emptied number or yes or no runs with its start value; a secret given empty is empty (AFS-571)', async () => {
       source.commit(
         {
           'numbers.flow.yaml': fixture('hello.flow.yaml').replace(
@@ -645,7 +645,7 @@ for (const [name, config] of databases) {
       });
     });
 
-    it('the plan reads the values the run gets, not a default that does not run (R2T2-4)', async () => {
+    it('the plan reads the values the run gets, not a default that does not run (AFS-573)', async () => {
       source.commit(
         {
           'own.ini': '[edge]\nfw-edge-01\nfw-edge-02\nfw-edge-05\n\n[edge:vars]\nn=5\n',
@@ -864,7 +864,7 @@ for (const [name, config] of databases) {
       });
       expect(asList.statusCode).toBe(200);
       expect(asList.json().launch.targets).toEqual(['fw-edge-01', 'fw-edge-02']);
-      // R2T5-11: an inventory Ansible reads half of is said before a run, on a group too.
+      // AFS-569: an inventory Ansible reads half of is said before a run, on a group too.
       expect(ready.json().form.inventoryProblem).toBeUndefined();
       const op = await call('POST', list, {
         cookie: admin,
@@ -1091,7 +1091,7 @@ describe('a host list typed as JSON (AFS-191)', () => {
   });
   const read = (devices: string, inv: typeof inventory | (() => Promise<undefined>) = inventory) =>
     readHostLists(fields, { devices, note: '[x' }, inv);
-  it('says when the spaces round a text go (R3T1-7)', () => {
+  it('says when the spaces round a text go (AFD-564)', () => {
     const typed = { type: 'string', text: '' };
     expect(losesSpaces(typed, ' a ')).toBe(true);
     expect(parseInput('string', ' a ')).toEqual({ value: 'a' });
@@ -1117,7 +1117,7 @@ describe('a host list typed as JSON (AFS-191)', () => {
     for (const text of ['["sw-edge-01",', '[["a"]]', '["a, b"]', '[""]'])
       expect((await read(text)).problems[0]).toMatchObject({ field: 'devices' });
   });
-  it('a device whose name has a blank is never cut into other names (R1T2-1)', async () => {
+  it('a device whose name has a blank is never cut into other names (AFD-564)', async () => {
     const core = { devices: ['core 01'] };
     expect((await read('["core 01"]')).inputs).toEqual(core);
     expect((await read('["core 01"]', async () => undefined)).inputs).toEqual(core);
@@ -1130,7 +1130,7 @@ describe('a host list typed as JSON (AFS-191)', () => {
     expect((await read('["!odd"]')).problems[0]?.message).toMatch(/rename the device/);
     expect((await read('core:!web-01')).inputs).toEqual({ devices: ['core:!web-01'] });
   });
-  it('a limit of one name with a blank keeps it whole (R1T2-1)', async () => {
+  it('a limit of one name with a blank keeps it whole (AFD-564)', async () => {
     const inv = await inventory();
     expect(wholeLimit('core 01', inv)).toEqual({ limit: 'core 01,' });
     expect(wholeLimit('core 01', undefined)).toHaveProperty('error');
@@ -1162,7 +1162,7 @@ describe('a host list typed as JSON (AFS-191)', () => {
     });
     expect(asked).toEqual([['core 01,', 'web-01']]);
   });
-  it('the probe calls a group without hosts no unknown name (R4T2-1)', async () => {
+  it('the probe calls a group without hosts no unknown name (AFS-569)', async () => {
     const noHosts = new Set<string>();
     const client = namedTargets(
       {

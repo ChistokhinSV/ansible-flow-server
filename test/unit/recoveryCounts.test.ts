@@ -1,4 +1,4 @@
-// R4T7-5: a host whose rollback failed is not where it was before: counted apart from the ones
+// AFD-559: a host whose rollback failed is not where it was before: counted apart from the ones
 // rolled back, by a designer that does so and by one that does not, and its count lists it.
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import type { HostOutcome } from '@ansible-flow/core/run/outcome';

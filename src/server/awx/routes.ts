@@ -687,9 +687,9 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
                   `${item.name}: the schedule "${s.name}" had settings in AWX that are left out: ${s.leftSettings.join(', ')}`,
                 );
               try {
-                // CR-S6: a schedule has no limit here, and on the template's operation it would run
+                // AFS-569: a schedule has no limit here, and on the template's operation it would run
                 // on more hosts than AWX did. So it gets an operation that has its limit. The same
-                // for one AWX runs as a check (R6T1-4): the template's operation may be set to Real.
+                // for one AWX runs as a check (AFS-569): the template's operation may be set to Real.
                 const config =
                   (s.limit && s.limit !== item.limit) || s.check
                     ? await operation(

@@ -1,4 +1,4 @@
-// R3T2-1: files beside the inventories of a folder that are none (a README, a Makefile, a template).
+// AFS-569: files beside the inventories of a folder that are none (a README, a Makefile, a template).
 // Ansible tries to read each, says it cannot and goes on. A run passes over them, so the check
 // before the launch has to: the lists and the order are those of the run's own check
 // (runs/inventoryCheck.ts, `_is_other`). Change both together.

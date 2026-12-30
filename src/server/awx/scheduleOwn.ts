@@ -1,4 +1,4 @@
-// R6T1-4: what an AWX schedule sets for its runs beside its variables and its limit, and what an
+// AFS-569: what an AWX schedule sets for its runs beside its variables and its limit, and what an
 // import makes of it. Designers after 2.0.0-rc.10 read it (`ScheduleSource.own`); for the ones
 // before, it is read here from the same answer or file.
 import type { ScheduleSource } from '@ansible-flow/core/awx/schedules';

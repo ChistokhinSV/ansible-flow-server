@@ -1,4 +1,4 @@
-// R6T7-7: what still uses the name of a group or host that a change of an inventory takes away: the
+// AFS-569: what still uses the name of a group or host that a change of an inventory takes away: the
 // limits and start values of operations, their forms and scopes, and their schedules. Said, not
 // refused: names and what uses them are changed one after the other, in either order.
 import type { Kysely } from 'kysely';
@@ -122,7 +122,7 @@ export async function stillNamed(
     const at = { id: r.id, name: r.name, project: r.project_key, workspace: r.workspace_key };
     const pinned = !!r.commit_id;
     const op = (where: string) => ({ operation: at, where, ...(pinned ? { pinned } : {}) });
-    // R7W-2: its published form runs an older commit with these too: changed now, they would name
+    // AFS-569: its published form runs an older commit with these too: changed now, they would name
     // what that commit's inventory does not have.
     const kept = (where: string) => ({
       ...op(where),

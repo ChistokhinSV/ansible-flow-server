@@ -1,10 +1,10 @@
-// R5T8-2: a run start whose answer is lost (the connection broke, the server restarted) may have
+// AFS-575: a run start whose answer is lost (the connection broke, the server restarted) may have
 // started a run. Every start from the pages carries an Idempotency-Key (server/api/idempotency.ts):
 // it is sent again with the same key, and the server answers with the run it made, never a second
 // one. With no answer at all the page says that it does not know, and the key is kept: the next
 // press asks with it first, so a run that did start is shown before another is.
 //
-// R6T6-1: only while the person who asked for the run is on the page they asked on. Leaving it,
+// AFS-575: only while the person who asked for the run is on the page they asked on. Leaving it,
 // signing out or a closed dialog ends the sending, and it is said that it is not known whether the
 // run started. The key kept is that person's.
 import { type AskOptions, ask } from './confirm';

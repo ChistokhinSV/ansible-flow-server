@@ -141,7 +141,7 @@ afterAll(async () => {
 });
 
 describe('a wrapped playbook is held to the picked devices (AFS-422)', () => {
-  it('a prompt nobody can answer refuses the launch and names it (R1T2-9)', async () => {
+  it('a prompt nobody can answer refuses the launch and names it (AFD-560)', async () => {
     const id = await operationOf('snmp.yml');
     const refused = await call('POST', `/api/v2/operations/${id}/check`, {
       inputs: { devices: 'fw-01' },
@@ -175,7 +175,7 @@ describe('a wrapped playbook is held to the picked devices (AFS-422)', () => {
     expect(none.json().error).toBe('not_ready');
   });
 
-  it('words of a file beside the inventory never widen or narrow the limit (R3T2-1)', async () => {
+  it('words of a file beside the inventory never widen or narrow the limit (AFS-569)', async () => {
     const saved = await call('POST', `/api/v2/projects/${project.id}/files`, {
       changes: [
         { op: 'write', path: 'every.yml', text: '- hosts: all\n  tasks: [{ping: }]\n' },

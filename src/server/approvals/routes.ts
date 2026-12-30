@@ -248,7 +248,7 @@ export function registerApprovals(app: FastifyInstance, deps: ApprovalDeps): App
       const gates = await gatesOf(db, run.id);
       const where = { workspace: place.workspace, project: run.project, flowFile: run.flow.file };
       const changedBy = await named(run.changedBy);
-      // R4T6-5: by its name, empty when it is deleted since.
+      // AFS-571: by its name, empty when it is deleted since.
       const schedule = run.schedule
         ? ((
             await db

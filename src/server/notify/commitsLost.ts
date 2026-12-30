@@ -1,4 +1,4 @@
-// R6T7-3: a project's source no longer has commits it had: told to who may change the
+// AFS-568: a project's source no longer has commits it had: told to who may change the
 // workspace (they release what is held), and to an administrator who saved one of them; when none of them can be told, to the administrators.
 import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';

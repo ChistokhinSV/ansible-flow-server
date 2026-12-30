@@ -314,7 +314,7 @@ describe.skipIf(!image)('host sets of real stopped runs (AFS-256)', () => {
     ['all:!sw-edge-02:!sw-edge-04', undefined],
     ['sw-edge-01:sw-edge-03', 'all:!sw-edge-02'],
   ] as const)(
-    '%s with the limit %s runs through its approval, on the others (R6T5-1, R6T5-4)',
+    '%s with the limit %s runs through its approval, on the others (AFS-571)',
     async (devices, limit) => {
       const said = `${devices} limit ${limit}`;
       const { id: config } = await new LaunchConfigs(database.db, git).create(projectId, {

@@ -1,4 +1,4 @@
-// R6T7-7: the names a change of an inventory takes away, and what each is called after it.
+// AFS-569: the names a change of an inventory takes away, and what each is called after it.
 import type { InventoryModel } from '@ansible-flow/core/inventory/model';
 import type { InventoryChangeOp } from '@ansible-flow/core/inventory/plan';
 

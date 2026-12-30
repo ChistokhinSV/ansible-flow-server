@@ -207,7 +207,7 @@ export async function deleteWorkspace(db: Db, id: string): Promise<void> {
         'not_empty',
         'The workspace still has execution environments: delete them first',
       );
-    // R3T7-5: a secret is not deleted by the way: which ones there are is said.
+    // AFS-566: a secret is not deleted by the way: which ones there are is said.
     const credentials = await trx
       .selectFrom('credential')
       .select('name')
@@ -586,7 +586,7 @@ export async function recordSync(
 }
 
 /**
- * R5T4-1: the commit the server's copy of a source is at, without a word on the source: it was not
+ * AFS-568: the commit the server's copy of a source is at, without a word on the source: it was not
  * asked. Only while the project still names that source and branch.
  */
 export async function recordCommit(db: Db, project: Project, commit: string): Promise<void> {

@@ -52,7 +52,7 @@ describe('what a run keeps at an approval', () => {
     expect(resumedCarry(flow('hello'), 'start', old).stop).toContain('after the approval');
   });
 
-  it('stops for data of set_stats with number keys that a later step reads (R4T1-1)', () => {
+  it('stops for data of set_stats with number keys that a later step reads (AFD-560)', () => {
     const carried = { vlans: { 10: 'a' }, afd_held: { ...nothing, changed: ['vlans'] } };
     expect(vetCarried(flow('{{ vlans[10] }}'), 'start', carried).stop).toMatch(
       /"Apply the change".*reads vlans.*keys that are numbers/,
@@ -61,7 +61,7 @@ describe('what a run keeps at an approval', () => {
     expect(vetCarried(undefined, 'start', carried).stop).toContain('vlans');
   });
 
-  it('a value kept as YAML too goes whole when a part of it is a secret (R4T1-1)', () => {
+  it('a value kept as YAML too goes whole when a part of it is a secret (AFD-560)', () => {
     const vars = {
       ports: { 443: 'https', 8443: 's3cret-word' },
       vlans: { 10: 'users' },

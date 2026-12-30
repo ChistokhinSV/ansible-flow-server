@@ -1,4 +1,4 @@
-// R6T6-2: what a text edit of an inventory changes is said whole: each value by name, a secret's
+// AFS-569: what a text edit of an inventory changes is said whole: each value by name, a secret's
 // value never, and what it undoes of a colleague's version first.
 import { describe, expect, it } from 'vitest';
 import { textLines } from '../../src/server/inventories/said';

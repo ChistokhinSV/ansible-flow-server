@@ -93,7 +93,7 @@ describe('archives', () => {
     expect(text(fromTar, 'flows/a.flow.yaml')).toBe('a');
   });
 
-  it('takes the zip of Windows PowerShell 5.1: folders with a backslash at the end (R3T6-6)', async () => {
+  it('takes the zip of Windows PowerShell 5.1: folders with a backslash at the end (AFS-568)', async () => {
     const bytes = zip({
       'net\\roles\\': '',
       'net\\roles\\ntp\\': '',
@@ -140,7 +140,7 @@ describe('archives', () => {
     );
   });
 
-  // R4T8-1: an error on the entry that nobody listens to ends the process: Vitest then fails the
+  // AFS-568: an error on the entry that nobody listens to ends the process: Vitest then fails the
   // run with an unhandled error, whatever the test itself says.
   it('refuses what is wrong in the middle of an entry, and goes on living', async () => {
     const entries = (...names: string[]) => names.map((name) => ({ name, text: 'some bytes\n' }));
@@ -373,7 +373,7 @@ describe('starting a hosted project over the API', () => {
     const refused = await call(omar, 'POST', url, zip({ '../x': 'x' }), 'application/zip');
     expect(refused.statusCode).toBe(400);
     expect(refused.json().message).toMatch(/outside the project/);
-    // R4T8-1: the same in a tar.gz, on both ways in, and the server answers after it.
+    // AFS-568: the same in a tar.gz, on both ways in, and the server answers after it.
     const hostile = await tarGz([{ name: '../escape.txt', text: 'x\n' }]);
     const out = await call(omar, 'POST', url, hostile, 'application/gzip');
     expect([out.statusCode, out.json().message]).toEqual([

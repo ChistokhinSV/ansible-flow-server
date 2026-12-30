@@ -761,7 +761,7 @@ function BuildStatus({
             (started <Time at={newest.startedAt} />)
           </>
         )}
-        . {/* R4T6-7: an image named only is there without a pull: a run pulls it too. */}
+        . {/* AFS-575: an image named only is there without a pull: a run pulls it too. */}
         {pull && !had
           ? 'A run that starts before it is done pulls the image itself.'
           : `Runs get ${env.current ? 'the previous image' : 'no image'} until it is done.`}
@@ -1097,7 +1097,7 @@ export function EnvironmentPage({
         <section className="panel danger-zone" aria-labelledby="delete">
           <h2 id="delete">Delete the environment</h2>
           <p className="muted">
-            {/* R4T6-7: an image somebody else made is only named here: it is not deleted. */}
+            {/* AFS-575: an image somebody else made is only named here: it is not deleted. */}
             {env.kind === 'image'
               ? 'Its settings and its pulls go with it; the image stays where it is.'
               : 'Its builds and their images go with it.'}

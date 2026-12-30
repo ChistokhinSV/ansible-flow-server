@@ -1,7 +1,7 @@
-// R1T6-2: two people save one form of settings. A save made on settings somebody else has changed
+// AFS-575: two people save one form of settings. A save made on settings somebody else has changed
 // since is refused with what they are now, and changes nothing; one without `was` works as before;
 // two partial changes at the same moment are both kept.
-// R1T6-10: "Update to latest" says which fields the form loses.
+// AFS-575: "Update to latest" says which fields the form loses.
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -128,7 +128,7 @@ const FORM = {
 };
 const publication = async () => (await call('GET', op('/publication'))).body.publication;
 
-describe('a save made on settings changed since (R1T6-2)', () => {
+describe('a save made on settings changed since (AFS-575)', () => {
   it("an operation's form keeps the scope and Off somebody else set", async () => {
     const first = await call('PUT', op('/publication'), { ...FORM, was: { title: null } });
     expect(first.status, JSON.stringify(first.body)).toBe(200);
@@ -171,7 +171,7 @@ describe('a save made on settings changed since (R1T6-2)', () => {
     });
   });
 
-  it('R6T6-3: what is stored already is not refused; less than all of it is', async () => {
+  it('AFS-575: what is stored already is not refused; less than all of it is', async () => {
     const own = await made(`/projects/${project}/operations`, {
       name: 'Lost answer',
       flowFile: FILE,
@@ -358,7 +358,7 @@ describe('a save made on settings changed since (R1T6-2)', () => {
   });
 });
 
-describe('an object sent back as it was read (R2T4-4)', () => {
+describe('an object sent back as it was read (AFS-566)', () => {
   /** Read as a list and alone, sent back whole; then changed by another, which still refuses. */
   const roundTrip = async (
     read: { list?: string; one?: string; in?: string },
@@ -389,7 +389,7 @@ describe('an object sent back as it was read (R2T4-4)', () => {
       expect(was, at.url).toBeTruthy();
       const saved = await call(at.method ?? 'PATCH', at.url, { ...mine, was });
       expect(saved.status, `${at.url} ${JSON.stringify(saved.body)}`).toBeLessThan(300);
-      // R6T6-3: its answer was lost, and Save is pressed again: it is saved, not refused.
+      // AFS-575: its answer was lost, and Save is pressed again: it is saved, not refused.
       const again = await call(at.method ?? 'PATCH', at.url, { ...mine, was });
       expect(again.status, `${at.url} ${JSON.stringify(again.body)}`).toBeLessThan(300);
       const seen = await reading();
@@ -564,7 +564,7 @@ describe('an object sent back as it was read (R2T4-4)', () => {
   });
 });
 
-describe('an input renamed in the flow (R1T6-10)', () => {
+describe('an input renamed in the flow (AFS-575)', () => {
   it('the update says the field the form loses; after it the form says it is not there', async () => {
     const real = await made(op('/publication'), { ...FORM, mode: 'real', follow: false }, 'PUT');
     expect(real.commit).toMatch(/^[0-9a-f]{40}$/);

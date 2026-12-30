@@ -110,7 +110,7 @@ interface Saved {
   files: string[];
   lines: string[];
   unchanged?: boolean;
-  /** R6T7-6: the published operations that go on with an older commit. */
+  /** AFS-575: the published operations that go on with an older commit. */
   stillOn?: { name: string; commit: string }[];
 }
 
@@ -504,7 +504,7 @@ export function InventoryEditor({
   // The inventory as the change set would leave it, from the server.
   const [preview, setPreview] = useState<Preview>();
   const [refused, setRefused] = useState<string>();
-  // R6T6-9: the server did not answer: nothing is refused, so it is asked again by itself.
+  // AFS-575: the server did not answer: nothing is refused, so it is asked again by itself.
   const [unanswered, setUnanswered] = useState(false);
   const [previewTurn, setPreviewTurn] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: previewTurn asks for the same set again

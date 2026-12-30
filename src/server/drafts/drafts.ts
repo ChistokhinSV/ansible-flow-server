@@ -109,7 +109,7 @@ export interface SaveConflict {
   branch: string | null;
 }
 
-/** R3T5-6: a save whose merge would break the flow: refused, the draft stays as it is. */
+/** AFD-561: a save whose merge would break the flow: refused, the draft stays as it is. */
 const breaks = (errors: string[]) =>
   new DraftError(
     'refused',
@@ -1162,7 +1162,7 @@ export class Drafts {
     unchanged?: boolean;
     coAuthors?: string[];
     added?: string[];
-    /** R3T5-4: comments of the draft or the branch that found no place in the merged flow. */
+    /** AFD-561: comments of the draft or the branch that found no place in the merged flow. */
     leftOut?: string[];
   }> {
     const row = await this.row(id);
@@ -1222,7 +1222,7 @@ export class Drafts {
             ...newErrors(draft.text, headText, after),
             ...wiresLeftOut(base, draft.text, headText, after, merged.merge.conflicts),
           ];
-          // R3T5-6: no answer to the clashes makes a whole flow: nothing to ask.
+          // AFD-561: no answer to the clashes makes a whole flow: nothing to ask.
           if (open.length && !options.force) {
             const answers = (['ours', 'theirs'] as const).map((side) => {
               const all = Object.fromEntries(clashes.map((c) => [c.id, side]));
@@ -1251,7 +1251,7 @@ export class Drafts {
               clashes,
               draft.revision,
             );
-          // R3T5-4: only one side touched the file: that side, byte for byte.
+          // AFD-561: only one side touched the file: that side, byte for byte.
           text = headText === base ? draft.text : draft.text === base ? headText : merged.text;
           leftOut = commentsLeftOut(base, draft.text, headText, text);
           // A designer that does not say `lost` keeps only the draft's comments, which are mostly

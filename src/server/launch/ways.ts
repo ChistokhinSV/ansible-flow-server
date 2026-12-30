@@ -1,4 +1,4 @@
-// R3T2-5: what a value of the run can turn. The address of a device is one way to another device;
+// AFS-573: what a value of the run can turn. The address of a device is one way to another device;
 // the connection, the port and what else chooses how it is reached are others: behind a console
 // server another port is another device, and a connection of `local` is the controller. A fixed one
 // is the inventory's own choice and is nobody's business here; one built from an input, or from a
@@ -9,7 +9,7 @@ import { canBeFact, inFacts, type OpenNames, opened, writtenFact } from './sette
 
 /** The variables that choose the way to a device, besides its address (`ADDRESS` in wrapped.ts). */
 const WAYS = [
-  // Not `ansible_network_os` (R6T2-7): it says which driver talks to the device, not which that is.
+  // Not `ansible_network_os` (AFS-573): it says which driver talks to the device, not which that is.
   'ansible_connection',
   'ansible_(?:\\w+_)?(?:port|proxy)',
   'ansible_control_path(?:_dir)?',
@@ -34,7 +34,7 @@ export interface WaySet {
   at: string;
 }
 
-/** R4T2-2: a `group_by`: the groups it puts a device into, whose variables the device gets. */
+/** AFS-573: a `group_by`: the groups it puts a device into, whose variables the device gets. */
 export interface GroupBy {
   /** Its key and its parents, as written. */
   names: string[];
@@ -87,7 +87,7 @@ export function assign(to: Assigned | undefined, name: string, value?: unknown):
   else to.set(name, [text]);
 }
 
-/** R5T2-3: the name a fact kept for later (`cacheable`) is read by in `ansible_facts`. */
+/** AFS-573: the name a fact kept for later (`cacheable`) is read by in `ansible_facts`. */
 const KEPT = 'ansible_facts.';
 export const factName = (name: string) => KEPT + name.replace(/^ansible_/, '');
 
@@ -101,7 +101,7 @@ export const keepsFacts = (given: unknown): boolean => {
 };
 
 /**
- * R5T2-2: what `module_defaults` gives the tasks under it, by the module's short name; undefined:
+ * AFS-573: what `module_defaults` gives the tasks under it, by the module's short name; undefined:
  * only the run knows.
  */
 export function defaultsOf(given: unknown): [string, unknown][] | undefined {
@@ -197,7 +197,7 @@ function loopOf(code: string): { names: Set<string>; over: string; inside: strin
 
 /**
  * What the templates of a value read by name. A name a loop of the template itself gives is no
- * variable up to its end (R5T2-5); where that is not sure, every name counts.
+ * variable up to its end (AFS-573); where that is not sure, every name counts.
  */
 function namesRead(value: string): string[] {
   const all = codes(value);
@@ -355,7 +355,7 @@ function computed(code: string, statement: boolean): RegExp[] {
 
 /**
  * Lookups that only turn what they are given: the others read files, the controller or the network.
- * R7S-5: and `env`: the server and its credentials give a run its environment, no input is in it and
+ * AFS-573: and `env`: the server and its credentials give a run its environment, no input is in it and
  * no step changes it.
  */
 const INSIDE =
@@ -370,7 +370,7 @@ const OUTSIDE_NAMED = new RegExp(
 );
 
 /**
- * R6T2-8: what a template reads that is neither the inventory nor the run's own: a step of the run
+ * AFS-573: what a template reads that is neither the inventory nor the run's own: a step of the run
  * may have written it before.
  */
 function outsideOf(code: string, statement: boolean): string | undefined {
@@ -426,7 +426,7 @@ export function turnedBy(
     results = undefined as Assigned | undefined,
     /** What is read outside the inventory counts too. */
     outside = false,
-    /** R7S-1: facts that a step can write on the device count too; `own`: only those surely so. */
+    /** AFS-573: facts that a step can write on the device count too; `own`: only those surely so. */
     facts = undefined as 'all' | 'own' | undefined,
     seen = new Set<string>(),
   } = {},

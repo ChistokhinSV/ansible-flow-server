@@ -1,4 +1,4 @@
-// R6T2-7: the values a name of a file can have before the run: `os/{{ net_os }}.yml` with a `net_os`
+// AFS-573: the values a name of a file can have before the run: `os/{{ net_os }}.yml` with a `net_os`
 // that the inventory, or the code itself, gives as plain text. Every value a device of the run may
 // have counts, whichever wins, so each file it can be is read. Undefined: only the run knows.
 import { groupHosts, type InventoryNames } from '../actions/store';
@@ -28,7 +28,7 @@ export interface NamedFile {
   values: string[];
   /** The folders Ansible itself names there, and the turns of its loop. */
   own: Own;
-  /** R7S-4: named by what a device is: `values` are all the files of the commit it can be. */
+  /** AFS-573: named by what a device is: `values` are all the files of the commit it can be. */
   facts?: true;
   /** What names it, and where, in words. */
   why: string;

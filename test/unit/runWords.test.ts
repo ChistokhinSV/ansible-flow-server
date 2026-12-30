@@ -54,7 +54,7 @@ describe('a run in words (AFS-147)', () => {
     );
   });
 
-  it('names only what the inventory does not have (R3T2-7)', () => {
+  it('names only what the inventory does not have (AFS-571)', () => {
     // A group that is there, with no hosts in it.
     expect(noHostWhy({ targets: ['spare'] })).toBe(
       'No host ran: spare has no hosts in the inventory',
@@ -68,7 +68,7 @@ describe('a run in words (AFS-147)', () => {
     ).toBe('No host ran: fw-02 is not in the inventory');
   });
 
-  it('a group without hosts is there, whatever held the run to it (R4T2-1)', () => {
+  it('a group without hosts is there, whatever held the run to it (AFS-569)', () => {
     const words = 'No host ran: spare has no hosts in the inventory hosts.yml';
     const run = { targets: ['edge', 'spare'], inventory: 'hosts.yml' };
     expect(noHostWhy({ ...run, limitHosts: ['spare'] })).toBe(words);
@@ -77,7 +77,7 @@ describe('a run in words (AFS-147)', () => {
     expect(noHostWhy({ ...run, limit: 'core' })).toMatch(/the limit core matched none/);
   });
 
-  it('a name that is gone is said once (R4T2-6)', () => {
+  it('a name that is gone is said once (AFS-566)', () => {
     const gone = ['edge'];
     expect(saysMissing(noHostWhy({ targets: ['edge'], skipped: gone }), gone)).toBe(true);
     expect(saysMissing(noHostWhy({ targets: ['edge', 'a'], skipped: gone }), gone)).toBe(true);
@@ -87,7 +87,7 @@ describe('a run in words (AFS-147)', () => {
     expect(saysMissing('1 of 2 hosts failed at edge', gone)).toBe(false);
   });
 
-  it('a run that ended before any task says no device is half-way (R3T2-8)', () => {
+  it('a run that ended before any task says no device is half-way (AFS-571)', () => {
     const lines = (...kinds: string[]) => kinds.map((k) => JSON.stringify({ event: k })).join('\n');
     expect(beforeAnyTask(lines('start', 'play'), 4)).toBe(true);
     expect(beforeAnyTask(lines('start', 'play', 'host'), 4)).toBe(false);
@@ -97,7 +97,7 @@ describe('a run in words (AFS-147)', () => {
     expect(beforeAnyTask('', 4)).toBe(false);
   });
 
-  it('names the controller beside the devices, and does not count it (R2T2-3)', () => {
+  it('names the controller beside the devices, and does not count it (AFS-571)', () => {
     const note = { id: 'n9', title: 'Note', settings: { inventory_target: 'localhost' } };
     const failed = view({
       hosts: ['fw-01', 'fw-02', 'localhost'],
@@ -113,7 +113,7 @@ describe('a run in words (AFS-147)', () => {
     expect(failedWhy(alone as RunView, [...nodes, note], undefined)).toBe(
       'The controller (localhost) failed at Note',
     );
-    // R5T5-4: as a play of an imported playbook, which it goes through itself.
+    // AFS-571: as a play of an imported playbook, which it goes through itself.
     const settings = { inventory_target: 'localhost', target_mode: 'play' };
     const play = {
       id: 'n8',
@@ -137,7 +137,7 @@ describe('a run in words (AFS-147)', () => {
     expect(failedWhy(local, [note], undefined)).toMatch(/^1 of 1 host failed/);
   });
 
-  it('says a failed task in words, not its whole result (R2T2-12)', () => {
+  it('says a failed task in words, not its whole result (AFS-571)', () => {
     expect(
       exitWords(
         2,
@@ -187,7 +187,7 @@ describe('a run in words (AFS-147)', () => {
     );
   });
 
-  it('names the step whose own target failed (R1T2-5)', () => {
+  it('names the step whose own target failed (AFD-559)', () => {
     const v = view({
       hosts: ['fw-01', 'sw-edge-01'],
       problems: { n1: { 'sw-edge-01': { task: 'drain', status: 'failed' } } } as never,

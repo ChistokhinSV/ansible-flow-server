@@ -55,7 +55,7 @@ function SmtpForm({
   const [password, setPassword] = useState('');
   const [from, setFrom] = useState(smtp?.from ?? '');
   const securityId = useId();
-  // R2T4-7: the password was given for one mail server: another asks for it again.
+  // AFS-574: the password was given for one mail server: another asks for it again.
   const moved =
     !!smtp?.hasPassword &&
     !sameServer(
@@ -359,7 +359,7 @@ function DeliveryLog({
                           ? d.channel
                           : `${d.channel}: ${d.target}`}
                     </div>
-                    {/* R4T6-1: told in place of others: why. */}
+                    {/* AFS-572: told in place of others: why. */}
                     {d.why && <div className="muted">{d.why}</div>}
                   </td>
                   <td>

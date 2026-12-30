@@ -1,4 +1,4 @@
-// R5T7-6: every save leaves some small files in its project's repository for good. Now and then a
+// AFS-568: every save leaves some small files in its project's repository for good. Now and then a
 // repository that has many is packed: what its branches need goes into one pack, and only then do
 // the small files that are in it go. Nothing else is ever removed (no clean-up of what no branch
 // names: a run, a draft or a save of this moment may), so whoever reads or writes the repository
