@@ -485,8 +485,9 @@ describe('links to actions on SQLite', () => {
         .where('id', '=', id)
         .execute();
       notifier.runEnded(id);
+      // One after the other: messages of the same moment go out in any order.
+      await notifier.idle();
     }
-    await notifier.idle();
     expect(zabbix.got.map((g) => g.body.params)).toEqual([
       expect.objectContaining({
         eventids: ['2048'],
