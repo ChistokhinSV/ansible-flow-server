@@ -5,7 +5,7 @@
 // the configuration.
 
 import type { InventoryChangeOp } from '@ansible-flow/core/inventory/plan';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type {
   InventoryPlanned,
   InventoryRead,
@@ -13,10 +13,12 @@ import type {
   WorkspaceInventory,
 } from '../server/inventories/store';
 import type { FileDiff } from '../server/inventory/inventory';
-import { api, apiCall } from './api';
+import type { StillNamed as Still } from '../server/inventory/stillNamedTypes';
+import { ApiError, api, apiCall, create } from './api';
 import { ask } from './confirm';
-import { type BindableCredential, InventoryEditor, vaultsOf } from './inventory';
-import { Link, navigate } from './router';
+import { type BindableCredential, Diff, InventoryEditor, vaultsOf } from './inventory';
+import { Link, navigate, useUnsaved } from './router';
+import { StillNamed } from './stillNamed';
 import {
   Breadcrumb,
   Field,
@@ -28,13 +30,19 @@ import {
   Scroll,
   Tabs,
   Time,
+  useFocusLanding,
   useLoad,
   useRefresh,
   WorkspaceName,
 } from './ui';
 
 type Op = InventoryChangeOp;
-type Changed = { inventory: WorkspaceInventory; lines?: string[]; unchanged?: boolean };
+type Changed = {
+  inventory: WorkspaceInventory;
+  lines?: string[];
+  unchanged?: boolean;
+  stillNamed?: Still[];
+};
 const enc = encodeURIComponent;
 
 export const workspaceInventoryApi = {
@@ -43,7 +51,7 @@ export const workspaceInventoryApi = {
   create: (
     workspace: string,
     body: { name: string; description?: string; text?: string; kind?: 'static' | 'dynamic' },
-  ) => apiCall<WorkspaceInventory>('POST', `/workspaces/${enc(workspace)}/inventories`, body),
+  ) => create<WorkspaceInventory>(`/workspaces/${enc(workspace)}/inventories`, body),
   read: (id: string, host?: string) =>
     apiCall<InventoryRead & { mayChange: boolean }>(
       'GET',
@@ -68,13 +76,15 @@ export const workspaceInventoryApi = {
       outcome?: { ok: boolean; error?: string; changed?: boolean };
       reading?: boolean;
     }>('POST', `/inventories/${enc(id)}/read`),
-  preview: (id: string, body: { base: number; ops?: Op[]; text?: string }) =>
+  preview: (id: string, body: { base: number; ops?: Op[]; text?: string; begun?: number }) =>
     apiCall<InventoryPlanned>('POST', `/inventories/${enc(id)}/changes`, {
       ...body,
       preview: true,
     }),
-  save: (id: string, body: { base: number; ops?: Op[]; text?: string; note?: string }) =>
-    apiCall<Changed>('POST', `/inventories/${enc(id)}/changes`, body),
+  save: (
+    id: string,
+    body: { base: number; ops?: Op[]; text?: string; begun?: number; note?: string },
+  ) => apiCall<Changed>('POST', `/inventories/${enc(id)}/changes`, body),
   versions: (id: string) => apiCall<InventoryVersion[]>('GET', `/inventories/${enc(id)}/versions`),
   version: (id: string, version: number) =>
     apiCall<InventoryVersion & { text: string }>(
@@ -133,7 +143,7 @@ export function WorkspaceInventories({
       <div className="panel-head">
         <h2 id="inventories">Inventories</h2>
         {mayChange && !adding && (
-          <button type="button" onClick={() => setAdding(true)}>
+          <button type="button" className="primary" onClick={() => setAdding(true)}>
             Add inventory
           </button>
         )}
@@ -407,7 +417,7 @@ export function WorkspaceInventoryPage({
       )}
       {part === 'yaml' && (
         <YamlText
-          key={inv.version}
+          key={inv.id}
           inventory={inv}
           text={data.text}
           mayChange={data.mayChange}
@@ -433,39 +443,103 @@ function YamlText({
   mayChange: boolean;
   onSaved(): void;
 }) {
-  const [draft, setDraft] = useState(text);
+  /**
+   * What is typed, the version it was begun from and that version's text; undefined while nothing
+   * is typed. A version somebody else saves meanwhile leaves it as it is, and is said.
+   */
+  const [typed, setTyped] = useState<{
+    text: string;
+    base: number;
+    of: string;
+    /** The version it was typed from first: it has nothing of the ones after. */
+    begun: number;
+  }>();
+  /** The version saved here, shown until the page has read it. */
+  const [own, setOwn] = useState<{ text: string; version: number }>();
+  const newest =
+    own && own.version > inventory.version ? own : { text, version: inventory.version };
+  const draft = typed?.text ?? newest.text;
+  const base = typed?.base ?? newest.version;
+  const begun = typed?.begun ?? base;
   const [note, setNote] = useState('');
-  const [checked, setChecked] = useState<{ lines: string[]; files: FileDiff[] }>();
+  const [checked, setChecked] = useState<{ lines: string[]; files: FileDiff[]; still?: Still[] }>();
+  /** What the last save here changed, and what still uses a name it took away. */
+  const [saved, setSaved] = useState<{ version: number; lines: string[]; still?: Still[] }>();
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const changed = draft !== text;
+  const land = useFocusLanding();
+  const area = useRef<HTMLTextAreaElement>(null);
+  // AFS-575: what is typed is what is saved: a save whose answer was lost, most often.
+  const changed = !!typed && typed.text !== typed.of && typed.text !== newest.text;
+  const moved = changed && base < newest.version;
+  useUnsaved(changed || !!note.trim());
   const dynamic = !!inventory.dynamic;
+  // The newest version may be this very text, a secret typed in it hidden there: the server knows.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once for each version that comes
+  useEffect(() => {
+    if (!moved || !typed) return;
+    const { text: asked, base: from } = typed;
+    workspaceInventoryApi.preview(inventory.id, { base: from, text: asked }).then(
+      (p) => {
+        if (p.lines.length || p.base <= from) return;
+        setTyped((now) => (now?.text === asked && now.base === from ? undefined : now));
+        setSaved({ version: p.base, lines: [] });
+        setProblem(undefined);
+      },
+      // Another text is stored, or it is not known: the notice stays.
+      () => undefined,
+    );
+  }, [moved, newest.version]);
   const run = async (save: boolean) => {
     setBusy(true);
     setProblem(undefined);
+    setSaved(undefined);
     try {
       if (save) {
-        await workspaceInventoryApi.save(inventory.id, {
-          base: inventory.version,
+        const done = await workspaceInventoryApi.save(inventory.id, {
+          base,
           text: draft,
+          ...(begun < base ? { begun } : {}),
           ...(note.trim() ? { note: note.trim() } : {}),
         });
+        const version = done.inventory.version;
+        setOwn({ text: draft, version });
+        // What was typed while it was being saved is not in it: it goes on from the new version.
+        setTyped((now) =>
+          now && now.text !== draft
+            ? { text: now.text, base: version, of: draft, begun: version }
+            : undefined,
+        );
+        setSaved({
+          version,
+          lines: done.lines ?? [],
+          ...(done.stillNamed ? { still: done.stillNamed } : {}),
+        });
+        setNote((now) => (now === note ? '' : now));
+        setChecked(undefined);
         onSaved();
       } else {
         const p = await workspaceInventoryApi.preview(inventory.id, {
-          base: inventory.version,
+          base,
           text: draft,
+          ...(begun < base ? { begun } : {}),
         });
-        setChecked({ lines: p.lines, files: p.files });
+        setChecked({
+          lines: p.lines,
+          files: p.files,
+          ...(p.stillNamed ? { still: p.stillNamed } : {}),
+        });
       }
     } catch (e) {
       setChecked(undefined);
       setProblem(messageOf(e));
+      // Somebody else saved it: the page reads their version, and says so beside what is typed.
+      if (e instanceof ApiError && e.status === 409) onSaved();
     }
     setBusy(false);
   };
   return (
-    <section className="panel" aria-label="YAML">
+    <section className="panel inv-yaml" aria-label="YAML">
       <p className="muted small">
         {dynamic
           ? 'The configuration of its inventory plugin, or a script starting with "#!". Put tokens in the credentials it reads with, not here. A saved change is read again at once.'
@@ -477,18 +551,49 @@ function YamlText({
         {(props) => (
           <textarea
             {...props}
+            ref={area}
             className="mono inv-text"
             rows={20}
             spellCheck={false}
             readOnly={!mayChange}
             value={draft}
             onChange={(e) => {
-              setDraft(e.target.value);
+              const value = e.target.value;
+              setTyped((now) => ({
+                text: value,
+                base: now?.base ?? newest.version,
+                of: now?.of ?? newest.text,
+                begun: now?.begun ?? newest.version,
+              }));
               setChecked(undefined);
             }}
           />
         )}
       </Labelled>
+      {moved && (
+        <div className="notice warn" role="alert" data-newer-version>
+          <p>
+            Version {newest.version} was saved since you began from version {base}. What you typed
+            is still here and not saved. To keep both, copy what you need, take it back and type it
+            into the newest version. Saved over the newest version, your text undoes what it
+            changed: Check shows that first.
+          </p>
+          <p className="actions">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setTyped({ text: draft, base: newest.version, of: newest.text, begun });
+                setChecked(undefined);
+                setProblem(undefined);
+                land(() => area.current);
+              }}
+            >
+              Go on from version {newest.version} with my text
+            </button>
+          </p>
+        </div>
+      )}
       {mayChange && (
         <>
           <Field
@@ -499,19 +604,27 @@ function YamlText({
             onChange={(e) => setNote(e.target.value)}
           />
           <p className="actions">
-            <button type="button" disabled={!changed || busy} onClick={() => run(false)}>
+            <button type="button" disabled={!changed || moved || busy} onClick={() => run(false)}>
               Check
             </button>
             <button
               type="button"
               className="primary"
-              disabled={!changed || busy}
+              disabled={!changed || moved || busy}
               onClick={() => run(true)}
             >
               {busy ? 'Saving…' : 'Save as a new version'}
             </button>
             {changed && (
-              <button type="button" disabled={busy} onClick={() => setDraft(text)}>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setTyped(undefined);
+                  setChecked(undefined);
+                  setProblem(undefined);
+                }}
+              >
                 Take back
               </button>
             )}
@@ -523,6 +636,7 @@ function YamlText({
           {problem}
         </p>
       )}
+      <StillNamed names={saved ? saved.still : checked?.still} saved={!!saved} />
       {checked && (
         <div className="notice" role="status">
           {checked.lines.length ? (
@@ -537,6 +651,30 @@ function YamlText({
                 ? 'It names a plugin; whether it answers shows when it is read.'
                 : 'Ansible reads it; nothing it finds changes.'}
             </p>
+          )}
+          {checked.files.some((f) => f.lines.length > 0) && (
+            <details>
+              <summary>The changed lines</summary>
+              {checked.files.map((f) => (
+                <Diff key={f.path} diff={f} />
+              ))}
+            </details>
+          )}
+        </div>
+      )}
+      {saved && !checked && (
+        <div className="notice" role="status" data-saved-lines>
+          {saved.lines.length ? (
+            <>
+              <p>Saved as version {saved.version}:</p>
+              <ul>
+                {saved.lines.map((l) => (
+                  <li key={l}>{l}</li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <p>Version {saved.version} is what you typed: it is saved.</p>
           )}
         </div>
       )}
@@ -612,19 +750,21 @@ function Versions({
                   <td>
                     <Time at={v.at} />
                   </td>
-                  <td className="actions">
-                    <button
-                      type="button"
-                      aria-pressed={shown === v.version}
-                      onClick={() => setShown(shown === v.version ? undefined : v.version)}
-                    >
-                      {shown === v.version ? 'Hide' : 'Show'}
-                    </button>
-                    {mayChange && v.version !== inventory.version && (
-                      <button type="button" onClick={() => restore(v.version)}>
-                        Restore
+                  <td>
+                    <div className="actions">
+                      <button
+                        type="button"
+                        aria-pressed={shown === v.version}
+                        onClick={() => setShown(shown === v.version ? undefined : v.version)}
+                      >
+                        {shown === v.version ? 'Hide' : 'Show'}
                       </button>
-                    )}
+                      {mayChange && v.version !== inventory.version && (
+                        <button type="button" onClick={() => restore(v.version)}>
+                          Restore
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -697,7 +837,7 @@ function Reading({
     onChanged();
   };
   return (
-    <section className="panel" aria-label="Reading">
+    <section className="panel inv-reading" aria-label="Reading">
       <p role="status" className="inv-read">
         {d.reading ? (
           <>
@@ -775,7 +915,7 @@ function Reading({
               )}
             </Labelled>
           </div>
-          <fieldset className="choice">
+          <fieldset className="choices">
             <legend>Reads with</legend>
             {usable.data?.length === 0 && (
               <p className="muted small">

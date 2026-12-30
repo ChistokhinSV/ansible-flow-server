@@ -6,13 +6,18 @@
 // the index holds no secret value (the designer keeps none of a vaulted or secret-looking one, and
 // `withoutSecrets` takes out those it does not know).
 import type { InventoryFs } from '@ansible-flow/core/inventory/files';
-import { buildVarIndex, type VarIndex } from '@ansible-flow/core/inventory/varIndex';
+import type { VarIndex } from '@ansible-flow/core/inventory/varIndex';
+import { type NamedIndex, namesIndex } from '../inventory/ansibleNames';
 import { brokenLine, type HiddenAt, hiddenByAnchor } from '../inventory/mask';
+import { repoFs } from '../inventory/repoFs';
 import { secretInText, secretLooking } from '../inventory/secretNames';
 import type { Git, TreeEntry } from './git';
+import { treeReader } from './treeReader';
 
 /** A file larger than this is not read: variables files are small, and a big one is not one. */
 export const VARS_MAX_FILE_BYTES = 256 * 1024;
+/** An inventory is one file for a whole network at times: it is read as large as the Inventory tab reads it. */
+export const INDEX_MAX_FILE_BYTES = 1024 * 1024;
 /** Files read and milliseconds spent at most for one index (the designer's defaults). */
 export const VARS_MAX_FILES = 400;
 export const VARS_BUDGET_MS = 2000;
@@ -28,7 +33,12 @@ export interface VarsRequest {
 }
 
 /** The repository at `commit` as the designer's file interface, from git's tree of it. */
-export function gitFs(git: Git, project: string, commit: string, tree: TreeEntry[]): InventoryFs {
+export function gitFs(
+  git: Pick<Git, 'read'>,
+  project: string,
+  commit: string,
+  tree: TreeEntry[],
+): InventoryFs {
   const files = new Map<string, TreeEntry>();
   const dirs = new Set<string>(['']);
   for (const e of tree) {
@@ -72,7 +82,7 @@ export function gitFs(git: Git, project: string, commit: string, tree: TreeEntry
  * does not look inside a value (`creds: {password: …}`). A mapping cut in the middle may have lost
  * the name that would say so: it is taken out too.
  */
-export function withoutSecrets(index: VarIndex, hiddenAt?: HiddenAt): VarIndex {
+export function withoutSecrets<T extends VarIndex>(index: T, hiddenAt?: HiddenAt): T {
   const defs: VarIndex['defs'] = {};
   for (const [name, list] of Object.entries(index.defs)) {
     // AFS-505: a broken INI line is no variable, and its text may hold a secret.
@@ -98,7 +108,7 @@ export function withoutSecrets(index: VarIndex, hiddenAt?: HiddenAt): VarIndex {
 
 /** The index of a project's repository at a commit, built once per commit and request. */
 export class VarIndexes {
-  private readonly kept = new Map<string, Promise<VarIndex>>();
+  private readonly kept = new Map<string, Promise<NamedIndex>>();
 
   constructor(
     private readonly git: Git,
@@ -110,7 +120,7 @@ export class VarIndexes {
     return this.kept.size;
   }
 
-  index(project: string, commit: string, request: VarsRequest): Promise<VarIndex> {
+  index(project: string, commit: string, request: VarsRequest): Promise<NamedIndex> {
     const roles = [...new Set(request.roles ?? [])].sort();
     const files = [...new Set(request.files ?? [])].sort();
     const inventory = request.inventory?.trim() ?? '';
@@ -124,9 +134,14 @@ export class VarIndexes {
     }
     const built = (async () => {
       const tree = await this.git.tree(project, commit);
-      const fs = gitFs(this.git, project, commit, tree);
+      const read = treeReader(this.git, project, commit, tree);
+      const fs = repoFs(
+        tree.map((e) => [e.path, e] as const),
+        async (path) => (await read(path).catch(() => undefined))?.toString('utf8'),
+        INDEX_MAX_FILE_BYTES,
+      );
       const texts = new Map<string, string>();
-      const index = await buildVarIndex(
+      const index = await namesIndex(
         {
           ...fs,
           read: async (path) => {

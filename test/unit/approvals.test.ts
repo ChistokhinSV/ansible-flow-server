@@ -10,7 +10,7 @@ import { runsDir } from '@ansible-flow/node/run/pastRuns';
 import type { RunFlowHooks, RunFlowRequest } from '@ansible-flow/node/run/runFlow';
 import type { FastifyInstance } from 'fastify';
 import { sql } from 'kysely';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { createGrant } from '../../src/server/access/grants';
 import { buildApp } from '../../src/server/app';
 import {
@@ -23,6 +23,7 @@ import {
   resumeDecided,
   timeOutDue,
 } from '../../src/server/approvals/gates';
+import { notHere } from '../../src/server/approvals/notHere';
 import { comparedLines } from '../../src/server/approvals/types';
 import { listAudit } from '../../src/server/audit/store';
 import { createRunToken, createToken, listTokens } from '../../src/server/auth/tokens';
@@ -43,6 +44,7 @@ import { ProjectSync } from '../../src/server/projects/sync';
 import { cutOf } from '../../src/server/runs/cut';
 import { Executor, type ExecutorOptions } from '../../src/server/runs/executor';
 import { RunQueue } from '../../src/server/runs/queue';
+import { createCredential } from '../../src/server/secrets/credentials';
 import { seal } from '../../src/server/secrets/crypto';
 import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
 import { type TestRepo, testRepo } from './helpers/repo';
@@ -56,6 +58,8 @@ const root = mkdtempSync(join(tmpdir(), 'afs-approvals-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 const carried = { afd_hostsets: { flow_gate_waiting: ['fw-edge-01'] }, afd_gate_empty: false };
+/** What the start segment ends with, when a test says something else than `carried`. */
+let startsWith: Record<string, unknown> | undefined;
 const stats = (custom: Record<string, unknown>) =>
   `${JSON.stringify({ event: 'stats', hosts: {}, custom })}\n`;
 
@@ -153,7 +157,11 @@ afterAll(async () => {
 });
 
 /** Ansible: the start segment carries the hosts waiting at the gate; the others end. */
-function executor(dataDir: string, follow?: ExecutorOptions['follow']) {
+function executor(
+  dataDir: string,
+  follow?: ExecutorOptions['follow'],
+  options: Partial<ExecutorOptions> = {},
+) {
   return new Executor(
     {
       db: database.db,
@@ -172,6 +180,8 @@ function executor(dataDir: string, follow?: ExecutorOptions['follow']) {
       timeoutMs: 60_000,
       heartbeatMs: 30,
       pollMs: 20,
+      dbAgainMs: 20,
+      ...options,
       server: () => ({ url: 'https://afs.example.net', verifyTls: false }),
       ...(follow ? { follow } : {}),
       runner: async (request: RunFlowRequest, hooks: RunFlowHooks) => {
@@ -207,7 +217,7 @@ function executor(dataDir: string, follow?: ExecutorOptions['follow']) {
         }
         writeFileSync(
           join(dir, 'events.jsonl'),
-          request.playbook.endsWith('seg_start.yml') ? stats(carried) : stats({}),
+          request.playbook.endsWith('seg_start.yml') ? stats(startsWith ?? carried) : stats({}),
         );
         return {
           id: request.id,
@@ -238,7 +248,7 @@ async function launch(
     'Change',
   );
 }
-const until = async (check: () => Promise<boolean>, ms = 5000) => {
+const until = async (check: () => Promise<boolean>, ms = 20_000) => {
   const end = Date.now() + ms;
   while (Date.now() < end) {
     if (await check()) return;
@@ -330,34 +340,116 @@ describe('a run of a flow with an approval', () => {
     expect(await gatesOf(database.db, run.id)).toEqual([]);
   });
 
-  it('AFS-466: asks before Ansible starts whether the localhost it adds is a device, and says why it did not start', async () => {
-    const why =
-      'Not started: part of this run works on the controller, and the inventory has localhost as a host this run would reach';
-    let command = '';
-    let facts: Record<string, unknown> = {};
-    const ex = executor(join(root, 'data-guard'), (spec, _env, log) => {
-      command = spec.args.at(-1) ?? '';
-      const [dir] = readdirSync(join(root, 'data-guard'), { recursive: true })
-        .map(String)
-        .filter((f) => f.endsWith('limit_guard.json'));
-      facts = JSON.parse(readFileSync(join(root, 'data-guard', dir as string), 'utf8'));
-      log(why);
-      return {
-        exit: Promise.resolve(5),
-        terminate() {},
-        leave() {},
-        left: false,
-        notStarted: false,
-      };
+  it.each([
+    ['data-guard', 'fw-01', 'fw-01,localhost', undefined],
+    // AFS-571: a limit that leaves a device out keeps localhost in, and Ansible is asked whether it did.
+    ['data-guard-not', 'all:!sw-01', "'all,!sw-01,localhost'", 'all,!sw-01,localhost'],
+  ])(
+    'AFS-466: asks before Ansible starts whether the localhost it adds is a device, and says why it did not start (%s)',
+    async (folder, limit, given, keep) => {
+      const why =
+        'Not started: part of this run works on the controller, and the inventory has localhost as a host this run would reach';
+      let command = '';
+      let facts: Record<string, unknown> = {};
+      const ex = executor(join(root, folder), (spec, _env, log) => {
+        command = spec.args.at(-1) ?? '';
+        const [dir] = readdirSync(join(root, folder), { recursive: true })
+          .map(String)
+          .filter((f) => f.endsWith('limit_guard.json'));
+        facts = JSON.parse(readFileSync(join(root, folder, dir as string), 'utf8'));
+        log(why);
+        return {
+          exit: Promise.resolve(5),
+          terminate() {},
+          leave() {},
+          left: false,
+          notStarted: false,
+        };
+      });
+      const run = await launch(config, 'dana', { limit });
+      await ex.start();
+      await stateIs(run.id, 'failed');
+      await ex.stop();
+      expect(command).toMatch(/limit_guard\.py && ansible-playbook 'x' --limit /);
+      expect(command.split(' --limit ')[1]).toBe(given);
+      // The limit as it was given: what localhost lets in beyond it is what the check looks for.
+      expect(facts).toMatchObject({ limit, hosts: expect.arrayContaining(run.targets) });
+      expect(facts.keep).toBe(keep);
+      expect((await queue.get(run.id))?.error).toBe(why);
+    },
+  );
+  it('AFS-571: is refused at the check with a limit that cannot keep the controller in', async () => {
+    const c = (await new LaunchConfigs(database.db, git).get(config)) as NonNullable<
+      Awaited<ReturnType<LaunchConfigs['get']>>
+    >;
+    const check = (request: Parameters<typeof prepareLaunch>[2]) =>
+      prepareLaunch({ db: database.db, git, sync }, c, { mode: 'real', ...request });
+    const limit = 'all,!localhost';
+    expect(await check({ limit })).toMatchObject({
+      ok: false,
+      problems: [{ field: 'limit', message: expect.stringContaining('all,!localhost leaves out') }],
     });
-    const run = await launch(config, 'dana', { limit: 'fw-01' });
+    // A check asks for no approval, and chosen hosts of a run again take the limit's place.
+    for (const request of [
+      { limit, mode: 'check' },
+      { limit, heldToHosts: true },
+      { limit: 'all,!sw-01' },
+    ])
+      expect((await check(request as never)).ok, JSON.stringify(request)).toBe(true);
+  });
+
+  it('says which hosts did not get to it, where they fell out and why (AFS-571)', async () => {
+    const ex = executor(join(root, 'data-nothere'));
+    const run = await launch();
     await ex.start();
-    await stateIs(run.id, 'failed');
+    await stateIs(run.id, 'waiting');
     await ex.stop();
-    expect(command).toMatch(/limit_guard\.py && ansible-playbook 'x' --limit fw-01,localhost$/);
-    // The limit as it was given: what localhost lets in beyond it is what the check looks for.
-    expect(facts).toMatchObject({ limit: 'fw-01', hosts: expect.arrayContaining(run.targets) });
-    expect((await queue.get(run.id))?.error).toBe(why);
+    const CHECK = '01JCRBN0000000000000000002';
+    const view = (await queue.view(run.id)) as RunView;
+    await database.db
+      .updateTable('run')
+      .set({
+        limit_hosts_json: JSON.stringify(['fw-edge-01', 'fw-edge-02', 'fw-edge-03', 'fw-edge-04']),
+        view_json: JSON.stringify({
+          ...view,
+          summary: {
+            outcome: {},
+            failures: [{ host: 'fw-edge-03', node: CHECK, msg: 'The window is closed' }],
+            unreachable: [],
+            hosts: ['fw-edge-01', 'fw-edge-02', 'fw-edge-03'],
+            nodes: { [CHECK]: { ok_hosts: ['fw-edge-01'] } },
+            problems: {
+              [CHECK]: {
+                'fw-edge-02': { status: 'unreachable', msg: 'No route to host' },
+                'fw-edge-03': { status: 'failed', msg: 'The window is closed' },
+              },
+            },
+          },
+        }),
+      })
+      .where('id', '=', run.id)
+      .execute();
+    const [gate] = await gatesOf(database.db, run.id);
+    const absent = await notHere({ git, queue }, gate as never);
+    expect(absent?.map((h) => h.name).sort()).toEqual(['fw-edge-02', 'fw-edge-03', 'fw-edge-04']);
+    const of = (name: string) => absent?.find((h) => h.name === name);
+    expect(of('fw-edge-02')?.words).toBe('unreachable at Check the change window');
+    expect(of('fw-edge-02')?.reason).toContain('No route to host');
+    expect(of('fw-edge-03')).toEqual({
+      name: 'fw-edge-03',
+      words: 'failed at Check the change window',
+      reason: 'The window is closed',
+    });
+    expect(of('fw-edge-04')?.words).toBe('not reached');
+    // Reading it leaves the run's counts alone: it has not ended.
+    expect((await queue.get(run.id))?.counts).toBeUndefined();
+    // Over HTTP too, here on a server that cannot read the flow: named, and that it is not known why.
+    const [told] = (await call('omar', 'GET', `/api/v2/runs/${run.id}/approvals`)).json();
+    expect(told.notHere).toHaveLength(3);
+    expect(told.notHere[0].words).toBe('did not get here, and the run does not say why');
+    const [listed] = (await call('omar', 'GET', '/api/v2/approvals')).json();
+    expect(listed.gate.notHere).toHaveLength(3);
+    expect((await call('dana', 'POST', `/api/v2/runs/${run.id}/cancel`)).statusCode).toBe(202);
   });
 
   it('waits at it, holding no worker; the right person approves, and it goes on', async () => {
@@ -453,6 +545,38 @@ describe('a run of a flow with an approval', () => {
       mayDecide: false,
       gate: { status: 'approved', decidedBy: 'omar', comment: 'Window confirmed with the NOC' },
     });
+  });
+
+  it('asks nobody when a waiting device has a masked name: nothing runs on made-up devices (AFD-557)', async () => {
+    const masked = { ...carried, afd_hostsets: { flow_gate_waiting: ['********-edge-01'] } };
+    ran.length = 0;
+    const ex = executor(join(root, 'data-masked'));
+    await ex.start();
+    try {
+      startsWith = masked;
+      const run = await launch();
+      await stateIs(run.id, 'failed');
+      expect((await queue.get(run.id))?.error).toContain('before the approval');
+      expect(await gatesOf(database.db, run.id)).toEqual([]);
+      startsWith = undefined;
+      // One that opened with such a name, on a server before this check.
+      const old = await launch();
+      await stateIs(old.id, 'waiting');
+      await database.db
+        .updateTable('run_gate')
+        .set({ carried_json: JSON.stringify(masked) })
+        .where('run_id', '=', old.id)
+        .execute();
+      await call('omar', 'POST', `/api/v2/runs/${old.id}/approvals/${GATE}`, {
+        decision: 'approved',
+      });
+      await stateIs(old.id, 'failed');
+      expect((await queue.get(old.id))?.error).toContain('after the approval');
+      expect(ran.map((r) => segmentOf(r.playbook))).toEqual(['start', 'start']);
+    } finally {
+      startsWith = undefined;
+      await ex.stop();
+    }
   });
 
   it('refuses a rejection without a comment, names who may decide and people by name (AFS-146)', async () => {
@@ -562,6 +686,10 @@ describe('a run of a flow with an approval', () => {
 
   it('waits across a restart; a gate whose time ran out times out, through the timeout port', async () => {
     ran.length = 0;
+    // AFD-560: what the first part made, as Python writes it.
+    const raw = (JSON as unknown as { rawJSON(text: string): unknown }).rawJSON;
+    const facts = { version: raw('17.0'), id: raw('664280945037056789') };
+    startsWith = { ...carried, afd_carried: { 'fw-edge-01': facts } };
     const first = executor(join(root, 'data-2'));
     const run = await launch();
     await first.start();
@@ -580,12 +708,22 @@ describe('a run of a flow with an approval', () => {
     expect(await timeOutDue(database.db, queue)).toEqual([run.id]);
     await stateIs(run.id, 'succeeded');
     await second.stop();
+    startsWith = undefined;
     expect(ran.map((r) => segmentOf(r.playbook))).toEqual(['start', 'gate-rejected']);
     expect(ran[1]?.inputs.afd_gate_outcome).toBe('timeout');
+    expect(JSON.stringify(ran[1]?.inputs)).toContain('{"version":17.0,"id":664280945037056789}');
     expect(((await queue.view(run.id)) as RunView).approvals?.[GATE]).toMatchObject({
       status: 'timed out',
       by: 'the server',
     });
+    // AFS-570: as every other decision, in the audit log.
+    expect(
+      (await listAudit(database.db, { action: 'approval.time-out' })).entries.map((e) => [
+        e.object.id,
+        e.source,
+        e.detail,
+      ]),
+    ).toEqual([[run.id, 'server', { approval: 'Approve the change', decision: 'timed out' }]]);
   });
 
   it('AFS-470: a decision after the deadline is not taken: the gate times out', async () => {
@@ -1341,5 +1479,191 @@ describe('AFS-412: an earlier check compared with the run an approval is of', ()
       steps: [],
       ends: false,
     });
+  });
+});
+
+/** The database refuses this kind of write, in the words of one that is away, until `back`. */
+async function away(on: string, when = '1') {
+  await sql
+    .raw(
+      `create trigger away before ${on} when ${when} begin select raise(abort, 'database is locked'); end`,
+    )
+    .execute(database.db);
+  return async () => {
+    await sql`drop trigger if exists away`.execute(database.db);
+  };
+}
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+describe('a database that is away around an approval', () => {
+  afterEach(async () => void (await sql`drop trigger if exists away`.execute(database.db)));
+  const gatesAre = async (run: string) =>
+    (await gatesOf(database.db, run)).map((g) => ({ status: g.status, title: g.node.title }));
+  const dir = (name: string) => join(root, `away-${name}`);
+
+  it('opens the approval once it is back: the part that ran is neither failed nor run again (AFS-567)', async () => {
+    const run = await launch();
+    const ex = executor(dir('open'));
+    const back = await away('insert on run_gate');
+    ran.length = 0;
+    await ex.start();
+    try {
+      await until(async () => ran.length === 1);
+      await pause(200);
+      expect((await queue.get(run.id))?.state).toBe('running');
+      await back();
+      await stateIs(run.id, 'waiting');
+    } finally {
+      await ex.stop();
+    }
+    expect(ran.map((r) => segmentOf(r.playbook))).toEqual(['start']);
+    expect(await gatesAre(run.id)).toHaveLength(1);
+    const kept = (await queue.view(run.id)) as RunView;
+    expect(Object.values(kept.approvals ?? {}).map((a) => a.status)).toEqual(['waiting']);
+  });
+
+  it('opens one approval, and asks its people once, when the answer to it was lost (AFS-567)', async () => {
+    const run = await launch();
+    const asked: string[] = [];
+    const ex = executor(dir('answer'));
+    ex['deps'].approvalWaiting = (id) => void asked.push(id);
+    const { waitAt } = queue;
+    let calls = 0;
+    queue.waitAt = async (...args) => {
+      const done = await waitAt.apply(queue, args);
+      if (++calls === 1) throw new Error('Connection terminated unexpectedly');
+      return done;
+    };
+    await ex.start();
+    try {
+      await until(async () => asked.length > 0);
+    } finally {
+      queue.waitAt = waitAt;
+      await ex.stop();
+    }
+    expect(calls).toBe(2);
+    expect(asked).toEqual([run.id]);
+    expect(await gatesAre(run.id)).toHaveLength(1);
+    expect((await queue.get(run.id))?.state).toBe('waiting');
+  });
+
+  it('ends as stopped, asking nobody, when a stop came as it was away (AFS-567)', async () => {
+    const run = await launch();
+    const ex = executor(dir('stop'), undefined, { heartbeatMs: 60_000 });
+    const back = await away('insert on run_gate');
+    ran.length = 0;
+    await ex.start();
+    try {
+      await until(async () => ran.length === 1);
+      await pause(100);
+      expect((await call('dana', 'POST', `/api/v2/runs/${run.id}/cancel`)).statusCode).toBe(202);
+      await back();
+      await stateIs(run.id, 'cancelled');
+    } finally {
+      await ex.stop();
+    }
+    expect((await queue.get(run.id))?.error).toMatch(/^Stopped by dana/);
+    expect((await gatesAre(run.id)).map((g) => g.status)).not.toContain('waiting');
+    expect(ran).toHaveLength(1);
+  });
+
+  it('says what ran and what did not when the server stops as it waits for it (AFS-567)', async () => {
+    const run = await launch();
+    const ex = executor(dir('shutdown'));
+    const back = await away('insert on run_gate');
+    ran.length = 0;
+    await ex.start();
+    await until(async () => ran.length === 1);
+    await pause(100);
+    await ex.stop();
+    await back();
+    const after = await queue.get(run.id);
+    expect(after?.state).toBe('failed');
+    expect(after?.error).toMatch(
+      /^The server stopped before the approval .* could open: what ran before it stands/,
+    );
+    expect(await gatesAre(run.id)).toEqual([]);
+  });
+
+  const approved = async (name: string, options: Partial<ExecutorOptions> = {}) => {
+    const run = await launch();
+    const ex = executor(dir(name), undefined, options);
+    ran.length = 0;
+    await ex.start();
+    await stateIs(run.id, 'waiting');
+    return { run, ex };
+  };
+  const approve = async (run: string) => {
+    const said = await call('omar', 'POST', `/api/v2/runs/${run}/approvals/${GATE}`, {
+      decision: 'approved',
+    });
+    expect(said.statusCode).toBe(200);
+  };
+
+  it('goes on after the approval when it was away for a moment (AFS-567)', async () => {
+    const { run, ex } = await approved('goes-on');
+    const back = await away('insert on api_token', 'new.run_id is not null');
+    try {
+      await approve(run.id);
+      await until(async () => (await queue.get(run.id))?.state !== 'queued');
+      await pause(300);
+      expect((await queue.get(run.id))?.state).not.toBe('failed');
+      await back();
+      await stateIs(run.id, 'succeeded');
+    } finally {
+      await ex.stop();
+    }
+    expect(ran).toHaveLength(2);
+  });
+
+  it('never says that nothing ran when the part before the approval did (AFS-567)', async () => {
+    const { run, ex } = await approved('later', { prepareWaitMs: 60 });
+    const back = await away('insert on api_token', 'new.run_id is not null');
+    try {
+      await approve(run.id);
+      await stateIs(run.id, 'failed');
+    } finally {
+      await back();
+      await ex.stop();
+    }
+    const error = (await queue.get(run.id))?.error;
+    expect(error).not.toMatch(/nothing ran on any device/i);
+    expect(error).toMatch(/^Stopped before its next part: .*What the parts before it did stands/);
+    expect(ran).toHaveLength(1);
+  });
+
+  it('gives the part after the approval the image the part before ran in (AFS-571)', async () => {
+    const registry = await createCredential(database.db, key, project.workspace, {
+      name: 'team registry',
+      kind: 'registry',
+      fields: { host: 'registry.example.net', username: 'robot' },
+      secret: { password: 'pull-word' },
+    });
+    const before: (readonly string[])[] = [];
+    const run = await launch();
+    await database.db
+      .updateTable('run')
+      .set({ credentials_json: JSON.stringify([registry.id]) })
+      .where('id', '=', run.id)
+      .execute();
+    const ex = executor(dir('image'), undefined, {
+      pull: async (_e, _i, _s, _d, ranIn = []) => {
+        before.push(ranIn);
+        if (before.length === 2) throw new Error('Signing in failed: connection refused');
+        return { line: 'pulled', ids: ['a1', 'b2'] };
+      },
+    });
+    await ex.start();
+    try {
+      await stateIs(run.id, 'waiting');
+      await approve(run.id);
+      await stateIs(run.id, 'failed');
+    } finally {
+      await ex.stop();
+    }
+    expect(before).toEqual([[], ['a1', 'b2']]);
+    expect((await queue.get(run.id))?.error).toMatch(
+      /^Stopped before its next part: Signing in failed.*What the parts before it did stands/,
+    );
   });
 });

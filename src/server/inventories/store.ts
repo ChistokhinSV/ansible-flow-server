@@ -4,7 +4,7 @@
 // No secret-looking value leaves here: the model masks values, the text is masked as it reads
 // (inventory/mask.ts), and a text saved back gets the hidden values it still shows from the version
 // it was read from.
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { memoryFs } from '@ansible-flow/core/inventory/memoryFs';
 import type { InventoryModel } from '@ansible-flow/core/inventory/model';
 import { newInventoryText } from '@ansible-flow/core/inventory/origins';
@@ -12,6 +12,7 @@ import type { InventoryChangeOp } from '@ansible-flow/core/inventory/plan';
 import type { Kysely } from 'kysely';
 import { isAlias, parseDocument, visit } from 'yaml';
 import type { Schema, WorkspaceInventoryTable } from '../db/schema';
+import { type Gone, goneNames } from '../inventory/goneNames';
 import {
   type FileDiff,
   INVENTORY_MAX_FILE_BYTES,
@@ -19,11 +20,12 @@ import {
   modelOfFs,
 } from '../inventory/inventory';
 import { NotRestored, restoreHidden, shownText } from '../inventory/mask';
+import type { StillNamed } from '../inventory/stillNamedTypes';
 import { planWithVaulted } from '../inventory/vaulted';
 import { type Revealed, reveal } from '../secrets/credentials';
 import type { MasterKey } from '../secrets/masterKey';
 import type { SecretResolver } from '../secrets/providers/resolver';
-import { answerToRead, isAnswer, isOldAnswer } from './answer';
+import { answerToRead, answerToShow, isAnswer, isOldAnswer } from './answer';
 import {
   allNames,
   bindingsOf,
@@ -32,6 +34,7 @@ import {
   checkBindings,
   hostCredentials,
 } from './credentials';
+import { textLines } from './said';
 import { READ_KINDS, sourceFile, sourceProblem } from './source';
 
 /** The name a workspace inventory has in a run's folder and in what the pages show. */
@@ -129,6 +132,8 @@ export interface InventoryChange {
   base: number;
   ops?: InventoryChangeOp[];
   text?: string;
+  /** AFS-569: the version the text was typed from, when it goes over a newer one. */
+  begun?: number;
   note?: string;
 }
 
@@ -139,6 +144,9 @@ export interface InventoryPlanned {
   model: InventoryModel;
   /** The text after the change, masked. */
   text: string;
+  /** AFS-569: the names the change takes away; what still uses them (the route finds it). */
+  gone?: Gone[];
+  stillNamed?: StillNamed[];
 }
 
 export { shownText } from '../inventory/mask';
@@ -146,32 +154,44 @@ export { shownText } from '../inventory/mask';
 export const modelOfText = (text: string, host?: string) =>
   modelOfFs(inventoryFs(text), INVENTORY_FILE, host);
 
+/** Texts whose tree, and whose number of hosts and groups, are kept (the least recent goes). */
+const TREES_KEPT = 16;
+const COUNTS_KEPT = 1000;
+const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
+type Tree = Pick<InventoryRead, 'model' | 'hostVarsLeftOut'>;
+const trees = new Map<string, Promise<Tree>>();
+const counts = new Map<string, Promise<{ hosts: number; groups: number }>>();
+
+function kept<T>(of: Map<string, Promise<T>>, max: number, key: string, make: () => Promise<T>) {
+  const value = of.get(key) ?? make();
+  of.delete(key);
+  of.set(key, value);
+  value.catch(() => of.delete(key));
+  while (of.size > max) of.delete(of.keys().next().value as string);
+  return value;
+}
+
+/**
+ * AFS-569: a text's tree to be shown, read once: a list reads every inventory of the workspace, and
+ * thousands of hosts take a second each time. Kept by the text itself, so never an old one, and
+ * masked: no value it hides stays in memory for this. Not to be changed by who gets it.
+ */
+const treeOf = (text: string, host?: string): Promise<Tree> =>
+  kept(trees, TREES_KEPT, `${sha256(text)} ${host ?? ''}`, async () => {
+    const { model, hostVarsLeftOut } = await modelOfText(text, host);
+    return { model, hostVarsLeftOut };
+  });
+
+const countsOf = (text: string) =>
+  kept(counts, COUNTS_KEPT, sha256(text), async () => {
+    const { model } = await treeOf(text);
+    const groups = model.groups.filter((g) => g.name !== 'all' && g.name !== 'ungrouped').length;
+    return { hosts: model.hosts.length, groups };
+  });
+
 /** The text as the designer's code reads it: a dynamic inventory's answer without its marks. */
 export const inventoryFs = (text: string) =>
   memoryFs({ [INVENTORY_FILE]: isAnswer(text) ? answerToRead(text) : text });
-
-/** What a text edit changes, in the words of the ops: the hosts and groups added and removed. */
-async function textLines(before: string, after: string): Promise<string[]> {
-  const [was, now] = [(await modelOfText(before)).model, (await modelOfText(after)).model];
-  const lines: string[] = [];
-  const diff = (kind: string, a: string[], b: string[]) => {
-    const added = b.filter((n) => !a.includes(n));
-    const gone = a.filter((n) => !b.includes(n));
-    if (added.length) lines.push(`Add ${kind} ${added.join(', ')}.`);
-    if (gone.length) lines.push(`Remove ${kind} ${gone.join(', ')}.`);
-  };
-  diff(
-    'host',
-    was.hosts.map((h) => h.name),
-    now.hosts.map((h) => h.name),
-  );
-  diff(
-    'group',
-    was.groups.map((g) => g.name),
-    now.groups.map((g) => g.name),
-  );
-  return lines.length ? lines : ['Edit the text: variables or layout.'];
-}
 
 /**
  * AFS-486: a text saved back from the page: each hidden value it still shows is the one of the same
@@ -192,6 +212,10 @@ export interface DynamicSettings {
   credentials?: string[];
   everyMinutes?: number;
 }
+
+/** One file: a variable is written in it, never in host_vars/ or group_vars/. */
+const inOneFile = (ops: InventoryChangeOp[]) =>
+  ops.map((op) => (op.op === 'set_var' ? { ...op, where: 'inventory' as const } : op));
 
 export class WorkspaceInventories {
   constructor(
@@ -316,9 +340,7 @@ export class WorkspaceInventories {
         ...(this.reads?.isReading(row.id) ? { reading: true } : {}),
       };
     } else {
-      const { model } = await modelOfText(row.text);
-      hosts = model.hosts.length;
-      groups = model.groups.filter((g) => g.name !== 'all' && g.name !== 'ungrouped').length;
+      ({ hosts, groups } = await countsOf(row.text));
     }
     return {
       id: row.id,
@@ -372,8 +394,10 @@ export class WorkspaceInventories {
     const row = await this.row(id);
     // AFS-426: a dynamic one's hosts are its newest good answer; its text, the configuration.
     const tree =
-      row.kind === 'dynamic' ? ((await this.answer(row))?.text ?? 'all: {}\n') : row.text;
-    const { model, hostVarsLeftOut } = await modelOfText(tree, host);
+      row.kind === 'dynamic'
+        ? answerToShow((await this.answer(row))?.text ?? 'all: {}\n')
+        : row.text;
+    const { model, hostVarsLeftOut } = await treeOf(tree, host);
     return {
       inventory: await this.view(row),
       text: shownText(row.text),
@@ -460,7 +484,28 @@ export class WorkspaceInventories {
         'conflict',
         'The inventory was changed by someone else since: begin again from it',
       );
-    if (input.updatedAt !== undefined && input.updatedAt !== row.updated_at) throw stale();
+    if (input.updatedAt !== undefined && input.updatedAt !== row.updated_at) {
+      // AFS-575: all it sets is so already: its answer was lost, most often.
+      const is: [unknown, unknown][] = [
+        [input.name?.trim(), row.name],
+        [
+          input.description === undefined ? undefined : input.description?.trim() || null,
+          row.description,
+        ],
+        [
+          input.environment === undefined ? undefined : input.environment || null,
+          row.environment_id,
+        ],
+        [
+          input.credentials && JSON.stringify([...new Set(input.credentials)]),
+          row.credentials_json,
+        ],
+        [input.everyMinutes, row.every_minutes],
+      ];
+      if (is.every(([asked, stored]) => asked === undefined || asked === stored))
+        return this.view(row);
+      throw stale();
+    }
     const name = input.name !== undefined ? checkName(input.name) : row.name;
     const asked =
       input.environment !== undefined ||
@@ -527,11 +572,22 @@ export class WorkspaceInventories {
     row: WorkspaceInventoryTable,
     change: InventoryChange,
   ): Promise<InventoryPlanned & { next: string }> {
-    if (change.base !== row.version)
+    if (change.base !== row.version) {
+      // AFS-575: this very change is what is stored: most often it was saved and the answer lost.
+      if (await this.storedAlready(row, change))
+        return {
+          base: row.version,
+          lines: [],
+          files: [],
+          model: (await modelOfText(row.kind === 'dynamic' ? 'all: {}\n' : row.text)).model,
+          text: shownText(row.text),
+          next: row.text,
+        };
       throw new InventoryError(
         'conflict',
         `The inventory was saved by ${row.updated_by} since (version ${row.version}): begin again from it`,
       );
+    }
     let next: string;
     let lines: string[];
     if (row.kind === 'dynamic') {
@@ -551,7 +607,7 @@ export class WorkspaceInventories {
         files: [
           { path: sourceFile(next).file, lines: lineDiff(row.text, next, sourceFile(next).file) },
         ],
-        model: (await modelOfText(answer?.text ?? 'all: {}\n')).model,
+        model: (await modelOfText(answerToShow(answer?.text ?? 'all: {}\n'))).model,
         text: shownText(next),
         next,
       };
@@ -561,12 +617,9 @@ export class WorkspaceInventories {
         throw new InventoryError('invalid', 'Send the changes or the text, not both');
       next = restoreMasked(change.text, row.text);
       await checkText(next, this.db, row.workspace_id);
-      lines = next === row.text ? [] : await textLines(row.text, next);
+      lines = next === row.text ? [] : await this.said(row, next, change.begun);
     } else {
-      const ops = (change.ops ?? []).map((op) =>
-        // One file: a variable is written in it, never in host_vars/ or group_vars/.
-        op.op === 'set_var' ? { ...op, where: 'inventory' as const } : op,
-      );
+      const ops = inOneFile(change.ops ?? []);
       if (!ops.length) throw new InventoryError('invalid', 'There is nothing to save');
       const { data } = await modelOfText(row.text);
       const plan = planWithVaulted(data, ops);
@@ -581,9 +634,11 @@ export class WorkspaceInventories {
       lines = plan.lines;
     }
     const { model } = await modelOfText(next);
+    const gone = goneNames((await modelOfText(row.text)).model, model, change.ops);
     return {
       base: row.version,
       lines,
+      ...(gone.length ? { gone } : {}),
       files: [{ path: INVENTORY_FILE, lines: lineDiff(row.text, next, INVENTORY_FILE) }],
       model,
       text: shownText(next),
@@ -591,20 +646,64 @@ export class WorkspaceInventories {
     };
   }
 
+  /** Whether a change made on an older version leaves just what this version is. */
+  private async storedAlready(row: WorkspaceInventoryTable, change: InventoryChange) {
+    const old = await this.textAt(row.id, change.base);
+    if (old === undefined || (change.ops?.length && change.text !== undefined)) return false;
+    if (change.text !== undefined)
+      try {
+        // A value hidden in it is the one of the version it was typed from.
+        return restoreHidden(change.text, old) === row.text;
+      } catch {
+        return false;
+      }
+    if (!change.ops?.length || row.kind === 'dynamic') return false;
+    const plan = planWithVaulted((await modelOfText(old)).data, inOneFile(change.ops));
+    return (
+      !('error' in plan) && plan.writes.find((w) => w.path === INVENTORY_FILE)?.text === row.text
+    );
+  }
+
+  /** What a text saved over this version changes, what it undoes of others' versions first. */
+  private async said(row: WorkspaceInventoryTable, next: string, begun?: number) {
+    const read = async (text: string) => ({ text, model: (await treeOf(text)).model });
+    const over = begun !== undefined && begun < row.version;
+    const old = over ? await this.textAt(row.id, begun) : undefined;
+    const lines = textLines(
+      await read(row.text),
+      await read(next),
+      old === undefined ? undefined : { ...(await read(old)), version: begun as number },
+    );
+    if (over && old === undefined)
+      lines.unshift(
+        `Version ${begun} is not kept any more: what this undoes of the versions after it cannot be told from the rest.`,
+      );
+    return lines;
+  }
+
   async save(
     id: string,
     change: InventoryChange,
     by: string,
-  ): Promise<{ inventory: WorkspaceInventory; lines: string[]; unchanged?: boolean }> {
+  ): Promise<{
+    inventory: WorkspaceInventory;
+    lines: string[];
+    unchanged?: boolean;
+    gone?: Gone[];
+  }> {
     // AFS-487: one read of the row for the plan and for what the write guards on. Read again
     // after the plan, a save in between would be written over by text that does not have it.
     const row = await this.row(id);
     const planned = await this.planOn(row, change);
     if (planned.next === row.text)
       return { inventory: await this.view(row), lines: planned.lines, unchanged: true };
-    const note = change.note?.trim() || planned.lines.join(' ') || 'Edited.';
+    const note = change.note?.trim() || shortNote(planned.lines) || 'Edited.';
     await this.write(row, planned.next, note, by);
-    return { inventory: await this.get(id), lines: planned.lines };
+    return {
+      inventory: await this.get(id),
+      lines: planned.lines,
+      ...(planned.gone ? { gone: planned.gone } : {}),
+    };
   }
 
   /** A new version with an old version's text. */
@@ -697,6 +796,16 @@ export class WorkspaceInventories {
     });
     return view;
   }
+}
+
+/** The lines of a change as its version's note: whole lines, as long as a typed one may be. */
+function shortNote(lines: string[]): string {
+  let note = '';
+  for (const [i, line] of lines.entries()) {
+    if (note.length + line.length > 1900) return `${note} And ${lines.length - i} more changes.`;
+    note = note ? `${note} ${line}` : line;
+  }
+  return note;
 }
 
 function checkName(raw: string): string {

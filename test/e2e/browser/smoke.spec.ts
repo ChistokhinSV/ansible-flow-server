@@ -44,7 +44,8 @@ test('sign in, view a flow, launch it, approve it, see it in the history', async
   await andre.goto(`${base}/approvals`);
   const mine = andre.locator('li.decision').filter({ hasText: 'Approve the change' }).first();
   await mine.getByLabel('Comment').fill('Checked in the browser');
-  await mine.getByRole('button', { name: 'Approve' }).click();
+  await mine.getByRole('button', { name: /^Approve…/ }).click();
+  await andre.getByRole('dialog').getByRole('button', { name: 'Approve' }).click();
   await expect(mine).toBeHidden({ timeout: 30_000 });
 
   // Olga's page follows the run to its end, and the history has it.

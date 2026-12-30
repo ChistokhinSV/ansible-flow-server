@@ -1,9 +1,12 @@
 // One flow on the designer's canvas, and editing its draft together (AFS-76). AFS-85: a slim line
 // over the canvas leads to the flow's operations and its latest runs. AFS-265: a debug
 // run started from the canvas is debugged in place: the debug workbench opens around the canvas.
+
 import { Fragment, type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { devicesOnly } from '../server/runs/controller';
 import { atLeast, flowLevel, useProjectAccess } from './access';
+import { listWords, stillOnWords, unusedWords } from './afterSave';
 import { AnsiText } from './ansi';
 import {
   ApiError,
@@ -14,6 +17,7 @@ import {
   type LaunchConfig,
   type Run,
 } from './api';
+import { behindSince } from './behind';
 import { ask } from './confirm';
 import { useNarrow } from './debugger';
 import { AWAY_WORDS, allFit, changeWords, oldValueWords, subjectOf } from './draftWords';
@@ -45,6 +49,7 @@ import {
   verdictMark,
 } from './scenarios';
 import { StartFrom, type StartWhat } from './startFrom';
+import { useHere } from './startHold';
 import { stopsIn } from './stepBar';
 import type { ThemeChoice } from './theme';
 import {
@@ -301,16 +306,6 @@ export function FlowPage({
   };
   const stop = useRef(stopEditing);
   stop.current = stopEditing;
-  // AFS-136: another flow of the page (a copy just made): its forms close and the project is
-  // read again, for the commit that has it.
-  const lastFile = useRef(file);
-  useEffect(() => {
-    if (lastFile.current === file) return;
-    lastFile.current = file;
-    setFileAction(undefined);
-    setSaid(undefined);
-    reloadAll.current();
-  }, [file]);
   // AFS-75: the designer's frame says which commit it shows after an Update.
   const [shown, setShown] = useState<string>();
   // AFS-149: a new commit of the project is a new frame, at that commit.
@@ -451,11 +446,12 @@ export function FlowPage({
   const [scenariosOpen, setScenariosOpen] = useState(
     () => new URLSearchParams(window.location.search).get('scenarios') === '1',
   );
+  /** Bumped when the canvas asked for a check: the panel reads its list again. */
   const [scenarioTurn, setScenarioTurn] = useState(0);
   const scenarios = useLoad(
     async () =>
       project && commit && !at && exists ? api.scenarios(project.id, file, { commit }) : undefined,
-    [project?.id, file, commit, !!at, exists, scenarioTurn],
+    [project?.id, file, commit, !!at, exists],
   );
   // AFS-359 R1E4-3: a new commit (a save here, a push seen) is checked by the server a moment
   // later: its "not checked" is read again until the check shows, as while a check goes; the
@@ -510,6 +506,7 @@ export function FlowPage({
     }
     const done = await runCheck(project.id, file, commit);
     saidCheck(done);
+    scenarios.reload();
     setScenarioTurn((n) => n + 1);
   };
   useEffect(() => {
@@ -562,6 +559,7 @@ export function FlowPage({
   const viewerOf = editing && !at ? `${viewer}&tab=${encodeURIComponent(tab)}` : viewer || '';
   const canvas = useHeldCanvas({ key: frameKey, src: viewerOf }, !!editing && !at);
   // AFS-314: a slow server took seconds to open the draft with nothing said: Edit says it opens.
+  const onPage = useHere();
   const [opening, setOpening] = useState(false);
   const edit = async () => {
     if (!project || opening) return;
@@ -689,7 +687,7 @@ export function FlowPage({
   useEffect(() => {
     if (!waitsWhileEditing) return;
     setClock(Date.now());
-    const timer = setInterval(() => refusedNow() ?? setClock(Date.now()), 15_000);
+    const timer = setInterval(() => refusedNow() ?? behindSince() ?? setClock(Date.now()), 15_000);
     return () => clearInterval(timer);
   }, [waitsWhileEditing]);
   // AFS-287: a canvas loaded again while a debug run is in place here (after Stop editing, in
@@ -726,7 +724,13 @@ export function FlowPage({
   };
   // AFS-304: the Problems tab, as on the run's page: why hosts failed, at a failure pause too.
   const shownLines =
-    shownRun && fed.view ? hostLines(fed.view, shownRun.state, shownRun.decidedAgainst) : [];
+    shownRun && fed.view
+      ? hostLines(
+          devicesOnly(fed.view, shownRun.controllerSteps),
+          shownRun.state,
+          shownRun.decidedAgainst,
+        )
+      : [];
   const whys = shownLines.filter((l) => l.why);
   // AFS-284: the debug run's output follows its end, as on the run's page.
   const outputBox = useRef<HTMLPreElement>(null);
@@ -740,7 +744,7 @@ export function FlowPage({
   const restart =
     shownRun && !runGoing && mayStopShown
       ? () => {
-          void api.relaunchRun(shownRun.id).then(
+          void api.relaunchRun(shownRun.id, undefined, onPage()).then(
             (next) => {
               setStartedHere((had) => new Set([...had, next.id]));
               tellFrame(frame(), { type: 'afs-show-run', id: next.id });
@@ -752,7 +756,7 @@ export function FlowPage({
       : undefined;
   // AFS-152: a project not there (or not shared) is the same page as on the project's address.
   if (!found.loading && !project)
-    return <MissingProject workspace={workspace} project={key} error={found.error} />;
+    return <MissingProject workspace={workspace} project={key} state={found} />;
   return (
     <div className="flow-page">
       <div className="flow-head">
@@ -978,6 +982,8 @@ export function FlowPage({
                     <Link to={`/runs/${r.id}`}>
                       #{r.number} <RunWords state={shownState(r)} against={r.decidedAgainst} />
                     </Link>
+                    {/* AFS-575: a run of another branch ran another version of the flow, maybe. */}
+                    {r.ref && r.ref !== project?.gitRef ? ` on ${r.ref}` : ''}
                   </span>
                 ))}
               </span>
@@ -1388,9 +1394,7 @@ export function addActivity(list: Activity[], next: Activity): Activity[] {
   return [next, ...list].slice(0, 20);
 }
 
-/** AFS-186: "A", "A and B", "A, B and C". */
-const listWords = (names: string[]) =>
-  names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? '');
+export { stillOnWords };
 
 /** AFS-186: " with Mia Ortega as co-author", " with A and B as co-authors", or nothing. */
 export function coAuthorWords(names?: string[]): string {
@@ -1834,7 +1838,11 @@ export function DraftBar({
             {done.added?.length
               ? `, with the sample's ${done.added.length} file${done.added.length === 1 ? '' : 's'}`
               : ''}
-            {coAuthorWords(done.coAuthors)}.
+            {coAuthorWords(done.coAuthors)}.{stillOnWords(done.stillOn)}
+            {unusedWords(done.unusedValues)}
+            {done.leftOut?.length
+              ? ` Not in it, as what they stood at is gone or was replaced: the comment${done.leftOut.length === 1 ? '' : 's'} ${done.leftOut.join(' ; ')}`
+              : ''}
           </>
         ),
       );

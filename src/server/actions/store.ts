@@ -1,11 +1,14 @@
 // AFS-175: actions (ADR-0036). An operation marked as an action, the people and groups
 // who may run it, and what a value given for it means (the fill seam AFS-176's links use).
+
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { LaunchField } from '@ansible-flow/core/run/launch';
 import type { Kysely, Selectable } from 'kysely';
 import { type Access, atLeast } from '../access/grants';
 import { changedSettings, noteChanges } from '../approvals/shapers';
+import { laterThan, Moved } from '../changedSince';
 import type { Schema } from '../db/schema';
+import { hostNames, hostText, patternWords } from '../launch/hostNames';
 import type {
   Action,
   ActionField,
@@ -314,7 +317,7 @@ export function checkSettings(
           `The start value of ${label}: ${outside.slice(0, 60)} is not one of its choices`,
           'asked',
         );
-      start = picked.join(', ');
+      start = hostText(picked);
     }
     if (a.max !== undefined && a.max !== null) {
       if (field.type !== 'host_list')
@@ -368,6 +371,14 @@ export function checkSettings(
 function checkedScope(given: unknown) {
   const read = readScope(given);
   if ('error' in read) throw invalid(read.error, read.field);
+  // AFS-573: the controller is no device of a run, so nothing would ever be inside such a scope. One
+  // saved before stays what it is: read as none it would hold nothing.
+  const own = read.scope?.allow.find((a) => IMPLICIT.has(a));
+  if (own !== undefined && read.scope?.allow.every((a) => IMPLICIT.has(a)))
+    throw invalid(
+      `${own} is the controller, not a device: a scope of it alone would refuse every run. Name the groups or hosts it may run on, or leave the scope empty`,
+      'scope',
+    );
   return read.scope;
 }
 
@@ -394,14 +405,16 @@ export async function setAction(
   by: { id: string; login: string },
   /** AFS-436: the commit it runs from now on (null: its operation's); absent: as it was. */
   pin?: { commit: string | null; follow: boolean },
+  /** The publication these settings were made on (null: none): `Moved` when it is another by now. */
+  on?: Pick<Action, 'updatedAt'> | null,
 ): Promise<Action> {
-  const at = now();
   const had = await db
     .selectFrom('launch_config')
     .selectAll()
     .where('id', '=', config)
     .executeTakeFirst();
-  await db
+  const at = laterThan(had?.form_updated_at);
+  const done = await db
     .updateTable('launch_config')
     .set({
       form_title: settings.title,
@@ -422,7 +435,13 @@ export async function setAction(
       ...(had?.form_title == null ? { form_created_at: at } : {}),
     })
     .where('id', '=', config)
-    .execute();
+    .$if(on !== undefined, (q) =>
+      on?.updatedAt
+        ? q.where('form_updated_at', '=', on.updatedAt)
+        : q.where('form_updated_at', 'is', null),
+    )
+    .executeTakeFirst();
+  if (had && Number(done.numUpdatedRows) !== 1) throw new Moved();
   // AFS-493: what a signed link runs, changed by somebody: they do not approve it.
   const has = await db
     .selectFrom('launch_config')
@@ -885,11 +904,7 @@ export function mayRun(
   );
 }
 
-const names = (text: string) =>
-  text
-    .split(',')
-    .map((n) => n.trim())
-    .filter(Boolean);
+const names = hostNames;
 
 // --- the fill seam
 
@@ -917,7 +932,7 @@ export function actionFields(action: Action, fields: readonly LaunchField[]): Ac
           ...(a.choices?.length ? { choices: a.choices } : { hosts: true }),
           ...(a.group && !a.choices?.length ? { group: a.group } : {}),
           ...(a.max ? { max: a.max } : {}),
-          text: start.join(', '),
+          text: hostText(start),
         },
       ];
     }
@@ -956,7 +971,10 @@ export function fillAction(
   const texts: Record<string, string> = {};
   const missing: string[] = [];
   for (const f of fields) {
-    const value = (given[f.name] ?? f.text).trim();
+    const own = given[f.name] ?? f.text;
+    const text = own.trim();
+    // `[]` names no host, as an empty text does.
+    const value = f.type === 'host_list' && !names(text).length ? '' : text;
     if (value && f.choices?.length) {
       const picked = f.type === 'host_list' ? names(value) : [value];
       const outside = picked.find((p) => !f.choices?.includes(p));
@@ -967,7 +985,11 @@ export function fillAction(
         };
     }
     if (f.required && !value) missing.push(f.name);
-    texts[f.name] = value;
+    // Left as it started, empty: not given.
+    if (!value && !f.required && given[f.name] === undefined && !f.text.trim()) continue;
+    // AFS-571: a text of several lines is taken as it is, as every other launch takes it.
+    const whole = [undefined, 'string', 'any'].includes(f.type) && !f.choices?.length;
+    texts[f.name] = value && whole && own.includes('\n') ? own : value;
   }
   return { texts, missing };
 }
@@ -1001,10 +1023,21 @@ export interface InventoryNames {
   dynamic?: boolean;
   /** Not every file was read. */
   cut?: string;
+  /** Why Ansible reads none of the hosts of one of its files: the name of a host is a number. */
+  refused?: string;
+  /** The file and line at which Ansible stops reading it. */
+  stops?: string;
+  /** Why a part of it could not be read here, though a run reads it (`cut` is set then). */
+  unread?: string;
   /** Its variables' definitions, where they were read. */
   defs?: Record<
     string,
-    readonly { scope: { kind: string; host?: string }; value?: string; template?: string }[]
+    readonly {
+      /** `group`: whose it is; a group without a name: not told apart. */
+      scope: { kind: string; host?: string; group?: string };
+      value?: string;
+      template?: string;
+    }[]
   >;
 }
 
@@ -1026,13 +1059,43 @@ export function hostsOf(
   const patterns: string[] = [];
   for (const n of names(text)) {
     if (n === 'all') for (const h of inventory.hosts) hosts.add(h);
+    // A host and a group of one name: Ansible takes the host.
+    else if (inventory.hosts.includes(n)) hosts.add(n);
     else if (inventory.groups[n])
       for (const h of groupHosts(inventory.groups, n) ?? []) hosts.add(h);
-    else if (inventory.hosts.includes(n) || IMPLICIT.has(n)) hosts.add(n);
+    else if (IMPLICIT.has(n)) hosts.add(n);
     else if (PATTERN.test(n)) patterns.push(n);
     else unknown.push(n);
   }
   return { hosts: [...hosts].sort(), unknown, patterns };
+}
+
+/**
+ * The hosts a limit comes to, read as Ansible reads it; undefined: a part of it may be more than a
+ * name says (a pattern, `@file`, a name the inventory does not have, a group whose hosts only the
+ * run finds), so it narrows nothing here. `more`: names the run has besides (typed at launch).
+ */
+export function limitedHosts(
+  limit: string,
+  inventory: InventoryNames,
+  more: readonly string[] = [],
+): string[] | undefined {
+  const known = new Set([...inventory.hosts, ...IMPLICIT, ...more]);
+  const open = inventory.dynamic || inventory.cut;
+  const out = new Set<string>();
+  for (const n of known.has(limit.trim()) ? [limit.trim()] : patternWords(limit)) {
+    if (known.has(n)) {
+      out.add(n);
+      continue;
+    }
+    if (open || PATTERN.test(n) || !(n === 'all' || Object.hasOwn(inventory.groups, n)))
+      return undefined;
+    for (const h of n === 'all'
+      ? [...inventory.hosts, ...more]
+      : (groupHosts(inventory.groups, n) ?? []))
+      out.add(h);
+  }
+  return [...out].sort();
 }
 
 const hostWords = (n: number) => (n === 1 ? 'one host' : `${n} hosts`);
@@ -1052,11 +1115,15 @@ export function hostProblem(
   const unknown = got.unknown[0];
   // AFS-254: a choice is checked too: the inventory may not have it (or no longer).
   if (!inventory.dynamic && !inventory.cut && unknown !== undefined)
-    return at(`${unknown.slice(0, 60)} is not a host or group of the inventory`);
+    return at(
+      `${unknown.slice(0, 60)} is not a host or group of the inventory${inventory.stops ? ` (Ansible stops reading it at ${inventory.stops})` : ''}`,
+    );
   if (!field.max) return undefined;
   // AFS-215: a one-host input never takes a group, of whatever size: the person picks the host.
   if (field.max === 1) {
-    const group = names(text).find((n) => n === 'all' || inventory.groups[n]);
+    const group = names(text).find(
+      (n) => n === 'all' || (inventory.groups[n] && !inventory.hosts.includes(n)),
+    );
     if (group !== undefined) {
       const size = hostsOf(group, inventory).hosts.length;
       return {
@@ -1098,6 +1165,8 @@ export function outsideGroup(
   field: Pick<ActionField, 'name' | 'label' | 'group'>,
   text: string,
   hosts: readonly string[],
+  /** Why nobody knows here who is in the group. */
+  unread?: string,
 ): { field: string; message: string } | undefined {
   if (!field.group) return undefined;
   const outside = names(text).find((n) => n !== field.group && !hosts.includes(n));
@@ -1105,7 +1174,9 @@ export function outsideGroup(
     ? undefined
     : {
         field: field.name,
-        message: `${field.label}: ${outside.slice(0, 60)} is not in ${field.group}`,
+        message: unread
+          ? `${field.label}: whether ${outside.slice(0, 60)} is in ${field.group} cannot be checked. The inventory could not be read here: ${unread}`
+          : `${field.label}: ${outside.slice(0, 60)} is not in ${field.group}`,
       };
 }
 
@@ -1231,9 +1302,18 @@ export async function pinAction(
   commit: string,
   by: { id: string; login: string },
 ): Promise<void> {
+  const had = await db
+    .selectFrom('launch_config')
+    .select('form_updated_at')
+    .where('id', '=', config)
+    .executeTakeFirst();
   await db
     .updateTable('launch_config')
-    .set({ form_commit: commit, form_follow: 0, form_updated_at: now() })
+    .set({
+      form_commit: commit,
+      form_follow: 0,
+      form_updated_at: laterThan(had?.form_updated_at),
+    })
     .where('id', '=', config)
     .execute();
   await noteChanges(db, { kind: 'operation', id: config }, ['publication.form_commit'], by);

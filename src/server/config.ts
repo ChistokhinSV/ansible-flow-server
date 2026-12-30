@@ -149,6 +149,13 @@ export function withoutPassword(url: string): string {
   }
 }
 
+/**
+ * An address as it was given, for a message: without a user or password, and without a query,
+ * where a token may be. What is said of a refused address is shown, logged and kept.
+ */
+export const shownAddress = (address: string): string =>
+  address.replace(/^([a-z][a-z0-9+.-]*:\/*)?.*@/i, '$1***@').replace(/\?.*$/s, '?***');
+
 /** The settings from `env` (default: the process's environment); throws ConfigError. */
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
   const problems: string[] = [];
@@ -190,7 +197,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       publicUrl = u.toString().replace(/\/$/, '');
     } catch {
       problems.push(
-        `AFS_PUBLIC_URL is "${publicText}": use the address people open, like https://flows.example.net`,
+        `AFS_PUBLIC_URL is "${shownAddress(publicText)}": use the address people open, like https://flows.example.net`,
       );
     }
   }
@@ -219,8 +226,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   if (!['auto', 'docker', 'podman', 'off'].includes(engineText))
     problems.push(`AFS_CONTAINER_ENGINE is "${engineText}": use auto, docker, podman or off`);
   const eeImage = text('AFS_EE_IMAGE') ?? DEFAULT_EE_IMAGE;
-  if (!/^[A-Za-z0-9][\w.\-/:@]{0,299}$/.test(eeImage))
-    problems.push(`AFS_EE_IMAGE is "${eeImage}": not the name of a container image`);
+  // An @ is a digest's (@sha256:…): before a host it would be a registry's user and password.
+  if (!/^[A-Za-z0-9][\w.\-/:]{0,299}(@[a-z0-9]+:[0-9a-f]{32,})?$/.test(eeImage))
+    problems.push(`AFS_EE_IMAGE is "${shownAddress(eeImage)}": not the name of a container image`);
   const timeoutText = text('AFS_RUN_TIMEOUT_MINUTES') ?? '240';
   const runTimeoutMinutes = Number(timeoutText);
   if (!/^\d+$/.test(timeoutText) || runTimeoutMinutes < 1 || runTimeoutMinutes > 10_080)
@@ -244,8 +252,16 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   const buildTimeoutMinutes = keepOf('AFS_BUILD_TIMEOUT_MINUTES', 60, 24 * 60);
   const runStepTimeoutMinutes = keepOf('AFS_RUN_STEP_TIMEOUT_MINUTES', 60, 24 * 60);
   const galaxyUrl = (text('AFS_GALAXY_URL') ?? 'https://galaxy.ansible.com').replace(/\/+$/, '');
-  if (!/^https?:\/\/[^\s/]+/.test(galaxyUrl))
-    problems.push(`AFS_GALAXY_URL is "${galaxyUrl}": an http(s) address is needed`);
+  try {
+    const u = new URL(galaxyUrl);
+    if (!/^https?:\/\/[^\s/]+/i.test(galaxyUrl)) throw new Error('scheme');
+    if (u.username || u.password)
+      problems.push(
+        `AFS_GALAXY_URL is "${shownAddress(galaxyUrl)}": it holds a user or a password, which would be shown and logged; use the address without them`,
+      );
+  } catch {
+    problems.push(`AFS_GALAXY_URL is "${shownAddress(galaxyUrl)}": an http(s) address is needed`);
+  }
   const auditText = text('AFS_AUDIT_KEEP_DAYS') ?? '365';
   const auditKeepDays = Number(auditText);
   if (!/^\d+$/.test(auditText) || auditKeepDays > 36_500)
@@ -308,7 +324,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       runUrl = u.toString().replace(/\/$/, '');
     } catch {
       problems.push(
-        `AFS_RUN_URL is "${runText}": use the address runs reach the server at, like https://flows.example.net`,
+        `AFS_RUN_URL is "${shownAddress(runText)}": use the address runs reach the server at, like https://flows.example.net`,
       );
     }
   }

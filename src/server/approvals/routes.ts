@@ -10,6 +10,7 @@ import { type Access, accessOf } from '../access/grants';
 import { signedIn } from '../auth/guards';
 import { getUser } from '../auth/users';
 import type { Schema } from '../db/schema';
+import type { Git } from '../projects/git';
 import { getWorkspace } from '../projects/store';
 import type { RunHub } from '../runs/hub';
 import type { RunQueue } from '../runs/queue';
@@ -22,12 +23,15 @@ import {
   decidersOf,
   type Gate,
   gatesOf,
+  nobodyDecides,
   pastDeadline,
   timeOutGate,
+  timeOutSaid,
   whyNot,
 } from './gates';
+import { notHere } from './notHere';
 import type { LaunchedThrough } from './shapers';
-import { decidersWords, type RunChanger, type WaitingApproval } from './types';
+import { accessPageOf, decidersWords, type RunChanger, type WaitingApproval } from './types';
 
 export type { WaitingApproval };
 
@@ -36,6 +40,8 @@ const text = (max: number, min = 1) => ({ type: 'string', minLength: min, maxLen
 export interface ApprovalDeps {
   db: Kysely<Schema>;
   queue: RunQueue;
+  /** The flows, to say where the hosts that did not get to an approval ended. */
+  git?: Git;
   hub?: RunHub;
   /** AFS-29: told of each decision. */
   decided?: (run: string, gate: string) => void;
@@ -98,6 +104,7 @@ export function registerApprovals(app: FastifyInstance, deps: ApprovalDeps): App
   /** AFS-470: a decision that came after the deadline: the gate times out, and it is said so. */
   const tooLate = async (gate: Gate, number: number, reply: FastifyReply) => {
     if (await timeOutGate(queue, gate)) {
+      await timeOutSaid(db, gate);
       deps.hub?.publish(gate.run, { kind: 'state' });
       deps.decided?.(gate.run, gate.id);
     }
@@ -135,6 +142,7 @@ export function registerApprovals(app: FastifyInstance, deps: ApprovalDeps): App
     behind: { id: string; login: string }[],
     selfApprove: boolean,
     run: { id: string; config?: string | undefined; commit: string; createdAt: string },
+    admin: boolean,
   ): Promise<Gate> => {
     // AFS-431: the evidence kept when the gate opened, decided gates too: history shows what a
     // decision was made on.
@@ -143,7 +151,38 @@ export function registerApprovals(app: FastifyInstance, deps: ApprovalDeps): App
     const shown = { ...rest, ...(evidence ? { evidence } : {}) };
     if (gate.status !== 'waiting') return shown;
     const deciders = await decidersOf(db, gate, place, selfApprove ? [] : behind);
-    return { ...shown, deciders };
+    const barred = selfApprove ? [] : behind.map((b) => b.id);
+    const administrators = (
+      await db
+        .selectFrom('user_account')
+        .select(['id', 'login', 'name'])
+        .where('is_admin', '=', 1)
+        .where('disabled', '=', 0)
+        .execute()
+    ).some((a) => !barred.includes(a.id) && !deciders.includes(a.name || a.login));
+    // An approval is decided also when this cannot be read: then nothing is said of it.
+    const absent = await notHere(deps, gate).catch(() => undefined);
+    const nobody =
+      !deciders.length || !selfApprove
+        ? await nobodyDecides(db, gate.approvers, place, selfApprove ? [] : behind.map((b) => b.id))
+        : false;
+    const key =
+      nobody && admin
+        ? (
+            await db
+              .selectFrom('workspace')
+              .select('key')
+              .where('id', '=', place.workspace)
+              .executeTakeFirst()
+          )?.key
+        : undefined;
+    return {
+      ...shown,
+      ...(absent ? { notHere: absent } : {}),
+      deciders,
+      ...(administrators ? { administrators } : {}),
+      ...(nobody ? { nobodyDecides: key ? { accessPage: accessPageOf(key) } : {} } : {}),
+    };
   };
 
   /**
@@ -209,6 +248,16 @@ export function registerApprovals(app: FastifyInstance, deps: ApprovalDeps): App
       const gates = await gatesOf(db, run.id);
       const where = { workspace: place.workspace, project: run.project, flowFile: run.flow.file };
       const changedBy = await named(run.changedBy);
+      // AFS-571: by its name, empty when it is deleted since.
+      const schedule = run.schedule
+        ? ((
+            await db
+              .selectFrom('schedule')
+              .select('name')
+              .where('id', '=', run.schedule)
+              .executeTakeFirst()
+          )?.name ?? '')
+        : undefined;
       return Promise.all(
         gates.map(async (gate) => {
           const why = judge(who, gate, run, place);
@@ -224,9 +273,11 @@ export function registerApprovals(app: FastifyInstance, deps: ApprovalDeps): App
                 commit: run.commit,
                 createdAt: run.createdAt,
               },
+              who.user.admin,
             )),
             ...(changedBy ? { changedBy } : {}),
             ...(run.signedLink !== undefined ? { signedLink: run.signedLink } : {}),
+            ...(schedule !== undefined ? { schedule } : {}),
             mayDecide: !why,
             ...(why && gate.status === 'waiting' ? { why } : {}),
           };
@@ -384,8 +435,11 @@ export function registerApprovals(app: FastifyInstance, deps: ApprovalDeps): App
       .innerJoin('run', 'run.id', 'run_gate.run_id')
       .innerJoin('project', 'project.id', 'run.project_id')
       .innerJoin('workspace', 'workspace.id', 'project.workspace_id')
+      .leftJoin('schedule', 'schedule.id', 'run.schedule_id')
       .select([
         'run_gate.id as gate',
+        'run.schedule_id',
+        'schedule.name as schedule_name',
         'run.id as run',
         'run.number',
         'run.project_id',
@@ -463,6 +517,7 @@ export function registerApprovals(app: FastifyInstance, deps: ApprovalDeps): App
           commit: row.commit_id,
           createdAt: row.created_at,
         },
+        who.user.admin,
       );
       const requestedByName = launcherName.get(row.requested_by);
       const changedBy = await named(through.changedBy);
@@ -470,6 +525,7 @@ export function registerApprovals(app: FastifyInstance, deps: ApprovalDeps): App
         ...(requestedByName ? { requestedByName } : {}),
         ...(changedBy ? { changedBy } : {}),
         ...(through.signedLink !== undefined ? { signedLink: through.signedLink } : {}),
+        ...(row.schedule_id ? { schedule: row.schedule_name ?? '' } : {}),
       };
       // AFS-274: every approval names its workspace, decided ones too.
       const workspace = { key: row.workspace_key, name: row.workspace_name };

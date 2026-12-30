@@ -71,7 +71,11 @@ Pressing **Edit** on a flow's page opens a live draft shared by everyone editing
 - **Saving**: **Save** (`Ctrl+S`) commits the draft to the project's branch with you as author and
   every other contributor as `Co-authored-by`, bumping `flow.version` when logic changed. If the
   branch moved while the draft was open, the server merges non-overlapping changes automatically and
-  lets you choose between draft and branch values for any conflict.
+  lets you choose between draft and branch values for any conflict. Comments written on the branch
+  meanwhile stay; one whose step is gone is named after the save. A merge that would break the flow,
+  lose a wire (one of you grouped steps into a subflow, the other wired them) or leave a step reading
+  a name the other renamed, is refused: nothing is saved, the draft is kept, and the message says what
+  is wrong. A step tested on one side and changed on the other is implemented again.
 - **A flow deleted or renamed meanwhile**: its draft is kept. The flow's old address still offers
   **Open the draft**, and **Save** says what happened to the flow; **Put it back and save** makes the
   file again with the draft's edits. A renamed flow keeps its new file as it is, without the edits.

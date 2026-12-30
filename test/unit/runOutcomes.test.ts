@@ -7,8 +7,11 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { FlowDocument } from '@ansible-flow/core/flow/types';
+import { hostOutcomes } from '@ansible-flow/core/run/outcome';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
 import { withoutCodes } from '../../src/server/actions/progress';
 import { buildApp } from '../../src/server/app';
 import { createToken } from '../../src/server/auth/tokens';
@@ -183,6 +186,7 @@ describe('one line per host (AFS-213)', () => {
     outcome: 'failed' | 'succeeded' | 'cancelled' = 'failed',
     flow = { file: FILE, key: 'hello', name: 'Hello, Ansible', version: 1 },
     error = 'x',
+    plan?: { controllerSteps: true },
   ) => {
     const run = await queue.enqueue(
       {
@@ -200,6 +204,12 @@ describe('one line per host (AFS-213)', () => {
       { id: userId, login: 'dana' },
       'Hello',
     );
+    if (plan)
+      await db()
+        .updateTable('run')
+        .set({ plan_json: JSON.stringify(plan) })
+        .where('id', '=', run.id)
+        .execute();
     let job = await queue.claim('w');
     while (job && job.run.id !== run.id) {
       await queue.finish(job.run.id, job.token, 'failed');
@@ -420,8 +430,72 @@ describe('one line per host (AFS-213)', () => {
     const line = body.hosts.find((h) => h.name === 'sw-edge-02');
     expect(line).toMatchObject({ outcome: 'went well', notChecked: true, effect: 'unknown' });
     expect(outcomeWords(line as never)).toBe(
-      'sw-edge-02: not checked: its playbook tasks are skipped in a check run',
+      'sw-edge-02: not checked: a check run skips its tasks',
     );
+  });
+
+  it('a device a check looked at only in part is not said to be unchanged (AFD-559)', async () => {
+    const hosts = ['sw-edge-01', 'sw-edge-02'];
+    const run = await ended(
+      {
+        ...VIEW,
+        rc: 0,
+        mode: 'check',
+        partlyChecked: ['sw-edge-02'],
+        summary: {
+          ...VIEW.summary,
+          hosts,
+          nodes: { [HELLO]: { ok_hosts: hosts }, [DONE]: { in: hosts } },
+          outcome: {},
+          unreachable: [],
+          problems: {},
+          changed: {},
+        },
+      },
+      'succeeded',
+    );
+    const body = (await (await get(`/api/v2/runs/${run.id}/hosts`)).json()) as {
+      hosts: { name: string }[];
+    };
+    const line = (name: string) => body.hosts.find((h) => h.name === name);
+    expect(line('sw-edge-01')).toMatchObject({ outcome: 'not changed' });
+    expect(line('sw-edge-02')).toMatchObject({ outcome: 'went well', effect: 'unknown' });
+    expect(line('sw-edge-02')).not.toHaveProperty('notChecked');
+  });
+
+  it('says why a step on the controller failed, by the devices it failed for (AFS-571)', async () => {
+    const devices = ['sw-edge-01', 'sw-edge-02'];
+    const msg = 'ticket system says: change window is closed (S3CR3T-VALUE)';
+    const summary = {
+      ...VIEW.summary,
+      hosts: [...devices, 'localhost'],
+      nodes: { [PING]: { failed_hosts: devices }, [STOPPED]: { in: devices } },
+      outcome: Object.fromEntries(devices.map((d) => [d, 'Ended at Stopped'])),
+      unreachable: [],
+      changed: {},
+      timings: { [PING]: { start: 1, end: 2 } },
+      targetFailed: { [PING]: ['localhost'] },
+      problems: { [PING]: { localhost: { task: '[ping] Ping', status: 'failed', msg } } },
+    };
+    const run = await ended({ ...VIEW, summary }, 'failed', undefined, undefined, {
+      controllerSteps: true,
+    });
+    const body = (await (await get(`/api/v2/runs/${run.id}/hosts`)).json()) as {
+      hosts: { name: string; error?: string }[];
+      counts: { count: number }[];
+      total: number;
+    };
+    // The designer's own words, which its 2.0.0-rc.10 did not have yet.
+    const said = hostOutcomes(parse(LABELLED) as FlowDocument, summary as never, {
+      secrets: ['S3CR3T-VALUE'],
+    });
+    expect(body.hosts.map((h) => [h.name, h.error])).toEqual(
+      said.filter((o) => o.name !== 'localhost').map((o) => [o.name, o.error]),
+    );
+    expect(JSON.stringify(body)).not.toMatch(/"It failed on *"|S3CR3T-VALUE/);
+    // The controller is still no device of the run.
+    expect(body.total).toBe(2);
+    expect(body.counts.reduce((sum, c) => sum + c.count, 0)).toBe(2);
   });
 
   it.each([1, 19, 20, 21])(

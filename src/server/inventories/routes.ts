@@ -11,7 +11,10 @@ import { accessOf } from '../access/grants';
 import { recordOwnAudit } from '../audit/own';
 import { signedIn } from '../auth/guards';
 import type { Schema } from '../db/schema';
+import type { Gone } from '../inventory/goneNames';
 import { checkedOps, INVENTORY_MAX_OPS, opNames } from '../inventory/inventory';
+import { stillNamed } from '../inventory/stillNamed';
+import type { Git } from '../projects/git';
 import { getWorkspace } from '../projects/store';
 import type { InventoryReads } from './reader';
 import { type DynamicSettings, InventoryError, type WorkspaceInventories } from './store';
@@ -38,9 +41,14 @@ const textToRead = (text: string) =>
 
 export function registerWorkspaceInventories(
   app: FastifyInstance,
-  deps: { db: Kysely<Schema>; inventories: WorkspaceInventories; reads?: InventoryReads },
+  deps: {
+    db: Kysely<Schema>;
+    inventories: WorkspaceInventories;
+    reads?: InventoryReads;
+    git?: Git;
+  },
 ): void {
-  const { db, inventories, reads } = deps;
+  const { db, inventories, reads, git } = deps;
   const answering =
     <R extends FastifyRequest>(handler: (request: R, reply: FastifyReply) => Promise<unknown>) =>
     async (request: R, reply: FastifyReply) => {
@@ -198,7 +206,14 @@ export function registerWorkspaceInventories(
 
   app.post<
     P & {
-      Body: { base: number; ops?: unknown[]; text?: string; note?: string; preview?: boolean };
+      Body: {
+        base: number;
+        ops?: unknown[];
+        text?: string;
+        begun?: number;
+        note?: string;
+        preview?: boolean;
+      };
     }
   >(
     '/api/v1/inventories/:id/changes',
@@ -214,6 +229,7 @@ export function registerWorkspaceInventories(
             base: { type: 'integer', minimum: 1 },
             ops: { type: 'array', maxItems: INVENTORY_MAX_OPS, items: { type: 'object' } },
             text: text(1024 * 1024),
+            begun: { type: 'integer', minimum: 1 },
             note: text(2000),
             preview: { type: 'boolean' },
           },
@@ -234,13 +250,25 @@ export function registerWorkspaceInventories(
         base: body.base,
         ...(ops ? { ops } : {}),
         ...(body.text !== undefined ? { text: body.text } : {}),
+        ...(body.begun !== undefined ? { begun: body.begun } : {}),
         ...(body.note ? { note: body.note } : {}),
       };
+      // AFS-569: what still uses a name this change takes away. Never a reason to fail.
+      const still = async (gone?: Gone[]) => {
+        if (!gone || !git) return {};
+        const found = await stillNamed({ db, git }, { inventory: request.params.id }, gone).catch(
+          (e: unknown) => {
+            request.log.warn({ err: e }, 'What uses a name was not read');
+            return [];
+          },
+        );
+        return found.length ? { stillNamed: found } : {};
+      };
       if (body.preview) {
-        const { next: _full, ...planned } = await inventories.plan(request.params.id, change);
-        return planned;
+        const { next: _full, gone, ...planned } = await inventories.plan(request.params.id, change);
+        return { ...planned, ...(await still(gone)) };
       }
-      const saved = await inventories.save(request.params.id, change, me.login);
+      const { gone, ...saved } = await inventories.save(request.params.id, change, me.login);
       if (!saved.unchanged)
         await recordOwnAudit(db, request, {
           action: 'inventory.change',
@@ -254,7 +282,7 @@ export function registerWorkspaceInventories(
         { by: me.login, inventory: saved.inventory.name, version: saved.inventory.version },
         saved.unchanged ? 'Inventory unchanged' : 'Inventory changed',
       );
-      return reply.code(saved.unchanged ? 200 : 201).send(saved);
+      return reply.code(saved.unchanged ? 200 : 201).send({ ...saved, ...(await still(gone)) });
     }),
   );
 

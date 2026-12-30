@@ -6,6 +6,7 @@ import type { Kysely } from 'kysely';
 import type { Schema } from '../../db/schema';
 import { open, seal } from '../../secrets/crypto';
 import type { MasterKey } from '../../secrets/masterKey';
+import { sameServer, secretAgain } from '../../secrets/sameServer';
 import { forgetSource } from '../external';
 import type { Mapping, Provider, ProviderInput } from './types';
 
@@ -36,6 +37,7 @@ export function issuerProblem(issuer: string): string | undefined {
   } catch {
     return "The issuer is the provider's address, such as https://login.example.net/realms/net";
   }
+  if (url.username || url.password) return 'The issuer has no user or password in it';
   if (url.protocol === 'https:') return undefined;
   if (url.protocol === 'http:' && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(url.hostname))
     return undefined;
@@ -205,6 +207,13 @@ export async function updateProvider(
   if (!before) throw new ProviderError('not_found', 'No such provider');
   const problem = checked(input as ProviderInput, true);
   if (problem) throw new ProviderError('invalid', problem, fieldOf(problem));
+  if (
+    input.issuer !== undefined &&
+    input.clientSecret === undefined &&
+    before.hasSecret &&
+    !sameServer(before.issuer, input.issuer)
+  )
+    throw new ProviderError('invalid', secretAgain('client secret'), 'clientSecret');
   if (input.mappings) await knownGroups(db, input.mappings);
   await db.transaction().execute(async (trx) => {
     const set: Partial<Row> = { updated_at: now() };

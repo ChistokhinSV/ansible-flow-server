@@ -3,6 +3,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { refProblem } from '../server/projects/refName';
+import { sameServer } from '../server/secrets/sameServer';
 import {
   atLeast,
   launchesInProject,
@@ -11,6 +12,8 @@ import {
   WorkspaceAccess,
 } from './access';
 import {
+  ApiError,
+  answerLost,
   api,
   type Branch,
   type FlowChanges,
@@ -25,10 +28,11 @@ import { WorkspaceEnvironments } from './environments';
 import { FirstCheckPlaybooks } from './firstCheck';
 import { followKey, NewFlowForm } from './flowFiles';
 import { guide } from './guide';
-import { Missing, MissingProject } from './help';
+import { Missing, MissingProject, NotRead, notRead } from './help';
 import { ProjectHistory } from './history';
 import { LaunchConfigsSection } from './launch';
 import { LiveStream } from './liveStream';
+import { LostCommits, loseQuestion } from './lostCommits';
 import { Link, navigate } from './router';
 import { RunList, RunWords } from './runs';
 import {
@@ -68,7 +72,7 @@ export function Workspaces({ me }: { me: User }) {
         )}
       </PageHead>
       {adding && (
-        <section className="panel sheet" aria-label="Add workspace">
+        <section className="panel sheet short" aria-label="Add workspace">
           <Form
             open
             submit="Add"
@@ -444,15 +448,19 @@ export function Workspace({
     return (
       <>
         {crumbs}
-        <Missing
-          what={
-            <>
-              The workspace <code>{workspace}</code>
-            </>
-          }
-          back={{ to: '/workspaces', label: 'Back to Workspaces' }}
-          error={/^No such/.test(space.error) ? undefined : space.error}
-        />
+        {notRead(space.failure) ? (
+          <NotRead title={workspace} state={space} />
+        ) : (
+          <Missing
+            what={
+              <>
+                The workspace <code>{workspace}</code>
+              </>
+            }
+            back={{ to: '/workspaces', label: 'Back to Workspaces' }}
+            error={/^No such/.test(space.error) ? undefined : space.error}
+          />
+        )}
       </>
     );
   return (
@@ -474,7 +482,7 @@ export function Workspace({
       </PageHead>
       <Loading state={space.error ? space : projects} />
       {adding && tab === '' && (
-        <section className="panel sheet" aria-label="Add project">
+        <section className="panel sheet short" aria-label="Add project">
           <Form
             open
             submit="Add"
@@ -654,6 +662,7 @@ export function Workspace({
       )}
       {space.data && tab === '-/environments' && (
         <WorkspaceEnvironments
+          key={space.data.key}
           workspace={space.data.key}
           mayManage={space.data.level === 'admin' || space.data.level === 'rw'}
           admin={me.admin}
@@ -661,12 +670,18 @@ export function Workspace({
       )}
       {space.data && tab === '-/inventories' && (
         <WorkspaceInventories
+          key={space.data.key}
           workspace={space.data.key}
           mayChange={space.data.level === 'admin' || space.data.level === 'rw'}
         />
       )}
       {space.data && tab === '-/credentials' && (
-        <WorkspaceCredentials workspace={space.data.key} admin={manages} refsToo={me.admin} />
+        <WorkspaceCredentials
+          key={space.data.key}
+          workspace={space.data.key}
+          admin={manages}
+          refsToo={me.admin}
+        />
       )}
       {!me.admin && tab === '-/access' && (
         <p className="empty">
@@ -676,12 +691,15 @@ export function Workspace({
       {me.admin && space.data && tab === '-/access' && (
         <>
           <WorkspaceAccess
+            key={space.data.key}
             workspace={space.data.key}
+            onSwitched={space.reload}
             selfApprove={space.data.selfApprove}
             operatorsDebug={space.data.operatorsDebug}
             requireScenarios={space.data.requireScenarios}
           />
           <DeleteSection
+            key={`d-${space.data.key}`}
             what="workspace"
             name={space.data.name}
             keyword={space.data.key}
@@ -1015,15 +1033,46 @@ function SourceRefusal() {
 }
 
 /** AFS-140: the address of an external project's source, changed by administrators. */
-function SourceAddress({ project, onSaved }: { project: Project; onSaved(): void }) {
+function SourceAddress({
+  project,
+  workspace,
+  onSaved,
+}: {
+  project: Project;
+  workspace: string;
+  onSaved(): void;
+}) {
   const [url, setUrl] = useState(project.gitUrl ?? '');
+  const [credential, setCredential] = useState('');
+  // A credential stays with its server: another one takes another, in the same change.
+  const elsewhere =
+    !!project.gitCredential &&
+    https(url) &&
+    https(project.gitUrl) &&
+    !sameServer(project.gitUrl, url);
   return (
     <Form
       quiet
       submit="Change the address and look"
       onSubmit={async () => {
         if (url.trim() === project.gitUrl) refuse('gitUrl', 'This is the address already.');
-        await api.changeProject(project.id, { gitUrl: url.trim() });
+        const change = {
+          gitUrl: url.trim(),
+          ...(elsewhere ? { gitCredential: credential || null } : {}),
+        };
+        try {
+          await api.changeProject(project.id, change);
+        } catch (e) {
+          if (!(e instanceof ApiError) || e.code !== 'commits_lost' || !e.details.lost) throw e;
+          if (
+            !(await ask(loseQuestion(e.details.lost), {
+              yes: 'Change the address all the same',
+              danger: true,
+            }))
+          )
+            return;
+          await api.changeProject(project.id, { ...change, acceptLostCommits: true });
+        }
         onSaved();
       }}
     >
@@ -1036,6 +1085,20 @@ function SourceAddress({ project, onSaved }: { project: Project; onSaved(): void
         spellCheck={false}
         hint="https://, ssh:// or git@host:path. The project's commit is read again from it."
       />
+      {elsewhere && (
+        <>
+          <p className="notice" role="status">
+            This is another server: the credential the project has is not sent there by itself.
+            Choose what it signs in with there.
+          </p>
+          <GitCredentialChoice
+            ssh={false}
+            workspace={workspace}
+            value={credential}
+            onChange={setCredential}
+          />
+        </>
+      )}
     </Form>
   );
 }
@@ -1291,6 +1354,7 @@ function BranchesPanel({
       done(`${b.name} is now the project's branch: runs that follow the project use its commits.`);
     } catch (e) {
       setError(messageOf(e));
+      if (answerLost(e)) onChanged();
     }
   };
   return (
@@ -1299,7 +1363,7 @@ function BranchesPanel({
       <div className="section-head">
         <h2 id="branches">Branches</h2>
         {mayChange && branches.length > 0 && !adding && (
-          <button type="button" ref={newBranch} onClick={() => setAdding(true)}>
+          <button type="button" className="primary" ref={newBranch} onClick={() => setAdding(true)}>
             New branch
           </button>
         )}
@@ -1583,6 +1647,7 @@ export function ProjectPage({
   );
   // AFS-109: the New flow form, open or not.
   const [newFlow, setNewFlow] = useState(false);
+  const [libraryError, setLibraryError] = useState<string>();
   const project = found.data;
   // AFS-206: a workspace's tab typed without its `-` (/w/network/access) goes to the tab, when no
   // project has that key.
@@ -1608,6 +1673,10 @@ export function ProjectPage({
   const pushes = useLoad(
     async () => (id && repository ? api.pushes(id) : []),
     [id, project?.commit, repository],
+  );
+  const lost = useLoad(
+    async () => (id && repository ? api.lostCommits(id) : []),
+    [id, project?.commit, project?.sync.at, repository],
   );
   const runs = useLoad(async () => (id ? api.runs({ project: id, limit: RUNS_SHOWN }) : []), [id]);
   const flows = useLoad(
@@ -1706,7 +1775,7 @@ export function ProjectPage({
       </>
     ) : (
       // AFS-143, AFS-152: what was looked for, with a way back to a page the person can open.
-      <MissingProject workspace={workspace} project={key} error={found.error} />
+      <MissingProject workspace={workspace} project={key} state={found} />
     );
   const mayPush = me.admin || access?.workspace === 'rw';
   // AFS-397: an administrator, or someone with Manage on the project's workspace.
@@ -1746,12 +1815,24 @@ export function ProjectPage({
           {project.sync.error && <div className="bad-text">{project.sync.error}</div>}
         </dd>
       </dl>
-      {manages && <SourceAddress project={project} onSaved={found.reload} />}
+      {manages && (
+        <SourceAddress
+          key={`a-${project.id}`}
+          project={project}
+          workspace={workspace}
+          onSaved={found.reload}
+        />
+      )}
       {sshUrl(project.gitUrl) && (
         <HostKey project={project} admin={manages} onChanged={found.reload} />
       )}
       {manages && signsIn(project.gitUrl) && (
-        <SourceSignIn project={project} workspace={workspace} onSaved={found.reload} />
+        <SourceSignIn
+          key={`s-${project.id}`}
+          project={project}
+          workspace={workspace}
+          onSaved={found.reload}
+        />
       )}
     </section>
   );
@@ -1787,6 +1868,18 @@ export function ProjectPage({
         base={base}
         quiet={tab === 'settings' && !project.hosted}
       />
+      {!!lost.data?.length && (
+        <LostCommits
+          lost={lost.data}
+          project={project}
+          mayChange={mayPush}
+          all={tab === 'branches'}
+          onChanged={() => {
+            lost.reload();
+            branchList.reload();
+          }}
+        />
+      )}
       {looked && (
         <p className={looked.ok ? 'notice' : 'notice error'} role="status">
           {/* AFS-150: on Settings the reason is under Last look: said there only. */}
@@ -1844,17 +1937,22 @@ export function ProjectPage({
             {/* AFS-109: a flow made in the pages, one commit on the branch. */}
             <div className="section-head">
               <h2 id="flows">Flows</h2>
-              {/* AFS-113: also the first flow of an empty hosted project (its first commit). */}
-              {mayPush && (project.commit || project.hosted) && !newFlow && (
-                <button type="button" onClick={() => setNewFlow(true)}>
-                  New flow
-                </button>
-              )}
-              {/* AFS-46: AWX or AAP templates into flows on a new branch. */}
-              {mayPush && project.commit && (
-                <Link to={`${base}/awx-import`} className="button" data-awx-import-start>
-                  Import from AWX…
-                </Link>
+              {/* One group at the heading's end: apart, the first button stood in the row's middle. */}
+              {mayPush && (project.commit || (project.hosted && !newFlow)) && (
+                <div className="actions">
+                  {/* AFS-46: AWX or AAP templates into flows on a new branch. */}
+                  {project.commit && (
+                    <Link to={`${base}/awx-import`} className="button" data-awx-import-start>
+                      Import from AWX…
+                    </Link>
+                  )}
+                  {/* AFS-113: also the first flow of an empty hosted project (its first commit). */}
+                  {!newFlow && (
+                    <button type="button" className="primary" onClick={() => setNewFlow(true)}>
+                      New flow
+                    </button>
+                  )}
+                </div>
               )}
             </div>
             {newFlow && (
@@ -2012,6 +2110,7 @@ export function ProjectPage({
             <section className="panel" aria-labelledby="details">
               <h2 id="details">Name and branch</h2>
               <ProjectDetails
+                key={project.id}
                 project={project}
                 branches={(branchList.data?.details ?? []).map((b) => b.name)}
                 onSaved={() => {
@@ -2055,15 +2154,27 @@ export function ProjectPage({
             {me.admin && (
               <button
                 type="button"
-                onClick={() => void api.setLibrary(project.id, !project.library).then(found.reload)}
+                onClick={() => {
+                  setLibraryError(undefined);
+                  api
+                    .setLibrary(project.id, !project.library)
+                    .catch((e) => setLibraryError(messageOf(e)))
+                    .finally(found.reload);
+                }}
               >
                 {project.library ? 'Stop offering' : 'Make it a library'}
               </button>
+            )}
+            {libraryError && (
+              <p className="notice error" role="alert">
+                {libraryError}
+              </p>
             )}
           </section>
 
           {manages && (
             <DeleteSection
+              key={`d-${project.id}`}
               what="project"
               name={project.name}
               keyword={project.key}

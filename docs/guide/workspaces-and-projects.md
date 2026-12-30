@@ -24,9 +24,16 @@ Projects › Add project**) are created, changed and deleted by administrators a
   - **SSH host keys** are trusted on first use (`<data>/repos/known_hosts`, fingerprint shown on
     **Settings**). **If a remote host later presents a different key, the project stops syncing**
     with a reason until an administrator verifies it and clicks **Accept the new host key**.
+  - **A source that redirects**: a redirect on the same host (a renamed repository, an address typed
+    without `.git`) is followed. The project's credential is never sent to another host or port, or
+    over plain `http`: the project then shows where the source points and that nothing was read or
+    pushed. If you trust that address, set it as the project's repository address,
+    with a credential made for that server.
   - **Empty mirrors**: an external mirror with no commits yet (empty upstream or not yet fetched)
     has **no Files tab and no New flow button** — push the initial commit to the upstream repository
     with Git first, then let the server poll or click **Look at the source now**.
+  - **Refused saves**: when your Git host refuses a save or a new branch (a protected branch, a rule
+    for commits), the page shows the host's own reason, and nothing is kept on the server.
 
 On a project's **Overview**, flows that share a title also show their file paths, so they can be
 told apart. A flow whose checks found errors or warnings has a badge with the count; it opens the
@@ -35,7 +42,9 @@ it is typed. Administrators rename a project or change its description under **S
 branch**.
 
 The project's status badge shows **up to date**, **not read yet**, **empty**, or **cannot be read**
-(runs continue using the last fetched commit until fixed on **Settings › Look at the source now**).
+(what was fetched last can still be read, but nothing launches from any branch, by hand, on a schedule
+or by a link, until the source can be read again: **Settings › Look at the source now** tries it. A
+commit named by its id that the server has still runs).
 
 ### Submodules and Git LFS
 
@@ -70,7 +79,8 @@ empty):
 
 External projects sync when added, on demand (**Look at the source now**, `rw`), every
 `pollSeconds` (`300` s by default; `0` disables polling), and via **push webhooks** (**Settings ›
-Push hook**, administrators):
+Push hook**, administrators). At most eight sources are asked at a time, four of them ones that
+failed the last time, so a source that does not answer holds up no other:
 
 - **GitHub**: add a webhook with **Payload URL**, content type `application/json`, **Secret** set to
   the hook token (`X-Hub-Signature-256` verified), and **Just the push event**.
@@ -79,6 +89,16 @@ Push hook**, administrators):
 
 A push told while the server is looking at the source is looked for right after, so the newest push is
 always the one it ends at. The same holds for a look you ask for and for a launch of the newest commit.
+
+**When the source has lost commits** (a forced push, or a git server put back to an older copy), the
+project follows it and says so: its page, the inbox and mail of those with `rw`, and the audit log
+name the branch, how many commits are gone, who made them and what waits for them. The server keeps
+them for 90 days (at most 20 such notices per project): **Make a branch from them** gets them back.
+Until somebody presses **I have read this**, schedules, signed links and service accounts start no
+real run of the older state; check runs, and runs a person starts, go on. The **Launch** tab and a
+published form that follows the branch say that they run the older state. A rebase or a squash that
+brings the same changes, and a side branch that nothing here uses, are not told. A new address whose
+repository lacks commits the project has asks first.
 
 ## Git: clone, fetch and push through the server
 
@@ -101,7 +121,8 @@ git clone -c http.sslCAInfo=/path/to/server-certificate.pem https://flows.exampl
 ```
 
 - **Permissions**: `ro` on the workspace clones and fetches; `rw` pushes (for mirrored projects,
-  pushes forward to the upstream repository first).
+  pushes forward to the upstream repository first). A push you stop, or a save that takes too long,
+  is no longer sent on; what the upstream repository had received whole by then may still count there.
 - **Branch protection**: **the project's active branch** (`gitRef`, `main` by default) cannot be
   deleted or force-pushed (history rewritten) through the server. Other branches allow force-pushes
   and deletion, and only branches (not tags) are pushed through the server.
@@ -164,6 +185,10 @@ and hosts with their variables, and changes it as a change set saved as one comm
 The **History** tab (`ro` on the workspace) lists commits on the selected branch with filtering by
 message, author, hash or file path; click a commit to inspect changed files.
 
+To get a file back that was changed or deleted, find the commit that did it (filter by the file's
+path), open it and copy the old text from its difference. Then make the file again on **Files**
+(**New file**, or edit the one that is there) and **Save**.
+
 ### A flow at a commit
 
 Opening a flow from **History** (or **⋯ › History** on a flow page, `?commit=<hash>`) shows that
@@ -186,7 +211,8 @@ branch**, a line says what happened and takes the focus.
   repository copy** (hosted repositories are archived under `data/repos/deleted`; external upstream
   repositories are untouched), and **is refused while any run of the project is active**.
 - Administrators delete a workspace at the bottom of **Access**; deletion is refused while the
-  workspace still holds projects or [execution environments](environments.md).
+  workspace still holds projects, [execution environments](environments.md) or credentials. The
+  refusal names the credentials; the workspace's inventories go with it.
 
 The [API reference](/docs/api) lists every workspace, project, file, commit, branch and webhook call
 and who may make it.

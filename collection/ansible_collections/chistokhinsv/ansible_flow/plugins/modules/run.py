@@ -50,6 +50,7 @@ options:
     description:
       - Values of the flow's inputs for this run, over the start values of the operation.
       - Each value is sent as text, as the launch form takes it; lists and dicts are sent as JSON.
+      - An input that is null is not given. An empty text is given empty.
     type: dict
     default: {}
   secret_inputs:
@@ -85,6 +86,8 @@ options:
   wait_timeout:
     description:
       - Seconds to wait at most with O(wait=true). When the time is up the module fails; the run goes on.
+      - A server that is away meanwhile (it restarts, say) is asked again until then. When it still gives no
+        answer, the task fails and says that the result of the run is not known, with RV(state=unknown).
     type: int
     default: 3600
   poll_interval:
@@ -239,7 +242,7 @@ from ansible_collections.chistokhinsv.ansible_flow.plugins.module_utils.afs impo
     input_texts,
     run_result,
     seg,
-    wait_for_run,
+    wait_result,
 )
 
 
@@ -282,9 +285,9 @@ def main():
             if p[option] is not None:
                 body[option] = p[option]
         base = "/operations/%s" % seg(config["id"])
-        run = client.start_run(base + "/launch", base + "/check", body)
+        run = client.start_run(base + "/launch", base + "/check", body,
+                               wait=p["wait_timeout"] if p["wait"] else 0)
 
-        timed_out = None
         # The server says the run waits for the place the run calling this module holds: waiting
         # for it would last until wait_timeout, so the module says why at once.
         held = run.pop("heldByLauncher", None)
@@ -293,16 +296,16 @@ def main():
                 run.get("number"), held), run=run, id=run.get("id"), number=run.get("number"),
                 state=run.get("state"), url=client.run_url(run["id"]), changed=True)
         if p["wait"]:
-            run, timed_out = wait_for_run(client, run["id"], p["wait_timeout"], p["poll_interval"],
-                                          through_approvals=p["wait_for_approvals"])
-        result = run_result(client, run, with_view=bool(p["wait"]))
+            result = wait_result(client, run, p["wait_timeout"], p["poll_interval"],
+                                 through_approvals=p["wait_for_approvals"])
+        else:
+            result = run_result(client, run, with_view=False)
         result.update(changed=True, operation=shown_config)
-        if timed_out is not None:
-            result["timed_out"] = timed_out
     except AFSError as e:
-        module.fail_json(msg=to_native(e), status=e.status, error=e.error)
+        # A run that was started is a change, whatever became of it.
+        module.fail_json(msg=to_native(e), status=e.status, error=e.error, changed=bool(e.run), **e.run)
 
-    if timed_out:
+    if result.get("timed_out"):
         module.fail_json(msg="Run %s is still %s after %s seconds: it goes on, see %s" % (
             result["number"], result["state"], p["wait_timeout"], result["url"]), **result)
     if p["wait"] and p["fail_on_failure"] and result["state"] in FAILED_STATES:

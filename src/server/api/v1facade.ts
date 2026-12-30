@@ -6,8 +6,10 @@
 //     in the answer;
 //   - only the fields 1.3.1 had: what came later is left out, never renamed into an old field;
 //   - `putBack` on each host, true only when it rolled back and its recovery was verified;
-//   - what 1.3.1 cannot say (a failure the flow handled, a state it did not have) is refused,
-//     409 `unrepresentable`, never answered wrongly.
+//   - a host the flow rolled back to an end that did not fail is `failed` and `ok`, as 1.3.1 said
+//     it (AFS-566), but not when its recovery failed;
+//   - what 1.3.1 cannot say (an outcome or a state it did not have) is refused, 409
+//     `unrepresentable`, never answered wrongly.
 // An unknown `?config=` is refused, never widened to every run.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
@@ -185,17 +187,24 @@ function run131(run: Json): Json {
   return out;
 }
 
-/** A host's outcome with `putBack`; a failure the flow handled has no 1.3.1 word. */
-function host131(host: Json, at: string): Json {
+/**
+ * A host's outcome with `putBack`. AFS-566: 2.0 says `ok` of no host a rollback ran for; 1.3.1 said
+ * it where the rollback took the host to an end that did not fail. A recovery known to have failed
+ * is never called well.
+ */
+function host131(host: Json): Json {
   const end = host.end as { failed?: boolean } | undefined;
-  if (host.outcome === 'failed' && end && end.failed === false)
-    throw new Unrepresentable(`${at} failed and the flow handled it, which 1.3 cannot say`);
-  return { ...host, putBack: host.rolledBack === true && host.recovery === 'verified' };
+  const handled = host.rolledBack === true && end?.failed === false && host.recovery !== 'failed';
+  return {
+    ...host,
+    ok: host.ok === true || handled,
+    putBack: host.rolledBack === true && host.recovery === 'verified',
+  };
 }
 
-const withHosts = (value: Json, at: string): Json =>
+const withHosts = (value: Json): Json =>
   Array.isArray(value.hosts)
-    ? { ...value, hosts: value.hosts.map((h, i) => host131(h as Json, `${at}hosts[${i}]`)) }
+    ? { ...value, hosts: value.hosts.map((h) => host131(h as Json)) }
     : value;
 
 /** An answer of today in its 1.3.1 shape; throws Unrepresentable. */
@@ -209,9 +218,9 @@ export function answer131(answer: Answer, value: unknown): unknown {
     if (shape === 'Run') given = run131(given);
     if (shape === 'ActionProgress') {
       const { published, ...rest } = given;
-      given = withHosts(published !== undefined ? { ...rest, action: published } : rest, at);
+      given = withHosts(published !== undefined ? { ...rest, action: published } : rest);
     }
-    if (shape === 'runHosts') given = withHosts(given, at);
+    if (shape === 'runHosts') given = withHosts(given);
     return project(schema, given, at);
   };
   return list && Array.isArray(value) ? value.map((v, i) => one(v, `[${i}].`)) : one(value, '');

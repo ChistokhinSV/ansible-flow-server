@@ -40,6 +40,17 @@ export function lostWhy(run: Run): string {
 }
 
 /**
+ * Why a run was lost, short, for the line above the notice that says all of it: only that its
+ * worker was out of contact, and since when (the notice says who, which worker and how it ended).
+ * Undefined for a run lost otherwise (its engine, the server, a revoked worker): its own words stay.
+ */
+export function lostShort(run: Pick<Run, 'state' | 'lost'>): string | undefined {
+  const lost = run.state === 'lost' ? run.lost : undefined;
+  if (!lost || lost.engine || (lost.reason !== 'given-up' && lost.reason !== 'limit')) return;
+  return `Worker out of contact${lost.lastContact ? ` since ${hhmm(lost.lastContact)}` : ''}`;
+}
+
+/**
  * The notices under the run's head: out of contact or its engine silent (with Give up on it), lost (with Run again on
  * another worker), a late report, hosts changed twice. Nothing for a run in contact.
  */

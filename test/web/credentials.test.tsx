@@ -124,7 +124,12 @@ describe("a workspace's credentials", () => {
     fireEvent.click(within(change).getByRole('button', { name: 'Save' }));
     await within(section).findByText('edge-ssh-2026');
     expect(sent('PATCH /credentials/c1')).toEqual([
-      { name: 'edge-ssh-2026', description: null, fields: { username: 'netops' } },
+      {
+        name: 'edge-ssh-2026',
+        description: null,
+        fields: { username: 'netops' },
+        was: { name: 'edge-ssh', description: null, fields: { username: 'netops' }, refs: null },
+      },
     ]);
 
     // AFS-134: operations use it: Delete is not offered, and says why.
@@ -223,6 +228,98 @@ describe("a workspace's credentials", () => {
     const section = await panel();
     await within(section).findByText('edge-ssh');
     expect(within(section).queryByRole('button')).toBeNull();
+  });
+});
+
+describe('the Git servers of a token', () => {
+  it('are given with it; another one asks for the token again', async () => {
+    const bound = { ...gitToken, servers: ['https://git.example.net'] };
+    routes = {
+      'GET /session': () => ({ body: dana }),
+      'GET /workspaces/network': () => ({ body: network }),
+      'GET /workspaces/network/projects': () => ({ body: [] }),
+      'GET /workspaces/network/credentials': () => ({ body: [bound] }),
+      'PATCH /credentials/c2': () => ({ body: bound }),
+    };
+    open('/w/network/-/credentials');
+    const section = await panel();
+    await within(section).findByText('token · for https://git.example.net');
+    fireEvent.click(within(section).getByRole('button', { name: 'Change git-bot' }));
+    const change = within(section).getByRole('region', { name: 'Change git-bot' });
+    const servers = within(change).getByLabelText('Git servers') as HTMLInputElement;
+    expect(servers.value).toBe('https://git.example.net');
+    expect(within(change).queryByLabelText('Token')).toBeNull();
+    fireEvent.change(servers, {
+      target: { value: 'https://git.example.net, https://git.example.org/' },
+    });
+    expect(within(change).getByText(/give the token again to have it sent/)).toBeTruthy();
+    fireEvent.change(within(change).getByLabelText('Token'), { target: { value: 'made-up' } });
+    fireEvent.click(within(change).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent('PATCH /credentials/c2')).toHaveLength(1));
+    expect(sent('PATCH /credentials/c2')[0]).toMatchObject({
+      servers: ['https://git.example.net', 'https://git.example.org'],
+      secret: { token: 'made-up' },
+    });
+  });
+
+  it('a login that names none says so, and its first one asks for the password (AFS-574)', async () => {
+    const devices = {
+      ...gitToken,
+      name: 'switches',
+      kind: 'login',
+      fields: { username: 'netops' },
+      has: ['password'],
+    };
+    routes = {
+      'GET /session': () => ({ body: dana }),
+      'GET /workspaces/network': () => ({ body: network }),
+      'GET /workspaces/network/projects': () => ({ body: [] }),
+      'GET /workspaces/network/credentials': () => ({ body: [devices] }),
+    };
+    open('/w/network/-/credentials');
+    const section = await panel();
+    fireEvent.click(await within(section).findByRole('button', { name: 'Change switches' }));
+    const change = within(section).getByRole('region', { name: 'Change switches' });
+    expect(within(change).getByText(/on none, the login is for devices/)).toBeTruthy();
+    fireEvent.change(within(change).getByLabelText('Git servers'), {
+      target: { value: 'https://git.example.net' },
+    });
+    expect(within(change).getByText(/was given for no Git server yet/)).toBeTruthy();
+    expect(within(change).getByLabelText('Password')).toBeTruthy();
+  });
+
+  it("a project's address on another server takes its credential in the same change", async () => {
+    const edge = {
+      id: 'p1',
+      workspace: 'w1',
+      key: 'edge',
+      name: 'Edge',
+      hosted: false,
+      gitUrl: 'https://git.example.net/network/edge-flows.git',
+      gitCredential: 'c9',
+      gitRef: 'main',
+      sync: { state: 'ok' },
+    };
+    routes = {
+      'GET /session': () => ({ body: dana }),
+      'GET /workspaces/network/projects': () => ({ body: [edge] }),
+      'GET /workspaces/network/credentials': () => ({ body: [gitToken] }),
+      'PATCH /projects/p1': () => ({ body: edge }),
+    };
+    open('/w/network/edge/settings');
+    const address = await screen.findByLabelText('Repository address');
+    const form = within(address.closest('form') as HTMLElement);
+    fireEvent.change(address, { target: { value: 'https://git.example.net/network/new.git' } });
+    expect(form.queryByLabelText('Signs in with')).toBeNull();
+    const gitUrl = 'https://git.example.org/network/edge-flows.git';
+    fireEvent.change(address, { target: { value: gitUrl } });
+    await form.findByText(/This is another server/);
+    await form.findByRole('option', { name: 'git-bot (git token)' });
+    fireEvent.change(form.getByLabelText('Signs in with'), { target: { value: 'c2' } });
+    fireEvent.click(form.getByRole('button', { name: 'Change the address and look' }));
+    await waitFor(() =>
+      expect(sent('PATCH /projects/p1')).toEqual([{ gitUrl, gitCredential: 'c2' }]),
+    );
   });
 });
 

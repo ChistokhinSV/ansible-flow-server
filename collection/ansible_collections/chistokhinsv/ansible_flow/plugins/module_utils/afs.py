@@ -11,12 +11,15 @@ Python standard library and ansible-core only.
 from __future__ import annotations
 
 import json
+import re
 import socket
+import ssl
 import time
 import uuid
 
+from http.client import HTTPException
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urljoin, urlsplit
 
 from ansible.module_utils.common.text.converters import to_native, to_text
 from ansible.module_utils.basic import env_fallback
@@ -35,6 +38,14 @@ FAILED_STATES = ("failed", "cancelled", "lost")
 # Answers worth asking again for a read (or a write with an idempotency key): the server or a proxy in front of it was busy.
 _RETRY_STATUS = (502, 503, 504)
 
+# How many redirects of one read are followed (never to another server: see _next).
+_MAX_REDIRECTS = 5
+
+# A run start sent again with its key gets the same run for a day: asked again for less than that.
+_START_SECONDS = 6 * 60 * 60
+# What an ended run did is asked for at least this long, however little of wait_timeout is left.
+_READ_SECONDS = 60
+
 
 def connection_argument_spec():
     """The options every module takes to reach the server (see the connection doc fragment)."""
@@ -52,15 +63,19 @@ class AFSError(Exception):
 
     ``status`` is the HTTP status (0 when there was no answer), ``error`` the server's error code
     (``not_found``, ``taken``, ``invalid``...) and ``body`` the parsed answer, when it was JSON.
+    ``no_answer`` tells a server that is away (or a proxy that says so) from one that refuses: only
+    the first is worth asking again. ``run`` is what is known of the run the request was about.
     The message never carries the token: only the method, the path and what the server said.
     """
 
-    def __init__(self, message, status=0, error=None, body=None):
+    def __init__(self, message, status=0, error=None, body=None, no_answer=False, run=None):
         super(AFSError, self).__init__(message)
         self.message = message
         self.status = status
         self.error = error
         self.body = body if isinstance(body, dict) else {}
+        self.no_answer = no_answer
+        self.run = run or {}
 
     def __str__(self):
         return self.message
@@ -90,6 +105,12 @@ class AFSClient(object):
         self._token = token
         self.validate_certs = validate_certs
         self.ca_path = ca_path
+        if ca_path and validate_certs and self.base.lower().startswith("https:"):
+            try:
+                ssl.create_default_context(cafile=ca_path)
+            except (OSError, ValueError) as e:
+                raise AFSError("ca_path %s cannot be used: %s" % (
+                    ca_path, getattr(e, "strerror", None) or to_text(e)))
         self.timeout = timeout
         self.retries = retries
         self.retry_delay = retry_delay
@@ -161,17 +182,7 @@ class AFSClient(object):
         for attempt in range(attempts):
             last = attempt == attempts - 1
             try:
-                resp = open_url(
-                    url,
-                    data=data,
-                    headers=headers,
-                    method=method,
-                    validate_certs=self.validate_certs,
-                    ca_path=self.ca_path,
-                    timeout=self.timeout,
-                    follow_redirects="safe",
-                    use_proxy=True,
-                )
+                resp = self._open(url, data, headers, method)
                 status = resp.getcode()
                 content = resp.read()
                 return self._answer(status, content, raw)
@@ -184,17 +195,58 @@ class AFSClient(object):
                 if refusal.error == "idempotency_in_progress" and not last:
                     self._sleep(self.retry_delay)
                     continue
+                refusal.no_answer = e.code in _RETRY_STATUS or refusal.error == "idempotency_in_progress"
                 raise refusal
             except SSLValidationError as e:
                 raise AFSError(
                     "%s: the server's certificate could not be checked (%s). Set ca_path to the CA "
                     "that signed it, or validate_certs: false for a lab server" % (where, self._scrub(to_text(e))))
-            except (URLError, UrlsConnectionError, socket.timeout, OSError) as e:
+            except (URLError, UrlsConnectionError, socket.timeout, OSError, HTTPException) as e:
                 if not last:
                     self._sleep(self.retry_delay)
                     continue
-                raise AFSError("%s: cannot reach %s: %s" % (where, self.base, self._scrub(to_text(e))))
+                raise AFSError("%s: cannot reach %s: %s" % (where, self.base, self._scrub(to_text(e))),
+                               no_answer=True)
         raise AFSError("%s: no answer" % where)  # not reached
+
+    def _open(self, url, data, headers, method):
+        for hop in range(_MAX_REDIRECTS + 1):
+            try:
+                return open_url(
+                    url,
+                    data=data,
+                    headers=headers,
+                    method=method,
+                    validate_certs=self.validate_certs,
+                    ca_path=self.ca_path,
+                    timeout=self.timeout,
+                    follow_redirects="none",
+                    use_proxy=True,
+                )
+            except HTTPError as e:
+                if e.code not in (301, 302, 303, 307, 308) or hop == _MAX_REDIRECTS:
+                    raise
+                url = self._next(url, e, method)
+
+    def _next(self, url, e, method):
+        """Where a redirect goes, when it may be followed.
+
+        open_url follows a redirect with every header, the token too, to whatever host it names. So
+        it follows none, and only this server is asked again: its own address, or the same host over
+        https in place of http. A write is not sent twice.
+        """
+        location = e.headers.get("location") if e.headers else None
+        if not location:
+            raise e
+        to = urljoin(url, location)
+        was, now = urlsplit(url), urlsplit(to)
+        same = (was.scheme, was.netloc) == (now.scheme, now.netloc)
+        upgraded = was.scheme == "http" and now.scheme == "https" and was.hostname == now.hostname
+        if method == "GET" and (same or upgraded):
+            return to
+        raise AFSError(
+            "%s redirects to %s://%s: the token is not sent there. If that is the server's address, set url to it" % (
+                self.base, now.scheme, now.netloc.rsplit("@", 1)[-1]), status=e.code)
 
     @staticmethod
     def _answer(status, content, raw):
@@ -284,7 +336,7 @@ class AFSClient(object):
 
     def operation(self, project_id, name_or_id):
         for c in self.get("/projects/%s/operations" % seg(project_id)) or []:
-            if name_or_id in (c.get("name"), c.get("id")):
+            if _named(c, name_or_id):
                 return c
         return None
 
@@ -297,7 +349,7 @@ class AFSClient(object):
 
     def credential(self, workspace, name_or_id):
         for c in self.get("/workspaces/%s/credentials" % seg(workspace)) or []:
-            if name_or_id in (c.get("name"), c.get("id")):
+            if _named(c, name_or_id):
                 return c
         return None
 
@@ -310,7 +362,7 @@ class AFSClient(object):
 
     def environment_id(self, workspace, name_or_id):
         for env in self.get("/workspaces/%s/environments" % seg(workspace)) or []:
-            if name_or_id in (env.get("name"), env.get("id")):
+            if _named(env, name_or_id):
                 return env["id"]
         raise AFSError("Workspace %s has no execution environment %s" % (workspace, name_or_id), status=404,
                        error="not_found")
@@ -331,7 +383,11 @@ class AFSClient(object):
     # --- runs
 
     def run(self, run_id):
-        return self.get("/runs/%s" % seg(run_id))
+        path = "/runs/%s" % seg(run_id)
+        found = self.get(path)
+        if not isinstance(found, dict):
+            raise AFSError("GET %s: the answer is not a run but another page (a proxy's?)" % path, no_answer=True)
+        return found
 
     def run_view(self, run_id):
         """How the run went, as the designer shows it; None before it started."""
@@ -340,15 +396,26 @@ class AFSClient(object):
     def run_approvals(self, run_id):
         return self.get("/runs/%s/approvals" % seg(run_id)) or []
 
-    def start_run(self, path, check_path, body):
+    def start_run(self, path, check_path, body, wait=0, clock=time.monotonic):
         """Starts a run of the plan the server says these values make now, and of no other.
 
         The server wants a program's real run to name its plan (``expect``). When the commit, the
         inventory or the devices move between the two requests, it refuses and nothing runs.
+
+        A start whose answer was lost may have made a run. It is sent again under the same key,
+        which gives that run and never makes a second one, for up to ``wait`` seconds.
         """
         checked = self.post(check_path, body)
-        return self.request("POST", path, body=dict(body, expect=checked["expect"]),
-                            idempotency_key=str(uuid.uuid4()))
+        body = dict(body, expect=checked["expect"])
+        key = str(uuid.uuid4())
+        try:
+            return ask_until(lambda: self.request("POST", path, body=body, idempotency_key=key),
+                             clock() + min(wait, _START_SECONDS), 5, self._sleep, clock)
+        except AFSError as e:
+            if e.no_answer:
+                e.message += (". Whether this started a run is not known: look at the server's runs before "
+                              "you start it again")
+            raise
 
     def run_url(self, run_id):
         return self.page_url("/runs/%s" % seg(run_id))
@@ -359,7 +426,46 @@ def seg(value):
     return quote(to_text(value), safe="")
 
 
+def end_refused(module, e, result):
+    """Ends a module that makes something with what the server refused.
+
+    In check mode an earlier task made nothing, so the workspace, project, operation or credential
+    this one names can be missing only for that: a playbook that sets a new server up stopped at its
+    second task. It says so and answers that it would change something.
+    """
+    msg = to_native(e)
+    if module.check_mode and module.params.get("state") == "present" and e.status == 404 and e.error == "not_found":
+        module.warn("%s: in check mode an earlier task of this play may be the one that makes it. "
+                    "This task was not checked further" % msg)
+        after = dict(state="made, not checked further: %s" % msg)
+        module.exit_json(changed=True, diff=dict(before={}, after=after), **{result: None})
+    module.fail_json(msg=msg, status=e.status, error=e.error)
+
+
 # --- compare and patch
+
+_SHORT_COMMIT = re.compile(r"^[0-9a-f]{7,40}$")
+
+
+def kept_text(value):
+    """A text as the server keeps it: it takes the blanks and line ends around one away."""
+    return to_text(value).strip()
+
+
+def _named(thing, name_or_id):
+    return name_or_id == thing.get("id") or kept_text(name_or_id) == kept_text(thing.get("name") or "")
+
+
+def _same_field(field, have, want, unordered):
+    """``_same`` for one field of an object. Both sides are read as the server keeps texts, so one
+    that kept the blanks compares right too. Only a field's own text: a start value keeps its own."""
+    if not isinstance(want, str):
+        return _same(have, want, unordered)
+    have, want = kept_text(have or ""), kept_text(want)
+    # A short commit is kept as its full id.
+    if field == "commit" and _SHORT_COMMIT.match(want.lower()):
+        return have.lower().startswith(want.lower())
+    return have == want
 
 
 def _same(have, want, unordered=False):
@@ -390,11 +496,11 @@ def changes_between(current, wanted, nullable=(), unordered=()):
         if want is None:
             continue
         have = current.get(field)
-        if field in nullable and want == "":
+        if field in nullable and isinstance(want, str) and not kept_text(want):
             if have not in (None, ""):
                 out[field] = None
             continue
-        if not _same(have, want, field in unordered):
+        if not _same_field(field, have, want, field in unordered):
             out[field] = want
     return out
 
@@ -437,7 +543,17 @@ def ensure_present(check_mode, current, wanted, create, update, nullable=(), uno
         after = dict(current)
         after.update(dict((k, v) for k, v in changes.items() if k not in hidden))
         return True, after, diff
-    return True, update(changes), diff
+    after = update(changes)
+    if _unmoved(current, after, changes, hidden):
+        return False, after, dict(before={}, after={})
+    return True, after, diff
+
+
+def _unmoved(before, after, changes, hidden):
+    """Whether the server, asked for ``changes``, answers with what it had: it writes them its way."""
+    if not isinstance(after, dict) or any(f in hidden or f not in after for f in changes):
+        return False
+    return all(_same(before.get(f), after[f]) for f in changes)
 
 
 def ensure_absent(check_mode, current, delete):
@@ -467,7 +583,9 @@ def input_text(value):
 
 
 def input_texts(inputs):
-    return dict((k, input_text(v)) for k, v in (inputs or {}).items())
+    """An input that is null (an Ansible variable nobody set) is not given: as text it reached the
+    devices as the word "null"."""
+    return dict((k, input_text(v)) for k, v in (inputs or {}).items() if v is not None)
 
 
 # --- a run's outcome
@@ -491,16 +609,40 @@ def host_outcomes(view):
     return out
 
 
+def ask_until(ask, deadline, interval, sleep, clock):
+    """What ``ask`` gives, asked again until the deadline while the server gives no answer. A refusal
+    ends it at once: asking again would be refused again."""
+    while True:
+        try:
+            return ask()
+        except AFSError as e:
+            left = deadline - clock()
+            if not e.no_answer or left <= 0:
+                raise
+            sleep(min(max(interval, 1), left))
+
+
 def wait_for_run(client, run_id, timeout, interval, through_approvals=False, sleep=time.sleep,
-                 clock=time.monotonic):
+                 clock=time.monotonic, number=None):
     """Asks for the run until it ends, or waits for an approval, or the time is up.
 
     Returns ``(run, timed_out)``. A run that waits for an approval is returned at once unless
     ``through_approvals``: then the wait goes on while someone decides.
+
+    A server that is away meanwhile (it restarts, say) says nothing of the run, which goes on: it is
+    asked again until the time is up. Without an answer the error says that the result is not known.
     """
     deadline = clock() + max(timeout, 0)
     while True:
-        run = client.run(run_id)
+        try:
+            run = ask_until(lambda: client.run(run_id), deadline, interval, sleep, clock)
+        except AFSError as e:
+            url = client.run_url(run_id)
+            e.run = dict(id=run_id, number=number, url=url, state="unknown")
+            e.message = "The result of run %s is not known: it may still go, or have ended well or not. See %s (%s)" % (
+                run_id if number is None else number, url, e.message)
+            raise
+        number = run.get("number", number)
         state = run.get("state")
         if state in FINAL_STATES:
             return run, False
@@ -510,6 +652,25 @@ def wait_for_run(client, run_id, timeout, interval, through_approvals=False, sle
         if left <= 0:
             return run, True
         sleep(min(max(interval, 1), left))
+
+
+def wait_result(client, run, timeout, interval, through_approvals=False, sleep=time.sleep,
+                clock=time.monotonic):
+    """Waits for the run and gives what the run modules return about it, with ``timed_out``."""
+    deadline = clock() + max(timeout, 0)
+    run, timed_out = wait_for_run(client, run["id"], timeout, interval, through_approvals, sleep, clock,
+                                  number=run.get("number"))
+    try:
+        result = ask_until(lambda: run_result(client, run), max(deadline, clock() + _READ_SECONDS), interval,
+                           sleep, clock)
+    except AFSError as e:
+        url = client.run_url(run["id"])
+        e.run = dict(id=run["id"], number=run.get("number"), url=url, state=run.get("state"))
+        e.message = "Run %s is %s, but what its hosts did could not be read. See %s (%s)" % (
+            run.get("number"), run.get("state"), url, e.message)
+        raise
+    result["timed_out"] = timed_out
+    return result
 
 
 def run_result(client, run, with_view=True):

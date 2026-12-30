@@ -592,7 +592,17 @@ describe('the executor', () => {
       await ex.drive(run.id, { failures: { failed: true, unreachable: true } }, 'wes'),
     ).toEqual({ paused: true, control: { v: 1, command: 'step', points: [], reply: null } });
     expect(failures).toEqual({ failed: true, unreachable: true });
-    expect(await ex.drive(run.id, { command: 'retry' }, 'wes')).toEqual({ paused: true });
+    // AFD-559: a command given for another pause than the one it waits at is not sent.
+    for (const command of ['retry', 'step', 'continue'] as const)
+      expect(await ex.drive(run.id, { command, pause: 'p-8' }, 'wes')).toEqual({
+        error:
+          'Nothing was sent: the run waits at another pause now, after Read a few facts. Look at it, then say how it goes on',
+        paused: true,
+      });
+    expect(sent).toEqual([]);
+    expect(await ex.drive(run.id, { command: 'retry', pause: 'p-9' }, 'wes')).toEqual({
+      paused: true,
+    });
     expect(await ex.drive(run.id, { command: 'continue' }, 'wes')).toEqual({ paused: true });
     expect(sent).toEqual(['retry', 'continue']);
     const finished = Date.now() + 5000;

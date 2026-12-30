@@ -3,8 +3,15 @@
 // It comes from the settings (AFS_MASTER_KEY, or a file named by AFS_MASTER_KEY_FILE); a server
 // that is given neither makes one in its data folder at first start.
 import { createHash, randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 
 export interface MasterKey {
   /** 32 bytes, for AES-256. */
@@ -23,6 +30,9 @@ export class MasterKeyError extends Error {
     this.name = 'MasterKeyError';
   }
 }
+
+/** Nothing names a key and none was made here: a first start, or a data folder that is not the one. */
+export class NoMasterKeyYet extends MasterKeyError {}
 
 /** The name of the key file a server makes for itself. */
 export const KEY_FILE = 'master.key';
@@ -74,9 +84,22 @@ export function loadMasterKey(settings: KeySettings, create = true): MasterKey {
     const key = parseKey(readFileSync(file, 'utf8'), `The file ${file}`);
     return { key, id: keyId(key), source: 'file', file };
   }
+  // A rotation moves the old key aside, then the new one in its place. Cut off between the two it
+  // leaves none there, and a key made now would open nothing of what is stored.
+  const beside = existsSync(dirname(file))
+    ? readdirSync(dirname(file)).filter((n) => n.startsWith(`${basename(file)}.`))
+    : [];
+  const next = beside.find((n) => n === `${basename(file)}.new`);
+  const kept = next ?? beside.find((n) => n.endsWith('.old'));
+  if (kept)
+    throw new MasterKeyError(
+      next
+        ? `There is no ${file}: a rotation was cut off just before its last step. The key the stored secrets need is in ${file}.new: rename that file to ${basename(file)}, and look with "secrets status"`
+        : `There is no ${file}, but an old key is beside it (${kept}). No new key is made, as it would not open what is stored: put the key in use back as ${basename(file)}`,
+    );
   // A file someone named and that is not there is a mistake, not a first start.
   if (named) throw new MasterKeyError(`AFS_MASTER_KEY_FILE names ${file}, which is not there`);
-  if (!create) throw new MasterKeyError(`There is no master key yet (${file})`);
+  if (!create) throw new NoMasterKeyYet(`There is no master key yet (${file})`);
   const key = newKey();
   writeKeyFile(file, key);
   return { key, id: keyId(key), source: 'generated', file };

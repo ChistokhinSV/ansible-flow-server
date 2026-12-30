@@ -9,6 +9,7 @@ import {
   inventoryValue,
   inventoryWait,
   notesOnce,
+  scheduleOwnWords,
   scheduleWords,
   unpickedInventories,
 } from '../../src/web/awxImport';
@@ -86,6 +87,24 @@ describe('AWX import words', () => {
     expect(scheduleWords({ ...base, unsupported: 'cron cannot say BYSETPOS' })).toBe(
       'cron cannot say BYSETPOS',
     );
+  });
+
+  it('says what a schedule has of its own, and what of it is left out (AFS-569)', () => {
+    const base = { name: 'Nightly', enabledInAwx: true, limit: 'fw-01', vars: ['site'] };
+    expect(scheduleOwnWords({ ...base, cron: '0 2 * * *', notInputs: ['dry_run'] }, 'edge')).toBe(
+      'on an operation of its own, limited to fw-01; with site; dry_run left out (not an input of the flow)',
+    );
+    expect(scheduleOwnWords({ ...base, cron: '0 2 * * *' }, 'fw-01')).toBe('with site');
+    expect(scheduleOwnWords({ ...base, unsupported: 'x', secretVars: ['token'] })).toBe(
+      'its limit is fw-01; it sets site; token left out (looks like a secret)',
+    );
+    // AFS-569: one AWX runs as a check, on the template's limit.
+    expect(
+      scheduleOwnWords(
+        { ...base, cron: '0 2 * * *', vars: [], check: true, leftSettings: ['verbosity 2'] },
+        'fw-01',
+      ),
+    ).toBe('on an operation of its own, in mode Check as in AWX; verbosity 2 left out');
   });
 });
 

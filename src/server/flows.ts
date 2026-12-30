@@ -34,6 +34,19 @@ export interface FlowSummary {
 // Compiling the schema takes a moment; one validator serves every flow.
 export const schemaIssues = createSchemaValidator();
 
+/**
+ * Why a text is no flow. What YAML says of git's conflict markers names a scalar, not the merge
+ * that left them: they are named with their line, as a newer designer does itself.
+ */
+export function notReadable(text: string, errors: readonly { message: string }[]): string {
+  const said = errors[0]?.message;
+  if (said?.startsWith('A git merge')) return said;
+  const marks = /^<{7}(?: .*)?\r?\n[\s\S]*?^={7}\r?\n[\s\S]*?^>{7}(?: |\r?$)/m.exec(text);
+  return marks
+    ? `A git merge left both versions in this file (line ${text.slice(0, marks.index).split('\n').length}, from "<<<<<<<" to ">>>>>>>"). In each such part keep one version and remove the marker lines`
+    : (said ?? 'Not a flow file');
+}
+
 export function summarizeFlow(file: string, text: string): FlowSummary {
   return checkFlow(file, text).summary;
 }
@@ -55,7 +68,7 @@ export function checkFlow(
       summary: {
         file,
         ok: false,
-        problem: parsed.errors[0]?.message ?? 'Not a flow file',
+        problem: notReadable(text, parsed.errors),
         errors: 0,
         warnings: 0,
       },

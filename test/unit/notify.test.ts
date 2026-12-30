@@ -12,7 +12,13 @@ import { buildApp } from '../../src/server/app';
 import { closeGates, decideGate, openGate } from '../../src/server/approvals/gates';
 import { listAudit } from '../../src/server/audit/store';
 import { createToken } from '../../src/server/auth/tokens';
-import { createGroup, createUser, setMembers } from '../../src/server/auth/users';
+import {
+  createGroup,
+  createUser,
+  deleteUser,
+  setMembers,
+  updateUser,
+} from '../../src/server/auth/users';
 import type { Config } from '../../src/server/config';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
@@ -40,6 +46,7 @@ import {
   retryNow,
   takeDue,
 } from '../../src/server/notify/store';
+import { deliveryCursor } from '../../src/server/notify/types';
 import { createProject, createWorkspace } from '../../src/server/projects/store';
 import { RunQueue } from '../../src/server/runs/queue';
 import { rotate } from '../../src/server/secrets/credentials';
@@ -413,8 +420,16 @@ for (const [name, config] of databases) {
         'dana',
       );
       const asked = smtp.received.length;
+      notifier.notHere = async () => [
+        {
+          name: 'sw-edge-02',
+          words: 'unreachable at Read the version',
+          reason: 'No route to host',
+        },
+      ];
       notifier.approvalWaiting(run.id, g.id);
       await notifier.idle();
+      notifier.notHere = undefined;
       await deleteGrant(db(), noc.id);
       expect(sentTo(asked).sort()).toEqual(['noc@example.net', 'omar@example.net']);
       const mail = readable(smtp.received.at(-1)?.data ?? '');
@@ -422,6 +437,10 @@ for (const [name, config] of databases) {
       expect(mail).toContain(`https://flows.example.net/runs/${run.id}`);
       // AFS-146: what the approver needs to decide: the inputs, secret-looking ones as ***.
       expect(mail).toContain('Inputs:');
+      // AFS-571: and who did not get there.
+      expect(mail.replace(/\r/g, '')).toContain(
+        'Did not get to this approval (1):\n  sw-edge-02: unreachable at Read the version (No route to host)',
+      );
       expect(mail).toContain('api_password = ***');
       expect(mail).toContain('target_version = 7.4.2');
       expect(mail).not.toContain('hunter2');
@@ -436,12 +455,19 @@ for (const [name, config] of databases) {
       // A run's inputs are never in a message.
       expect(JSON.stringify(receiver.got.slice(calls))).not.toContain('hunter2');
 
-      // omar launches: he may not decide his own run, so he is not asked; nobody else may.
+      // omar launches: he may not decide his own run, so he is not asked. gary, the other one who
+      // may, has no address: the administrator is asked (AFS-571).
       const own = await launch('omar');
-      const before = (await listDeliveries(db(), { run: own.id })).length;
       notifier.approvalWaiting(own.id, (await gate(own.id)).id);
       await notifier.idle();
-      expect((await listDeliveries(db(), { run: own.id })).length).toBe(before);
+      expect(await listDeliveries(db(), { run: own.id })).toMatchObject([
+        {
+          recipient: 'dana',
+          status: 'sent',
+          why: 'You get this as an administrator: nobody else can both decide it and be told (those with Approve on this flow have no address).',
+        },
+      ]);
+      expect(readable(smtp.received.at(-1)?.data ?? '')).toContain('You get this as an');
     });
 
     it('a waiting approval says what is decided, for which hosts, and that its launcher does not decide it (AFS-193)', async () => {
@@ -457,6 +483,8 @@ for (const [name, config] of databases) {
         approval: { message: '<p>Check the window for <b>2</b> hosts</p>' },
         // AFS-395: what the flow found, as the run rendered it.
         summary: '<p><b>2 hosts</b> go from 17.6 to 17.9</p>',
+        next: { approved: 'Upgrade', rejected: 'Not approved' },
+        deadline: new Date('2099-11-13T14:00:00.000Z'),
       });
       notifier.approvalWaiting(run.id, g.id);
       await notifier.idle();
@@ -468,6 +496,10 @@ for (const [name, config] of databases) {
       expect(mail).toContain('2 hosts go from 17.6 to 17.9');
       expect(mail).not.toContain('<b>');
       expect(mail).toContain('Hosts (2) waiting: fw-edge-01, fw-edge-02');
+      // AFS-571: what happens when nobody decides.
+      expect(mail).toMatch(
+        /Nobody deciding by .+: it times out and the hosts go to "Not approved"\./,
+      );
       // AFS-211: dana would not be asked anyway: nothing is said of her deciding.
       expect(mail).toMatch(/Launched by .+ \(a .+ run\)\.$/m);
       expect(mail).not.toContain('who does not decide it');
@@ -579,9 +611,13 @@ for (const [name, config] of databases) {
       const mails = smtp.received.length;
       await finishOne('succeeded');
       expect(sentTo(mails)).toEqual([]);
-      // AFS-145: the NOC has no grant (taken back after the list was saved): it is not told.
+      // AFS-145: the NOC has no grant (taken back after the list was saved): it is not told. Whose
+      // the run is hears of it in its place, and why (AFS-572).
       await finishOne('failed');
-      expect(sentTo(mails)).toEqual([]);
+      expect(sentTo(mails)).toEqual(['dana@example.net']);
+      expect(readable(smtp.received.at(-1)?.data ?? '')).toContain(
+        'You get this because nobody it was for can be told (NOC has no access to this flow), and it is yours.',
+      );
       const grant = await createGrant(
         db(),
         ids.workspace as string,
@@ -590,8 +626,9 @@ for (const [name, config] of databases) {
       );
       await finishOne('failed');
       await deleteGrant(db(), grant.id);
-      expect(sentTo(mails)).toEqual(['noc@example.net']);
+      expect(sentTo(mails)).toEqual(['dana@example.net', 'noc@example.net']);
       expect(smtp.received.at(-1)?.data).toContain('fw-edge-01 failed');
+      expect(readable(smtp.received.at(-1)?.data ?? '')).not.toContain('You get this because');
 
       // Every end: a run stopped while queued tells too.
       await db()
@@ -602,7 +639,7 @@ for (const [name, config] of databases) {
       const stopped = await launch('dana');
       await queue.cancel(stopped.id, 'dana');
       await notifier.idle();
-      expect(sentTo(mails)).toEqual(['noc@example.net', 'dana@example.net']);
+      expect(sentTo(mails)).toEqual(['dana@example.net', 'noc@example.net', 'dana@example.net']);
       expect(smtp.received.at(-1)?.data).toContain('stopped');
 
       // AFS-232: a run ended by a rejection reads rejected, as its page says, not failed.
@@ -621,6 +658,218 @@ for (const [name, config] of databases) {
       const said = readable(smtp.received.at(-1)?.data ?? '');
       expect(said).toContain(`Run rejected: ${rejected.flow.name} #${rejected.number}`);
       expect(said).not.toContain('Run failed');
+    });
+
+    describe('when nobody a message is for can be told (AFS-572, AFS-571)', () => {
+      let robot: string;
+      let before: string | null;
+      let ed: string;
+      const failed = async (to: string[]) => {
+        await db()
+          .updateTable('launch_config')
+          .set({ notify_json: JSON.stringify({ when: 'failed', to }) })
+          .where('id', '=', 'c-notify')
+          .execute();
+        const run = await queue.enqueue(launchOf(project), {}, { id: robot, login: 'robot' }, 'U');
+        await db().updateTable('run').set({ state: 'failed' }).where('id', '=', run.id).execute();
+        notifier.runEnded(run.id);
+        await notifier.idle();
+        return listDeliveries(db(), { run: run.id });
+      };
+      beforeAll(async () => {
+        before = (
+          await db()
+            .selectFrom('launch_config')
+            .select('notify_json')
+            .where('id', '=', 'c-notify')
+            .executeTakeFirstOrThrow()
+        ).notify_json;
+        robot = (await createUser(db(), { login: 'robot', name: 'robot', service: true })).id;
+        ed = (await createUser(db(), { login: 'ed2', name: 'Ed Ruiz', email: 'ed2@example.net' }))
+          .id;
+        await createGrant(db(), ids.workspace as string, { user: 'ed2', level: 'ro' }, 'dana');
+      });
+      afterAll(async () => {
+        await db()
+          .updateTable('launch_config')
+          .set({ notify_json: before })
+          .where('id', '=', 'c-notify')
+          .execute();
+        await db()
+          .deleteFrom('user_account')
+          .where('login', 'in', ['robot', 'ed2', 'nina'])
+          .execute();
+        await db().deleteFrom('user_group').where('name', '=', 'night-shift').execute();
+      });
+
+      it('the operators are told of a failed run, else the administrators, and why', async () => {
+        expect(await failed(['ed2'])).toMatchObject([{ recipient: 'ed2' }]);
+        await updateUser(db(), ed, { disabled: true });
+        // Named twice (a schedule's owner who is on the operation's list), said once.
+        expect(await failed(['ed2', 'ED2'])).toMatchObject([
+          {
+            recipient: 'dana',
+            status: 'sent',
+            why: 'You get this because nobody it was for can be told (ed2 is disabled), and you administer this server.',
+          },
+        ]);
+        const nina = await createUser(db(), {
+          login: 'nina',
+          name: 'nina',
+          email: 'nina@example.net',
+        });
+        await createGrant(
+          db(),
+          ids.workspace as string,
+          { user: 'nina', level: 'operator' },
+          'dana',
+        );
+        const shift = await createGroup(db(), { name: 'night-shift' });
+        await setMembers(db(), shift.id, [ed]);
+        await deleteUser(db(), ed);
+        const [one, ...more] = await failed(['ed2', 'night-shift']);
+        expect(more).toEqual([]);
+        expect(one).toMatchObject({
+          recipient: 'nina',
+          why: 'You get this because nobody it was for can be told (ed2 no longer exists, night-shift has nobody in it who can be told), and you operate this flow.',
+        });
+        // One who can be told is enough: nobody else hears of it.
+        expect(await failed(['ed2', 'omar'])).toMatchObject([
+          { recipient: 'omar' },
+          { recipient: 'omar' },
+        ]);
+        await deleteUser(db(), nina.id);
+      });
+
+      it('when nobody at all has an address, the log says that it was told to nobody', async () => {
+        const mail = async (email: string | null) =>
+          db()
+            .updateTable('user_account')
+            .set({ email })
+            .where('id', '=', ids.dana as string)
+            .execute();
+        await mail(null);
+        try {
+          const [line, ...more] = await failed(['ed2']);
+          expect(more).toEqual([]);
+          expect(line).toMatchObject({
+            recipient: 'nobody',
+            status: 'failed',
+            attempts: 0,
+            lastError: expect.stringContaining('Told to nobody: ed2 no longer exists'),
+          });
+          expect(await retryNow(db(), line?.id as string)).toBe(false);
+        } finally {
+          await mail('dana@example.net');
+        }
+      });
+
+      it('an approval whose approvers are gone is asked of the administrators, and its end told them', async () => {
+        const run = await launch('omar');
+        const g = await gate(run.id, { approvers: ['ed2', 'rita'], notify: ['omar'] });
+        notifier.approvalWaiting(run.id, g.id);
+        await notifier.idle();
+        const told = await listDeliveries(db(), { run: run.id });
+        expect(told.map((d) => `${d.recipient}: ${d.why ?? ''}`).sort()).toEqual([
+          'dana: You get this as an administrator: nobody else can both decide it and be told (ed2 no longer exists, rita is disabled).',
+          'omar: ',
+          'omar: ',
+        ]);
+        await closeGates(db(), run.id, 'omar');
+        notifier.approvalCancelled(run.id, g.id);
+        await notifier.idle();
+        expect(
+          (await listDeliveries(db(), { run: run.id, event: 'approval.decided' })).map(
+            (d) => d.recipient,
+          ),
+        ).toContain('dana');
+      });
+
+      it('the approval mails name the operation, not the flow alone (AFS-571)', async () => {
+        const run = await queue.enqueue(
+          launchOf(project),
+          {},
+          { id: ids.omar as string, login: 'omar' },
+          'Monthly firewall rules',
+        );
+        const g = await gate(run.id, { notify: ['omar'] });
+        const said = async () => {
+          await notifier.idle();
+          return (await db().selectFrom('notification').selectAll().execute())
+            .filter((n) => n.run_id === run.id)
+            .map((n) => JSON.stringify(n));
+        };
+        notifier.approvalWaiting(run.id, g.id);
+        for (const n of await said()) expect(n).toContain('Operation: Monthly firewall rules.');
+        const before = (await said()).length;
+        expect(before).toBeGreaterThan(0);
+        await closeGates(db(), run.id, 'omar');
+        notifier.approvalCancelled(run.id, g.id);
+        const all = await said();
+        expect(all.length).toBeGreaterThan(before);
+        for (const n of all) expect(n).toContain('Operation: Monthly firewall rules.');
+      });
+
+      it('an approval of an administrator who launched it, with nobody else: the launcher hears it', async () => {
+        const run = await launch('dana');
+        const g = await gate(run.id, { approvers: ['ed2'] });
+        notifier.approvalWaiting(run.id, g.id);
+        await notifier.idle();
+        expect(await listDeliveries(db(), { run: run.id })).toMatchObject([
+          { recipient: 'dana', why: expect.stringContaining('and it is yours') },
+        ]);
+      });
+
+      it('a decision against the run of a program is not lost', async () => {
+        const run = await queue.enqueue(launchOf(project), {}, { id: robot, login: 'robot' }, 'U');
+        const g = await gate(run.id);
+        await decideGate(db(), g.id, { status: 'timed out', by: 'the server' });
+        notifier.approvalDecided(run.id, g.id);
+        await notifier.idle();
+        expect(await listDeliveries(db(), { run: run.id })).toMatchObject([
+          { recipient: 'dana', why: expect.stringContaining('robot has no') },
+        ]);
+      });
+    });
+
+    it('every message of a check run says it was one, however it ended (AFS-571)', async () => {
+      const told = async (mode: 'check' | 'real', state: 'succeeded' | 'failed' | 'cancelled') => {
+        const { id } = await launch('dana');
+        await db()
+          .updateTable('run')
+          .set({
+            mode,
+            state,
+            outcome_counts_json: JSON.stringify([{ key: 'end:done', label: 'upgraded', count: 2 }]),
+            // A debug run is told as the others are.
+            step_json: JSON.stringify({ debug: true }),
+          })
+          .where('id', '=', id)
+          .execute();
+        notifier.runEnded(id);
+        await notifier.idle();
+        return readable(smtp.received.at(-1)?.data ?? '');
+      };
+      for (const [state, how] of [
+        ['succeeded', 'went well'],
+        ['failed', 'failed'],
+        ['cancelled', 'stopped'],
+      ] as const) {
+        const mail = await told('check', state);
+        expect(mail).toContain(`Check run ${how}:`);
+        expect(mail).toContain('it shows what would change');
+        expect(mail).toContain('Hosts, in the check only: 2 hosts: 2 upgraded.');
+      }
+      const real = await told('real', 'succeeded');
+      expect(real).toContain('Run went well:');
+      expect(real).toContain('Hosts: 2 hosts: 2 upgraded.');
+      expect(real).not.toMatch(/check run/i);
+
+      const lost = await launch('dana');
+      await db().updateTable('run').set({ mode: 'check' }).where('id', '=', lost.id).execute();
+      notifier.runOutOfContact(lost.id, 'worker-1', new Date().toISOString());
+      await notifier.idle();
+      expect(readable(smtp.received.at(-1)?.data ?? '')).toContain('Out of contact: check run');
     });
 
     it('the certificate: administrators are told at each step once, whatever restarts between', async () => {
@@ -672,6 +921,30 @@ for (const [name, config] of databases) {
         .execute();
     });
 
+    it('the delivery log read page by page shows every message, also many of one moment', async () => {
+      const at = new Date('2026-11-02T08:00:00Z');
+      const to = Array.from({ length: 25 }, (_, i) => ({
+        channel: 'email' as const,
+        recipient: `p${i}`,
+        target: `p${i}@example.net`,
+      }));
+      const ids = await enqueue(db(), { kind: 'test', message: MESSAGE }, to, at);
+      const seen: string[] = [];
+      let before: string | undefined = new Date(at.getTime() + 1).toISOString();
+      for (let page = 0; before && page < 10; page++) {
+        const got = await listDeliveries(db(), { before, limit: 10 });
+        seen.push(...got.map((d) => d.id));
+        const last = got.at(-1);
+        before = got.length === 10 && last ? deliveryCursor(last) : undefined;
+      }
+      expect(seen.filter((id) => ids.includes(id)).sort()).toEqual([...ids].sort());
+      expect(new Set(seen).size).toBe(seen.length);
+      // A time alone still asks for what was made before it.
+      const older = await listDeliveries(db(), { before: at.toISOString(), limit: 200 });
+      expect(older.some((d) => ids.includes(d.id))).toBe(false);
+      await db().deleteFrom('notification').where('id', 'in', ids).execute();
+    });
+
     it("AFS-498: a receiver that hangs holds up its own messages and nobody else's", async () => {
       const got: string[] = [];
       let letGo = () => {};
@@ -693,10 +966,15 @@ for (const [name, config] of databases) {
         log,
         { keepDays: 30 },
       );
+      // A millisecond apart: two that fall due in the same one go out in either order.
+      let due = Date.now() - 1000;
       const put = (path: string, subject: string) =>
-        enqueue(db(), { kind: 'run.ended', message: { ...MESSAGE, subject } }, [
-          { channel: 'webhook', recipient: 'x', target: `https://hooks.example.net${path}` },
-        ]);
+        enqueue(
+          db(),
+          { kind: 'run.ended', message: { ...MESSAGE, subject } },
+          [{ channel: 'webhook', recipient: 'x', target: `https://hooks.example.net${path}` }],
+          new Date(due++),
+        );
       await put('/hangs', '1');
       await put('/hangs', '2');
       await put('/quick', '1');

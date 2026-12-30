@@ -60,6 +60,8 @@ export interface TryDeps {
    * Gives back what lets it go on.
    */
   hold?: () => () => void;
+  /** AFS-575: who the page shows: a request as you is refused when that is no longer who is signed in. */
+  person?: () => { header: string; id: string | undefined };
 }
 
 /**
@@ -118,6 +120,8 @@ export function tryFetch(deps: TryDeps): typeof fetch {
         .finally(() => release?.());
       if (!said) throw new NotSent(method, url.pathname);
     }
+    const person = deps.person?.();
+    if (person?.id && !headers.has('authorization')) headers.set(person.header, person.id);
     return deps.fetch(
       new Request(request, {
         headers,

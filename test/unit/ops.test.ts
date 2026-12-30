@@ -25,7 +25,8 @@ import { createLogger } from '../../src/server/log';
 import { backup, readManifest, restore } from '../../src/server/ops/backup';
 import { readiness } from '../../src/server/ops/health';
 import { Metrics } from '../../src/server/ops/metrics';
-import { createWorkspace } from '../../src/server/projects/store';
+import { createProject, createWorkspace } from '../../src/server/projects/store';
+import { RunQueue } from '../../src/server/runs/queue';
 import { createCredential, reveal } from '../../src/server/secrets/credentials';
 import { loadMasterKey } from '../../src/server/secrets/masterKey';
 import { startServer } from '../../src/server/serve';
@@ -142,6 +143,58 @@ describe('backup and restore', () => {
     expect(again.rows).toBe(done.rows);
   });
 
+  it('takes every row once of a table longer than one page, with rows gone in between', async () => {
+    const from = join(root, 'long');
+    const { config } = await server(from);
+    const database = openDatabase(config.database);
+    const row = (n: number) => ({
+      id: `e-${String((n * 7919) % 2600).padStart(5, '0')}`,
+      at: '2026-11-13T12:00:00.000Z',
+      actor_id: null,
+      actor_login: 'dana',
+      token_id: null,
+      source: 'ui',
+      action: 'run.launch',
+      object_type: 'run',
+      object_id: null,
+      object_name: null,
+      result: 'ok',
+      status: 201,
+      ip: null,
+      request_id: null,
+      detail_json: null,
+    });
+    const audit = () => database.db.selectFrom('audit_entry').select('id').orderBy('id').execute();
+    for (let i = 0; i < 2600; i += 100)
+      await database.db
+        .insertInto('audit_entry')
+        .values(Array.from({ length: 100 }, (_, n) => row(i + n)))
+        .execute();
+    await database.db.deleteFrom('audit_entry').where('id', 'like', '%7').execute();
+    const had = await audit();
+    await database.close();
+    const file = join(root, 'long.tar.gz');
+    const { manifest } = await backup(config, file);
+    expect(manifest.tables.find((t) => t.name === 'audit_entry')?.rows).toBe(had.length);
+    for (const url of [undefined, ...(postgres ? [postgres] : [])]) {
+      const to = join(root, `long-to${url ? '-pg' : ''}`);
+      mkdirSync(to, { recursive: true });
+      cpSync(join(from, 'master.key'), join(to, 'master.key'));
+      const target = configOf(to, url);
+      await restore(target, file, { force: true });
+      // And out of that database again: PostgreSQL reads its rows in its own way.
+      const second = `${file}-${url ? 'pg' : 'lite'}.tar.gz`;
+      const again = await backup(target, second);
+      expect(again.manifest.tables).toEqual(
+        expect.arrayContaining(manifest.tables.filter((t) => t.name === 'audit_entry')),
+      );
+      const opened = openDatabase(target.database);
+      const got = await opened.db.selectFrom('audit_entry').select('id').orderBy('id').execute();
+      expect(got).toEqual(had);
+      await opened.close();
+    }
+  });
+
   it('--with-key: the key comes with it, and a different one in place is refused', async () => {
     const from = join(root, 'from2');
     const { config, key } = await server(from);
@@ -204,6 +257,18 @@ describe('backup and restore', () => {
     // Room again: the same command works.
     await backup(config, file);
     expect(existsSync(file)).toBe(true);
+  });
+
+  it('AFS-567: refuses a database no server has used, and does not make one', async () => {
+    const dir = join(root, 'never');
+    const file = join(root, 'never.tar.gz');
+    const none = /^No backup was made: there is no database of a server/;
+    await expect(backup(configOf(dir), file)).rejects.toThrow(none);
+    expect(existsSync(dir)).toBe(false);
+    mkdirSync(dir);
+    writeFileSync(join(dir, 'afs.db'), '');
+    await expect(backup(configOf(dir), file)).rejects.toThrow(none);
+    expect(existsSync(file)).toBe(false);
   });
 
   it('AFS-476: --force with a key of another server is refused before anything is dropped', async () => {
@@ -370,6 +435,24 @@ describe('metrics and readiness', () => {
       metricsToken: token,
       readiness: { dataDir: dir, engine: () => undefined, minFreeBytes: 1 },
     });
+    // A run that waits, and the job of a scenario check beside it: the check is no run.
+    const key = loadMasterKey(configOf(dir));
+    const place = await createWorkspace(database.db, { key: 'net', name: 'Network' });
+    const { id: project } = await createProject(
+      database.db,
+      place.id,
+      {
+        key: 'fw',
+        name: 'Firewalls',
+        gitUrl: 'https://git.example.net/net/fw.git',
+      },
+      false,
+    );
+    const queue = new RunQueue(database.db, 'sqlite', key);
+    const flow = { file: 'flows/a.flow.yaml', key: 'a', name: 'A', version: 1 };
+    const by = { id: 'u', login: 'dana' };
+    const commit = 'a'.repeat(40);
+    await queue.enqueueScenarios({ project, commit, flow, image: 'ee:1', by } as never);
     metrics.runEnded('check', 'succeeded', 42);
     metrics.buildEnded('done', 300);
     expect((await app.inject({ url: '/healthz' })).statusCode).toBe(200);

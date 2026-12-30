@@ -259,6 +259,31 @@ describe('Run again ▾', () => {
     expect(screen.queryByRole('button', { name: /^Run again/ })).toBeNull();
   });
 
+  it('who may run only the failed hosts again is offered those, also when all failed (AFS-570)', async () => {
+    const at = (host: string) => ({ host, node: APPLY, title: 'Apply config' });
+    routes['GET /runs/r1/relaunch'] = () => ({
+      body: {
+        ...offer,
+        sets: { ...sets, total: 2, notOk: ['sw-01', 'sw-02'] },
+        reasons: [
+          { code: 'failed', hosts: [at('sw-01'), at('sw-02')], preselected: true },
+          { code: 'handled', hosts: [at('sw-03')], preselected: false },
+        ],
+        may: { again: false, failed: true, change: false, debug: false, why: 'x' },
+      },
+    });
+    window.history.replaceState(null, '', '/runs/r1');
+    render(<App />);
+    const menu = await openMenu();
+    const refused = await within(menu).findByRole('menuitem', { name: 'Run again' });
+    expect(refused.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(within(menu).getByRole('menuitem', { name: /by reason/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Run again by reason' });
+    expect(within(dialog).queryAllByRole('checkbox')).toHaveLength(1);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Run for real' }));
+    await waitFor(() => expect(posted).toEqual([{ reasons: ['failed'] }]));
+  });
+
   it('words: the debug body, the question, what a run is again of', () => {
     expect(
       debugBody({ ...sets, failed: [], unreachable: [], stopped: [{ host: 'a' }] }, true),
@@ -324,7 +349,7 @@ describe('Change and run', () => {
       mode: 'real',
       limit: '',
       commit: 'b'.repeat(40),
-      line: 'Filled in from run #41: unlike the operation, a real run; no limit; commit bbbbbbbbbbbb; the input devices. Secret inputs are not filled in (api_password): type them again.',
+      line: 'Filled in from run #41: unlike the operation, a real run; no limit; commit bbbbbbbbbbbb; the input devices. The operation now runs commit aaaaaaaaaaaa: clear “Or a commit” to run that one. Secret inputs are not filled in (api_password): type them again.',
     });
     // AFS-251: a step-by-step run fills Step by step; a run again of some hosts says so.
     expect(
@@ -345,6 +370,27 @@ describe('Change and run', () => {
       texts: {},
       stepped: true,
       line: 'Filled in from run #41: unlike the operation, step by step. Run #41 ran on only edge-02: this launch runs on every host its limit takes.',
+    });
+    // AFS-570: a published form asks its hosts with none picked: the run's are, also when they are
+    // the operation's start value; which commit it is, the page says by the published one.
+    const published = {
+      ...form,
+      published: { title: 'Monthly rules', commit: 'b'.repeat(40) },
+      launchForm: {
+        limited: true,
+        fields: [{ name: 'devices', label: 'Firewalls', required: true, text: '' }],
+      },
+    };
+    expect(
+      fillFrom(
+        { ...from, mode: 'check', limit: 'edge', inputs: { devices: ['edge-01'] } },
+        published,
+        true,
+      ),
+    ).toEqual({
+      texts: { devices: 'edge-01' },
+      commit: 'b'.repeat(40),
+      line: 'Filled in from run #41: unlike the operation, commit bbbbbbbbbbbb; the input devices.',
     });
     // Who may not pick a commit runs the configuration's, and is told.
     expect(fillFrom({ ...from, mode: 'check', limit: 'edge', inputs: {} }, form, false)).toEqual({

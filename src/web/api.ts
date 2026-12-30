@@ -20,6 +20,7 @@ import type {
   ReachedAction,
   UserReach,
 } from '../server/access/types';
+import type { KeptUnused } from '../server/actions/afterSave';
 import type {
   Action,
   ActionCard,
@@ -79,6 +80,7 @@ import type { Branch } from '../server/projects/branches';
 import type { FileChange, FileEntry } from '../server/projects/files';
 import type { FlowList, FlowSummary } from '../server/projects/flows';
 import type { LibraryProject, LibrarySubflow } from '../server/projects/library';
+import type { CommitsLost, LostWaits } from '../server/projects/lostTypes';
 import type { Project, Push, Workspace } from '../server/projects/store';
 import type { LastRun } from '../server/runs/cursor';
 import type { DebugPause } from '../server/runs/debugStore';
@@ -105,7 +107,10 @@ import type { SettingChange, SettingsView } from '../server/settings/types';
 import type { Sink, SinkInput, SinkTest } from '../server/stream/types';
 import type { CertificateInfo, CertificateState } from '../server/tls/types';
 import { answerWords } from './answer';
+import { ask } from './confirm';
 import { BOM, utf8Text } from './fileText';
+import { personFetch, personShown } from './person';
+import { START_UNKNOWN, startOnce } from './startOnce';
 
 /** Where a list of runs goes on after a run: what `before` takes for the next page. */
 export { runCursor } from '../server/runs/cursor';
@@ -193,6 +198,9 @@ export interface LaunchCheck {
   expect: string;
 }
 
+/** AFS-575: the settings a change was made on, as they were read (null: not set). */
+export type OnWas = { was?: Record<string, unknown> };
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -215,6 +223,10 @@ export class ApiError extends Error {
       run?: { id: string; number: number; progress: string };
       /** AFS-436: the plan as it is now, when the one shown changed (`plan_changed`). */
       plan?: Record<string, unknown>;
+      /** AFS-575: what somebody else changed since (`changed_since`), as it is now. */
+      now?: Record<string, unknown>;
+      /** AFS-568: what a new address has not (`commits_lost`). */
+      lost?: Pick<CommitsLost, 'branch' | 'count' | 'commits'>[];
     } = {},
   ) {
     super(message);
@@ -223,6 +235,9 @@ export class ApiError extends Error {
 }
 
 /** Called when the server says the session is gone, so the app can show sign-in. */
+/** Nothing came back: what was asked may have been done. */
+export const NO_ANSWER = 'The server does not answer. Check your connection.';
+
 let onSignedOut: () => void = () => undefined;
 export const setSignedOutHandler = (handler: () => void) => {
   onSignedOut = handler;
@@ -239,49 +254,141 @@ export async function call<T>(
 ): Promise<T> {
   let reply: Response;
   try {
-    // AFS-454: an address of no API version (/api/meta) goes as it is.
-    reply = await fetch(path.startsWith('/api/') ? path : `/api/v2${path}`, {
-      method,
-      credentials: 'same-origin',
-      // AFS-58: a file (an archive) goes as it is, typed by its name.
-      headers:
-        body === undefined
-          ? { ...extra }
-          : {
-              ...extra,
-              'content-type':
-                body instanceof Blob
-                  ? /\.zip$/i.test((body as File).name ?? '')
-                    ? 'application/zip'
-                    : 'application/gzip'
-                  : 'application/json',
-            },
-      ...(body === undefined ? {} : { body: body instanceof Blob ? body : JSON.stringify(body) }),
-    });
+    reply = await request(method, path, body, extra);
   } catch {
-    throw new ApiError(0, 'unreachable', 'The server does not answer. Check your connection.');
+    throw new ApiError(
+      0,
+      'unreachable',
+      // AFS-575: a change may have been made all the same. A POST may only ask: it says its own.
+      /^(PATCH|PUT|DELETE)$/.test(method)
+        ? 'The server did not answer: it is not known whether this was done. Check your connection, and look before you do it again.'
+        : NO_ANSWER,
+    );
   }
   if (reply.status === 204) return undefined as T;
   const data = await reply.json().catch(() => undefined);
   if (reply.ok) return data as T;
-  // A session that ended while the page was open; not the answer to a wrong password.
-  if (reply.status === 401 && path !== '/session') onSignedOut();
-  throw new ApiError(
-    reply.status,
-    data?.error ?? 'error',
-    data?.message ?? answerWords(reply.status),
-    {
-      ...(typeof data?.field === 'string' ? { field: data.field } : {}),
-      ...(Array.isArray(data?.problems) ? { problems: data.problems } : {}),
-      ...(data?.form ? { form: data.form } : {}),
-      ...(Array.isArray(data?.conflicts) ? { conflicts: data.conflicts } : {}),
-      ...(Array.isArray(data?.files) ? { files: data.files } : {}),
-      ...(typeof data?.head === 'string' ? { head: data.head } : {}),
-      ...(Array.isArray(data?.errors) ? { errors: data.errors } : {}),
-      ...(typeof data?.run?.id === 'string' ? { run: data.run } : {}),
-      ...(data?.plan && typeof data.plan === 'object' ? { plan: data.plan } : {}),
+  throw refusal(reply.status, data, path);
+}
+
+/** Makes sent from this page whose answer was lost, by address and name. */
+const unansweredMakes = new Set<string>();
+
+/**
+ * AFS-575: makes something (a schedule, a credential). With the answer lost it may be there already:
+ * the page says that it does not know, and asks before the same is sent a second time.
+ */
+export async function create<T>(path: string, input: unknown): Promise<T> {
+  const of = input as { name?: string; login?: string; key?: string };
+  const make = `${personShown() ?? ''} ${path} ${of.name ?? of.login ?? of.key ?? JSON.stringify(input)}`;
+  if (
+    unansweredMakes.has(make) &&
+    !(await ask(
+      'The server did not answer the last time, so this may have been added already: look at the list first. Add it again?',
+      { yes: 'Add it again', cancelFirst: true },
+    ))
+  )
+    throw new ApiError(0, 'not_sent', 'Not added again.');
+  try {
+    const made = await call<T>('POST', path, input);
+    unansweredMakes.delete(make);
+    return made;
+  } catch (e) {
+    if (!(e instanceof ApiError) || !answerLost(e)) throw e;
+    unansweredMakes.add(make);
+    throw new ApiError(
+      e.status,
+      'unreachable',
+      'The server did not answer: it is not known whether this was added. Look at the list before you add it again.',
+    );
+  }
+}
+
+/** No answer of the server itself: none at all, or a proxy's for a server it did not reach. */
+export const answerLost = (e: unknown): boolean =>
+  e instanceof ApiError && (e.code === 'unreachable' || (e.status >= 500 && e.code === 'error'));
+
+/**
+ * AFS-575: starts a run (a POST that takes an Idempotency-Key), once: see startOnce.ts. `again`: the
+ * body of another run, when the person asks for one.
+ */
+async function start<T>(
+  path: string,
+  signal: AbortSignal,
+  body?: unknown,
+  again?: unknown,
+): Promise<T> {
+  const answer = await startOnce(
+    path,
+    body,
+    async (given, key, end) => {
+      const reply = await request('POST', path, given, { 'idempotency-key': key }, end).catch(
+        () => undefined,
+      );
+      return (
+        reply && {
+          ok: reply.ok,
+          status: reply.status,
+          data: await reply.json().catch(() => undefined),
+          replayed: reply.headers?.get('idempotent-replayed') === 'true',
+        }
+      );
     },
+    { signal, ...(again === undefined ? {} : { again }) },
   );
+  if (!answer) throw new ApiError(0, 'start_unknown', START_UNKNOWN);
+  if (answer.ok) return answer.data as T;
+  throw refusal(answer.status, answer.data as Refused, path);
+}
+
+const request = (
+  method: string,
+  path: string,
+  body?: unknown,
+  extra?: Record<string, string>,
+  signal?: AbortSignal,
+): Promise<Response> =>
+  // AFS-454: an address of no API version (/api/meta) goes as it is.
+  personFetch(path.startsWith('/api/') ? path : `/api/v2${path}`, {
+    method,
+    credentials: 'same-origin',
+    ...(signal ? { signal } : {}),
+    // AFS-58: a file (an archive) goes as it is, typed by its name.
+    headers:
+      body === undefined
+        ? { ...extra }
+        : {
+            ...extra,
+            'content-type':
+              body instanceof Blob
+                ? /\.zip$/i.test((body as File).name ?? '')
+                  ? 'application/zip'
+                  : 'application/gzip'
+                : 'application/json',
+          },
+    ...(body === undefined ? {} : { body: body instanceof Blob ? body : JSON.stringify(body) }),
+  });
+
+// biome-ignore lint/suspicious/noExplicitAny: a refusal's body, each part looked at before use
+type Refused = any;
+
+/** What the server refused, as the pages take it. */
+function refusal(status: number, data: Refused, path: string): ApiError {
+  // A session that ended while the page was open; not the answer to a wrong password.
+  if (status === 401 && path !== '/session') onSignedOut();
+  return new ApiError(status, data?.error ?? 'error', data?.message ?? answerWords(status), {
+    ...(typeof data?.field === 'string' ? { field: data.field } : {}),
+    ...(Array.isArray(data?.problems) ? { problems: data.problems } : {}),
+    ...(data?.form ? { form: data.form } : {}),
+    ...(Array.isArray(data?.conflicts) ? { conflicts: data.conflicts } : {}),
+    ...(Array.isArray(data?.files) ? { files: data.files } : {}),
+    ...(typeof data?.head === 'string' ? { head: data.head } : {}),
+    ...(Array.isArray(data?.errors) ? { errors: data.errors } : {}),
+    ...(typeof data?.run?.id === 'string' ? { run: data.run } : {}),
+    ...(data?.plan && typeof data.plan === 'object' ? { plan: data.plan } : {}),
+    ...(data?.now && typeof data.now === 'object' ? { now: data.now } : {}),
+    ...(Array.isArray(data?.lost) ? { lost: data.lost } : {}),
+  });
 }
 
 /** The part of a flow the pages read: its nodes, with shared subflows' sources (AFS-79). */
@@ -466,7 +573,7 @@ export const api = {
       `/workspaces/${encodeURIComponent(key)}`,
     ),
   addWorkspace: (input: { key: string; name: string; description?: string }) =>
-    call<Workspace>('POST', '/workspaces', input).then(workspacesChanged),
+    create<Workspace>('/workspaces', input).then(workspacesChanged),
   projects: (workspace: string) => {
     // AFS-195: a page and its breadcrumb ask at the same moment: one request, one answer (and
     // one refusal in the console for a project not shared).
@@ -496,7 +603,7 @@ export const api = {
       gitCredential?: string;
       sample?: string;
     },
-  ) => call<Project>('POST', `/workspaces/${encodeURIComponent(workspace)}/projects`, input),
+  ) => create<Project>(`/workspaces/${encodeURIComponent(workspace)}/projects`, input),
   /** AFS-58: the sample projects a hosted project can start from. */
   samples: () => call<{ key: string; name: string; description: string }[]>('GET', '/samples'),
   /** AFS-58: an empty hosted project's first commit: a sample, or an archive (zip, tar.gz). */
@@ -511,8 +618,15 @@ export const api = {
       gitUrl?: string;
       name?: string;
       description?: string | null;
+      /** AFS-568: the new address has not all the commits, and that is known. */
+      acceptLostCommits?: boolean;
     },
   ) => call<Project>('PATCH', `/projects/${id}`, input),
+  /** AFS-568: commits the project's source no longer has, the newest first. */
+  lostCommits: (id: string) =>
+    call<(CommitsLost & { waits?: LostWaits })[]>('GET', `/projects/${id}/lost-commits`),
+  lostCommitsSeen: (id: string, lost: string) =>
+    call<CommitsLost>('POST', `/projects/${id}/lost-commits/${lost}/seen`).then(inboxChanged),
   syncProject: (id: string) => call<Project>('POST', `/projects/${id}/sync`),
   /** A push hook for the git host: its token (the secret GitHub signs with) is shown once. */
   makeHook: (id: string) =>
@@ -530,7 +644,7 @@ export const api = {
     call<{ branches: string[]; details?: Branch[] }>('GET', `/projects/${id}/branches`),
   /** AFS-59: a branch from a branch or a commit. */
   createBranch: (id: string, input: { name: string; from: string }) =>
-    call<{ name: string; commit: string }>('POST', `/projects/${id}/branches`, input),
+    create<{ name: string; commit: string }>(`/projects/${id}/branches`, input),
   /** AFS-59: `force` for a branch with commits that are not on the project's branch. */
   deleteBranch: (id: string, name: string, force = false) =>
     call<{ name: string; commit: string }>(
@@ -598,6 +712,10 @@ export const api = {
       unchanged?: boolean;
       repointed?: { id: string; name: string; from: string; to: string }[];
       turnedOff?: { id: string; name: string; why: string }[];
+      /** AFS-575: the published operations that go on with an older commit of what changed. */
+      stillOn?: { name: string; commit: string }[];
+      /** AFS-571: values kept for inputs the flows saved no longer have. */
+      unusedValues?: KeptUnused[];
     }>('POST', `/projects/${id}/files`, input),
   flows: (id: string) => call<FlowList>('GET', `/projects/${id}/flows`),
   /** AFS-45: a flow's scenarios at a commit (else the branch's newest). */
@@ -628,7 +746,7 @@ export const api = {
   /** AFS-109: a file's text at a commit (a flow to copy). */
   /** The file's text, to make another of it: refused when it is not UTF-8 (AFS-503). */
   fileText: async (id: string, path: string, commit: string): Promise<string> => {
-    const reply = await fetch(
+    const reply = await personFetch(
       `/api/v2/projects/${encodeURIComponent(id)}/files/content?commit=${commit}&path=${encodeURIComponent(path)}`,
       { credentials: 'same-origin' },
     );
@@ -687,6 +805,12 @@ export const api = {
           coAuthors?: string[];
           /** AFS-173: the files a start from a sample added with the flow. */
           added?: string[];
+          /** AFD-561: comments that found no place in the flow merged with the branch. */
+          leftOut?: string[];
+          /** AFS-575: the published operations of the flow that go on with an older commit. */
+          stillOn?: { name: string; commit: string }[];
+          /** AFS-571: values kept for inputs the flow no longer has. */
+          unusedValues?: KeptUnused[];
           conflicts?: undefined;
         }
       | {
@@ -699,6 +823,9 @@ export const api = {
           unchanged?: undefined;
           coAuthors?: undefined;
           added?: undefined;
+          leftOut?: undefined;
+          stillOn?: undefined;
+          unusedValues?: undefined;
         }
     >('POST', `/drafts/${id}/save`, input),
   /** AFS-186: `tab`: this page, whose typing is not waited for. */
@@ -786,8 +913,8 @@ export const api = {
   run: (id: string) => call<Run>('GET', `/runs/${encodeURIComponent(id)}`),
   cancelRun: (id: string) => call<Run>('POST', `/runs/${encodeURIComponent(id)}/cancel`),
   /** AFS-240: the run again; no body is 1.1's Run again (all hosts, as it was). */
-  relaunchRun: (id: string, body?: RelaunchBody) =>
-    call<Run>('POST', `/runs/${encodeURIComponent(id)}/relaunch`, body),
+  relaunchRun: (id: string, body: RelaunchBody | undefined, signal: AbortSignal) =>
+    start<Run>(`/runs/${encodeURIComponent(id)}/relaunch`, signal, body),
   /** AFS-332: Give up on a run out of contact: it is lost now, and may be run again elsewhere. */
   giveUpRun: (id: string) => call<Run>('POST', `/runs/${encodeURIComponent(id)}/give-up`),
   /** AFS-214: what Run again offers: the run's host sets, its outcome line, risks, approvals. */
@@ -796,7 +923,8 @@ export const api = {
   /** AFS-177: Step, Continue, Pause or Stop for a step-by-step run; or new pause points. */
   stepRun: (
     id: string,
-    ask: { command?: StepCommand; points?: PointSpec[]; failures?: FailureFilters },
+    /** `pause`: the pause on screen that Step, Continue and Retry answer; never another. */
+    ask: { command?: StepCommand; pause?: string; points?: PointSpec[]; failures?: FailureFilters },
   ) => call<Run>('POST', `/runs/${encodeURIComponent(id)}/step`, ask),
   /** AFS-179: a question to a paused debug run (variables, evaluate, watch), and its answer. */
   inspectRun: (id: string, ask: InspectArgs & { op: InspectOp }) =>
@@ -860,11 +988,12 @@ export const api = {
       kind: string;
       description?: string;
       fields?: Record<string, string>;
+      servers?: string[];
       secret: Record<string, string>;
       /** AFS-241: secret parts taken from a secret provider. */
       refs?: Record<string, SecretRef>;
     },
-  ) => call<Credential>('POST', `/workspaces/${encodeURIComponent(workspace)}/credentials`, input),
+  ) => create<Credential>(`/workspaces/${encodeURIComponent(workspace)}/credentials`, input),
   /** `secret`, when given, replaces the whole secret part; left out, it stays. */
   changeCredential: (
     id: string,
@@ -872,10 +1001,11 @@ export const api = {
       name?: string;
       description?: string | null;
       fields?: Record<string, string>;
+      servers?: string[];
       secret?: Record<string, string>;
       /** AFS-241: replaces the parts taken from secret providers, whole; null: none. */
       refs?: Record<string, SecretRef> | null;
-    },
+    } & OnWas,
   ) => call<Credential>('PATCH', `/credentials/${encodeURIComponent(id)}`, input),
   /** AFS-520: a value vaulted with a vault password; nothing decrypts it here. */
   encryptValue: (id: string, value: string) =>
@@ -896,11 +1026,11 @@ export const api = {
     call<LaunchConfig[]>('GET', `/projects/${project}/operations`),
   launchConfig: (id: string) => call<LaunchConfig>('GET', `/operations/${encodeURIComponent(id)}`),
   addLaunchConfig: (project: string, input: LaunchConfigInput) =>
-    call<LaunchConfig>('POST', `/projects/${project}/operations`, input),
+    create<LaunchConfig>(`/projects/${project}/operations`, input),
   /** `storedInputs` (AFS-400): secret inputs to store, write-only; null forgets one. */
   changeLaunchConfig: (
     id: string,
-    input: Partial<LaunchConfigInput> & { storedInputs?: Record<string, string | null> },
+    input: Partial<LaunchConfigInput> & { storedInputs?: Record<string, string | null> } & OnWas,
   ) => call<LaunchConfig>('PATCH', `/operations/${encodeURIComponent(id)}`, input),
   deleteLaunchConfig: (id: string) => call<void>('DELETE', `/operations/${encodeURIComponent(id)}`),
   /** AFS-100: administrators delete a project (refused while its runs go) or an empty workspace. */
@@ -921,7 +1051,7 @@ export const api = {
     call<Environment[]>('GET', `/workspaces/${encodeURIComponent(workspace)}/environments`),
   environment: (id: string) => call<Environment>('GET', `/environments/${encodeURIComponent(id)}`),
   addEnvironment: (workspace: string, input: EnvironmentInput) =>
-    call<Environment>('POST', `/workspaces/${encodeURIComponent(workspace)}/environments`, input),
+    create<Environment>(`/workspaces/${encodeURIComponent(workspace)}/environments`, input),
   changeEnvironment: (id: string, input: Partial<EnvironmentInput>) =>
     call<Environment>('PATCH', `/environments/${encodeURIComponent(id)}`, input),
   deleteEnvironment: (id: string) =>
@@ -932,7 +1062,7 @@ export const api = {
     call<EnvironmentBuild>('POST', `/environments/${encodeURIComponent(id)}/builds`),
   /** A build's log, as text. */
   buildLog: async (id: string, build: string) => {
-    const reply = await fetch(
+    const reply = await personFetch(
       `/api/v2/environments/${encodeURIComponent(id)}/builds/${encodeURIComponent(build)}/log`,
       { credentials: 'same-origin' },
     );
@@ -966,11 +1096,11 @@ export const api = {
   schedules: (config: string) =>
     call<Schedule[]>('GET', `/operations/${encodeURIComponent(config)}/schedules`),
   addSchedule: (config: string, input: ScheduleInput) =>
-    call<Schedule>('POST', `/operations/${encodeURIComponent(config)}/schedules`, input),
+    create<Schedule>(`/operations/${encodeURIComponent(config)}/schedules`, input),
   changeSchedule: (
     config: string,
     id: string,
-    input: Partial<ScheduleInput> & { owner?: string },
+    input: Partial<ScheduleInput> & { owner?: string } & OnWas,
   ) =>
     call<Schedule>(
       'PATCH',
@@ -987,8 +1117,12 @@ export const api = {
       'GET',
       `/schedule-times?${queryOf({ cron, timezone, check: '1' })}`,
     ),
-  launch: (id: string, request: LaunchRequest & { step?: StepRequest; expect?: string }) =>
-    call<Run>('POST', `/operations/${encodeURIComponent(id)}/launch`, request),
+  /** `signal`: of the page it is asked for on (useHere), which ends the sending when it is left. */
+  launch: (
+    id: string,
+    request: LaunchRequest & { step?: StepRequest; expect?: string },
+    signal: AbortSignal,
+  ) => start<Run>(`/operations/${encodeURIComponent(id)}/launch`, signal, request),
 
   // AFS-175: actions, for whoever may run them.
   actions: () => call<ActionCard[]>('GET', '/operations/published'),
@@ -997,9 +1131,16 @@ export const api = {
   actionHosts: (id: string) =>
     call<ActionHosts>('GET', `/operations/published/${encodeURIComponent(id)}/hosts`),
   /** AFS-401: the same names for the host lists of a configuration's Launch tab. */
-  configHosts: (id: string) =>
-    call<ActionHosts>('GET', `/operations/${encodeURIComponent(id)}/hosts`),
+  /** `at`: the branch, commit or kept draft the launch form is read at; without it, its own. */
+  configHosts: (id: string, at: { ref?: string; commit?: string; dev?: string } = {}) => {
+    const query = queryOf(at);
+    return call<ActionHosts>(
+      'GET',
+      `/operations/${encodeURIComponent(id)}/hosts${query ? `?${query}` : ''}`,
+    );
+  },
   runAction: (
+    signal: AbortSignal,
     id: string,
     inputs: Record<string, string>,
     from?: { link: true; reply?: string | undefined },
@@ -1009,18 +1150,22 @@ export const api = {
     devices?: string[],
     /** AFS-481: the fingerprint of the form the page showed. */
     seen?: string,
-  ) =>
-    call<{ id: string; number: number; state: string; progress: string }>(
-      'POST',
+  ) => {
+    const body = {
+      inputs,
+      ...(from ? { link: true, ...(from.reply ? { reply: from.reply } : {}) } : {}),
+      ...(again ? { again: true } : {}),
+      ...(devices ? { devices } : {}),
+      ...(seen ? { seen } : {}),
+    };
+    return start<{ id: string; number: number; state: string; progress: string }>(
       `/operations/published/${encodeURIComponent(id)}/run`,
-      {
-        inputs,
-        ...(from ? { link: true, ...(from.reply ? { reply: from.reply } : {}) } : {}),
-        ...(again ? { again: true } : {}),
-        ...(devices ? { devices } : {}),
-        ...(seen ? { seen } : {}),
-      },
-    ),
+      signal,
+      body,
+      // Asked already: the server need not ask about the run just before.
+      { ...body, again: true },
+    );
+  },
   /** AFS-176: what a link to an action gives (its query as the link has it). Nothing runs. */
   actionLink: (id: string, query: string) =>
     call<ActionLink>(
@@ -1046,7 +1191,7 @@ export const api = {
       standing?: PublishedStanding;
       mayManage: boolean;
     }>('GET', `/operations/${encodeURIComponent(config)}/publication`),
-  setConfigAction: (config: string, settings: ActionSettings) =>
+  setConfigAction: (config: string, settings: ActionSettings & OnWas) =>
     call<Action>('PUT', `/operations/${encodeURIComponent(config)}/publication`, settings),
   removeConfigAction: (config: string) =>
     call<void>('DELETE', `/operations/${encodeURIComponent(config)}/publication`),
@@ -1060,6 +1205,11 @@ export const api = {
       onBranch?: boolean;
       more?: boolean;
       moreFiles?: number;
+      /** AFS-575: what its form loses, what the flow takes anew, start values without an input. */
+      gone?: { name: string; label: string }[];
+      added?: string[];
+      unused?: string[];
+      unread?: string;
       commits: { commit: string; subject: string; author: string; date: string }[];
       files: { file: string; change: 'added' | 'changed' | 'removed' }[];
     }>('GET', `/operations/${encodeURIComponent(config)}/publication/update`),
@@ -1075,6 +1225,8 @@ export const api = {
       unscoped?: Unscoped[];
       /** AFS-435: calls to /api/v1 by route and caller (absent: an older server). */
       v1Use?: V1Use[];
+      /** AFS-571: values kept for inputs flows no longer have (absent: an older server). */
+      unusedValues?: (KeptUnused & { workspaceKey: string; projectKey: string })[];
     }>('GET', '/upgrade-report'),
   grantAction: (config: string, who: { user: string } | { group: string }) =>
     call<ActionGrant>('POST', `/operations/${encodeURIComponent(config)}/publication/grants`, who),
@@ -1085,8 +1237,7 @@ export const api = {
     ),
   /** AFS-176: a signed link for a system with no person: its token, shown this once. */
   createActionToken: (config: string, name: string) =>
-    call<ActionToken & { token: string }>(
-      'POST',
+    create<ActionToken & { token: string }>(
       `/operations/${encodeURIComponent(config)}/publication/tokens`,
       { name },
     ),
@@ -1147,6 +1298,7 @@ export const api = {
         why?: string;
         changedBy?: RunChanger[];
         signedLink?: string;
+        schedule?: string;
       })[]
     >('GET', `/runs/${encodeURIComponent(run)}/approvals`),
   /** AFS-431: `evidenceVersion`, the evidence shown: refused (409) when it is not the gate's. */
@@ -1176,7 +1328,7 @@ export const api = {
   addGrant: (
     workspace: string,
     input: { user?: string; group?: string; level: GrantLevel; project?: string; flow?: string },
-  ) => call<Grant>('POST', `/workspaces/${encodeURIComponent(workspace)}/grants`, input),
+  ) => create<Grant>(`/workspaces/${encodeURIComponent(workspace)}/grants`, input),
   removeGrant: (id: string) => call<void>('DELETE', `/grants/${encodeURIComponent(id)}`),
   /** AFS-273: a grant's level changed in place (approve has none). */
   changeGrant: (id: string, level: Level) =>
@@ -1207,8 +1359,8 @@ export const api = {
   // Sign-in with OIDC providers (AFS-30).
   signInMethods: () => call<SignInMethods>('GET', '/auth/methods'),
   oidcProviders: () => call<Provider[]>('GET', '/admin/oidc-providers'),
-  addOidcProvider: (input: ProviderInput) => call<Provider>('POST', '/admin/oidc-providers', input),
-  changeOidcProvider: (id: string, input: Partial<ProviderInput>) =>
+  addOidcProvider: (input: ProviderInput) => create<Provider>('/admin/oidc-providers', input),
+  changeOidcProvider: (id: string, input: Partial<ProviderInput> & OnWas) =>
     call<Provider>('PATCH', `/admin/oidc-providers/${encodeURIComponent(id)}`, input),
   deleteOidcProvider: (id: string) =>
     call<void>('DELETE', `/admin/oidc-providers/${encodeURIComponent(id)}`),
@@ -1220,9 +1372,8 @@ export const api = {
 
   // LDAP and Active Directory directories (AFS-31).
   directories: () => call<Directory[]>('GET', '/admin/ldap-directories'),
-  addDirectory: (input: DirectoryInput) =>
-    call<Directory>('POST', '/admin/ldap-directories', input),
-  changeDirectory: (id: string, input: Partial<DirectoryInput>) =>
+  addDirectory: (input: DirectoryInput) => create<Directory>('/admin/ldap-directories', input),
+  changeDirectory: (id: string, input: Partial<DirectoryInput> & OnWas) =>
     call<Directory>('PATCH', `/admin/ldap-directories/${encodeURIComponent(id)}`, input),
   deleteDirectory: (id: string) =>
     call<void>('DELETE', `/admin/ldap-directories/${encodeURIComponent(id)}`),
@@ -1239,8 +1390,8 @@ export const api = {
   // Secret providers (administrators, AFS-241).
   secretProviders: () => call<SecretProvider[]>('GET', '/admin/secret-providers'),
   addSecretProvider: (input: SecretProviderInput) =>
-    call<SecretProvider>('POST', '/admin/secret-providers', input),
-  changeSecretProvider: (id: string, input: Partial<SecretProviderInput>) =>
+    create<SecretProvider>('/admin/secret-providers', input),
+  changeSecretProvider: (id: string, input: Partial<SecretProviderInput> & OnWas) =>
     call<SecretProvider>('PATCH', `/admin/secret-providers/${encodeURIComponent(id)}`, input),
   deleteSecretProvider: (id: string) =>
     call<void>('DELETE', `/admin/secret-providers/${encodeURIComponent(id)}`),
@@ -1260,7 +1411,7 @@ export const api = {
     email?: string;
     admin?: boolean;
     service?: boolean;
-  }) => call<User>('POST', '/users', input),
+  }) => create<User>('/users', input),
   changeUser: (
     id: string,
     input: {
@@ -1269,7 +1420,7 @@ export const api = {
       webhookUrl?: string | null;
       admin?: boolean;
       disabled?: boolean;
-    },
+    } & OnWas,
   ) => call<User>('PATCH', `/users/${encodeURIComponent(id)}`, input),
   setUserPassword: (id: string, password: string) =>
     call<void>('PUT', `/users/${encodeURIComponent(id)}/password`, { password }),
@@ -1285,19 +1436,22 @@ export const api = {
       mcpApprovals?: boolean;
       mcpRunControl?: boolean;
     },
-  ) => call<NewToken>('POST', `/users/${encodeURIComponent(id)}/tokens`, input),
+  ) => create<NewToken>(`/users/${encodeURIComponent(id)}/tokens`, input),
   revokeUserToken: (id: string, token: string) =>
     call<void>('DELETE', `/users/${encodeURIComponent(id)}/tokens/${encodeURIComponent(token)}`),
   group: (id: string) => call<Group>('GET', `/groups/${encodeURIComponent(id)}`),
   addGroup: (input: { name: string; email?: string; webhookUrl?: string }) =>
-    call<Group>('POST', '/groups', input),
+    create<Group>('/groups', input),
   changeGroup: (
     id: string,
-    input: { name?: string; email?: string | null; webhookUrl?: string | null },
+    input: { name?: string; email?: string | null; webhookUrl?: string | null } & OnWas,
   ) => call<Group>('PATCH', `/groups/${encodeURIComponent(id)}`, input),
   /** `users`: their ids. */
-  setMembers: (id: string, users: string[]) =>
-    call<Group>('PUT', `/groups/${encodeURIComponent(id)}/members`, { users }),
+  setMembers: (id: string, users: string[], was?: Record<string, unknown>) =>
+    call<Group>('PUT', `/groups/${encodeURIComponent(id)}/members`, {
+      users,
+      ...(was ? { was } : {}),
+    }),
   deleteGroup: (id: string) => call<void>('DELETE', `/groups/${encodeURIComponent(id)}`),
 
   notifySettings: () => call<NotifySettings>('GET', '/notifications/settings'),
@@ -1321,7 +1475,7 @@ export const api = {
 
   // Event streaming (administrators, AFS-53).
   streams: () => call<Sink[]>('GET', '/admin/streams'),
-  addStream: (input: SinkInput) => call<Sink>('POST', '/admin/streams', input),
+  addStream: (input: SinkInput) => create<Sink>('/admin/streams', input),
   changeStream: (id: string, input: Partial<SinkInput>) =>
     call<Sink>('PATCH', `/admin/streams/${encodeURIComponent(id)}`, input),
   removeStream: (id: string) => call<void>('DELETE', `/admin/streams/${encodeURIComponent(id)}`),
@@ -1370,7 +1524,7 @@ export const api = {
     workspace?: string;
     mcpApprovals?: boolean;
     mcpRunControl?: boolean;
-  }) => call<NewToken>('POST', '/tokens', input),
+  }) => create<NewToken>('/tokens', input),
   revokeToken: (id: string) => call<void>('DELETE', `/tokens/${id}`),
 };
 

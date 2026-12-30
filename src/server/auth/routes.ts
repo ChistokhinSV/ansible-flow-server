@@ -3,14 +3,16 @@
 //   /api/v1/session            sign in (POST), who am I (GET), sign out (DELETE)
 //   /api/v1/session/password   change my password
 //   /api/v1/users, /groups     administrators: people and groups
+
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
+import { refuseChanged, WAS, type Was } from '../changedSince';
 import type { Schema } from '../db/schema';
 import type { Logger } from '../log';
 import { getWorkspace } from '../projects/store';
 import type { MasterKey } from '../secrets/masterKey';
 import { ExternalError } from './external';
-import { administrator, inSession, signedIn } from './guards';
+import { administrator, inSession, signedIn, tokenMayNot } from './guards';
 import { DirectoryRefused, DirectoryUnavailable, type LdapSignIn } from './ldap/ldap';
 import { registerLdap } from './ldap/routes';
 import { FailureLimiter } from './limiter';
@@ -44,6 +46,7 @@ import {
   getUser,
   listGroups,
   listUsers,
+  loginsOf,
   normalLogin,
   setMembers,
   setPassword,
@@ -155,6 +158,23 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
           .code(401)
           .send({ error: 'unauthorized', message: 'The token is not valid, or is past its end' });
       }
+    }
+    // AFS-575: a page says whose it is. When somebody else has signed in in this browser since
+    // (another tab), nothing is done in their name for the person the page still shows. Programs
+    // send no such header.
+    const shown = request.headers['x-afs-person'];
+    if (request.user && typeof shown === 'string' && shown !== request.user.id) {
+      const { name } = request.user;
+      // The audit log must not say that they tried it.
+      request.user = undefined;
+      request.auditDetail = { ...request.auditDetail, page: 'of another person' };
+      return reply
+        .code(409)
+        .header('x-afs-person', 'other')
+        .send({
+          error: 'other_person',
+          message: `Nothing was done: ${name} is signed in in this browser now, and this page is another person's. Load the page again`,
+        });
     }
     return undefined;
   });
@@ -528,6 +548,9 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
       const me = administrator(request, reply);
       if (!me) return reply;
       const input = request.body;
+      // An account a leaked token made, and could sign in with, would outlive the token.
+      if (input.password && tokenMayNot(request, reply, 'add a user with a password')) return reply;
+      if (input.admin && tokenMayNot(request, reply, 'add an administrator')) return reply;
       const problem = input.password ? passwordProblem(input.password, input.login) : undefined;
       if (problem) throw new UserError('invalid', problem);
       const user = await createUser(db, { ...input, name: input.name ?? '' });
@@ -554,6 +577,7 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
     webhookUrl?: string | null;
     admin?: boolean;
     disabled?: boolean;
+    was?: Was;
   };
   app.patch<{ Params: { id: string }; Body: UserChangeBody }>(
     '/api/v1/users/:id',
@@ -566,16 +590,43 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
           webhookUrl: optional(2000),
           admin: { type: 'boolean' },
           disabled: { type: 'boolean' },
+          was: WAS,
         }),
       },
     },
     answering(async (request, reply) => {
       const me = administrator(request, reply);
       if (!me) return reply;
-      const user = await updateUser(db, request.params.id, request.body);
+      const { was, ...change } = request.body;
+      const before = await getUser(db, request.params.id);
+      if (
+        change.admin &&
+        before &&
+        !before.admin &&
+        tokenMayNot(request, reply, 'make someone an administrator')
+      )
+        return reply;
+      // Their password works again, and the right it gives outlives the token.
+      if (
+        change.disabled === false &&
+        before?.disabled &&
+        before.admin &&
+        change.admin !== false &&
+        tokenMayNot(request, reply, 'enable an administrator again')
+      )
+        return reply;
+      refuseChanged(
+        'The account',
+        was,
+        was && before,
+        ['name', 'email', 'webhookUrl', 'admin', 'disabled'],
+        undefined,
+        change,
+      );
+      const user = await updateUser(db, request.params.id, change);
       // What changed, by name: a webhook's address can be its secret.
       request.log.info(
-        { by: me.login, login: user.login, changed: Object.keys(request.body).join(',') },
+        { by: me.login, login: user.login, changed: Object.keys(change).join(',') },
         'User changed',
       );
       return user;
@@ -649,36 +700,64 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
     },
   );
 
-  type GroupChangeBody = { name?: string; email?: string | null; webhookUrl?: string | null };
+  type GroupChangeBody = {
+    name?: string;
+    email?: string | null;
+    webhookUrl?: string | null;
+    was?: Was;
+  };
   app.patch<{ Params: { id: string }; Body: GroupChangeBody }>(
     '/api/v1/groups/:id',
     {
       schema: {
         ...ID,
-        ...body([], { name: text(64, 1), email: optional(320), webhookUrl: optional(2000) }),
+        ...body([], {
+          name: text(64, 1),
+          email: optional(320),
+          webhookUrl: optional(2000),
+          was: WAS,
+        }),
       },
     },
     answering(async (request, reply) => {
       const me = administrator(request, reply);
       if (!me) return reply;
-      const group = await updateGroup(db, request.params.id, request.body);
+      const { was, ...change } = request.body;
+      refuseChanged(
+        'The group',
+        was,
+        was && (await getGroup(db, request.params.id)),
+        ['name', 'email', 'webhookUrl'],
+        undefined,
+        change,
+      );
+      const group = await updateGroup(db, request.params.id, change);
       request.log.info({ by: me.login, group: group.name }, 'Group changed');
       return group;
     }),
   );
 
-  app.put<{ Params: { id: string }; Body: { users: string[] } }>(
+  app.put<{ Params: { id: string }; Body: { users: string[]; was?: Was } }>(
     '/api/v1/groups/:id/members',
     {
       schema: {
         ...ID,
-        ...body(['users'], { users: { type: 'array', maxItems: 10_000, items: text(64, 1) } }),
+        ...body(['users'], {
+          users: { type: 'array', maxItems: 10_000, items: text(64, 1) },
+          // `{members: [...]}`: the logins the group had when it was read.
+          was: WAS,
+        }),
       },
     },
     answering(async (request, reply) => {
       const me = administrator(request, reply);
       if (!me) return reply;
       const before = (await getGroup(db, request.params.id))?.members ?? [];
+      const { was, users } = request.body;
+      const asked = was && users.length ? await loginsOf(db, users) : [];
+      refuseChanged('The group', was, { members: before }, ['members'], undefined, {
+        members: asked,
+      });
       const group = await setMembers(db, request.params.id, request.body.users);
       // AFS-141: the audit entry says who joined and who left, by login.
       request.auditDetail = {

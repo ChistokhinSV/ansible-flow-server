@@ -11,6 +11,7 @@ import { type Kysely, PostgresAdapter, sql } from 'kysely';
 import type { Schema, StreamSinkTable } from '../db/schema';
 import { open, seal } from '../secrets/crypto';
 import type { MasterKey } from '../secrets/masterKey';
+import { sameServer, secretAgain } from '../secrets/sameServer';
 import {
   DEFAULT_ENTERPRISE,
   DEFAULT_FACILITY,
@@ -191,7 +192,10 @@ function syslogOf(
   input: NonNullable<SinkInput['syslog']>,
   before?: SyslogSettings,
 ): SyslogSettings {
-  const host = String(input.host ?? '').trim();
+  // An IPv6 address as an address bar has it, in brackets: connections are made to it without.
+  const host = String(input.host ?? '')
+    .trim()
+    .replace(/^\[(.*)\]$/, '$1');
   if (!HOST.test(host))
     throw new StreamError('Not the name or address of a receiver', 'syslog.host');
   const transport = input.transport ?? before?.transport ?? 'tls';
@@ -304,6 +308,13 @@ function otlpOf(
       headers[name] = value;
     }
   }
+  // A header sent back by its name alone keeps its value, and so do all of them when none is named.
+  const given = new Set(
+    (input.headers ?? []).filter((h) => h.value !== undefined).map((h) => h.name.trim()),
+  );
+  const kept = Object.keys(headers).find((name) => !given.has(name));
+  if (before && kept && !sameServer(before.endpoint, url.toString()))
+    throw new StreamError(secretAgain(`value of ${kept}`), 'otlp.headers');
   const ca = 'ca' in input ? checkCa(input.ca, 'otlp.ca') : before?.ca;
   return {
     settings: {
@@ -710,9 +721,14 @@ export async function markDropped(db: Db, sink: string, keys: Key[], error: stri
       .where('ref_id', 'in', refs)
       .execute(),
   );
+  await countDropped(db, sink, keys.length);
+}
+
+/** So many more were not sent and never will be. */
+export async function countDropped(db: Db, sink: string, rows: number) {
   await db
     .updateTable('stream_sink')
-    .set((eb) => ({ dropped: eb('dropped', '+', keys.length) }))
+    .set((eb) => ({ dropped: eb('dropped', '+', rows) }))
     .where('id', '=', sink)
     .execute();
 }

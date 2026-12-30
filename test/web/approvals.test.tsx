@@ -32,9 +32,18 @@ const waiting = (id: string, mayDecide: boolean, why?: string) => ({
 });
 
 let asked: { key: string; body?: unknown }[];
+// What the pages asked before a decision (setup.ts plays the dialog through confirm), and the answer.
+let questions: string[];
+let answer: boolean;
 let routes: Record<string, (body?: unknown) => { status?: number; body?: unknown }>;
 beforeEach(() => {
   asked = [];
+  questions = [];
+  answer = true;
+  vi.stubGlobal('confirm', (question: string) => {
+    questions.push(question);
+    return answer;
+  });
   window.scrollTo = () => undefined;
   vi.stubGlobal(
     'EventSource',
@@ -222,10 +231,24 @@ describe('approvals', () => {
     fireEvent.change(within(yours).getByLabelText(/^Comment/), {
       target: { value: 'Window confirmed' },
     });
-    // AFS-133: Approve… asks once more, naming what happens next.
+    // AFS-575: a look at the run asks before the comment goes.
+    answer = false;
+    fireEvent.click(within(yours).getByRole('link', { name: 'Firewall upgrade #7' }));
+    await waitFor(() => expect(questions).toHaveLength(1));
+    expect(questions.pop()).toMatch(/^Leave this page\?/);
+    expect(window.location.pathname).toBe('/approvals');
+    // AFS-133: Approve… asks once more, naming the run and what happens next. Keep waiting decides
+    // nothing.
+    answer = false;
     fireEvent.click(within(yours).getByRole('button', { name: /^Approve…/ }));
-    expect(within(yours).getByText(/The hosts waiting here go on/)).toBeTruthy();
-    fireEvent.click(within(yours).getByRole('button', { name: /^Approve( for |$)/ }));
+    await waitFor(() => expect(questions).toHaveLength(1));
+    expect(questions[0]).toMatch(
+      /^Approve "Approve the change" of Firewall upgrade #7.*\? .*waiting here goe?s? on to /,
+    );
+    expect(questions[0]).toContain('Your comment: "Window confirmed"');
+    expect(asked.some((a) => a.key.startsWith('POST'))).toBe(false);
+    answer = true;
+    fireEvent.click(within(yours).getByRole('button', { name: /^Approve…/ }));
     await waitFor(() =>
       expect(asked.find((a) => a.key === 'POST /runs/r1/approvals/N1')?.body).toEqual({
         decision: 'approved',
@@ -250,6 +273,9 @@ describe('approvals', () => {
         rejectedEnds: true,
         summary: 'Backups saved on **3** devices',
         hosts: ['fw-01', 'sw-edge-01', 'sw-edge-02'],
+        notHere: [
+          { name: 'sw-edge-04', words: 'unreachable at Precheck', reason: 'No route to host' },
+        ],
         evidence: {
           checkRun: {
             id: 'r0',
@@ -271,7 +297,15 @@ describe('approvals', () => {
     const old = {
       ...waiting('r2', false, 'Only change-board may decide this approval'),
       // A gate opened before the steps were kept: the next step alone; no check run yet.
-      gate: gate({ id: 'g-r2', run: 'r2', next: { approved: 'Upgrade' }, evidence: {} }),
+      gate: gate({
+        id: 'g-r2',
+        run: 'r2',
+        notHere: [{ name: 'sw-edge-05', words: 'unreachable at Precheck' }],
+        next: { approved: 'Upgrade' },
+        evidence: {},
+        deciders: [],
+        nobodyDecides: { accessPage: '/w/net/-/access' },
+      }),
     };
     routes = {
       'GET /session': () => ({ body: omar }),
@@ -295,6 +329,18 @@ describe('approvals', () => {
     const found = yours.querySelector('[data-gate-found]') as HTMLElement;
     expect(found.textContent).toMatch(/^This run found/);
     expect(found.textContent).toMatch(/Backups saved on 3 devices/);
+    // AFS-571: who fell out before it is said where the decision is made, and in its question.
+    expect(found.textContent).toContain(
+      '1 host did not get here: your decision is not about it.sw-edge-04: unreachable at Precheck (No route to host)',
+    );
+    // AFS-571: who only reads it has no decision to give.
+    expect(
+      screen.getByText('sw-edge-05: unreachable at Precheck').closest('div')?.textContent,
+    ).toMatch(/1 host did not get here: the decision is not about it/);
+    answer = false;
+    fireEvent.click(within(yours).getByRole('button', { name: /^Approve…/ }));
+    await waitFor(() => expect(questions).toHaveLength(1));
+    expect(questions[0]).toContain('1 other host did not get here and does not go on.');
     const earlier = yours.querySelector('[data-gate-evidence]') as HTMLElement;
     expect(earlier.textContent).toMatch(/^Earlier check/);
     const evidence = within(earlier).getByRole('link', { name: 'Check run #6' });
@@ -319,6 +365,14 @@ describe('approvals', () => {
     // A gate opened before the rejected path was kept says its rejected step, or that the hosts
     // stop.
     expect(within(others).getByText('The hosts do not go on')).toBeTruthy();
+    // AFS-571: nobody can decide it: said, with the setting and the way to it.
+    expect(others.textContent).toContain('Who decides: nobody can now');
+    expect(others.querySelector('[data-nobody-decides]')?.textContent).toMatch(
+      /it waits without an answer\..*"Who launched a run may decide its approvals": Govern › Access\./,
+    );
+    expect(within(others).getByRole('link', { name: 'Govern › Access' }).getAttribute('href')).toBe(
+      '/w/net/-/access',
+    );
     expect(within(others).getByText('No earlier check of this operation')).toBeTruthy();
   });
 
@@ -385,7 +439,6 @@ describe('approvals', () => {
     expect(within(earlier).getByText('Devices: differ: +sw-edge-08 \u2212sw-edge-07')).toBeTruthy();
 
     fireEvent.click(within(yours).getByRole('button', { name: /^Approve…/ }));
-    fireEvent.click(within(yours).getByRole('button', { name: /^Approve( for |$)/ }));
     await waitFor(() =>
       expect(asked.find((a) => a.key === 'POST /runs/r1/approvals/N1')?.body).toEqual({
         decision: 'approved',
@@ -553,10 +606,14 @@ describe('approvals', () => {
     fireEvent.change(within(yours).getByLabelText(/^Comment/), {
       target: { value: 'No change ticket' },
     });
+    expect(questions).toEqual([]);
+    answer = false;
     fireEvent.click(within(yours).getByRole('button', { name: /^Reject…/ }));
-    expect(within(yours).getByText(/take the rejected path/)).toBeTruthy();
+    await waitFor(() => expect(questions).toHaveLength(1));
+    expect(questions[0]).toMatch(/take the rejected path and do not go on/);
     expect(asked.some((x) => x.key.startsWith('POST'))).toBe(false);
-    fireEvent.click(within(yours).getByRole('button', { name: /^Reject( for |$)/ }));
+    answer = true;
+    fireEvent.click(within(yours).getByRole('button', { name: /^Reject…/ }));
     await waitFor(() =>
       expect(screen.getByRole('status').textContent).toMatch(/You rejected .Approve the change/),
     );
@@ -571,6 +628,7 @@ describe('approvals', () => {
       {
         ...waiting('r1', true),
         requestedByName: 'Dana Ruiz',
+        schedule: 'Nightly upgrade',
         run: {
           ...waiting('r1', true).run,
           projectName: 'Edge',
@@ -580,6 +638,7 @@ describe('approvals', () => {
         },
         gate: gate({
           deciders: ['Change Board', 'Omar Haddad'],
+          administrators: true,
           next: { approved: 'Upgrade', rejected: 'Not approved' },
         }),
       },
@@ -598,7 +657,10 @@ describe('approvals', () => {
       'section',
     ) as HTMLElement;
     expect(within(yours).getByText('Dana Ruiz')).toBeTruthy();
-    expect(within(yours).getByText(/Who decides: Change Board or Omar Haddad/)).toBeTruthy();
+    expect(
+      within(yours).getByText(/Who decides: Change Board, Omar Haddad or an administrator/),
+    ).toBeTruthy();
+    expect(within(yours).getByText('The schedule "Nightly upgrade" started it.')).toBeTruthy();
     expect(within(yours).getByText(/Inputs:/).textContent).toMatch(/target_version = 7\.4\.2/);
     expect(within(yours).getByText(/real run/)).toBeTruthy();
     // The badge reads again once the page has its list: both say the same.
@@ -607,10 +669,39 @@ describe('approvals', () => {
     fireEvent.change(within(yours).getByLabelText(/^Comment/), {
       target: { value: 'No NOC slot' },
     });
+    answer = false;
     fireEvent.click(within(yours).getByRole('button', { name: /^Reject…/ }));
-    expect(within(yours).getByText(/go to "Not approved" and do not go on/)).toBeTruthy();
-    expect(within(yours).getByText('No NOC slot')).toBeTruthy();
-    expect(within(yours).getByRole('button', { name: /^Keep waiting/ }).className).toBe('neutral');
+    await waitFor(() => expect(questions).toHaveLength(1));
+    // The run and that it is a real one are in the question itself (AFS-575).
+    expect(questions[0]).toBe(
+      'Reject "Approve the change" of Firewall upgrade #7, a real run? The hosts waiting here go to "Not approved" and do not go on. Your comment: "No NOC slot"',
+    );
+  });
+
+  it('R6T6: a comment begun on one somebody else decides first is said not sent, and kept to copy', async () => {
+    let list = [waiting('r1', true), waiting('r2', true)];
+    routes = {
+      'GET /session': () => ({ body: omar }),
+      'GET /approvals': () => ({ body: list }),
+      'GET /approvals?decided=1': () => ({ body: [] }),
+      'POST /runs/r1/approvals/N1': () => {
+        list = list.slice(1);
+        return { status: 409, body: { error: 'conflict', message: 'Dana approved it already' } };
+      },
+    };
+    window.history.replaceState(null, '', '/approvals');
+    render(<App />);
+    const [comment] = await screen.findAllByLabelText(/^Comment/);
+    fireEvent.change(comment as HTMLElement, { target: { value: 'Ticket 41 is still open' } });
+    fireEvent.click(screen.getAllByRole('button', { name: /^Approve…/ })[0] as HTMLElement);
+    const said = await waitFor(() => {
+      const at = document.querySelector('[data-unsent]');
+      if (!at) throw new Error('not said yet');
+      return at.textContent;
+    });
+    expect(said).toBe(
+      '"Approve the change" of Firewall upgrade #7 no longer waits for your decision: your comment was not sent. You had written: Ticket 41 is still open',
+    );
   });
 
   it("a run's page shows its approvals: decided ones with who and why", async () => {

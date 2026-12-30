@@ -719,6 +719,47 @@ describe('a run', () => {
     }
   });
 
+  it('a run lost out of contact says so once: short above the notice, a cause of its own in full', async () => {
+    const at = '2026-11-13T12:20:00.000Z';
+    const show = async (lost: object, error: string) => {
+      routes = {
+        ...places,
+        ...mayEdit,
+        'GET /session': () => ({ body: dana }),
+        'GET /runs/r1': () => ({ body: { ...run, state: 'lost', endedAt: at, lost, error } }),
+      };
+      window.history.replaceState(null, '', '/runs/r1');
+      const page = render(<App />);
+      const notice = await waitFor(() => {
+        const found = document.querySelector('[data-lost]');
+        expect(found).toBeTruthy();
+        return found as HTMLElement;
+      });
+      const said = [document.querySelector('[data-run-error]')?.textContent, notice.textContent];
+      page.unmount();
+      return said;
+    };
+    const lost = {
+      reason: 'given-up',
+      at,
+      by: 'Dana Whitfield',
+      lastContact: '2026-11-13T12:05:00.000Z',
+      worker: 'site-b-1',
+    };
+    const [short, notice] = await show(
+      lost,
+      'Dana Whitfield gave up on it: the worker site-b-1 was out of contact since 12:05 UTC, and what it did since is not known',
+    );
+    expect(short).toBe('Worker out of contact since 12:05 UTC');
+    expect(notice).toMatch(
+      /Dana Whitfield gave up on it at 12:20 UTC: site-b-1 was out of contact/,
+    );
+    // The engine did not answer: Ansible may still be running, and the line keeps saying so.
+    const engine =
+      'Dana Whitfield gave up on it: the container engine on site-b-1 did not answer since 12:05 UTC. Ansible may still be changing hosts';
+    expect((await show({ ...lost, engine: true }, engine))[0]).toBe(engine);
+  });
+
   it('AFS-284: why a run ended leaves out what the line of how its hosts went says', () => {
     const line = '2 of 4 hosts did not go well: 2 failed at Push baseline';
     expect(
@@ -741,6 +782,47 @@ describe('a run', () => {
       '2 of 4 hosts failed at Push baseline',
     );
   });
+
+  it.each([
+    [true, /asked to stop/],
+    [false, /^The server has no word of your Stop: the run goes on/],
+  ])(
+    'R6T6: a Stop whose answer is lost reads the run again (heard: %s)',
+    async (heard, says) => {
+      let stopped = false;
+      vi.stubGlobal('confirm', () => true);
+      let down = false;
+      routes = {
+        'GET /session': () => ({ body: dana }),
+        'GET /runs/r1': () => {
+          if (down) throw new TypeError('Failed to fetch');
+          return {
+            body: {
+              ...run,
+              state: 'running',
+              ...(stopped ? { cancelRequested: true, cancelledBy: 'dana' } : {}),
+            },
+          };
+        },
+        'POST /runs/r1/cancel': () => {
+          stopped = heard;
+          down = true;
+          throw new TypeError('Failed to fetch');
+        },
+      };
+      window.history.replaceState(null, '', '/runs/r1');
+      render(<App />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Stop' }));
+      expect(
+        await screen.findByText(/it is not known whether the run is being stopped/),
+      ).toBeTruthy();
+      down = false;
+      expect(await screen.findByText(says, undefined, { timeout: 6_000 })).toBeTruthy();
+      expect(screen.queryByText(/it is not known whether the run/)).toBeNull();
+      expect(screen.queryByText(/The server does not answer/)).toBeNull();
+    },
+    12_000,
+  );
 
   it('an administrator stops a run, and runs an ended one again', async () => {
     let state = 'running';
@@ -1069,6 +1151,23 @@ describe('a run', () => {
     );
     expect(screen.getByText('rejected', { selector: '.badge' })).toBeTruthy();
     expect(screen.getByText(/1 not approved/)).toBeTruthy();
+    cleanup();
+
+    // AFS-575: a host that was not reached did not get to the approval: it is not counted there.
+    routes['GET /runs/r1/view'] = () => {
+      const seen = view({ localhost: 'Ended at [not-approved] Not approved (outcome: failed)' });
+      return {
+        body: {
+          ...seen.body,
+          summary: { ...seen.body.summary, unreachable: ['sw-edge-01'] },
+        },
+      };
+    };
+    window.history.replaceState(null, '', '/runs/r1');
+    render(<App />);
+    expect((await screen.findByText(/not approved, /)).textContent).toMatch(
+      /1 not approved, 1 with a problem/,
+    );
     cleanup();
 
     routes['GET /runs/r1'] = () => ({ body: { ...run, state: 'waiting' } });
@@ -1630,7 +1729,7 @@ describe('a step-by-step run', () => {
       /^Paused before Read a few facts · 2 hosts · stops by itself in (59|60) min$/,
     );
     fireEvent.click(within(bar).getByRole('button', { name: 'Step' }));
-    await waitFor(() => expect(sent).toEqual([{ command: 'step' }]));
+    await waitFor(() => expect(sent).toEqual([{ command: 'step', pause: 't-2' }]));
     // The run goes on: the bar offers Pause and Stop.
     stream.emit('view', { state: 'running', step: { ...paused, paused: undefined } });
     const going = await within(bar).findByRole('button', { name: 'Pause' });
@@ -1650,9 +1749,9 @@ describe('a step-by-step run', () => {
     fireEvent.click(within(bar).getByRole('button', { name: 'Stop' }));
     await waitFor(() =>
       expect(sent).toEqual([
-        { command: 'step' },
+        { command: 'step', pause: 't-2' },
         { command: 'pause' },
-        { command: 'continue' },
+        { command: 'continue', pause: 't-2' },
         { command: 'stop' },
       ]),
     );
@@ -1673,6 +1772,8 @@ describe('a step-by-step run', () => {
     };
     window.history.replaceState(null, '', '/runs/r1');
     render(<App />);
+    await screen.findByText('step by step');
+    (FakeStream.last as FakeStream).emit('view', { state: 'running', step: paused });
     const bar = await barOf(/^Paused before Read a few facts/);
     fireEvent.click(within(bar).getByRole('button', { name: 'Step' }));
     await screen.findByText('The run is not paused: Pause pauses it before its next step');
@@ -1743,7 +1844,7 @@ describe('AFS-205: the step bar', () => {
     const go = within(bar).getByRole('button', { name: 'Continue' });
     go.focus();
     fireEvent.click(go);
-    await waitFor(() => expect(sent).toEqual([{ command: 'continue' }]));
+    await waitFor(() => expect(sent).toEqual([{ command: 'continue', pause: 't-1' }]));
     stream.emit('run', { ...stepping, pausedBefore: undefined });
     stream.emit('view', {
       state: 'running',
@@ -1763,12 +1864,14 @@ describe('AFS-205: the step bar', () => {
     );
     fireEvent.keyDown(document.body, { key: 'F10' });
     fireEvent.keyDown(document.body, { key: 'F8' });
-    await waitFor(() => expect(sent).toEqual([{ command: 'continue' }, { command: 'pause' }]));
+    await waitFor(() =>
+      expect(sent).toEqual([{ command: 'continue', pause: 't-1' }, { command: 'pause' }]),
+    );
     stream.emit('view', { state: 'running', step: paused });
     await barOf(/^Paused before Read a few facts/);
     fireEvent.keyDown(document.body, { key: 'F10' });
     await waitFor(() => expect(sent).toHaveLength(3));
-    expect(sent[2]).toEqual({ command: 'step' });
+    expect(sent[2]).toEqual({ command: 'step', pause: 't-1' });
   });
 
   it('AFS-518: a key pressed as the bar changes means what the bar says', async () => {
@@ -1940,6 +2043,77 @@ describe('Problems at a failure pause', () => {
       }),
     ]);
   });
+
+  it('AFS-575: a host that failed a step reads so while the run goes on, not in progress', () => {
+    const view = {
+      id: 'x',
+      mode: 'real',
+      state: 'running',
+      summary: {
+        hosts: ['fw-01', 'fw-02', 'fw-03'],
+        nodes: {},
+        outcome: {},
+        failures: [],
+        unreachable: [],
+        problems: {
+          n10: { 'fw-02': { status: 'failed', task: '[push] Push baseline', msg: 'no space' } },
+          n20: { 'fw-03': { status: 'unreachable', task: '[reload] Reload', msg: 'timed out' } },
+        },
+      },
+      step: {
+        every: true,
+        points: [],
+        pauses: 1,
+        paused: { id: 'p-1', hosts: ['fw-01', 'fw-02'] },
+      },
+    } as unknown as Parameters<typeof hostLines>[0];
+    const said = (state: 'running' | 'waiting' | 'succeeded') =>
+      hostLines(view, state).map((l) => [l.host, l.words, l.tone, l.why?.msg]);
+    const live = [
+      ['fw-02', 'failed at a step, waiting for Step or Continue', 'bad-text', 'no space'],
+      ['fw-03', 'not reachable at a step', 'bad-text', 'timed out'],
+    ];
+    expect(said('running')).toEqual([
+      ...live,
+      ['fw-01', 'waiting for Step or Continue', 'muted', undefined],
+    ]);
+    expect(said('waiting').slice(0, 2)).toEqual(live);
+    // At the end the run says how each host went: a failure the flow handled is none.
+    expect(said('succeeded').map((l) => l[2])).toEqual(['ok-text', 'ok-text', 'ok-text']);
+  });
+});
+
+it('a host its role ended says where, and a device the inventory lacks is said to be so', () => {
+  const view = {
+    state: 'done',
+    notInInventory: ['ghost-01'],
+    summary: {
+      hosts: ['fw-01', 'fw-02'],
+      nodes: {},
+      failures: [],
+      unreachable: [],
+      outcome: { 'fw-02': 'Ansible ended before the host reached an end of the flow' },
+    },
+  } as unknown as Parameters<typeof hostLines>[0];
+  const ended = { host: 'fw-02', title: 'Set the banner', msg: 'Ansible ended before it' };
+  const sets = {
+    total: 3,
+    failed: [ended],
+    unreachable: [],
+    stopped: [],
+    handled: [],
+    notReached: [{ host: 'ghost-01' }],
+    notOk: ['fw-02', 'ghost-01'],
+  } as unknown as Parameters<typeof hostLines>[3];
+  const lines = hostLines(view, 'failed', undefined, sets);
+  expect(lines.find((l) => l.host === 'fw-02')?.why).toEqual({
+    task: 'Set the banner',
+    msg: 'Ansible ended before it',
+  });
+  expect(lines.find((l) => l.host === 'ghost-01')).toMatchObject({
+    words: 'not in the inventory',
+    tone: 'bad-text',
+  });
 });
 
 // Round 1 of the 1.2 exploration (AFS-249, AFS-250).
@@ -2013,6 +2187,54 @@ describe('a debug run', () => {
       /^went well · in \d+ min$/,
     );
   });
+
+  // A debug run at an approval: the page folded, "Running ..." and only the debugger may act.
+  it.each([false, true])(
+    'asks the approver for the decision, in sight (phone: %s)',
+    async (small) => {
+      phone(small);
+      const pat = { login: 'pat', name: 'Pat Okafor', admin: false };
+      routes = {
+        'GET /session': () => ({ body: pat }),
+        'GET /runs/r1': () => ({
+          body: { ...debugRun, state: 'waiting', pausedBefore: undefined },
+        }),
+        'GET /runs/r1/view': () => ({
+          body: {
+            state: 'running',
+            step: {
+              every: false,
+              points: [],
+              pauses: 1,
+              debug: true,
+              running: { node: '01M6GPM99KC9TX091MCH61REQV', play: '[approve] Change approval' },
+            },
+          },
+        }),
+        'GET /runs/r1/approvals': () => ({
+          body: [
+            {
+              id: 'g1',
+              run: 'r1',
+              node: { id: 'g-node', key: 'approve', title: 'Change approval' },
+              status: 'waiting',
+              approvers: [],
+              notify: [],
+              createdAt: '2026-11-13T12:01:00.000Z',
+              mayDecide: true,
+            },
+          ],
+        }),
+      };
+      window.history.replaceState(null, '', '/runs/r1');
+      render(<App />);
+      const asks = await screen.findByRole('heading', { name: 'Your approval' });
+      await waitFor(() => expect(asks.closest('[hidden]')).toBeNull());
+      const status = document.querySelector('[data-debug-reason]')?.textContent;
+      expect(status).toContain('Waiting for a decision');
+      expect(status).not.toContain('Running');
+    },
+  );
 
   it('at a failure pause the header says after the step, as the reason line does', async () => {
     phone(false);
@@ -2175,6 +2397,19 @@ describe('AFS-269: states and modes', () => {
     expect(container.querySelector('pre')).toBeNull();
     fireEvent.click(container.querySelector<HTMLButtonElement>('[data-why-output]') as HTMLElement);
     expect(shown).toEqual(['fw-01']);
+  });
+
+  it('AFS-575: a failed host key check links to where the guide says what to do', () => {
+    const why = (msg: string) => [
+      { host: 'fw-01', words: 'not reachable', tone: 'bad-text', why: { task: 'Facts', msg } },
+    ];
+    const link = (msg: string) =>
+      render(<WhyList whys={why(msg)} />).container.querySelector('[data-host-key-help] a');
+    expect(link('ssh: Host key verification failed.')?.getAttribute('href')).toBe(
+      '/help/guide/credentials.md#host-keys-of-the-hosts-a-run-manages',
+    );
+    cleanup();
+    expect(link('Connection timed out')).toBeNull();
   });
 
   it('the status line says rejected as the header does (AFS-309)', () => {

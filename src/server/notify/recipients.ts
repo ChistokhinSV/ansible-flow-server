@@ -6,6 +6,7 @@ import type { Kysely } from 'kysely';
 import { Access } from '../access/grants';
 import type { Schema } from '../db/schema';
 import type { Outgoing } from './store';
+import type { Untold } from './types';
 
 type Db = Kysely<Schema>;
 
@@ -47,7 +48,7 @@ async function groupHasGrant(db: Db, groupId: string, place: FlowPlace): Promise
   return !!row;
 }
 
-interface Contact {
+export interface Contact {
   label: string;
   email: string | null;
   webhook_url: string | null;
@@ -69,7 +70,7 @@ export function placesOf(contacts: Contact[]): Outgoing[] {
   return [...out.values()];
 }
 
-async function usersById(db: Db, ids: string[], place?: FlowPlace): Promise<Contact[]> {
+export async function usersById(db: Db, ids: string[], place?: FlowPlace): Promise<Contact[]> {
   if (!ids.length) return [];
   const rows = await db
     .selectFrom('user_account')
@@ -192,6 +193,46 @@ export async function namesWithoutAccess(
   return out;
 }
 
+/** Each name once, as it is written first: a schedule's owner may be on the operation's list too. */
+export const eachOnce = (names: readonly string[]): string[] => {
+  const lower = names.map((n) => n.trim().toLowerCase());
+  return names.filter((_, i) => lower.indexOf(lower[i] as string) === i);
+};
+
+/**
+ * AFS-572: of these logins and group names, the ones nobody is told through now, and why: the same
+ * rules as `contactsOfNames`, for the pages and for the message to who is told instead.
+ */
+export async function untoldNames(db: Db, names: string[], place: FlowPlace): Promise<Untold[]> {
+  const out: Untold[] = [];
+  const groups = names.length
+    ? await db.selectFrom('user_group').select(['id', 'name', 'email', 'webhook_url']).execute()
+    : [];
+  for (const name of eachOnce(names)) {
+    const lower = name.trim().toLowerCase();
+    if (!lower || placesOf(await contactsOfNames(db, [lower], place)).length) continue;
+    const user = await db
+      .selectFrom('user_account')
+      .select(['id', 'is_admin', 'disabled'])
+      .where('login', '=', lower)
+      .executeTakeFirst();
+    const group = groups.find((g) => g.name.toLowerCase() === lower);
+    const why = user
+      ? user.disabled === 1
+        ? 'is disabled'
+        : (await userSees(db, user, place))
+          ? 'has no email address or webhook'
+          : 'has no access to this flow'
+      : !group
+        ? 'no longer exists'
+        : group.email || group.webhook_url
+          ? 'has no access to this flow'
+          : 'has nobody in it who can be told';
+    out.push({ name, why });
+  }
+  return out;
+}
+
 /** Of these names, the ones that are no login and no group's name. */
 export async function unknownNames(db: Db, names: string[]): Promise<string[]> {
   const lower = names.map((n) => n.trim().toLowerCase());
@@ -259,6 +300,38 @@ export async function adminContacts(db: Db): Promise<Contact[]> {
     .where('disabled', '=', 0)
     .execute();
   return rows.map((r) => ({ label: r.login, email: r.email, webhook_url: r.webhook_url }));
+}
+
+/** AFS-568: who may change a workspace (the Edit or Manage grant on it, theirs or a group's). */
+export async function editorContacts(db: Db, workspace: string): Promise<Contact[]> {
+  const grants = await db
+    .selectFrom('access_grant')
+    .select(['principal_type', 'principal_id'])
+    .where('level', 'in', ['rw', 'manage'])
+    .where('workspace_id', '=', workspace)
+    // Edit on one flow is not edit on the workspace.
+    .where('project_id', 'is', null)
+    .execute();
+  const of = (type: string) =>
+    grants.filter((g) => g.principal_type === type).map((g) => g.principal_id);
+  return [...(await usersById(db, of('user'))), ...(await groupContacts(db, of('group')))];
+}
+
+/** AFS-568: of these people (by login), who may change the workspace, administrators too. */
+export async function editorsOf(db: Db, logins: string[], workspace: string): Promise<Contact[]> {
+  if (!logins.length) return [];
+  const users = await db
+    .selectFrom('user_account')
+    .select(['id', 'is_admin'])
+    .where('login', 'in', logins)
+    .execute();
+  const ids: string[] = [];
+  for (const u of users)
+    if (
+      (await Access.of(db, { id: u.id, admin: u.is_admin === 1 })).onWorkspace(workspace) === 'rw'
+    )
+      ids.push(u.id);
+  return usersById(db, ids);
 }
 
 /** Who launched a run, when they are still there. */

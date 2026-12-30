@@ -13,6 +13,7 @@ import {
   outcomeText,
   useCountHosts,
 } from './hostOutcomes';
+import { Link } from './router';
 import { SummaryText } from './summaryText';
 import { Loading, useLoad } from './ui';
 
@@ -179,6 +180,18 @@ const cellText = (v: unknown) => {
   return t === undefined ? '' : t;
 };
 
+/** AFS-575: a run keeps no host keys from one run to the next: where the guide says what to do. */
+export function HostKeyHelp({ texts }: { texts: readonly (string | undefined)[] }) {
+  return texts.some((t) => t?.includes('Host key verification failed')) ? (
+    <p className="muted" data-host-key-help>
+      A run knows only the host keys you give it.{' '}
+      <Link to="/help/guide/credentials.md#host-keys-of-the-hosts-a-run-manages">
+        How to give runs the hosts' keys
+      </Link>
+    </p>
+  ) : null;
+}
+
 /**
  * The devices as a table: outcome, effect (AFS-439), recovery, the step it stopped at, the first error, one column
  * per flow output; filtered by where they ended (the counts), exported as CSV.
@@ -215,26 +228,6 @@ export function DeviceTable({
       <div className="section-head">
         <h2 id="device-table">Devices</h2>
         <span className="muted small">{total}</span>
-      </div>
-      {said && (
-        <p className="oc-counts small" data-run-counts>
-          {said}
-        </p>
-      )}
-      <div className="device-tools">
-        {counts && counts.length > 1 && (
-          <label className="device-filter">
-            Show{' '}
-            <select value={only} onChange={(e) => setOnly(e.target.value)} data-device-filter>
-              <option value="">all {total}</option>
-              {counts.map((c) => (
-                <option key={c.key} value={c.key}>
-                  {c.label} ({c.count})
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
         {exportable && (
           <a
             className="button"
@@ -246,6 +239,26 @@ export function DeviceTable({
           </a>
         )}
       </div>
+      {said && (
+        <p className="oc-counts small" data-run-counts>
+          {said}
+        </p>
+      )}
+      {counts && counts.length > 1 && (
+        <div className="device-tools">
+          <label className="device-filter">
+            Show{' '}
+            <select value={only} onChange={(e) => setOnly(e.target.value)} data-device-filter>
+              <option value="">all {total}</option>
+              {counts.map((c) => (
+                <option key={c.key} value={c.key}>
+                  {c.label} ({c.count})
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
       <div className="table-scroll">
         <table className="list device-rows">
           <thead>
@@ -269,7 +282,7 @@ export function DeviceTable({
                 ['failed', 'unreachable', 'stopped'].includes(line.outcome) || !!line.rolledBack;
               return (
                 <tr key={line.name} data-device={line.name}>
-                  <th scope="row" className="mono">
+                  <th scope="row" className={`mono${line.name.length > 32 ? ' long-name' : ''}`}>
                     {line.name}
                   </th>
                   <td className={bad ? 'oc-bad' : undefined}>
@@ -303,6 +316,7 @@ export function DeviceTable({
           </tbody>
         </table>
       </div>
+      <HostKeyHelp texts={shown.flatMap((l) => [l.reason?.text, l.error])} />
       {only && <Loading state={picked.state} />}
       {of > shown.length && !(only && picked.state.loading) && (
         <p className="muted small">

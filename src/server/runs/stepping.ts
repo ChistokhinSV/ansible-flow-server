@@ -3,7 +3,7 @@
 // strategy waits there, driven through control.json in the run folder by the designer's
 // StepDriver, which the executor keeps while the run goes here.
 //
-//   POST /api/v1/runs/:id/step          {command: step|continue|pause|stop|retry, points?, failures?}
+//   POST /api/v1/runs/:id/step          {command: step|continue|pause|stop|retry, pause?, points?, failures?}
 //   POST /api/v1/runs/:id/inspect       AFS-179: variables, evaluate and watch at a debug run's pause
 //   GET  /api/v1/runs/:id/debug         AFS-179: what was looked at in a debug run's pauses (kept)
 //   GET  /api/v1/projects/:id/pause-points?path=   your pause points on a flow
@@ -26,6 +26,7 @@ import {
   type PointSpec,
   pointNode,
   type StepCommand,
+  type StepPause,
 } from '@ansible-flow/core/run/step';
 import type { FastifyInstance } from 'fastify';
 import type { Kysely } from 'kysely';
@@ -49,6 +50,7 @@ export type { StepRequest };
 import type { RunHub } from './hub';
 import { withNames } from './people';
 import { ACTIVE, type RunQueue } from './queue';
+import { playTitle } from './words';
 
 export const STEP_COMMANDS = ['step', 'continue', 'pause', 'stop', 'retry'] as const;
 /** AFS-179: what a paused debug run answers (ADR-0040 §2). */
@@ -150,6 +152,15 @@ export function failuresOf(step: Pick<StepAsked, 'debug' | 'pauseOnFailure' | 'f
 /** AFS-179: what a request asks a paused debug run. */
 export type InspectAsk = InspectArgs & { op: InspectOp };
 
+/** What a driver of a run asks of it: a command, new pause points, failure filters. */
+export interface DriveAsk {
+  command?: StepCommand;
+  /** The pause that Step, Continue or Retry was given for (its id); none: whichever is current. */
+  pause?: string;
+  points?: PointSpec[];
+  failures?: FailureFilters;
+}
+
 /** What the executor answers for a run going here. */
 export interface Stepper {
   /**
@@ -158,7 +169,7 @@ export interface Stepper {
    */
   drive(
     run: string,
-    ask: { command?: StepCommand; points?: PointSpec[]; failures?: FailureFilters },
+    ask: DriveAsk,
     by: string,
   ): Promise<{ error?: string; paused?: boolean } | undefined>;
   /**
@@ -179,6 +190,25 @@ export function refusalFor(command: StepCommand, paused: boolean): string | unde
   if (command === 'retry' && !paused)
     return 'The run is not paused: Retry is offered where hosts failed a step';
   return undefined;
+}
+
+/**
+ * Why Step, Continue or Retry given for the pause `named` does not go to the run as it is now: the
+ * run went on, or waits at another pause, which the person did not see. A client that names no
+ * pause means the current one. Stop and Pause are the run's, wherever it is.
+ */
+export function pauseRefusal(
+  command: StepCommand | undefined,
+  named: string | undefined,
+  now: (Pick<StepPause, 'id'> & Partial<Pick<StepPause, 'play' | 'kind'>>) | undefined,
+): string | undefined {
+  if (!named || !command || command === 'stop' || command === 'pause' || now?.id === named)
+    return undefined;
+  if (!now) return 'Nothing was sent: the run went on from that pause since';
+  const where = now.play
+    ? `, ${now.kind === 'failure' ? 'after' : 'before'} ${playTitle(now.play)}`
+    : '';
+  return `Nothing was sent: the run waits at another pause now${where}. Look at it, then say how it goes on`;
 }
 
 /**
@@ -383,7 +413,7 @@ export function registerStepping(app: FastifyInstance, deps: StepRouteDeps): voi
 
   app.post<{
     Params: { id: string };
-    Body: { command?: StepCommand; points?: PointSpec[]; failures?: FailureFilters };
+    Body: DriveAsk;
   }>(
     '/api/v1/runs/:id/step',
     {
@@ -394,6 +424,7 @@ export function registerStepping(app: FastifyInstance, deps: StepRouteDeps): voi
           additionalProperties: false,
           properties: {
             command: { type: 'string', enum: [...STEP_COMMANDS] },
+            pause: text(200, 1),
             points: { type: 'array', maxItems: MAX_POINTS, items: POINT_SCHEMA },
             failures: FAILURES_SCHEMA,
           },
@@ -404,7 +435,7 @@ export function registerStepping(app: FastifyInstance, deps: StepRouteDeps): voi
       // operator on the run's flow: checked before (api/catalog.ts).
       const me = signedIn(request, reply);
       if (!me) return reply;
-      const { command, failures } = request.body ?? {};
+      const { command, pause, failures } = request.body ?? {};
       let points = request.body?.points ? normalPoints(request.body.points) : undefined;
       if (!command && !points && !failures)
         return reply.code(400).send({
@@ -443,6 +474,7 @@ export function registerStepping(app: FastifyInstance, deps: StepRouteDeps): voi
         run.id,
         {
           ...(command ? { command } : {}),
+          ...(command && pause ? { pause } : {}),
           ...(points ? { points: run.step.debug ? points : points.map(pointNode) } : {}),
           ...(failures ? { failures } : {}),
         },

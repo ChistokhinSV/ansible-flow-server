@@ -22,6 +22,7 @@ import { createLogger } from '../../src/server/log';
 import { Git } from '../../src/server/projects/git';
 import { createProject, createWorkspace, type Project } from '../../src/server/projects/store';
 import { ProjectSync } from '../../src/server/projects/sync';
+import { NO_EVENTS } from '../../src/server/runs/cut';
 import { RunQueue } from '../../src/server/runs/queue';
 import { createCredential } from '../../src/server/secrets/credentials';
 import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
@@ -273,12 +274,8 @@ describe('run again', () => {
         begin select raise(abort, 'the server died'); end`.execute(db());
       const cut = await call(path, name, body);
       await sql`drop trigger dies`.execute(db());
-      expect([name, cut.status, await count()]).toEqual([name, 500, before + 1]);
-      // Longer ago than an unanswered key is held.
-      await db()
-        .updateTable('idempotency_key')
-        .set({ created_at: new Date(Date.now() - 16 * 60_000).toISOString() })
-        .execute();
+      // AFS-571: the run is made, and its answer says so though it could not be kept.
+      expect([name, cut.status, await count()]).toEqual([name, 201, before + 1]);
       const again = await call(path, name, body);
       const made = (await again.json()) as { id: string; number: number };
       expect([name, again.status, again.headers.get('idempotent-replayed')]).toEqual([
@@ -311,6 +308,24 @@ describe('run again', () => {
     expect(offer.line).toBe('4 hosts: 1 Stopped · 1 unreachable · 2 unknown');
     expect(offer.sets.notOk).toEqual(['fw-a', 'fw-b']);
     expect(offer.sets.failed[0]?.title).toBe('Check the host answers');
+  });
+
+  it('a run that left no events names its hosts as stopped, and says to look first (AFS-571)', async () => {
+    const run = await queue.get((await ended()).id);
+    if (!run) throw new Error('gone');
+    const none = { id: run.id, mode: 'real', state: 'error', cutOff: true, error: NO_EVENTS };
+    queue.devicesOf = async () => ['fw-a', 'fw-b'];
+    const seen = await queue.unseen(run, none as never);
+    queue.devicesOf = undefined;
+    const again = await fetch(`${url}/api/v2/runs/${(await ended(seen)).id}/relaunch`, {
+      headers: { authorization: `Bearer ${tokens.omar}` },
+    });
+    const offer = (await again.json()) as {
+      sets: { stopped: { host: string }[] };
+      risks: string[];
+    };
+    expect(offer.sets.stopped.map((h) => h.host)).toEqual(['fw-a', 'fw-b']);
+    expect(offer.risks[0]).toMatch(/not recorded: its devices may be changed already/);
   });
 
   it('AFS-247: a run whose hosts reached Done went well; a stopped run counts its hosts', async () => {
@@ -385,6 +400,36 @@ describe('run again', () => {
     });
   });
 
+  it('offers the hosts an end that stops the run left behind (AFS-571)', async () => {
+    const run = await ended({
+      ...VIEW,
+      summary: {
+        ...VIEW.summary,
+        hosts: ['fw-a', 'fw-c'],
+        nodes: { [PING]: { ok_hosts: ['fw-c'], failed_hosts: ['fw-a'] } },
+        unreachable: [],
+        stoppedAll: { node: STOPPED },
+        problems: { [PING]: { 'fw-a': VIEW.summary.problems[PING]?.['fw-a'] } },
+      },
+    });
+    const offer = (await (
+      await fetch(`${url}/api/v2/runs/${run.id}/relaunch`, {
+        headers: { authorization: `Bearer ${tokens.omar}` },
+      })
+    ).json()) as { sets: Record<string, unknown>; reasons: unknown };
+    expect(offer.sets).toMatchObject({
+      total: 2,
+      notOk: ['fw-a', 'fw-c'],
+      stopped: [{ host: 'fw-c', title: 'Read a few facts' }],
+    });
+    expect(JSON.stringify(offer.reasons)).toContain('fw-c');
+    const again = await post(run.id, { hosts: 'not-ok' });
+    expect(again.status).toBe(201);
+    expect(((await again.json()) as { relaunchOf: unknown }).relaunchOf).toMatchObject({
+      count: 2,
+    });
+  });
+
   it('runs a run again as before with {}, with the credentials its configuration has now (AFS-238)', async () => {
     const run = await ended();
     await configs.update(configId, { credentials: [cred.y as string] });
@@ -455,6 +500,78 @@ describe('run again', () => {
     );
   });
 
+  it('a step on the controller: localhost is no device, and Run again keeps its step (AFS-571)', async () => {
+    const NOTE = '01M6GPM99KC9TX091MCH61REQV';
+    source.commit({
+      'flows/note.flow.yaml': FLOW.replace(
+        '    ref: ansible.builtin.setup\n',
+        '    ref: ansible.builtin.setup\n  settings:\n    inventory_target: localhost\n',
+      ),
+    });
+    await sync.sync(project.id);
+    const commit = (await sync.sync(project.id))?.commit as string;
+    const own = await configs.create(project.id, {
+      name: 'With a note',
+      flowFile: 'flows/note.flow.yaml',
+      mode: 'real',
+      inputs: { devices: ['fw-a'] },
+    });
+    const headers = { authorization: `Bearer ${tokens.dana}`, 'content-type': 'application/json' };
+    const launch = async () => {
+      const check = await fetch(`${url}/api/v2/operations/${own.id}/check`, {
+        method: 'POST',
+        headers,
+        body: '{}',
+      });
+      const { expect: seen, plan } = (await check.json()) as { expect: string; plan: object };
+      const reply = await fetch(`${url}/api/v2/operations/${own.id}/launch`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ expect: seen }),
+      });
+      expect(reply.status).toBe(201);
+      return { id: ((await reply.json()) as { id: string }).id, plan };
+    };
+    const { id, plan } = await launch();
+    expect(plan).toMatchObject({ controllerSteps: true });
+    const view = {
+      ...VIEW,
+      summary: {
+        ...VIEW.summary,
+        hosts: ['fw-a', 'localhost'],
+        nodes: { [NOTE]: { failed_hosts: ['fw-a'] } },
+        outcome: { 'fw-a': 'Ended at Stopped (outcome: failed)' },
+        unreachable: [],
+        problems: { [NOTE]: { localhost: { task: '[note] Note', status: 'failed' } } },
+        targetFailed: { [NOTE]: ['localhost'] },
+      },
+    };
+    let job = await queue.claim('w');
+    while (job && job.run.id !== id) {
+      await queue.finish(job.run.id, job.token, 'failed');
+      job = await queue.claim('w');
+    }
+    await queue.finish(id, job?.token as string, 'failed', 'x', new Date(), view);
+    expect(commit).toBeTruthy();
+    expect((await queue.get(id))?.hosts).toEqual({ total: 1, failed: 1 });
+    const get = async (path: string) =>
+      (await (await fetch(`${url}/api/v2/runs/${id}/${path}`, { headers })).json()) as never;
+    expect(
+      ((await get('hosts')) as { hosts: { name: string }[] }).hosts.map((h) => h.name),
+    ).toEqual(['fw-a']);
+    const offer = (await get('relaunch')) as { reasons: { hosts: unknown[] }[]; risks: string[] };
+    expect(JSON.stringify(offer.reasons)).not.toContain('localhost');
+    expect(offer.risks.join()).toMatch(/runs on the controller \(localhost\): it runs again/);
+    // The limit of the run again has localhost, or its step matched no host and failed the devices.
+    // A page of before that ticked localhost still works.
+    for (const hosts of ['failed', ['fw-a', 'localhost']]) {
+      const again = await post(id, { hosts }, tokens.dana);
+      const made = (await again.json()) as { id: string };
+      expect([again.status, made]).toEqual([201, expect.anything()]);
+      expect((await jobOf(made.id))?.limitHosts).toEqual(['fw-a', 'localhost']);
+    }
+  });
+
   it('AFS-438: offers the hosts by reason, preselecting only failures, and runs the reasons named', async () => {
     const run = await ended();
     const offer = (await (
@@ -483,6 +600,17 @@ describe('run again', () => {
     expect(((await none.json()) as { field: string }).field).toBe('reasons');
     expect((await post(run.id, { reasons: ['failed'], hosts: 'not-ok' })).status).toBe(422);
     expect((await post(run.id, { reasons: [] })).status).toBe(400);
+  });
+
+  it('AFS-574: a run whose record has a masked name is not run again by it', async () => {
+    const swap = (v: unknown) => JSON.parse(JSON.stringify(v).replaceAll('fw-a', '********-a'));
+    const run = await ended(swap(VIEW));
+    for (const body of [{ hosts: 'failed' }, { hosts: ['********-a'] }, { reasons: ['failed'] }]) {
+      const refused = await post(run.id, body);
+      expect(refused.status).toBe(422);
+      expect(await refused.text()).toContain('does not have the full name');
+    }
+    expect((await post(run.id, { hosts: ['fw-c'] })).status).toBeLessThan(300);
   });
 
   it('refuses an empty set, a run that reached no host, and a run still going', async () => {

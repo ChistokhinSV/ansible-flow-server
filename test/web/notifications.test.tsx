@@ -180,6 +180,46 @@ describe('the Notifications page, round 1', () => {
     createdAt: new Date(Date.UTC(2026, 10, 1, 0, 0, 0) + n * 60_000).toISOString(),
     ...more,
   });
+  it('says why somebody else was told, and that a message reached nobody (AFS-572)', async () => {
+    const line = (id: string, extra: object) => ({
+      id,
+      event: 'run.ended',
+      channel: 'email',
+      subject: 'Failed: Patch #7',
+      status: 'sent',
+      attempts: 1,
+      createdAt: '2026-11-13T02:00:00.000Z',
+      ...extra,
+    });
+    routes = {
+      'GET /session': () => ({ body: dana }),
+      'GET /notifications/settings': () => ({ body: { webhookKey: false } }),
+      'GET /notifications?': () => ({
+        body: [
+          line('d1', {
+            recipient: 'dana',
+            target: 'dana@example.net',
+            why: 'You get this because nobody it was for can be told (rita is disabled), and you administer this server.',
+          }),
+          line('d2', {
+            recipient: 'nobody',
+            target: '',
+            status: 'failed',
+            attempts: 0,
+            lastError: 'Told to nobody: rita is disabled',
+          }),
+        ],
+      }),
+    };
+    render(<NotificationsPage tab="log" />);
+    expect(
+      (await screen.findByText(/you administer this server/)).closest('tr')?.textContent,
+    ).toContain('dana@example.net');
+    expect((await screen.findByText('told to nobody')).className).toContain('badge');
+    // There is no address to try again.
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
   it('says the log is the newest 50, shows older ones, and an old given-up message marks nothing', async () => {
     const newest = Array.from({ length: 50 }, (_, i) => message(100 - i));
     // The oldest of the first page was given up on, weeks ago.
@@ -189,7 +229,7 @@ describe('the Notifications page, round 1', () => {
       'GET /session': () => ({ body: dana }),
       'GET /notifications/settings': () => ({ body: { webhookKey: false } }),
       'GET /notifications?': () => ({ body: newest }),
-      [`GET /notifications?before=${encodeURIComponent(newest[49]?.createdAt as string)}`]: () => ({
+      [`GET /notifications?before=${encodeURIComponent(`${newest[49]?.createdAt},d51`)}`]: () => ({
         body: older,
       }),
     };
@@ -206,6 +246,33 @@ describe('the Notifications page, round 1', () => {
     expect(screen.queryByRole('button', { name: 'Show older' })).toBeNull();
     // AFS-485: the button is gone, the focus is on its line.
     await waitFor(() => expect(document.activeElement?.hasAttribute('data-log-count')).toBe(true));
+  });
+
+  it('keeps a message that new ones push off the newest page, once older ones are shown', async () => {
+    const newest = Array.from({ length: 50 }, (_, i) => message(100 - i));
+    routes = {
+      'GET /session': () => ({ body: dana }),
+      'GET /notifications/settings': () => ({ body: { webhookKey: false } }),
+      'GET /notifications?': () => ({ body: newest }),
+      [`GET /notifications?before=${encodeURIComponent(`${newest[49]?.createdAt},d51`)}`]: () => ({
+        body: [message(50)],
+      }),
+    };
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      render(<NotificationsPage tab="log" />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Show older' }));
+      await screen.findByText('Run 50 ended');
+      routes['GET /notifications?'] = () => ({
+        body: [message(102), message(101), ...newest.slice(0, 48)],
+      });
+      await vi.advanceTimersByTimeAsync(15_000);
+      await screen.findByText('Run 102 ended');
+      await screen.findByText('Run 52 ended');
+      expect(screen.getByText('Run 51 ended')).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('AFS-307: a test of today given up on does not mark the Delivery log', async () => {

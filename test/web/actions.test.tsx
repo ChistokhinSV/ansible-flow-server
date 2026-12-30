@@ -112,16 +112,43 @@ const actionOnly = () => ({
 });
 
 describe('actions', () => {
+  it('one operation shows once, starred or not; a second brings Favourites and Recent back', async () => {
+    const ran = (actionOnly()['GET /operations/published']() as { body: object[] }).body[0];
+    let all: object[] = [ran as object];
+    routes = {
+      ...actionOnly(),
+      'GET /operations/published': () => ({ body: all }),
+      'PUT /operations/published/c1/favourite': () => ({ body: { favourites: ['c1'] } }),
+    };
+    window.history.replaceState(null, '', '/operations');
+    const page = render(<App />);
+    const star = await screen.findByRole('button', { name: 'Star Restart the edge switch' });
+    star.focus();
+    fireEvent.click(star);
+    // Starred: still its one card, and the star keeps the focus.
+    expect(document.activeElement).toBe(
+      screen.getByRole('button', { name: 'Unstar Restart the edge switch' }),
+    );
+    expect(screen.getAllByRole('link', { name: /Restart the edge switch/ })).toHaveLength(1);
+    expect(screen.queryByRole('heading', { name: 'Favourites' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Recent' })).toBeNull();
+    page.unmount();
+    all = [
+      { ...ran, favourite: true },
+      { ...card, id: 'c3', title: 'Back up the firewall' },
+    ];
+    render(<App />);
+    expect(await screen.findByRole('heading', { name: 'Favourites' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Recent' })).toBeTruthy();
+  });
+
   it('who has only actions lands on them: Actions is home and the whole menu', async () => {
     routes = actionOnly();
     window.history.replaceState(null, '', '/');
     render(<App />);
     expect(await screen.findByRole('heading', { name: 'Operations' })).toBeTruthy();
-    // AFS-409: run before, it is under Recent too.
-    const recent = (await screen.findByRole('heading', { name: 'Recent' })).closest(
-      'section',
-    ) as HTMLElement;
-    const link = within(recent).getByRole('link', { name: /Restart the edge switch/ });
+    // Run before, and the only one: its card once, not under Recent too.
+    const link = await screen.findByRole('link', { name: /Restart the edge switch/ });
     expect(link.getAttribute('href')).toBe('/operations/c1');
     expect(link.textContent).toMatch(/You ran it just now: went well/);
     // AFS-274: their Work group is Actions, and there is no Build or Govern.
@@ -201,9 +228,9 @@ describe('actions', () => {
     window.history.replaceState(null, '', '/operations');
     render(<App />);
     const restart = await screen.findByRole('link', { name: /Restart the edge switch/ });
-    expect(restart.textContent).toMatch(/Network · Not run yet/);
+    expect(restart.textContent).toMatch(/Network · You have not run it yet/);
     expect(screen.getByRole('link', { name: /Check the lab switch/ }).textContent).toMatch(
-      /Lab · Not run yet/,
+      /Lab · You have not run it yet/,
     );
     // AFS-439: a check never promises that nothing changes (check_mode: false steps still run).
     const check = screen.getByRole('link', { name: /Check the lab switch/ });
@@ -272,6 +299,20 @@ describe('actions', () => {
     ).toContain('Runs');
   });
 
+  it('AFS-575: a value picked in the form is asked about before the page is left', async () => {
+    const confirm = vi.fn((_question: string) => false);
+    vi.stubGlobal('confirm', confirm);
+    routes = { ...actionOnly(), 'GET /operations/published/c1': () => ({ body: form }) };
+    window.history.replaceState(null, '', '/operations/c1');
+    render(<App />);
+    const pick = await screen.findByRole('button', { name: 'sw-edge-02' });
+    fireEvent.click(pick);
+    fireEvent.click(screen.getByRole('link', { name: 'Back to operations' }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(confirm.mock.calls[0]?.[0]).toMatch(/^Leave this page\?/);
+    expect(window.location.pathname).toBe('/operations/c1');
+  });
+
   it('the form asks only what the action asks, confirms, and goes to the progress', async () => {
     const confirm = vi.fn((_question: string) => true);
     vi.stubGlobal('confirm', confirm);
@@ -296,7 +337,9 @@ describe('actions', () => {
     expect(asked.some((a) => a.key === 'POST /operations/published/c1/run')).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'sw-edge-02' }));
     fireEvent.click(screen.getByRole('button', { name: 'Run' }));
-    await waitFor(() => expect(confirm).toHaveBeenCalled());
+    await waitFor(() => expect(window.location.pathname).toBe('/operations/runs/r1'));
+    // AFS-575: a run started is not typing lost: only Run's own question.
+    expect(confirm).toHaveBeenCalledTimes(1);
     expect(confirm.mock.calls[0]?.[0]).toMatch(
       /Run "Restart the edge switch" for real now\? Switch on 1 host: sw-edge-02/,
     );

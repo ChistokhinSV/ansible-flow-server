@@ -264,6 +264,32 @@ describe('the syslog connection', () => {
     wire.destroy();
     await expect(writing).rejects.toThrow('closed');
   });
+
+  it('AFS-571: closes a receiver that takes nothing, and not a slow one', async () => {
+    const wires = [new FakeWire(), new FakeWire()];
+    let at = 0;
+    const link = new SyslogLink(async () => wires[at++] as FakeWire, 60);
+    const lost: (string | undefined)[] = [];
+    link.onLost = (_, error) => lost.push(error);
+    const [first, second] = wires as [FakeWire, FakeWire];
+    first.full = true;
+    await expect(link.write([frame('a'), frame('b')])).rejects.toThrow(/took nothing/);
+    expect(first.destroyed).toBe(true);
+    // A message that fits the buffer: no write waits, and it is found by looking.
+    await link.write([frame('c')]);
+    for (let left = 500; left > 300; left -= 50) {
+      second.writableLength = left;
+      link.closeIfStuck();
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    expect(second.destroyed).toBe(false);
+    for (let i = 0; i < 4; i++) {
+      link.closeIfStuck();
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    expect(second.destroyed).toBe(true);
+    expect(lost).toEqual([expect.stringMatching(/took nothing/), expect.stringMatching(/nothing/)]);
+  });
 });
 
 const SUMMARY = {
@@ -669,6 +695,16 @@ for (const [name, config] of databases) {
       await rotate(db(), next, key);
     });
 
+    it('takes an IPv6 receiver in brackets as the address it is', async () => {
+      await clear();
+      const s = await createSink(db(), key, {
+        name: 'v6',
+        type: 'syslog',
+        syslog: { host: '[2001:db8::1]', transport: 'tcp' },
+      });
+      expect(s.syslog?.host).toBe('2001:db8::1');
+    });
+
     it('feeds the outbox from the audit log, once per sink and entry, and takes each row once', async () => {
       await clear();
       const woken: number[] = [];
@@ -958,7 +994,7 @@ for (const [name, config] of databases) {
       }
     });
 
-    it('tells once when a destination has failed for 15 minutes, and drops what a collector refuses', async () => {
+    it('tells once when a destination has failed for 15 minutes, and keeps what a collector that takes nothing refuses', async () => {
       await clear();
       const told: string[] = [];
       const http: Server = createServer((_request, reply) =>
@@ -995,7 +1031,8 @@ for (const [name, config] of databases) {
         expect(d?.status.nextTryAt).toBeDefined();
         expect(told).toEqual([]);
         const r = await getSink(db(), refusing.id);
-        expect(r?.status).toMatchObject({ backlog: 0, dropped: 1 });
+        // Whose fault the 400 is cannot be known while it takes nothing: the entry waits.
+        expect(r?.status).toMatchObject({ backlog: 1, dropped: 0 });
         expect(r?.status.lastError).toContain('HTTP 400');
         await db()
           .updateTable('stream_sink')
@@ -1009,6 +1046,160 @@ for (const [name, config] of databases) {
         await streamer.stop();
         http.close();
       }
+    });
+
+    describe('what an OpenTelemetry collector answers', () => {
+      type LogBody = {
+        resourceLogs: { scopeLogs: { logRecords: { attributes: unknown[] }[] }[] }[];
+      };
+      /** A collector: `answer` is its status for the audit actions of one request. */
+      const collector = async (answer: (actions: string[]) => number) => {
+        const taken: string[] = [];
+        let requests = 0;
+        const http: Server = createServer((request, reply) => {
+          const chunks: Buffer[] = [];
+          request.on('data', (c: Buffer) => chunks.push(c));
+          request.on('end', () => {
+            requests++;
+            const body = JSON.parse(gunzipSync(Buffer.concat(chunks)).toString()) as LogBody;
+            const actions = (body.resourceLogs[0]?.scopeLogs[0]?.logRecords ?? []).map(
+              (r) => /[a-z]+\.(good|bad)-?\d*|stream\.dropped/.exec(JSON.stringify(r))?.[0] ?? '',
+            );
+            const status = answer(actions);
+            if (status === 200) taken.push(...actions);
+            reply.writeHead(status).end('{}');
+          });
+        });
+        await new Promise<void>((r) => http.listen(0, '127.0.0.1', r));
+        const sink = await createSink(db(), key, {
+          name: 'Collector',
+          type: 'otlp',
+          runs: false,
+          otlp: { endpoint: `http://127.0.0.1:${(http.address() as { port: number }).port}` },
+        });
+        const streamer = new Streamer({ db: db(), key, log, version: '2.0.0', everyMs: 60_000 });
+        /** The next try of the destination and of its rows, now. */
+        const again = async () => {
+          const past = new Date(Date.now() - 1000).toISOString();
+          await db().updateTable('stream_sink').set({ retry_at: null }).execute();
+          await db()
+            .updateTable('stream_delivery')
+            .set({ next_at: past })
+            .where('status', '=', 'pending')
+            .execute();
+          await streamer.round();
+        };
+        return {
+          taken,
+          again,
+          round: () => streamer.round(),
+          requests: () => requests,
+          status: async () => (await getSink(db(), sink.id))?.status,
+          dropped: async () =>
+            (await listAudit(db(), { action: 'stream.dropped' })).entries.filter(
+              (e) => e.object.id === sink.id,
+            ),
+          close: async () => {
+            await streamer.stop();
+            http.close();
+            await db().deleteFrom('audit_entry').where('action', '=', 'stream.dropped').execute();
+          },
+        };
+      };
+
+      it.each([401, 403, 404, 429, 500, 503])(
+        'keeps every entry over a spell of %i, and sends them after it',
+        async (status) => {
+          await clear();
+          let now = status;
+          const c = await collector(() => now);
+          try {
+            for (let i = 0; i < 5; i++) await audit(`run.good-${i}`);
+            await c.round();
+            await c.again();
+            expect(await c.status()).toMatchObject({ backlog: 5, dropped: 0 });
+            expect((await c.status())?.lastError).toContain(`HTTP ${status}`);
+            expect(c.taken).toEqual([]);
+            now = 200;
+            await c.again();
+            expect([...c.taken].sort()).toEqual([0, 1, 2, 3, 4].map((i) => `run.good-${i}`));
+            expect(await c.status()).toMatchObject({ backlog: 0, dropped: 0 });
+          } finally {
+            await c.close();
+          }
+        },
+      );
+
+      it.each([400, 413])(
+        'drops the one entry it refuses with %i, sends the rest, and says so in the audit log',
+        async (status) => {
+          await clear();
+          const c = await collector((actions) => (actions.includes('run.bad') ? status : 200));
+          try {
+            for (let i = 0; i < 20; i++) {
+              await audit(`run.good-${i}`);
+              // The first, too: nothing was taken yet when it stands alone.
+              if (i === 0) await audit('run.bad');
+            }
+            await c.round();
+            expect(new Set(c.taken).size).toBe(20);
+            expect(c.requests()).toBeLessThan(15);
+            expect(await c.status()).toMatchObject({ dropped: 1 });
+            const [said, ...more] = await c.dropped();
+            expect(more).toEqual([]);
+            const bad = (await listAudit(db(), { action: 'run.bad', limit: 1 })).entries[0];
+            expect(said?.detail).toMatchObject({ dropped: 1, entries: [bad?.id] });
+            // And that entry goes to the collector too; it takes others, so it is not failing.
+            await c.again();
+            expect(c.taken).toContain('stream.dropped');
+            expect((await c.status())?.failingSince).toBeUndefined();
+            expect(await c.status()).toMatchObject({ backlog: 0, dropped: 1 });
+          } finally {
+            await c.close();
+          }
+        },
+      );
+
+      it('a refused entry with no other waits until the next one shows whose fault it is', async () => {
+        await clear();
+        const c = await collector((actions) => (actions.includes('run.bad') ? 400 : 200));
+        try {
+          await audit('run.bad');
+          await c.round();
+          await c.again();
+          expect(await c.status()).toMatchObject({ backlog: 1, dropped: 0 });
+          await audit('run.good-1');
+          await c.again();
+          expect(c.taken).toContain('run.good-1');
+          expect(await c.status()).toMatchObject({ dropped: 1 });
+          expect(await c.dropped()).toHaveLength(1);
+        } finally {
+          await c.close();
+        }
+      });
+
+      it('an entry it fails on with 500 is tried again beside the others, then dropped', async () => {
+        await clear();
+        const c = await collector((actions) => (actions.includes('run.bad') ? 500 : 200));
+        try {
+          await audit('run.bad');
+          for (let i = 0; i < 4; i++) {
+            await audit(`run.good-${i}`);
+            await c.again();
+            expect(c.taken).toContain(`run.good-${i}`);
+            expect(await c.status()).toMatchObject({ backlog: 1, dropped: 0 });
+          }
+          // Its next try is later: the others do not wait for it.
+          await audit('run.good-8');
+          await c.round();
+          expect(c.taken).toContain('run.good-8');
+          await c.again();
+          expect(await c.status()).toMatchObject({ dropped: 1 });
+          expect(await c.dropped()).toHaveLength(1);
+        } finally {
+          await c.close();
+        }
+      });
     });
 
     it('drains what waited at once, oldest first, when the receiver is fixed, and keeps written rows over a restart', async () => {
@@ -1166,6 +1357,84 @@ for (const [name, config] of databases) {
         fixed.close();
       }
     });
+
+    it('AFS-571: a receiver that stops reading holds back no other, and its own rows wait, said', async () => {
+      await clear();
+      const rx = await receiver();
+      const stuck = new FakeWire();
+      stuck.full = true;
+      const settings = { host: '127.0.0.1', port: rx.port, transport: 'tcp' as const };
+      const streamer = new Streamer({
+        db: db(),
+        key,
+        log,
+        version: '1.2.0',
+        hostname: 'flows-01',
+        everyMs: 60_000,
+        takesNothingMs: 1_500,
+        dial: (s, signal) =>
+          s.host === '192.0.2.55' ? Promise.resolve(stuck) : dial(s, 2_000, signal),
+      });
+      try {
+        const bad = await createSink(db(), key, {
+          name: 'A stuck one',
+          type: 'syslog',
+          syslog: { ...settings, host: '192.0.2.55', windowSeconds: 0 },
+        });
+        await createSink(db(), key, {
+          name: 'Lab',
+          type: 'syslog',
+          syslog: { ...settings, windowSeconds: 0 },
+        });
+        const first = await audit();
+        const hanging = streamer.round();
+        await until(() => rx.got().some((m) => m.includes(first.id)));
+        const second = await audit();
+        void streamer.round();
+        // The other destination's next pass does not wait for the one that hangs either.
+        await until(() => rx.got().some((m) => m.includes(second.id)), 1_000);
+        expect(stuck.destroyed).toBe(false);
+        await hanging;
+        expect((await getSink(db(), bad.id))?.status).toMatchObject({
+          backlog: 2,
+          lastError: expect.stringMatching(/took nothing/),
+          failingSince: expect.any(String),
+          nextTryAt: expect.any(String),
+        });
+      } finally {
+        await streamer.stop();
+        rx.close();
+      }
+    });
+
+    it('AFS-571: a stop does not wait for a receiver that takes nothing: its rows stay due', async () => {
+      await clear();
+      const stuck = new FakeWire();
+      stuck.full = true;
+      const streamer = new Streamer({
+        db: db(),
+        key,
+        log,
+        version: '1.2.0',
+        everyMs: 60_000,
+        dial: () => Promise.resolve(stuck),
+      });
+      const s = await createSink(db(), key, {
+        name: 'A stuck one',
+        type: 'syslog',
+        syslog: { host: '192.0.2.55', port: 514, transport: 'tcp', windowSeconds: 0 },
+      });
+      await audit();
+      void streamer.round();
+      await until(() => stuck.written.length === 1);
+      const at = Date.now();
+      await streamer.stop();
+      expect(Date.now() - at).toBeLessThan(12_000);
+      expect((await getSink(db(), s.id))?.status).toMatchObject({ backlog: 1 });
+      expect((await db().selectFrom('stream_delivery').select('status').execute())[0]?.status).toBe(
+        'pending',
+      );
+    }, 20_000);
 
     it('sends what waits at once after a change away from an address that does not answer', async () => {
       await clear();
@@ -1371,7 +1640,12 @@ for (const [name, config] of databases) {
           method: 'PATCH',
           url: `/api/v2/admin/streams/${id}`,
           headers: { cookie },
-          payload: { otlp: { endpoint: 'http://127.0.0.1:2/v1' } },
+          payload: {
+            otlp: {
+              endpoint: 'http://127.0.0.1:2/v1',
+              headers: [{ name: 'Authorization', value: 'Bearer example-token-9' }],
+            },
+          },
         });
         expect(moved.statusCode).toBe(200);
         const tested = await app.inject({

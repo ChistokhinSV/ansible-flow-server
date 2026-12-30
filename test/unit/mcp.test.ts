@@ -20,6 +20,7 @@ import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
 import { LaunchConfigs } from '../../src/server/launch/configs';
 import { createLogger } from '../../src/server/log';
+import { MCP_CALL, MCP_HEADER } from '../../src/server/mcp/mark';
 import { Git } from '../../src/server/projects/git';
 import { createProject, createWorkspace, type Project } from '../../src/server/projects/store';
 import { ProjectSync } from '../../src/server/projects/sync';
@@ -242,6 +243,36 @@ for (const [name, config] of databases) {
           .isError,
       ).toBe(true);
 
+      // What a tool does not take is refused, never dropped, and nothing starts.
+      const runs = async () =>
+        (await db().selectFrom('run').select('id').execute()).map((r) => r.id);
+      const before = await runs();
+      const of = { operation: 'net/edge/Change', mode: 'check' };
+      for (const [tool, args, words] of [
+        ['run_launch', { ...of, step: 'true' }, 'step must be true or false'],
+        ['run_launch', { ...of, step: 1 }, 'step must be true or false'],
+        ['run_launch', { ...of, step: 'yes' }, 'step must be true or false'],
+        ['run_launch', { ...of, hosts: ['fw-edge-01'] }, 'Unknown argument hosts: it takes'],
+        ['run_launch', { ...of, limit: ['fw-edge-01'] }, 'limit must be text'],
+        ['run_launch', { ...of, devices: 'fw-edge-01' }, 'devices must be a list of text'],
+        ['run_launch', { ...of, inputs: { devices: {} } }, 'inputs.devices must be text'],
+        ['run_check', { mode: 'check' }, 'operation is needed: text'],
+        ['run_list', { project: {} }, 'project must be text'],
+        ['run_list', { mine: 'true' }, 'mine must be true or false'],
+        ['run_list', { flow: 'x' }, 'Unknown argument flow'],
+        ['inbox', { workspace: 5 }, 'workspace must be text'],
+        ['project_list', { workspace: 'net' }, 'Unknown argument workspace: it takes none'],
+      ] as const) {
+        const r = await call(omar, tool, args);
+        expect(r.isError, `${tool} ${JSON.stringify(args)}: ${r.text}`).toBe(true);
+        expect(r.text).toContain(words);
+      }
+      expect(await runs()).toEqual(before);
+      const held = await json(omar, 'run_check', { ...of, devices: ['fw-edge-01'] });
+      expect(held.plan.devices).toEqual(['fw-edge-01']);
+      const typed = await json(omar, 'run_check', { ...of, inputs: { devices: ['fw-edge-01'] } });
+      expect(typed.targets).toEqual(['fw-edge-01']);
+
       const launched = await json(omar, 'run_launch', { operation: 'net/edge/Change' });
       expect(launched).toMatchObject({ state: 'queued', flow: 'Engine test · approval segments' });
       // AFS-338: where it may go, in the queue's words: the default tags, then the last resort.
@@ -334,6 +365,37 @@ for (const [name, config] of databases) {
       const second = await json(omar, 'run_relaunch', { run: launched.run, expect: again.expect });
       expect(second).toMatchObject({ mode: 'real' });
       await call(omar, 'run_stop', { run: second.run });
+    });
+
+    it('an argument that is no id reaches no other route (AFS-566)', async () => {
+      const omar = await agent(tokens.omar as string);
+      const runs = async () => (await db().selectFrom('run').select('id').execute()).length;
+      const before = await runs();
+      for (const operation of [
+        `${configId}/launch?`,
+        `${configId}/launch#`,
+        `${configId}/launch?x=`,
+        `x/../${configId}/launch?`,
+        '..',
+      ])
+        for (const tool of ['run_check', 'run_launch']) {
+          const got = await call(omar, tool, { operation, mode: 'real' });
+          expect(await runs(), `${tool} ${operation}`).toBe(before);
+          expect(got, operation).toMatchObject({
+            isError: true,
+            text: expect.stringMatching(/^No operation/),
+          });
+        }
+      expect(await call(omar, 'run_status', { run: '..' })).toMatchObject({ isError: true });
+      // The route itself starts no real run for an agent without the plan it was shown.
+      const past = await app.inject({
+        method: 'POST',
+        url: `/api/v1/operations/${configId}/launch`,
+        headers: { authorization: `Bearer ${tokens.omar}`, [MCP_HEADER]: MCP_CALL },
+        payload: { mode: 'real' },
+      });
+      expect(past.statusCode).toBe(428);
+      expect(await runs()).toBe(before);
     });
 
     it('approvals stay with people unless the token allows deciding them', async () => {

@@ -21,7 +21,7 @@ place. It runs on the same debug engine as
   first, names the hosts, and re-asks any approvals).
 
 **Who may debug**: people with **Edit** (`rw`) on the flow, administrators, and operators when an
-administrator enables **Operators may debug** under **Govern › Access › Debugging** (off by default
+administrator enables **Operators may debug** under **Govern › Access › Rules** (off by default
 because debugging exposes non-secret host variables). Like any [step-by-step run](runs.md#step-by-step),
 a paused debug run holds its container and runner slot while waiting. A debug run can run on a
 [remote worker](workers.md#debug-runs-and-the-launch-dialog-on-a-worker): it is driven and inspected
@@ -64,6 +64,8 @@ Console** tabs on a phone):
   **Run again ▾** instead). It steps aside while a dialog is open on the
   canvas, such as **Edit Pause Point…**. In full screen, **Exit full screen** sits at the end of
   the status line.
+  - **Continue**, **Step** and **Retry** answer the pause you see. If someone else drove the run to
+    another pause in the meantime, nothing is sent, and the page says where the run waits now.
 - **Left side bar (`Run and Debug`, `Ctrl+B` / `Ctrl+Shift+D`)**:
   - **Variables**: inspect the selected host's **Step inputs**, **Host variables** (inventory,
     `set_fact`, registered results), **Flow data** (extra vars) and **Facts** (loaded on demand;
@@ -86,7 +88,7 @@ Console** tabs on a phone):
   - **Debug Console**: evaluate read-only Jinja expressions (`Enter`, `Shift+Enter` for newline, `↑`
     for history; `2` s limit; `lookup`/`query` and vault filters are refused). Braces typed on one
     side only are left out, and the line says so under its answer, as Watch does. Log point lines
-    appear above it.
+    appear above it. Questions and answers stay for the whole run, under the step each was asked at.
   - **Terminal** and **Problems**: full Ansible output and per-host failure messages (at a
     failure pause too, on the run's page and on the flow's page).
 - **Status line**: states why and where the run paused (at a failure pause where Retry is not

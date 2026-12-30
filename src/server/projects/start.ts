@@ -8,7 +8,6 @@
 // that unpacks to gigabytes stops at the limit.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, posix } from 'node:path';
-import { Readable } from 'node:stream';
 import { gunzipSync } from 'node:zlib';
 import { samplesDir } from '@ansible-flow/assets';
 import { Unzip, UnzipInflate, UnzipPassThrough } from 'fflate';
@@ -17,7 +16,7 @@ import { extract } from 'tar-stream';
 import type { Schema } from '../db/schema';
 import { LaunchConfigs } from '../launch/configs';
 import type { Git } from './git';
-import { getProject, type Project, ProjectError, recordPushes } from './store';
+import { getProject, type Project, ProjectError } from './store';
 import type { ProjectSync } from './sync';
 
 /** A file of the start: its bytes, and whether it is a program (mode 100755). */
@@ -157,6 +156,16 @@ export function archiveKind(bytes: Buffer): 'zip' | 'tar.gz' | undefined {
   return undefined;
 }
 
+/** The first path that would be a file and a folder at once: neither Git nor a disk takes that. */
+export function fileAndFolder(files: { has(path: string): boolean; keys(): Iterable<string> }) {
+  for (const path of files.keys())
+    for (let at = path.indexOf('/'); at > 0; at = path.indexOf('/', at + 1)) {
+      const folder = path.slice(0, at);
+      if (files.has(folder)) return folder;
+    }
+  return undefined;
+}
+
 /**
  * The files of a zip or tar.gz archive, with one folder that holds everything taken off (a start);
  * `keepTop` keeps it (AFS-78: a folder's archive unpacked into a folder of the project).
@@ -170,6 +179,11 @@ export async function archiveFiles(
   if (!kind) throw new StartRefused('Not a zip or tar.gz archive');
   const files = kind === 'zip' ? unzip(bytes, limits) : await untar(bytes, limits);
   if (!files.size) throw new StartRefused('The archive has no files');
+  const both = fileAndFolder(files);
+  if (both)
+    throw new StartRefused(
+      `The archive has ${both} as a file and as a folder: a project can have only one of them`,
+    );
   return options.keepTop ? files : withoutTopFolder(files);
 }
 
@@ -191,7 +205,15 @@ function counter(limits: Limits) {
   };
 }
 
+/** Where a zip's list of its files ends, which it ends with: a zip cut off has none. */
+const ZIP_END = Buffer.from([0x50, 0x4b, 0x05, 0x06]);
+/** That end, with the longest comment a zip can have. */
+const ZIP_END_MAX = 22 + 0xffff;
+
 function unzip(bytes: Buffer, limits: Limits): StartFiles {
+  // A zip cut off between two files reads as one with fewer files.
+  if (bytes.subarray(-ZIP_END_MAX).lastIndexOf(ZIP_END) < 0)
+    throw new StartRefused('The zip file is damaged: its end is missing');
   const files: StartFiles = new Map();
   const tally = counter(limits);
   let failure: unknown;
@@ -209,7 +231,11 @@ function unzip(bytes: Buffer, limits: Limits): StartFiles {
           if (error) throw new StartRefused(`The zip file is damaged: ${error.message}`);
           tally.bytes(chunk.length);
           chunks.push(chunk);
-          if (final) files.set(path, { bytes: Buffer.concat(chunks) });
+          if (!final) return;
+          const whole = Buffer.concat(chunks);
+          // AFS-568: the zip of Windows PowerShell 5.1 ends a folder's name with a backslash.
+          if (entry.name.endsWith('\\') && !whole.length) return;
+          files.set(path, { bytes: whole });
         } catch (e) {
           failure = e;
           entry.terminate();
@@ -223,9 +249,15 @@ function unzip(bytes: Buffer, limits: Limits): StartFiles {
   unzipper.register(UnzipInflate);
   unzipper.register(UnzipPassThrough);
   // Fed in pieces: a refusal stops the unpacking at the next piece.
-  for (let at = 0; at < bytes.length && !failure; at += 64 * 1024)
-    unzipper.push(bytes.subarray(at, at + 64 * 1024), at + 64 * 1024 >= bytes.length);
-  if (failure) throw failure;
+  try {
+    for (let at = 0; at < bytes.length && !failure; at += 64 * 1024)
+      unzipper.push(bytes.subarray(at, at + 64 * 1024), at + 64 * 1024 >= bytes.length);
+  } catch (e) {
+    failure ??= e;
+  }
+  if (failure instanceof StartRefused) throw failure;
+  if (failure)
+    throw new StartRefused(`The zip file is damaged: ${(failure as Error).message || failure}`);
   // Zip keeps Unix modes in the upper half of the external attributes; fflate does not expose
   // them, so programs in a zip are committed as plain files (tar keeps them).
   return files;
@@ -248,6 +280,9 @@ async function untar(bytes: Buffer, limits: Limits): Promise<StartFiles> {
   const reader = extract();
   const done = new Promise<void>((resolve, reject) => {
     reader.on('entry', (header, stream, next) => {
+      // AFS-568: whatever ends the reader early ends this entry with the same error, and an error
+      // nobody listens to ends the server. It is heard once, below, on the reader.
+      stream.on('error', () => undefined);
       try {
         if (header.type === 'directory') {
           stream.resume();
@@ -287,7 +322,7 @@ async function untar(bytes: Buffer, limits: Limits): Promise<StartFiles> {
       reject(e instanceof StartRefused ? e : new StartRefused('The tar.gz file is damaged')),
     );
   });
-  Readable.from([tar]).pipe(reader);
+  reader.end(tar);
   await done;
   return files;
 }
@@ -318,7 +353,7 @@ export async function startProject(
       'invalid',
       'Only a project the server hosts starts from files; this one has a source of its own',
     );
-  const commit = await deps.sync.exclusive(project.id, async () => {
+  const commit = await deps.sync.changing(project.id, async () => {
     await deps.git.ensure(project.id, project.gitRef);
     if ((await deps.git.branches(project.id)).length)
       throw new ProjectError('not_empty', 'The project has commits already: push to it instead');
@@ -331,8 +366,7 @@ export async function startProject(
       author: { name: by.name, email: row?.email ?? `${by.login}@users.ansible-flow-server` },
       message: `Start ${project.key} from ${what}\n`,
     });
-    await recordPushes(deps.db, project.id, by, [{ ref: project.gitRef, to: made }], 'start');
-    await deps.sync.refresh(project.id);
+    await deps.sync.landed(project, { ref: project.gitRef, to: made }, by, 'start');
     return made;
   });
   return { project: (await getProject(deps.db, project.id)) ?? project, commit, files: files.size };

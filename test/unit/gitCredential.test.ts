@@ -25,6 +25,7 @@ import {
 import { ProjectSync } from '../../src/server/projects/sync';
 import {
   createCredential,
+  getCredential,
   gitAuthOf,
   reveal,
   updateCredential,
@@ -131,9 +132,11 @@ describe('how a sign-in reaches git', () => {
       password: 'p@ss:word',
     });
     expect(env).toEqual({
-      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_COUNT: '2',
       GIT_CONFIG_KEY_0: 'http.https://git.example.net/.extraheader',
       GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from('deploy:p@ss:word').toString('base64')}`,
+      GIT_CONFIG_KEY_1: 'http.https://git.example.net/.followRedirects',
+      GIT_CONFIG_VALUE_1: 'false',
     });
     expect(authEnv('https://git.example.net/x.git', undefined)).toEqual({});
     // Over ssh a password means nothing: it is not sent anywhere.
@@ -176,6 +179,8 @@ describe('a project with a private source', () => {
     expect((await git.read(mirror.id, mirror.commit as string, 'site.flow.yaml'))?.toString()).toBe(
       'flow: {}\n',
     );
+    // From here on the token is for this server only.
+    expect((await getCredential(database.db, credential))?.servers).toEqual([`http://${base}`]);
     const log = lines.join('\n');
     expect(log).not.toContain(adminToken);
     expect(log).not.toContain(Buffer.from(`git:${adminToken}`).toString('base64'));

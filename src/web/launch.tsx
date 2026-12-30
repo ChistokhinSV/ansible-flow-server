@@ -18,8 +18,15 @@ import {
 } from 'react';
 import { errorsLead, type FlowError } from '../server/flowErrors';
 import type { FactsReply } from '../server/launch/facts';
+import { hostNames, hostText, limitProblem } from '../server/launch/hostNames';
 import { type StepDevices, stepDevicesWords } from '../server/launch/stepDevices';
-import { valueText } from '../server/launch/values';
+import {
+  emptyValue,
+  givenTexts,
+  losesSpaces,
+  runsWhenEmpty,
+  valueText,
+} from '../server/launch/values';
 import { type CredentialKind, KIND_NAME as KIND_LABEL } from '../server/secrets/kinds';
 import { atLeast, flowLevel, useProjectAccess } from './access';
 import { LaunchFormSection } from './actionEdit';
@@ -28,6 +35,7 @@ import {
   ApiError,
   api,
   type Credential,
+  type FlowScenarios,
   type LaunchCheck,
   type LaunchConfig,
   type LaunchConfigInput,
@@ -39,17 +47,29 @@ import {
   type Run,
   type User,
 } from './api';
+import { NobodyDecides } from './approvals';
+import { useChangedSince, wasOf } from './changedSince';
 import { ask } from './confirm';
 import { EnvironmentCheck, environmentAddress } from './environments';
 import { SameAsLine, useSameAs } from './firstCheck';
 import { launchHeld } from './heldDevices';
-import { Missing, MissingProject } from './help';
+import { Missing, MissingProject, NotRead, notRead } from './help';
+import { OlderState } from './lostCommits';
 import { noHostWhy } from './noHost';
 import { movedWords, planChangedWords, screenFacts } from './planWords';
+import { OperationValues } from './publishedValues';
 import { Link, navigate, useUnsaved } from './router';
 import { ModeBadge, OlderRuns, RunList, RunWords, useRunPages } from './runs';
-import { LaunchScenarios, runCheck, scenariosAddress } from './scenarios';
+import {
+  type CheckSaid,
+  checking,
+  checkWords,
+  LaunchScenarios,
+  runCheck,
+  scenariosAddress,
+} from './scenarios';
 import { SchedulesSection } from './schedules';
+import { useHere } from './startHold';
 import {
   draftsOf,
   inputsOf,
@@ -121,7 +141,7 @@ function Takes({ config, project }: { config: LaunchConfig; project?: Project })
 export function fillFrom(
   run: Pick<Run, 'number' | 'mode' | 'commit' | 'limit' | 'inputs'> &
     Partial<Pick<Run, 'step' | 'hostLimit'>>,
-  form: Pick<LaunchForm, 'mode' | 'commit' | 'limit' | 'fields'>,
+  form: Pick<LaunchForm, 'mode' | 'commit' | 'limit' | 'fields' | 'launchForm' | 'published'>,
   mayPickCommit: boolean,
 ): {
   texts: Record<string, string>;
@@ -139,8 +159,10 @@ export function fillFrom(
       secret.push(f.name);
       continue;
     }
-    const text = valueText(run.inputs[f.name]);
-    if (text !== f.text) texts[f.name] = text;
+    const text = valueText(run.inputs[f.name], f.type);
+    // AFS-570: what its form asks starts with the form's own text (a host list: none picked).
+    const start = form.launchForm?.fields.find((a) => a.name === f.name)?.text ?? f.text;
+    if (text !== start) texts[f.name] = text;
   }
   const differs: string[] = [];
   const notes: string[] = [];
@@ -150,8 +172,15 @@ export function fillFrom(
   if (limit !== undefined) differs.push(limit ? `the limit ${limit}` : 'no limit');
   const short = run.commit.slice(0, 12);
   const commit = run.commit !== form.commit && mayPickCommit ? run.commit : undefined;
-  if (commit) differs.push(`commit ${short}`);
-  else if (run.commit !== form.commit)
+  if (commit) {
+    differs.push(`commit ${short}`);
+    // AFS-575: who has just saved the fix would run the old files again. The line below says it of
+    // a published operation, with the way there.
+    if (!form.published)
+      notes.push(
+        `The operation now runs commit ${form.commit.slice(0, 12)}: clear “Or a commit” to run that one.`,
+      );
+  } else if (run.commit !== form.commit)
     notes.push(`It runs commit ${form.commit.slice(0, 12)}; run #${run.number} ran ${short}.`);
   const names = Object.keys(texts);
   if (names.length)
@@ -176,6 +205,52 @@ export function fillFrom(
     ...(stepped ? { stepped: true as const } : {}),
     line: [head, ...notes].join(' '),
   };
+}
+
+/**
+ * AFS-570: an operation pinned to a published commit: which commit this launch runs, that one or
+ * another, and for who may choose, the other one press away.
+ */
+function WhichCommit({
+  form,
+  asked,
+  mayChoose,
+  onCommit,
+}: {
+  form: LaunchForm;
+  /** The branch or commit typed; empty: the operation's own. */
+  asked: string;
+  mayChoose: boolean;
+  onCommit(commit: string): void;
+}) {
+  if (!form.published) return null;
+  const { title, commit } = form.published;
+  const own = form.commit === commit;
+  const other = own ? mayChoose && !!asked : mayChoose || !!asked;
+  return (
+    <p className="notice" role="status" data-which-commit={own ? 'published' : 'other'}>
+      {own ? (
+        <>
+          This runs <strong>the published commit</strong> <code>{commit.slice(0, 12)}</code>, the
+          one “{title}” runs.
+        </>
+      ) : (
+        <>
+          This runs commit <code>{form.commit.slice(0, 12)}</code>
+          {form.ref ? `, the newest of ${form.ref}` : ''}: <strong>not the published one</strong>. “
+          {title}”, and who may not change this flow, run <code>{commit.slice(0, 12)}</code>.
+        </>
+      )}
+      {other && (
+        <>
+          {' '}
+          <button type="button" className="link" onClick={() => onCommit(own ? '' : commit)}>
+            {own ? 'Run the newest commit instead' : 'Run the published commit instead'}
+          </button>
+        </>
+      )}
+    </p>
+  );
 }
 
 /** The choice of the environment chooser that asks for an image's name instead. */
@@ -209,7 +284,7 @@ export function LaunchConfigsSection({
         <h2 id="launch-configs">Operations</h2>
         {/* AFS-192: a project with no commit has no flow to launch yet. */}
         {mayAdd && project.commit && (
-          <Link to={`${base(workspace, project.key)}/launch/new`} className="button">
+          <Link to={`${base(workspace, project.key)}/launch/new`} className="button primary">
             Add an operation
           </Link>
         )}
@@ -296,11 +371,20 @@ function MissingConfig({
   workspace,
   project,
   id,
+  state,
 }: {
   workspace: string;
   project: Project;
   id: string;
+  state: Parameters<typeof NotRead>[0]['state'];
 }) {
+  if (notRead(state.failure))
+    return (
+      <>
+        <Crumbs workspace={workspace} project={project.key} last="Operation" />
+        <NotRead title="Operation" state={state} />
+      </>
+    );
   return (
     <>
       <Crumbs workspace={workspace} project={project.key} last="Operation" />
@@ -376,18 +460,15 @@ function Crumbs({
 }
 
 /** One input of the flow, as text, the way its type is typed. */
-/** The names of a comma-separated list as typed; a JSON list is not split here. */
+/** The names of a list as typed, between commas or as a JSON list; none while that is not whole. */
 /** AFS-402: a time of today as the person's clock shows it. */
 const clock = (iso: string) =>
   new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-export const listNames = (typed: string): string[] =>
-  typed.trimStart().startsWith('[')
-    ? []
-    : typed
-        .split(',')
-        .map((p) => p.trim())
-        .filter(Boolean);
+export const listNames = (typed: string): string[] => {
+  const names = hostNames(typed);
+  return typed.trimStart().startsWith('[') && names[0]?.startsWith('[') ? [] : names;
+};
 
 /**
  * AFS-97, AFS-99: suggestions for a comma-separated list being typed, for a datalist. A browser
@@ -418,7 +499,7 @@ export function listSuggestions(typed: string, names: readonly string[]): string
 /** AFS-99: a name added to or taken out of a comma-separated list. */
 export function toggleName(typed: string, name: string): string {
   const names = listNames(typed);
-  return (names.includes(name) ? names.filter((n) => n !== name) : [...names, name]).join(', ');
+  return hostText(names.includes(name) ? names.filter((n) => n !== name) : [...names, name]);
 }
 
 /** A datalist of these suggestions, for an input's `list`. */
@@ -494,8 +575,11 @@ function InputField({
     </>
   );
   const sentence = (text?: string) => (text && !/[.!?]$/.test(text) ? `${text}.` : text);
+  const uses = field.secret ? undefined : runsWhenEmpty(field, value);
   const hint = [
     sentence(field.description),
+    uses ? `Empty: it runs with ${uses}.` : '',
+    losesSpaces(field, value) ? 'The run gets it without the spaces before and after it.' : '',
     // AFS-191: a host list with its own description is not described twice.
     field.targets
       ? field.description
@@ -532,7 +616,7 @@ function InputField({
       {(props) =>
         field.type === 'boolean' ? (
           <select {...props} value={value} onChange={(e) => onChange(e.target.value)}>
-            <option value="">(not set)</option>
+            <option value="">{uses ? `(empty: ${uses})` : '(not set)'}</option>
             <option value="true">true</option>
             <option value="false">false</option>
           </select>
@@ -638,13 +722,18 @@ function InputField({
   );
 }
 
-/** AFS-147: the key of the targets and the limit as typed: what a reading of the inventory is of. */
+/**
+ * AFS-147: the key of the targets and the limit as typed, and of the branch, commit or draft they
+ * are read at: what a reading of the inventory is of.
+ */
 function targetsKey(
   fields: readonly LaunchField[],
   texts: Record<string, string>,
   limit: string,
+  place: string,
 ): string {
   return JSON.stringify([
+    place,
     fields.filter((f) => f.targets).map((f) => (texts[f.name] ?? f.text).trim()),
     limit.trim(),
   ]);
@@ -685,6 +774,12 @@ function TargetsWarning({
         Not in the inventory{reply.inventory ? ` ${reply.inventory}` : ''}, so nothing runs there:{' '}
         {facts.unknown.join(', ')}
         {facts.count === 0 ? '. No host would run.' : ''}
+      </small>
+    );
+  if (facts?.count && facts.empty?.length)
+    return (
+      <small className="muted" data-empty-groups role="status">
+        No hosts in {facts.empty.join(', ')}: nothing runs there.
       </small>
     );
   if (facts && facts.count === 0)
@@ -971,7 +1066,9 @@ function changeLines(happens: LaunchForm['happens'], real: boolean): string[] {
   const said = happens?.lines?.[real ? 'real' : 'check'];
   // The approvals line says the check's approvals itself.
   if (said?.length) return said.filter((l) => l !== CHECK_PASSES_APPROVALS);
-  const lines = [real ? 'It may change the devices' : 'It reports what would change'];
+  const lines = [
+    real ? 'It may change the devices' : 'It reports what would change, where a step supports it',
+  ];
   if (!real && happens?.realInCheck.length)
     lines.push(`These steps change devices even in a check: ${happens.realInCheck.join(', ')}`);
   if (happens?.unknowable.length)
@@ -995,6 +1092,23 @@ function approvalWords(approvals: NonNullable<LaunchForm['approvals']>, real: bo
     .join('; ');
 }
 
+/** AFS-575: what a form read again after a refusal has that the one on the page had not. */
+function formMovedWords(was: LaunchForm, now: LaunchForm, own: ReadonlySet<string>): string {
+  const names = (of: LaunchForm) => of.fields.map((f) => f.name);
+  const gone = names(was).filter((n) => !names(now).includes(n));
+  const added = names(now).filter((n) => !names(was).includes(n));
+  const typed = gone.filter((n) => own.has(n));
+  return [
+    `Nothing ran. The project moved while this form was open: from commit ${was.commit.slice(0, 7)} to ${now.commit.slice(0, 7)}${now.ref ? `, the newest of ${now.ref}` : ''}. The form shows it as it is now, with what you typed.`,
+    gone.length
+      ? `The flow no longer has ${gone.length === 1 ? 'the input' : 'the inputs'} ${gone.join(', ')}${typed.length ? ': what you typed there is not used' : ''}.`
+      : '',
+    added.length ? `New in the flow: ${added.join(', ')}.` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
 /**
  * AFS-272 (ADR-0039 §8): what a launch will run, beside the form and kept current as it changes:
  * the flow at its commit, its steps, the hosts the targets match now, the image, the credentials,
@@ -1012,11 +1126,13 @@ function WillRun({
   mayRun,
   scenariosAsked,
   onScenariosBlock,
+  onScenariosRead,
 }: {
   form: LaunchForm;
   real: boolean;
   /** AFS-358 R1E3-7: told whether a real run would be refused for its scenarios now. */
   onScenariosBlock?(blocked: boolean): void;
+  onScenariosRead?(now: FlowScenarios): void;
   /** AFS-45: may check the flow's scenarios (operator on it). */
   mayRun: boolean;
   /** AFS-45: bumped when the page asked for a check: the verdict is read again. */
@@ -1031,6 +1147,7 @@ function WillRun({
   project: string;
 }) {
   const approvals = form.approvals ?? [];
+  const nobody = approvals.find((a) => a.nobodyDecides)?.nobodyDecides;
   const credentials = c.credentialNames?.length ? c.credentialNames : c.credentials;
   return (
     <aside className="panel will-run" aria-labelledby="will-run" data-will-run>
@@ -1059,6 +1176,12 @@ function WillRun({
         <dt>Approval</dt>
         <dd data-will-approvals>{approvalWords(approvals, real)}</dd>
       </dl>
+      {real && nobody && <NobodyDecides of={nobody} launching />}
+      {form.inventoryProblem && (
+        <p className="notice error" role="note" data-inventory-problem>
+          A run will not start: {form.inventoryProblem}
+        </p>
+      )}
       <h3>What runs</h3>
       <dl className="facts">
         <dt>Flow</dt>
@@ -1094,6 +1217,7 @@ function WillRun({
           mayRun={mayRun}
           changed={scenariosAsked}
           {...(onScenariosBlock ? { onBlocked: onScenariosBlock } : {})}
+          {...(onScenariosRead ? { onRead: onScenariosRead } : {})}
         />
         <dt>Inventory</dt>
         <dd>
@@ -1136,7 +1260,11 @@ function WillRun({
         {c.notify && (
           <>
             <dt>Tells</dt>
-            <dd>{notifyWords(c.notify)}</dd>
+            <dd>
+              {notifyWords(c.notify)}
+              <Untold config={c} />
+              {c.noMail && <span className="warn-text"> · {NO_MAIL}</span>}
+            </dd>
           </>
         )}
         {c.lastRun && (
@@ -1179,9 +1307,32 @@ function EnvironmentWords({ config: c, workspace }: { config: LaunchConfig; work
   );
 }
 
+/** AFS-572: a recipient set, and no way to send mail. */
+const NO_MAIL =
+  'No mail server is set on this server (Govern › Settings › Notifications), so nobody is told by mail.';
+
 /** Whom a configuration's runs tell, and when. */
 const notifyWords = (notify: NonNullable<LaunchConfig['notify']>) =>
   `${notify.to.join(', ')}, ${notify.when === 'failed' ? 'when a run fails' : 'whenever a run ends'}`;
+
+/** AFS-572: those it tells that cannot be told any more, and who is told when that is all of them. */
+export const untoldText = (c: Pick<LaunchConfig, 'notify' | 'untold'>): string | undefined => {
+  if (!c.notify || !c.untold?.length) return undefined;
+  const who = c.untold.map((u) => `${u.name} ${u.why}`).join(', ');
+  return c.untold.length < c.notify.to.length
+    ? `${who}: not told.`
+    : `${who}: instead, whose the run is is told, else the flow's operators, else the administrators.`;
+};
+
+function Untold({ config }: { config: LaunchConfig }) {
+  const text = untoldText(config);
+  return text ? (
+    <span className="warn-text" data-untold>
+      {' '}
+      · {text}
+    </span>
+  ) : null;
+}
 
 /** A configuration's settings, read: for who may not change them. */
 function SettingsFacts({
@@ -1249,7 +1400,11 @@ function SettingsFacts({
       <dt>Credentials</dt>
       <dd>{(c.credentialNames ?? c.credentials).join(', ') || 'none'}</dd>
       <dt>Tells</dt>
-      <dd>{c.notify ? notifyWords(c.notify) : 'nobody'}</dd>
+      <dd>
+        {c.notify ? notifyWords(c.notify) : 'nobody'}
+        <Untold config={c} />
+        {c.notify && c.noMail && <span className="warn-text"> · {NO_MAIL}</span>}
+      </dd>
       <dt>Changed</dt>
       <dd>
         <Time at={c.updatedAt} />
@@ -1417,6 +1572,11 @@ export function LaunchConfigPage({
   const mode = draftRun ? ('check' as const) : modeChosen;
   /** The commit and branch the form was read at: what the inputs are of. */
   const [at, setAt] = useState({ ref: '', commit: draftRun?.commit ?? '' });
+  /** What a request names of where it is read: the draft, or the branch or commit. */
+  const placeOf = (ref: string, commit: string) =>
+    draftRun ? { dev: draftRun.dev } : { ...(ref ? { ref } : {}), ...(commit ? { commit } : {}) };
+  const readPlace = JSON.stringify(placeOf(at.ref, at.commit));
+  const typedPlace = JSON.stringify(placeOf(ref.trim(), commit.trim()));
   // AFS-152: asked for once the configuration is there, so one not there is asked for once.
   const form = useLoad(
     async () =>
@@ -1431,6 +1591,9 @@ export function LaunchConfigPage({
         : undefined,
     [id, mode, at.ref, at.commit, !!config.data],
   );
+  /** R6T6: the form last read: a mistyped branch or commit does not take the fields away. */
+  const lastForm = useRef<LaunchForm>(undefined);
+  if (form.data) lastForm.current = form.data;
   const [texts, setTexts] = useState<Record<string, string>>({});
   // AFS-401: every input shown beside the launch form's; host lists typed as a pattern.
   const [allInputs, setAllInputs] = useState(false);
@@ -1439,30 +1602,55 @@ export function LaunchConfigPage({
   // read, or for who may not launch.
   const needsNames = !!form.data?.fields.some((f) => f.type === 'host_list');
   const hostNames = useLoad(
-    async () => (needsNames ? api.configHosts(id).catch(() => undefined) : undefined),
-    [id, needsNames],
+    async () =>
+      needsNames ? api.configHosts(id, JSON.parse(readPlace)).catch(() => undefined) : undefined,
+    [id, needsNames, readPlace],
   );
   /** AFS-150: the inputs typed into (not a text the form changed by itself, on a new mode). */
   const [typed, setTyped] = useState<ReadonlySet<string>>(new Set());
-  // A newly read form starts from its own texts; what was typed into a field of the same name
-  // stays.
+  /**
+   * The inputs whose text is this person's: typed or filled from a run, also once kept as start
+   * values. A ref: a form that arrives while a letter is typed knows of it.
+   */
+  const own = useRef<ReadonlySet<string>>(new Set());
+  // A newly read form (another branch, settings saved) starts from its own texts; only what was
+  // typed into a field of the same name stays: a start value of the form before is not typing.
   useEffect(() => {
     const fields = form.data?.fields;
     if (!fields) return;
     // AFS-401: an input the launch form asks starts as the form has it (a host list empty, or
     // with the form's own hosts), not with the configuration's value.
     const asked = new Map((form.data?.launchForm?.fields ?? []).map((a) => [a.name, a.text]));
-    setTexts((typed) =>
-      Object.fromEntries(fields.map((f) => [f.name, typed[f.name] ?? asked.get(f.name) ?? f.text])),
+    setTexts((texts) =>
+      Object.fromEntries(
+        fields.map((f) => [
+          f.name,
+          (own.current.has(f.name) ? texts[f.name] : undefined) ?? asked.get(f.name) ?? f.text,
+        ]),
+      ),
     );
   }, [form.data]);
   const [problems, setProblems] = useState<Problem[]>([]);
   const [error, setError] = useState<string>();
+  /**
+   * AFS-575: the form as it was when the server refused, for its reading after that: the
+   * server judges the newest commit, and this form may be of the one before.
+   */
+  const refusedOn = useRef<LaunchForm>(undefined);
+  const [formMoved, setFormMoved] = useState<string>();
+  useEffect(() => {
+    const [was, now] = [refusedOn.current, form.data];
+    if (!was || !now || now === was) return;
+    refusedOn.current = undefined;
+    if (now.commit === was.commit) return;
+    setFormMoved(formMovedWords(was, now, own.current));
+  }, [form.data]);
   // AFS-45: a check of the flow's scenarios asked from the refusal: what came of it.
   const [scenariosAsked, setScenariosAsked] = useState(0);
   // AFS-358 R1E3-7: the scenarios refuse a real run now: Launch says so without asking first.
   const [scenariosBlock, setScenariosBlock] = useState(false);
-  const [scenariosSaid, setScenariosSaid] = useState<string>();
+  const [scenariosSaid, setScenariosSaid] = useState<CheckSaid>();
+  const [scenariosNow, setScenariosNow] = useState<FlowScenarios>();
   // AFS-368 (R3E3-3): the flow has no scenarios at all: running them cannot help.
   const [noScenarios, setNoScenarios] = useState(false);
   const scenariosSaidRef = useRef<HTMLParagraphElement>(null);
@@ -1475,6 +1663,7 @@ export function LaunchConfigPage({
   // A launch from its start to its end, questions included: `busy` is not set while a question is
   // open, and questions wait in a queue, so a second Ctrl+Enter would queue a second run.
   const launching = useRef(false);
+  const onPage = useHere();
   // AFS-312: What would run is disabled while it looks: the focus goes to its answer (or back to
   // the button when it was refused), not to the page's body.
   const land = useFocusLanding();
@@ -1511,7 +1700,8 @@ export function LaunchConfigPage({
   const [liveError, setLiveError] = useState<{ key: string; why: string }>();
   // AFS-208: settings saved (another inventory, image or limit): what the inventory said is of the
   // old settings, so the groups and the targets' warning are read again.
-  const changedAt = config.data?.updatedAt;
+  // The same when the form is read at another branch or commit.
+  const changedAt = `${config.data?.updatedAt} ${readPlace}`;
   const [readAt, setReadAt] = useState(changedAt);
   if (changedAt !== readAt) {
     setReadAt(changedAt);
@@ -1526,16 +1716,22 @@ export function LaunchConfigPage({
   const formLimit = form.data?.limit ?? '';
   const mayRead =
     !!flowFile && (me.admin || (!!access && atLeast(flowLevel(access, flowFile), 'operator')));
+  /** The newest reading of the groups: an answer to one before is of another place. */
+  const groupsAsked = useRef<object>(undefined);
+  const formLoading = form.loading;
   useEffect(() => {
     if (
       (tab && tab !== 'launch') ||
       groups ||
+      formLoading ||
       !configId ||
       !mayRead ||
       !formFields?.some((f) => f.targets)
     )
       return;
     setGroups('reading');
+    const mine = {};
+    groupsAsked.current = mine;
     const fresh = rereading.current;
     rereading.current = false;
     const start = Object.fromEntries(
@@ -1544,32 +1740,37 @@ export function LaunchConfigPage({
     api
       .launchFacts(configId, {
         ...(mode ? { mode } : {}),
+        ...JSON.parse(readPlace),
         inputs: start,
         groups: true,
         ...(fresh ? { fresh: true } : {}),
       } as LaunchRequest)
       .then(
         (r) => {
+          if (groupsAsked.current !== mine) return;
           setInventoryReadAt(r.readAt);
           setGroups(r.groups ?? []);
           setGroupsWhy(r.groupsError);
           if (r.groupHosts) setGroupCounts(r.groupHosts);
           // The start values' targets and the configuration's limit: what the form shows first.
-          setLive({ key: targetsKey(formFields, start, formLimit), reply: r });
+          setLive({ key: targetsKey(formFields, start, formLimit, readPlace), reply: r });
         },
         (e) => {
+          if (groupsAsked.current !== mine) return;
           setGroups([]);
           setGroupsWhy(messageOf(e));
         },
       );
-  }, [tab, groups, configId, mayRead, formFields, mode, formLimit]);
+  }, [tab, groups, configId, mayRead, formFields, formLoading, mode, formLimit, readPlace]);
   const typedLimit = limit ?? formLimit;
-  const typedKey = formFields ? targetsKey(formFields, texts, typedLimit) : '';
+  const typedKey = formFields ? targetsKey(formFields, texts, typedLimit, typedPlace) : '';
   const hasTargets = !!formFields?.some((f) => f.targets);
   const liveKey = live?.key;
   useEffect(() => {
     if ((tab && tab !== 'launch') || !configId || !mayRead || !hasTargets || !formFields) return;
     if (groups === 'reading' || typedKey === liveKey) return;
+    // A branch or commit still being typed is read once the field is left, with the form.
+    if (formLoading || typedPlace !== readPlace) return;
     const timer = setTimeout(() => {
       const inputs = Object.fromEntries(
         formFields.filter((f) => !f.secret).map((f) => [f.name, texts[f.name] ?? f.text]),
@@ -1577,6 +1778,7 @@ export function LaunchConfigPage({
       api
         .launchFacts(configId, {
           ...(mode ? { mode } : {}),
+          ...JSON.parse(readPlace),
           inputs,
           ...(limit !== undefined ? { limit: limit.trim() } : {}),
         })
@@ -1595,7 +1797,10 @@ export function LaunchConfigPage({
     mayRead,
     hasTargets,
     formFields,
+    formLoading,
     groups,
+    typedPlace,
+    readPlace,
     typedKey,
     liveKey,
     texts,
@@ -1628,10 +1833,15 @@ export function LaunchConfigPage({
     () => new URLSearchParams(window.location.search).get('from') ?? undefined,
     [],
   );
-  const source = useLoad(
-    async () => (fromRun ? await api.run(fromRun).catch(() => undefined) : undefined),
-    [fromRun],
-  ).data;
+  const source = useLoad(async () => {
+    if (!fromRun) return undefined;
+    const [run, offer] = await Promise.all([
+      api.run(fromRun).catch(() => undefined),
+      // AFS-570: who may not pick a commit keeps the run's when it was a published one.
+      api.relaunchOffer(fromRun).catch(() => undefined),
+    ]);
+    return run && { ...run, keepsCommit: !!offer?.may?.commit };
+  }, [fromRun]).data;
   const [filledFrom, setFilledFrom] = useState<string>();
   const filled = useRef(false);
   const accessKnown = me.admin || !!access;
@@ -1639,7 +1849,9 @@ export function LaunchConfigPage({
     if (filled.current || !source || !form.data || !config.data || !accessKnown) return;
     filled.current = true;
     const mayPick =
-      me.admin || (!!access && atLeast(flowLevel(access, config.data.flowFile), 'rw'));
+      me.admin ||
+      (!!access && atLeast(flowLevel(access, config.data.flowFile), 'rw')) ||
+      !!source.keepsCommit;
     const plan = fillFrom(source, form.data, mayPick);
     setFilledStart({
       texts: plan.texts,
@@ -1647,7 +1859,8 @@ export function LaunchConfigPage({
       ...(plan.limit !== undefined ? { limit: plan.limit.trim() } : {}),
     });
     setTexts((t) => ({ ...t, ...plan.texts }));
-    setTyped(new Set(Object.keys(plan.texts)));
+    own.current = new Set(Object.keys(plan.texts));
+    setTyped(own.current);
     if (plan.mode) setMode(plan.mode);
     if (plan.limit !== undefined) setLimit(plan.limit);
     if (plan.stepped) setStepped(true);
@@ -1658,13 +1871,90 @@ export function LaunchConfigPage({
     setFilledFrom(plan.line);
   }, [source, form.data, config.data, accessKnown, access, me.admin]);
 
+  /** AFS-575: the start values were kept from another page while these were typed. */
+  const flowFields = form.data?.fields ?? [];
+  const typedInputs = (texts: Record<string, string>) => {
+    const kept = flowFields.filter((f) => !f.secret && (texts[f.name] ?? '').trim() !== '');
+    const read = readFields(kept, texts);
+    // One that was emptied, or is kept empty, stays so: left out, the flow's default came back.
+    const empty = flowFields.flatMap((f) => {
+      const value = emptyValue(f.type);
+      const had = !!f.text.trim() || Object.hasOwn(config.data?.inputs ?? {}, f.name);
+      const blank = !f.secret && !f.required && texts[f.name]?.trim() === '';
+      return blank && had && value !== undefined ? [[f.name, value] as const] : [];
+    });
+    return 'error' in read ? {} : { ...read.inputs, ...Object.fromEntries(empty) };
+  };
+  /** Read again, the texts start from what is kept now; what is typed in secret inputs stays. */
+  const startAgain = () =>
+    setTexts((t) =>
+      Object.fromEntries(
+        Object.entries(t).filter(([n]) => flowFields.some((f) => f.name === n && f.secret)),
+      ),
+    );
+  const savedNote = useRef<HTMLParagraphElement>(null);
+  /** The texts now, and as Keep as start values sent them: typing meanwhile is not kept yet. */
+  const textsNow = useRef(texts);
+  textsNow.current = texts;
+  const sentTexts = useRef(texts);
+  const secretsOf = (names: ReadonlySet<string>) =>
+    new Set([...names].filter((n) => flowFields.some((f) => f.name === n && f.secret)));
+  const typedAfter = (names: ReadonlySet<string>) =>
+    new Set(
+      [...names].filter(
+        (n) =>
+          flowFields.some((f) => f.name === n && f.secret) ||
+          textsNow.current[n] !== sentTexts.current[n],
+      ),
+    );
+  const keeping = useChangedSince({
+    body: () => ({ inputs: typedInputs(texts) }),
+    opened: { inputs: typedInputs(Object.fromEntries(flowFields.map((f) => [f.name, f.text]))) },
+    was: { inputs: config.data?.inputs ?? {} },
+    send: (b) => api.changeLaunchConfig(id, b),
+    done: (changed, merged) => {
+      setError(undefined);
+      if (merged) startAgain();
+      if (merged) own.current = secretsOf(own.current);
+      config.reload();
+      // The kept values are the form's start values now: no longer unsaved.
+      form.reload();
+      setTyped(merged ? secretsOf : typedAfter);
+      setSaved(
+        `Start values kept: ${Object.keys(changed.inputs).join(', ') || 'none'}. Secret inputs are stored one by one, with Store this value.`,
+      );
+    },
+    drop: () => {
+      setError(undefined);
+      startAgain();
+      own.current = secretsOf(own.current);
+      setTyped(secretsOf);
+      config.reload();
+      form.reload();
+    },
+    labels: { inputs: 'Start values' },
+    after: () => savedNote.current,
+  });
+  // The settings change what the launch form starts with (its start values, its form): back from
+  // them, it is read again.
+  const tabBefore = useRef(tab);
+  const readAgain = [config.reload, form.reload] as const;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: on a change of the tab only
+  useEffect(() => {
+    if (tabBefore.current === 'settings' && tab !== 'settings') {
+      // Kept before, and maybe set anew there: only what is not saved stays.
+      own.current = typed;
+      for (const read of readAgain) read();
+    }
+    tabBefore.current = tab;
+  }, [tab]);
   const c = config.data;
   // AFS-152: a project or a configuration not there (or not shared): what was looked for, with a
   // way back to a page the person can open.
   if (!project.loading && !project.data)
-    return <MissingProject workspace={workspace} project={key} error={project.error} />;
+    return <MissingProject workspace={workspace} project={key} state={project} />;
   if (config.error && project.data)
-    return <MissingConfig workspace={workspace} project={project.data} id={id} />;
+    return <MissingConfig workspace={workspace} project={project.data} id={id} state={config} />;
   if (!c || !project.data)
     return (
       <>
@@ -1674,7 +1964,9 @@ export function LaunchConfigPage({
       </>
     );
 
-  const fields = form.data?.fields ?? [];
+  /** What the fields are drawn from; nothing is launched while the form itself cannot be read. */
+  const drawn = form.data ?? (form.error ? lastForm.current : undefined);
+  const fields = drawn?.fields ?? [];
   const level = me.admin ? 'rw' : flowLevel(access, c.flowFile);
   const mayLaunch = atLeast(level, 'operator');
   const mayManage = atLeast(level, 'rw');
@@ -1682,36 +1974,34 @@ export function LaunchConfigPage({
   const mayDebug = mayManage || (atLeast(level, 'operator') && !!access?.operatorsDebug);
   // AFS-401 (ADR-0042 §5): the launch form's fields first; the rest behind "All inputs", for
   // who may change the flow. Who may not is held to the form (the server checks it too).
-  const launchForm = form.data?.launchForm;
+  const launchForm = drawn?.launchForm;
   const asked = launchForm?.fields ?? [];
   const rest = fields.filter((f) => !asked.some((a) => a.name === f.name));
   const request = () => ({
     ...(mode ? { mode } : {}),
     // AFS-403: a draft's run names its kept commit by its id, and no branch or commit.
-    ...(draftRun
-      ? { dev: draftRun.dev }
-      : {
-          ...(ref.trim() ? { ref: ref.trim() } : {}),
-          ...(commit.trim() ? { commit: commit.trim() } : {}),
-        }),
+    ...placeOf(ref.trim(), commit.trim()),
     ...(limit !== undefined ? { limit: limit.trim() } : {}),
     ...(readInventory ? { readInventory: true } : {}),
     ...(extraNow.length
       ? { typedHosts: { hosts: extraNow, ...(extraGroup ? { group: extraGroup } : {}) } }
       : {}),
-    inputs: {
-      ...Object.fromEntries(
-        Object.entries(texts).filter(
-          ([name]) =>
-            fields.some((f) => f.name === name) &&
-            // A value kept from a run ("Change and run") of an input the form does not ask.
-            !(launchForm?.limited && !asked.some((a) => a.name === name)),
+    inputs: givenTexts(
+      {
+        ...Object.fromEntries(
+          Object.entries(texts).filter(
+            ([name]) =>
+              fields.some((f) => f.name === name) &&
+              // A value kept from a run ("Change and run") of an input the form does not ask.
+              !(launchForm?.limited && !asked.some((a) => a.name === name)),
+          ),
         ),
-      ),
-      // What an asked field shows is what runs: a host list starts with the form's own value,
-      // not the configuration's.
-      ...Object.fromEntries(asked.map((a) => [a.name, texts[a.name] ?? a.text])),
-    },
+        // What an asked field shows is what runs: a host list starts with the form's own value,
+        // not the configuration's.
+        ...Object.fromEntries(asked.map((a) => [a.name, texts[a.name] ?? a.text])),
+      },
+      fields,
+    ),
   });
   const formErrors =
     form.failure instanceof ApiError
@@ -1724,8 +2014,14 @@ export function LaunchConfigPage({
     !!c.flowGone ||
     (form.failure instanceof ApiError &&
       !!form.failure.details.problems?.some((p) => p.field === 'flowFile'));
+  /** A refusal may be of a newer commit than the form's: it is read again, what is typed stays. */
+  const readAfterRefusal = () => {
+    refusedOn.current = form.data;
+    form.reload();
+  };
   const refused = (e: unknown) => {
     if (e instanceof ApiError && e.details.problems?.length) {
+      readAfterRefusal();
       setProblems(e.details.problems);
       const general = e.details.problems.filter((p) => !p.field || !isShown(p.field));
       setError(general.length ? general.map((p) => p.message).join(' ') : undefined);
@@ -1738,7 +2034,10 @@ export function LaunchConfigPage({
     ? new Set([...hostNames.data.hosts, ...hostNames.data.groups])
     : undefined;
   const pickable = (value: string) =>
-    !!known?.size && !hostNames.data?.dynamic && listNames(value).every((n) => known.has(n));
+    !!known?.size &&
+    !hostNames.data?.dynamic &&
+    !hostNames.data?.unread &&
+    listNames(value).every((n) => known.has(n));
   // AFS-140: a problem goes once the field it is about is changed.
   const settle = (field: string) =>
     setProblems((before) =>
@@ -1746,6 +2045,7 @@ export function LaunchConfigPage({
     );
   /** A field's value changed: kept, marked as typed, and its problem is no longer said. */
   const change = (name: string, text: string) => {
+    own.current = new Set([...own.current, name]);
     setTexts((t) => ({ ...t, [name]: text }));
     setTyped((names) => (names.has(name) ? names : new Set([...names, name])));
     settle(name);
@@ -1754,6 +2054,8 @@ export function LaunchConfigPage({
     setBusy(what);
     setProblems([]);
     setError(undefined);
+    setFormMoved(undefined);
+    refusedOn.current = undefined;
     setScenariosSaid(undefined);
     setSaved(undefined);
     if (what !== 'save') setResult(undefined);
@@ -1805,6 +2107,7 @@ export function LaunchConfigPage({
     }
   };
   const launchOnce = async (debug: boolean) => {
+    const on = onPage();
     // AFS-410: Enter in a field launches too: the button's reason stands, nothing starts.
     if (offWhy) {
       setError(offWhy);
@@ -1815,9 +2118,13 @@ export function LaunchConfigPage({
     // AFS-191: what the inventory says of the targets and the limit as they are now; read here
     // when Launch comes before the form read them.
     let facts = liveNow;
+    let unreadWhy: string | undefined;
     if (!facts && hasTargets && mayRead) {
       setBusy('launch');
-      facts = await api.launchFacts(c.id, request()).catch(() => undefined);
+      facts = await api.launchFacts(c.id, request()).catch((e) => {
+        unreadWhy = messageOf(e);
+        return undefined;
+      });
       setBusy(undefined);
     }
     const none = noHostWhy(facts);
@@ -1845,6 +2152,7 @@ export function LaunchConfigPage({
       setScenariosSaid(undefined);
       setProblems([{ field: 'scenarios', message: why }]);
       setError(why);
+      readAfterRefusal();
       return;
     }
     // AFS-436, AFS-482: what the server would run now is read once more, and held to what this
@@ -1904,6 +2212,11 @@ export function LaunchConfigPage({
       const on = count
         ? ` on ${devicesWord(count)}${names.length ? ` (${namesLine(names, count, 10)})` : ''}`
         : '';
+      const why = unreadWhy ?? facts?.factsError;
+      const notKnown =
+        !none && count === undefined && why && !form.data?.dynamic
+          ? ` On which devices is not known: ${why.replace(/[.\s]+$/, '')}.`
+          : '';
       // AFS-205: and that it pauses, step by step.
       const pauses = debug
         ? ' It is a debug run: it pauses at your pause points and where a host fails, and shows the hosts’ variables there.'
@@ -1912,15 +2225,21 @@ export function LaunchConfigPage({
             ? ' It pauses at your pause points until you say Step or Continue.'
             : ' It pauses before each step until you say Step or Continue.'
           : '';
+      // R6T6: a branch or commit typed here is not where this operation runs every day.
+      const typedCommit = commit.trim();
+      const typedRef = typedCommit ? '' : ref.trim();
+      const goesAt = shown?.plan.commit ?? typedCommit;
       const commitNow =
-        !readAt && shown?.plan.commit ? ` at commit ${String(shown.plan.commit).slice(0, 7)}` : '';
+        typedCommit || typedRef || !readAt
+          ? `${goesAt ? ` at commit ${String(goesAt).slice(0, 7)}` : ''}${typedRef ? ` of branch ${typedRef}` : ''}`
+          : '';
       // AFS-463: and the devices its steps reach besides those.
       const stepsToo = (shown?.plan?.stepDevices ?? [])
         .map((s) => ` Also: ${stepDevicesWords(s)}.`)
         .join('');
       if (
         !(await ask(
-          `Run ${form.data?.flow.name ?? c.name} for real${commitNow}${on}${where}? It changes the hosts it reaches.${stepsToo}${pauses}${skipped}`,
+          `Run ${form.data?.flow.name ?? c.name} for real${commitNow}${on}${where}? It changes the hosts it reaches.${notKnown}${stepsToo}${pauses}${skipped}`,
           { yes: 'Run for real', cancelFirst: true },
         ))
       )
@@ -1955,7 +2274,7 @@ export function LaunchConfigPage({
           if (words) throw new PlanMoved(words);
           expect = shown.expect;
         }
-        return api.launch(id, { ...body, expect });
+        return api.launch(id, { ...body, expect }, on);
       };
       const run = await launchHeld(
         c.id,
@@ -2013,17 +2332,9 @@ export function LaunchConfigPage({
       back();
       return;
     }
+    sentTexts.current = texts;
     try {
-      const changed = await api.changeLaunchConfig(c.id, { inputs: read.inputs });
-      config.reload();
-      // The kept values are the form's start values now: no longer unsaved.
-      form.reload();
-      setTyped(
-        (names) => new Set([...names].filter((n) => fields.some((f) => f.name === n && f.secret))),
-      );
-      setSaved(
-        `Start values kept: ${Object.keys(changed.inputs).join(', ') || 'none'}. Secret inputs are stored one by one, with Store this value.`,
-      );
+      await keeping.save();
     } catch (e) {
       refused(e);
     } finally {
@@ -2048,6 +2359,7 @@ export function LaunchConfigPage({
       await api.changeLaunchConfig(c.id, { storedInputs: { [name]: value } });
       // What was stored is not kept on the page either.
       setTexts((t) => Object.fromEntries(Object.entries(t).filter(([n]) => n !== name)));
+      own.current = new Set([...own.current].filter((n) => n !== name));
       setTyped((names) => new Set([...names].filter((n) => n !== name)));
       form.reload();
       landSecret(name);
@@ -2184,13 +2496,27 @@ export function LaunchConfigPage({
                 : `${c.credentials.length} ${c.credentials.length === 1 ? 'credential' : 'credentials'}`}
           </span>
           {/* AFS-169: whom its runs tell, as the Settings tab says it. */}
-          {c.notify && <span>tells {notifyWords(c.notify)}</span>}
+          {c.notify && (
+            <span>
+              tells {notifyWords(c.notify)}
+              <Untold config={c} />
+            </span>
+          )}
         </p>
       )}
       {c.flowGone && (
         <p className="notice warn" role="status">
-          {c.flowGone}: it cannot be launched until the flow is back, or the operation is pointed at
-          another flow.
+          {c.flowGone}:{' '}
+          {c.formGoesOn
+            ? `launches and schedules of the branch do not start until the flow is back, or the operation is pointed at another flow. Its published form and signed links go on: they run commit ${c.formGoesOn.slice(0, 12)}, which has the flow.`
+            : 'it cannot be launched until the flow is back, or the operation is pointed at another flow.'}
+        </p>
+      )}
+      {/* The Launch tab says it in place of its form. */}
+      {tab !== 'launch' && c.limit && limitProblem(c.limit) && (
+        <p className="notice warn" role="status" data-limit-problem>
+          {limitProblem(c.limit)}. Nothing starts with the limit <code>{c.limit}</code>, a schedule
+          neither, until it is changed under Settings.
         </p>
       )}
       <Tabs
@@ -2209,11 +2535,13 @@ export function LaunchConfigPage({
         <ConfigRuns config={c} me={me} />
       ) : tab === 'schedules' ? (
         <SchedulesSection
+          key={c.id}
           config={c.id}
           form={form.data}
           takes={{
             ...(c.commit ? { pinned: c.commit } : {}),
             branch: c.gitRef ?? project.data.gitRef,
+            ...(form.data?.published ? { published: form.data.published } : {}),
           }}
           mayManage={mayManage}
           me={me}
@@ -2236,8 +2564,8 @@ export function LaunchConfigPage({
               />
             </section>
             {/* AFS-401: the configuration as an action: its launch form, with its other settings. */}
-            <LaunchFormSection config={c.id} />
-            <DeleteConfig config={c} to={base(workspace, key)} />
+            <LaunchFormSection key={`f-${c.id}`} config={c.id} />
+            <DeleteConfig key={`d-${c.id}`} config={c} to={base(workspace, key)} />
           </>
         ) : (
           <>
@@ -2245,7 +2573,7 @@ export function LaunchConfigPage({
               <SettingsFacts config={c} project={project.data} workspace={workspace} />
               <p className="muted">Changing them needs read and write on this flow.</p>
             </section>
-            <LaunchFormSection config={c.id} />
+            <LaunchFormSection key={`f-${c.id}`} config={c.id} />
           </>
         )
       ) : (
@@ -2295,6 +2623,57 @@ export function LaunchConfigPage({
                   />
                 ) : c.flowGone ? null : (
                   <Loading state={form} />
+                )}
+                {!form.data && drawn && (
+                  <p className="muted small" role="note" data-form-kept>
+                    The fields below are of commit {drawn.commit.slice(0, 7)}, with what you typed.
+                    Correct the branch or commit to run.
+                  </p>
+                )}
+                {form.data && !draftRun && (
+                  <WhichCommit
+                    form={form.data}
+                    asked={at.ref || at.commit}
+                    mayChoose={mayManage}
+                    onCommit={(to) => {
+                      setRef('');
+                      // The operation's own commit needs no typing for who runs it anyway.
+                      const typed = mayManage ? to : '';
+                      setCommit(typed);
+                      setAt({ ref: '', commit: typed });
+                    }}
+                  />
+                )}
+                {form.data && (
+                  <OperationValues
+                    config={c.id}
+                    name={c.name}
+                    inputs={c.inputs}
+                    form={form.data}
+                    published={form.data.published?.commit}
+                    settings={`${here}/settings`}
+                    mayChange={mayManage}
+                    onChanged={() => {
+                      setError(undefined);
+                      setProblems([]);
+                      config.reload();
+                      form.reload();
+                    }}
+                  />
+                )}
+                {!!form.data?.schedulesUnused?.length && (
+                  <p className="notice warn" role="status" data-schedules-unused>
+                    {form.data.schedulesUnused.length === 1 ? 'Its schedule' : 'Its schedules'}{' '}
+                    {form.data.schedulesUnused
+                      .map((s) => `${s.name} (${s.inputs.join(', ')})`)
+                      .join(', ')}{' '}
+                    {form.data.schedulesUnused.length === 1 ? 'keeps' : 'keep'} a value for an input
+                    the flow does not take, and will launch nothing until that is settled on the{' '}
+                    <Link to={`${base(workspace, key)}/launch/${c.id}/schedules`}>
+                      Schedules tab
+                    </Link>
+                    .
+                  </p>
                 )}
                 {fields.length === 0 && form.data && (
                   <p className="muted">The flow takes no inputs.</p>
@@ -2673,9 +3052,22 @@ export function LaunchConfigPage({
                           data-refusal-run-scenarios
                           onClick={async () => {
                             setCheckingScenarios(true);
-                            const done = await runCheck(c.project, c.flowFile, form.data?.commit);
+                            // AFS-575: the commit a run would take now, not the one this form
+                            // was read at.
+                            const now = await api
+                              .launchForm(c.id, {
+                                ...(mode ? { mode } : {}),
+                                ...placeOf(ref.trim(), commit.trim()),
+                              })
+                              .catch(() => undefined);
+                            if (now && now.commit !== form.data?.commit) readAfterRefusal();
+                            const done = await runCheck(
+                              c.project,
+                              c.flowFile,
+                              now?.commit ?? form.data?.commit,
+                            );
                             setCheckingScenarios(false);
-                            setScenariosSaid(done.words);
+                            setScenariosSaid(done);
                             setScenariosAsked((n) => n + 1);
                             // AFS-368: the button was disabled while it checked: the focus goes
                             // to what the check said.
@@ -2691,7 +3083,15 @@ export function LaunchConfigPage({
                     </p>
                     {scenariosSaid ? (
                       <p className="small" role="status" tabIndex={-1} ref={scenariosSaidRef}>
-                        {scenariosSaid}
+                        {checkWords(scenariosSaid, scenariosNow)}
+                      </p>
+                    ) : scenariosNow?.check &&
+                      scenariosNow.commit === form.data?.commit &&
+                      !form.loading &&
+                      !checking(scenariosNow.check.state) ? (
+                      // The refusal's words are of when it refused; the check may have ended since.
+                      <p className="small" role="status" data-scenarios-now>
+                        Now: scenarios at {scenariosNow.commit.slice(0, 7)}: {scenariosNow.words}.
                       </p>
                     ) : null}
                   </div>
@@ -2715,15 +3115,22 @@ export function LaunchConfigPage({
                     Some fields need a look: see the ones marked.
                   </p>
                 )}
+                {formMoved && (
+                  <p className="notice warn" role="status" data-form-moved>
+                    {formMoved}
+                  </p>
+                )}
                 {saved && (
-                  <p className="notice" role="status">
+                  <p className="notice" role="status" ref={savedNote} tabIndex={-1}>
                     {saved}
                   </p>
                 )}
+                {/* Above the button at every width: "What will happen" is under the form on a phone. */}
+                <OlderState lost={form.data?.commitsLost} project={base(workspace, key)} />
                 {/* AFS-94: Launch is first and the only filled button. AFS-191: and the form's submit,
                   so Enter in a field launches (asking first as the button does); who may not launch
                   gets What would run. */}
-                <div className="actions">
+                <div className="actions launch-actions">
                   {mayLaunch && (
                     <button
                       type="submit"
@@ -2737,6 +3144,26 @@ export function LaunchConfigPage({
                       {busy === 'launch'
                         ? 'Launching…'
                         : launchWord(chosen === 'real', form.data?.dynamic ? undefined : hostCount)}
+                    </button>
+                  )}
+                  <button
+                    type={mayLaunch ? 'button' : 'submit'}
+                    ref={checkButton}
+                    onClick={mayLaunch ? () => void check() : undefined}
+                    disabled={!!busy || !form.data}
+                  >
+                    {busy === 'check' ? 'Looking…' : 'What would run'}
+                  </button>
+                  {mayManage && (
+                    // AFS-102: it changes the configuration: a button, not a link.
+                    <button
+                      type="button"
+                      className="quiet launch-keep"
+                      ref={keepButton}
+                      onClick={() => void keep()}
+                      disabled={!!busy || !form.data}
+                    >
+                      Keep as start values
                     </button>
                   )}
                   {/* AFS-179: Debug beside Launch: a debug run, for rw (or operator where the
@@ -2785,26 +3212,8 @@ export function LaunchConfigPage({
                       </label>
                     </span>
                   )}
-                  <button
-                    type={mayLaunch ? 'button' : 'submit'}
-                    ref={checkButton}
-                    onClick={mayLaunch ? () => void check() : undefined}
-                    disabled={!!busy || !form.data}
-                  >
-                    {busy === 'check' ? 'Looking…' : 'What would run'}
-                  </button>
-                  {mayManage && (
-                    // AFS-102: it changes the configuration: a button, not a link.
-                    <button
-                      type="button"
-                      ref={keepButton}
-                      onClick={() => void keep()}
-                      disabled={!!busy || !form.data}
-                    >
-                      Keep as start values
-                    </button>
-                  )}
                 </div>
+                {keeping.notice}
                 {mayLaunch && offWhy && (
                   <p className="muted small" id="launch-off-why" data-launch-off-why>
                     {offWhy}
@@ -2836,7 +3245,9 @@ export function LaunchConfigPage({
                         : undefined
                     : liveError?.key === typedKey
                       ? `Not known: ${liveError.why}`
-                      : undefined
+                      : typedPlace !== readPlace
+                        ? 'Not known yet: read at the branch or commit typed once you leave its field'
+                        : undefined
                 }
                 hasTargets={hasTargets}
                 config={c}
@@ -2845,6 +3256,7 @@ export function LaunchConfigPage({
                 mayRun={mayLaunch}
                 scenariosAsked={scenariosAsked}
                 onScenariosBlock={setScenariosBlock}
+                onScenariosRead={setScenariosNow}
               />
             )}
           </div>
@@ -2890,18 +3302,67 @@ export function inventoryGuess(
  * The fields of an operation: adding one to a project, or changing `existing`. Who shows
  * it says where to go once it is saved.
  */
-function ConfigForm({
+function ConfigForm(props: {
+  workspace: string;
+  project: Project;
+  existing?: LaunchConfig;
+  onSaved(saved: LaunchConfig): void;
+  onCancel?(): void;
+}) {
+  // AFS-575: read again after somebody else's change, its fields start from what is saved.
+  const [again, setAgain] = useState<{ config: LaunchConfig; saved: boolean; turn: number }>();
+  return (
+    <ConfigFields
+      key={again?.turn ?? 0}
+      {...props}
+      {...(again ? { existing: again.config } : {})}
+      justSaved={!!again?.saved}
+      anew={!!again}
+      onAnew={(config, saved) => setAgain({ config, saved, turn: (again?.turn ?? 0) + 1 })}
+    />
+  );
+}
+
+const CONFIG_LABELS: Record<string, string> = {
+  name: 'Name',
+  description: 'Description',
+  flowFile: 'Flow',
+  gitRef: 'Branch',
+  commit: 'Pinned commit',
+  inventory: 'Inventory',
+  inventoryId: 'Workspace inventory',
+  eeImage: 'Image',
+  environment: 'Environment',
+  mode: 'Mode',
+  limit: 'Limit',
+  credentials: 'Credentials',
+  notify: 'Notify',
+  targets: 'Where runs go',
+  lastResort: 'Last resort',
+  requireScenarios: 'Real runs need passing scenarios',
+  controllerPlays: 'Plays on the server itself',
+};
+
+function ConfigFields({
   workspace,
   project,
   existing,
   onSaved,
   onCancel,
+  justSaved,
+  anew,
+  onAnew,
 }: {
   workspace: string;
   project: Project;
   existing?: LaunchConfig;
   onSaved(saved: LaunchConfig): void;
   onCancel?(): void;
+  justSaved: boolean;
+  /** Drawn anew by a button that went with the old fields: the focus goes to Save. */
+  anew: boolean;
+  /** Its fields start again from this configuration. */
+  onAnew(config: LaunchConfig, saved: boolean): void;
 }) {
   const pid = project.id;
   const flows = useLoad(async () => (await api.flows(pid)).flows, [pid]);
@@ -2953,11 +3414,14 @@ function ConfigForm({
     errors?: FlowError[];
   }>();
   const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState(justSaved);
   // AFS-362 (R2E3-2): Save is disabled while it saves, which drops the focus on the body: saved,
   // it goes back to Save (the "Saved." note is beside it).
   const saveButton = useRef<HTMLButtonElement>(null);
   const landSaved = useFocusLanding();
+  useEffect(() => {
+    if (anew) landSaved(() => saveButton.current);
+  }, [anew, landSaved]);
   // AFS-337: where its runs go: the targets as rows, and the last resort or none.
   const [targets, setTargets] = useState(() => draftsOf(existing?.targets));
   const [noResort, setNoResort] = useState(existing?.lastResort === 'none');
@@ -3058,50 +3522,99 @@ function ConfigForm({
     reveal(shown, shown?.querySelector<HTMLElement>('input, select, textarea') ?? shown);
   }, [problem]);
 
+  // Empty means "not set": the project's branch, no pin, the default image.
+  const blank = (text: string | null | undefined) => (text?.trim() ? text.trim() : null);
+  const body = (): LaunchConfigInput => ({
+    name: input.name.trim(),
+    description: input.description?.trim() ?? '',
+    flowFile: input.flowFile,
+    gitRef: blank(input.gitRef),
+    commit: blank(input.commit),
+    // AFS-424: a workspace inventory or a file, never both.
+    inventory: input.inventoryId ? null : blank(input.inventory),
+    inventoryId: blank(input.inventoryId),
+    eeImage: blank(input.eeImage),
+    environment: blank(input.environment),
+    mode: input.mode ?? 'check',
+    limit: blank(input.limit),
+    credentials: input.credentials ?? [],
+    notify: (() => {
+      const to = tellTo
+        .split(',')
+        .map((n) => n.trim())
+        .filter(Boolean);
+      return tellWhen && to.length ? { when: tellWhen, to } : null;
+    })(),
+    targets: inputsOf(targets),
+    lastResort: noResort ? 'none' : null,
+    ...(input.requireScenarios !== undefined ? { requireScenarios: input.requireScenarios } : {}),
+    ...(input.controllerPlays !== undefined ? { controllerPlays: input.controllerPlays } : {}),
+  });
+  const settled = (done: LaunchConfig) => {
+    setBusy(false);
+    setSaved(true);
+    setKept(holds);
+    release();
+    landSaved(() => saveButton.current);
+    onSaved(done);
+  };
+  const [readAs, setReadAs] = useState(() =>
+    existing
+      ? { opened: { ...body() }, was: wasOf(existing, Object.keys(CONFIG_LABELS)) }
+      : { opened: {}, was: {} },
+  );
+  const changed = useChangedSince({
+    body: () => ({ ...body() }),
+    ...readAs,
+    send: (b) => api.changeLaunchConfig(existing?.id ?? '', b),
+    done: (now, merged) => {
+      setReadAs({ opened: { ...body() }, was: wasOf(now, Object.keys(CONFIG_LABELS)) });
+      settled(now);
+      if (merged) onAnew(now, true);
+    },
+    drop: () => {
+      api
+        .launchConfig(existing?.id ?? '')
+        .then((now) => {
+          release();
+          onAnew(now, false);
+          onSaved(now);
+        })
+        .catch((e) => setProblem({ message: messageOf(e) }));
+    },
+    labels: CONFIG_LABELS,
+    asSent: (field, value) =>
+      field === 'targets'
+        ? inputsOf(draftsOf((value ?? undefined) as NonNullable<LaunchConfig['targets']>))
+        : value,
+    words: (field, value) => {
+      if (field === 'credentials' && Array.isArray(value) && value.length)
+        return value.map((k) => credentials.data?.find((c) => c.id === k)?.name ?? k).join(', ');
+      if (field === 'environment' && value)
+        return environments.data?.find((e) => e.id === value)?.name;
+      if (field === 'inventoryId' && value)
+        return keptInventories.data?.find((i) => i.id === value)?.name;
+      if (field === 'targets' && Array.isArray(value))
+        return value
+          .map((t: { worker?: string; tags?: string[] }) =>
+            t.worker
+              ? (choices.data?.workers.find((w) => w.id === t.worker)?.name ?? t.worker)
+              : (t.tags ?? []).join(' + '),
+          )
+          .join(', then ');
+      return undefined;
+    },
+  });
+
   const save = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
     setBusy(true);
     setSaved(false);
     setProblem(undefined);
-    // Empty means "not set": the project's branch, no pin, the default image.
-    const blank = (text: string | null | undefined) => (text?.trim() ? text.trim() : null);
-    const body: LaunchConfigInput = {
-      name: input.name.trim(),
-      description: input.description?.trim() ?? '',
-      flowFile: input.flowFile,
-      gitRef: blank(input.gitRef),
-      commit: blank(input.commit),
-      // AFS-424: a workspace inventory or a file, never both.
-      inventory: input.inventoryId ? null : blank(input.inventory),
-      inventoryId: blank(input.inventoryId),
-      eeImage: blank(input.eeImage),
-      environment: blank(input.environment),
-      mode: input.mode ?? 'check',
-      limit: blank(input.limit),
-      credentials: input.credentials ?? [],
-      notify: (() => {
-        const to = tellTo
-          .split(',')
-          .map((n) => n.trim())
-          .filter(Boolean);
-        return tellWhen && to.length ? { when: tellWhen, to } : null;
-      })(),
-      targets: inputsOf(targets),
-      lastResort: noResort ? 'none' : null,
-      ...(input.requireScenarios !== undefined ? { requireScenarios: input.requireScenarios } : {}),
-      ...(input.controllerPlays !== undefined ? { controllerPlays: input.controllerPlays } : {}),
-    };
     try {
-      const done = existing
-        ? await api.changeLaunchConfig(existing.id, body)
-        : await api.addLaunchConfig(pid, body);
-      setBusy(false);
-      setSaved(true);
-      setKept(holds);
-      release();
-      landSaved(() => saveButton.current);
-      onSaved(done);
+      if (existing) await changed.save();
+      else settled(await api.addLaunchConfig(pid, body()));
     } catch (e) {
       setProblem({
         ...(e instanceof ApiError && e.details.field ? { field: e.details.field } : {}),
@@ -3304,26 +3817,28 @@ function ConfigForm({
       </div>
       {/* AFS-424: the workspace's inventories, offered when it has some. */}
       {!!keptInventories.data?.length && (
-        <Labelled
-          label="Hosts from"
-          hint="A workspace inventory, kept by this server, or an inventory of the repository."
-          problem={at('inventoryId')}
-        >
-          {(props) => (
-            <select
-              {...props}
-              value={input.inventoryId ?? ''}
-              onChange={(e) => set('inventoryId', e.target.value)}
-            >
-              <option value="">the repository</option>
-              {keptInventories.data?.map((i) => (
-                <option key={i.id} value={i.id}>
-                  {i.name} (workspace inventory)
-                </option>
-              ))}
-            </select>
-          )}
-        </Labelled>
+        <div className="pair">
+          <Labelled
+            label="Hosts from"
+            hint="A workspace inventory, kept by this server, or an inventory of the repository."
+            problem={at('inventoryId')}
+          >
+            {(props) => (
+              <select
+                {...props}
+                value={input.inventoryId ?? ''}
+                onChange={(e) => set('inventoryId', e.target.value)}
+              >
+                <option value="">the repository</option>
+                {keptInventories.data?.map((i) => (
+                  <option key={i.id} value={i.id}>
+                    {i.name} (workspace inventory)
+                  </option>
+                ))}
+              </select>
+            )}
+          </Labelled>
+        </div>
       )}
       <div className="pair">
         <Labelled
@@ -3505,6 +4020,17 @@ function ConfigForm({
           )}
         </Labelled>
       </div>
+      {tellWhen && existing && untoldText(existing) && (
+        <p className="notice warn" role="status" data-untold>
+          {untoldText(existing)}
+        </p>
+      )}
+      {tellWhen && existing?.noMail && (
+        <p className="notice warn" role="status" data-no-mail>
+          {NO_MAIL}
+        </p>
+      )}
+      {changed.notice}
       {(general || fieldless) && (
         <p className="notice error" role="alert" tabIndex={-1}>
           {general ?? fieldless}
@@ -3570,9 +4096,9 @@ export function LaunchConfigEdit({
   const title = id ? `Change ${existing.data?.name ?? 'operation'}` : 'Add an operation';
 
   if (!project.loading && !project.data)
-    return <MissingProject workspace={workspace} project={key} error={project.error} />;
+    return <MissingProject workspace={workspace} project={key} state={project} />;
   if (id && existing.error && project.data)
-    return <MissingConfig workspace={workspace} project={project.data} id={id} />;
+    return <MissingConfig workspace={workspace} project={project.data} id={id} state={existing} />;
   if (!project.data || (id && !existing.data) || (!access.data && !access.error))
     return (
       <>

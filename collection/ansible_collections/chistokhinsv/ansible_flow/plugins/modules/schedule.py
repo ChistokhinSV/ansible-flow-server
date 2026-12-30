@@ -76,6 +76,7 @@ options:
   inputs:
     description:
       - Input values over the operation's start values. Each is sent as text; lists and dicts as JSON.
+      - An input that is null is not given. An empty text is given empty.
       - Never a secret - the server refuses secret-looking inputs here.
     type: dict
   commit:
@@ -163,15 +164,16 @@ schedule:
 from datetime import datetime
 
 from ansible.module_utils.basic import AnsibleModule
-from ansible.module_utils.common.text.converters import to_native
 
 from ansible_collections.chistokhinsv.ansible_flow.plugins.module_utils.afs import (
     AFSClient,
     AFSError,
     connection_argument_spec,
+    end_refused,
     ensure_absent,
     ensure_present,
     input_texts,
+    kept_text,
     seg,
 )
 
@@ -221,7 +223,7 @@ def main():
         base = "/operations/%s/schedules" % seg(config["id"])
         current = None
         for s in client.get(base) or []:
-            if p["name"] in (s.get("name"), s.get("id")):
+            if s.get("id") == p["name"] or kept_text(s.get("name") or "") == kept_text(p["name"]):
                 current = s
                 break
         if p["state"] == "absent":
@@ -252,7 +254,7 @@ def main():
             nullable=("mode", "commit"),
         )
     except AFSError as e:
-        module.fail_json(msg=to_native(e), status=e.status, error=e.error)
+        end_refused(module, e, "schedule")
     module.exit_json(changed=changed, diff=diff, schedule=schedule)
 
 

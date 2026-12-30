@@ -314,7 +314,7 @@ export function ProjectHistory({ workspace, project }: { workspace: string; proj
   const outside = !!open && !list.loading && !list.commits.some((c) => c.commit === open);
   return (
     <section aria-label="History of the project" className="history">
-      <div className="run-filters history-filters">
+      <div className="filter-grid history-filters">
         <label>
           Branch
           <select value={branch} onChange={(e) => setBranch(e.target.value)}>

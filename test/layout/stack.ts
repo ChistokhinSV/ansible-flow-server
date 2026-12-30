@@ -285,7 +285,7 @@ scenarios:
   ]);
   const run = await call('POST', `/operations/${config.id}/launch`, {});
   // AFS-177: a step-by-step run paused before its second step. Nothing runs flows here, so the
-  // record is put as a worker leaves it while the run waits (its lease far ahead: never lost).
+  // record is put as a worker leaves it while the run waits (no lease: the check for silent runs passes it over).
   const stepped = await call('POST', `/operations/${config.id}/launch`, {
     step: { every: true },
   });
@@ -453,7 +453,7 @@ scenarios:
     sqlite.prepare('update workspace set self_approve = 1').run();
     const pause = sqlite.prepare(
       `update run set state = 'running', claimed_at = ?, started_at = ?, attempts = 1,
-         lease_owner = 'layout', lease_token = 'layout', lease_until = '2999-01-01T00:00:00.000Z',
+         lease_owner = 'layout', lease_token = 'layout', lease_until = null,
          step_paused = 'Read the minimal facts', view_json = ?, updated_at = ? where id = ?`,
     );
     pause.run(now, now, JSON.stringify(pausedView), now, stepped.id);
@@ -682,6 +682,55 @@ scenarios:
   });
   // AFS-409: starred and run, the edge operation is under Favourites and Recent on Operations.
   await call('PUT', `/operations/published/${edgeConfig.id}/favourite`);
+  // One of each thing whose page has buttons only when there is one: schedules (one off, one whose
+  // owner is gone: its reason and Hand over), a sign-in provider and a directory, a secret
+  // provider, a destination. Nothing answers at their addresses, and nothing needs to.
+  const service = await call('POST', '/users', { login: 'night-runs', service: true });
+  const leaving = await call('POST', '/users', { login: 'leaving-runs', service: true });
+  for (const [name, more] of [
+    ['Saturday night', { mode: 'real' }],
+    ['First of the year', {}],
+    ['Every quarter', {}],
+  ] as const) {
+    const made = await call('POST', `/operations/${config.id}/schedules`, {
+      name,
+      kind: 'cron',
+      cron: '0 3 1 1 *',
+      timezone: 'Europe/Berlin',
+      ...more,
+    });
+    if (name === 'Saturday night')
+      await call('PATCH', `/operations/${config.id}/schedules/${made.id}`, { enabled: false });
+    if (name === 'Every quarter')
+      await call('PATCH', `/operations/${config.id}/schedules/${made.id}`, { owner: leaving.id });
+  }
+  await call('DELETE', `/users/${leaving.id}`);
+  await call('POST', '/admin/oidc-providers', {
+    key: 'sso',
+    name: 'Company sign-in',
+    issuer: 'https://sso.example.com/realms/platform-network-automation',
+    clientId: 'ansible-flow-server',
+  });
+  await call('POST', '/admin/ldap-directories', {
+    key: 'directory',
+    name: 'Company directory',
+    url: 'ldaps://directory.example.com',
+    userBase: 'ou=people,dc=example,dc=com',
+  });
+  await call('POST', '/admin/secret-providers', {
+    key: 'vault',
+    name: 'Network vault',
+    kind: 'vault',
+    settings: { address: 'https://vault.example.com:8200', auth: 'token' },
+    secret: { token: randomBytes(9).toString('base64url') },
+    workspaces: [],
+  });
+  await call('POST', '/admin/streams', {
+    name: 'Collector of the eastern datacenter',
+    type: 'otlp',
+    enabled: false,
+    otlp: { endpoint: 'https://collector.example.com:4318', headers: [] },
+  });
   return {
     home: '/',
     workspace: '/w/network',
@@ -734,6 +783,16 @@ scenarios:
     // AFS-305: the certificate page, whose "Or a file:" broke letter by letter on a phone.
     certificate: '/admin/certificate',
     streams: '/admin/streams',
+    signIn: '/admin/sign-in',
+    notifications: '/admin/notifications/settings',
+    groups: '/admin/groups',
+    person: `/admin/people/${people.find((p) => p.login === 'omar')?.id}`,
+    serviceAccount: `/admin/people/${service.id}`,
+    group: `/admin/groups/${ops.id}`,
+    account: '/account',
+    schedules: `/w/network/hello/launch/${config.id}/schedules`,
+    newOperation: '/w/network/hello/launch/new',
+    branches: '/w/network/hello/branches',
     // AFS-436: what follows a branch, for pinning.
     upgradeReport: '/admin/upgrade-report',
     secretProviders: '/admin/secret-providers',

@@ -11,6 +11,19 @@ export interface RunChanger {
   what: 'schedule' | 'operation';
 }
 
+/** AFS-571: a device of the run that did not get to its approval, and what became of it. */
+export interface AbsentHost {
+  name: string;
+  /** "unreachable at Check the change window", "failed at Backup", or that it is not known. */
+  words: string;
+  /** Why, in one masked line. */
+  reason?: string;
+}
+
+/** AFS-571: "fw-02: failed at Backup (no space left)". */
+export const absentWords = (h: AbsentHost): string =>
+  `${h.name}: ${h.words}${h.reason ? ` (${h.reason})` : ''}`;
+
 export interface Gate {
   id: string;
   run: string;
@@ -37,6 +50,11 @@ export interface Gate {
   comment?: string;
   /** AFS-133: the hosts that waited here, for whoever decides (from the carried host sets). */
   hosts?: string[];
+  /**
+   * AFS-571: while it waits: the run's devices that did not get here. Absent when that cannot be
+   * told; empty when all did.
+   */
+  notHere?: AbsentHost[];
   /** AFS-146: who decided, by display name (decidedBy is the login). */
   decidedByName?: string;
   /**
@@ -44,6 +62,10 @@ export interface Gate {
    * holding approve on the flow or its workspace (administrators may always).
    */
   deciders?: string[];
+  /** AFS-571: while it waits: an administrator who is none of `deciders` can decide it too. */
+  administrators?: true;
+  /** AFS-571: while it waits: nobody on the server may decide it, as things are now. */
+  nobodyDecides?: NobodyDecides;
   /** AFS-146: the step each decision sends the waiting hosts to, by its title. */
   next?: { approved?: string; rejected?: string; timeout?: string };
   /**
@@ -106,6 +128,22 @@ export interface CheckRunEvidence {
   compared?: Compared;
 }
 
+/**
+ * AFS-571: nobody can decide an approval. `accessPage`: where that is changed, for an administrator.
+ */
+export interface NobodyDecides {
+  accessPage?: string;
+}
+export const accessPageOf = (workspace: string): string =>
+  `/w/${encodeURIComponent(workspace)}/-/access`;
+
+/** What to do about it; the setting's own words, so that it is found on the page. */
+export const NOBODY_FIX =
+  'give someone else Approve, or turn on "Who launched a run may decide its approvals"';
+
+/** AFS-571: the same for agents and for the page of a published operation, in one sentence. */
+export const NOBODY_DECIDES = `Nobody on this server can decide it now, so the run would wait without an answer. An administrator can ${NOBODY_FIX}, under Govern › Access.`;
+
 /** AFS-412: how one thing of the earlier check compares with this run. */
 export type Likeness = 'same' | 'differs' | 'not verified';
 export interface Comparison {
@@ -141,7 +179,11 @@ export function decidersWords(names: readonly string[]): string {
  * AFS-493: what an approver should know of a run nobody pressed Run for: who changed what it does
  * since its launcher set it, and that a signed link's holder chose the values. Sentences.
  */
-export function throughWords(run: { changedBy?: RunChanger[]; signedLink?: string }): string[] {
+export function throughWords(run: {
+  changedBy?: RunChanger[];
+  signedLink?: string;
+  schedule?: string;
+}): string[] {
   const by = (what: RunChanger['what']) =>
     (run.changedBy ?? []).filter((c) => c.what === what).map((c) => c.name || c.login);
   const list = (names: string[]) =>
@@ -150,6 +192,11 @@ export function throughWords(run: { changedBy?: RunChanger[]; signedLink?: strin
   const operation = by('operation');
   const since = run.signedLink === undefined ? 'its schedule' : 'the signed link';
   return [
+    // AFS-571: "launched by Mia" alone reads as if Mia had pressed it. A schedule deleted since has
+    // no name left.
+    ...(run.schedule !== undefined
+      ? [`${run.schedule ? `The schedule "${run.schedule}"` : 'A schedule'} started it.`]
+      : []),
     ...(schedule.length ? [`The schedule it comes from was set by ${list(schedule)}.`] : []),
     ...(operation.length
       ? [`Its operation was changed by ${list(operation)} after ${since} was made.`]
@@ -185,6 +232,8 @@ export interface WaitingApproval {
   changedBy?: RunChanger[];
   /** AFS-493: the signed link it was started through, by name. */
   signedLink?: string;
+  /** AFS-571: the schedule that started it, by name; empty when it is deleted since. */
+  schedule?: string;
   gate: Gate;
   mayDecide: boolean;
   /** Why not, when not. */

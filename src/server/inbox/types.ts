@@ -1,5 +1,7 @@
-// AFS-212: what `GET /api/v1/inbox` answers (inbox.ts). Kept apart, with no imports, so the
+// AFS-212: what `GET /api/v1/inbox` answers (inbox.ts). Kept apart, with no server code, so the
 // pages' build reads the types without the server's code.
+import type { CommitsLost } from '../projects/lostTypes';
+
 export type InboxKind =
   | 'approval'
   | 'paused'
@@ -13,7 +15,11 @@ export type InboxKind =
   | 'contact'
   | 'twice'
   // AFS-426: a dynamic workspace inventory whose newest read failed (to who may change it).
-  | 'inventory';
+  | 'inventory'
+  // AFS-572: a schedule, or a signed link's caller, whose newest try launched nothing.
+  | 'not-launched'
+  // AFS-568: commits a project's source no longer has, until somebody has read it.
+  | 'commits-lost';
 export type InboxVerb =
   | 'review'
   | 'open'
@@ -65,7 +71,8 @@ export interface InboxItem {
   approval?: { gate: string; step: string; requestedBy: string; deciders?: string[] };
   /** A paused run: the step it waits before, and when it stops by itself. */
   /** `before`: the step's title; AFS-310: `after`, it waits after that step (it failed there). */
-  pause?: { before: string; after?: true; stopsAt?: string };
+  /** `id`: the pause, named by Step and Continue so that they never answer a later one. */
+  pause?: { before: string; after?: true; stopsAt?: string; id?: string };
   /** A failed run: why, in words, and its hosts. */
   failure?: {
     error?: string;
@@ -89,6 +96,18 @@ export interface InboxItem {
   setting?: { refused: { name: string; label: string; why: string }[] };
   /** AFS-426: the inventory, why its newest read failed, and when its last good one was. */
   inventory?: { id: string; name: string; error: string; lastGood?: string };
+  /** AFS-572: which schedule or signed link, why, and how many tries were refused for it. */
+  notLaunched?: {
+    by: 'schedule' | 'link';
+    id: string;
+    name: string;
+    operation: { id: string; name: string };
+    why: string;
+    times: number;
+    /** The schedule was turned off with it. */
+    off?: true;
+  };
+  commitsLost?: CommitsLost;
 }
 
 export interface InboxDay {
@@ -122,6 +141,11 @@ export interface Inbox {
   /** AFS-226: when the newest unread item of each kind began to wait. */
   newest: Partial<Record<InboxKind, string>>;
   items: InboxItem[];
+  /**
+   * AFS-575: how many unread items of a kind are not in `items`. Of what waits for somebody
+   * (approval, request, paused, contact) the newest are left out, of the rest the oldest.
+   */
+  unlisted?: Partial<Record<InboxKind, number>>;
   /** The runs made since the start of the asker's day (`since`), of what they may see. */
   today: InboxDay;
   /** The runs of the last seven days that ended, and how many of those went well. */

@@ -1,4 +1,4 @@
-// What a run says, with its secret values taken out: as written, as JSON writes them, and in base64
+// What a run says, with its secret values taken out: as written, as JSON and URLs write them, and in base64
 // (AFS-499: a module's result, a basic auth header or a manifest shows a secret that way, and anyone
 // can read it back).
 import { REDACTED } from '@ansible-flow/core/run/redact';
@@ -43,6 +43,15 @@ function inBase64(secret: string): Needle[] {
     });
 }
 
+/** A secret in a URL; Jinja's urlencode leaves its slashes as they are. */
+function inUrl(secret: string): Needle[] {
+  const text = encodeURIComponent(Buffer.from(secret).toString()).replaceAll(
+    /[!'()*]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return [{ text }, { text: text.replaceAll('%2F', '/') }];
+}
+
 /** What was worked out for a list: a run hides thousands of lines with the same one. */
 const known = new WeakMap<readonly string[], { of: string[]; needles: Needle[] }>();
 
@@ -57,6 +66,7 @@ function needlesOf(secrets: readonly string[]): Needle[] {
     for (const n of [
       { text: secret },
       { text: JSON.stringify(secret).slice(1, -1) },
+      ...inUrl(secret),
       ...inBase64(secret),
     ] as Needle[])
       if (!all.get(n.text)?.more) all.set(n.text, n);
@@ -66,7 +76,7 @@ function needlesOf(secrets: readonly string[]): Needle[] {
   return needles;
 }
 
-/** A line of output with every secret value replaced, as written, as JSON writes it, in base64. */
+/** A line of output with every secret value replaced, in every form above. */
 export function hide(text: string, secrets: readonly string[]): string {
   let out = text;
   for (const { text: needle, more } of needlesOf(secrets)) {

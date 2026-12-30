@@ -37,8 +37,9 @@ import { flowAt } from '../launch/configs';
 import { NOT_CHECKED } from '../launch/wrapped';
 import type { Git } from '../projects/git';
 import { eventsOf, lostReportOf, neverReachedOf } from './contactRoutes';
+import { CONTROLLER_NAMES, devicesOnly } from './controller';
 import { countsText, type OutcomeCount } from './counts';
-import { cutOf, effectsOf, type ViewOfEnd } from './cut';
+import { type Cut, cutOf, effectsOf, type ViewOfEnd } from './cut';
 import { hide } from './hide';
 import {
   droppedUnreachable,
@@ -110,6 +111,8 @@ const GENERIC =
 export const GENERIC_REASON = 'The step failed; see its output';
 export const UNREACHABLE_REASON = "Ansible could not reach it; see the step's output";
 
+export const NOT_IN_INVENTORY = 'Not in the inventory Ansible read, so nothing ran there';
+
 /** The reason line of a host that did not go well; none for one that did, or that stopped. */
 export function reasonOf(line: HostOutcomeLine): HostOutcomeLine['reason'] {
   if (line.notApproved) return undefined;
@@ -154,6 +157,11 @@ interface ViewOfOutcomes extends Omit<ViewOfEnd, 'summary' | 'step'> {
   step?: { stopped?: { hosts?: string[]; failed?: string[]; after?: boolean } };
   /** AFS-509: devices a check run learned nothing about. */
   notChecked?: string[];
+  /** Devices a check run skipped a task for and looked at with another one. */
+  partlyChecked?: string[];
+  /** AFS-569: what the run was for and the inventory Ansible read did not have. */
+  notInInventory?: string[];
+  onlyRead?: string[];
 }
 
 /** The lines of a run that ended, or undefined while it goes or when it never reached a host. */
@@ -173,13 +181,18 @@ export async function runResults(
   deps: { git: Git; queue: RunQueue },
   run: Run,
   view?: unknown,
+  /**
+   * AFS-571: the approval (its step's id) this run waits at: read as a run that stopped there, so
+   * the hosts that fell out before it say where and why.
+   */
+  waitsAt?: string,
 ): Promise<RunResults | undefined> {
-  if (ACTIVE.includes(run.state)) return undefined;
+  if (ACTIVE.includes(run.state) && !waitsAt) return undefined;
   let v = (view ?? (await deps.queue.view(run.id))) as ViewOfOutcomes | undefined;
   // AFS-469: lost before its first view was kept (the server killed in its first seconds): its
-  // events name the devices, and that is all that is known of them.
+  // events name the devices, else its launch does, and that is all that is known of them.
   const lost = run.state === 'lost' ? ((await lostReportOf(deps.queue, run))?.hosts ?? []) : [];
-  if (run.state === 'lost' && !v?.summary && lost.some((h) => h.place !== 'not-reached'))
+  if (run.state === 'lost' && !v?.summary && lost.length)
     v = {
       ...(v ?? {}),
       summary: {
@@ -191,13 +204,27 @@ export async function runResults(
         nodes: {},
       },
     } as ViewOfOutcomes;
+  const seen = v?.summary;
+  v = devicesOnly(v, run.controllerSteps);
   if (!v?.summary) return undefined;
+  // AFS-571: what went wrong on the controller is why the devices left that step by its fail port.
+  const why =
+    run.controllerSteps && seen
+      ? (({ failures, problems, targetFailed }: RunSummary & { targetFailed?: unknown }) => ({
+          ...(failures ? { failures } : {}),
+          ...(problems ? { problems } : {}),
+          ...(targetFailed ? { targetFailed } : {}),
+        }))(seen)
+      : {};
   const flow = await flowAt(deps.git, run.project, run.commit, run.flow.file).catch(
     () => undefined,
   );
   const doc: FlowDocument | undefined = flow && 'doc' in flow ? flow.doc : undefined;
   if (!doc) return undefined;
-  const skipped = new Set(run.skippedTargets ?? []);
+  // AFS-569: what the server took for a device and Ansible did not have is none.
+  const skipped = new Set([...(run.skippedTargets ?? []), ...(v.onlyRead ?? [])]);
+  // AFS-569: a device the run was for is a line of its results, though its inventory lacked it.
+  const lacking = new Set(run.state === 'succeeded' ? [] : (v.notInInventory ?? []));
   // AFS-432: every device of the limit file, read in full: `hostLimit` keeps 20 names for the
   // pages, so a 21st host never reached went missing, and localhost (there for a wrapped
   // playbook's controller plays) counted as a device.
@@ -210,10 +237,15 @@ export async function runResults(
       ...limited,
       // AFS-516: the devices of batches that never started, which the summary does not name.
       ...(await neverReachedBy(deps.queue, run, v)),
+      ...lacking,
       ...lost.map((h) => h.host),
     ]),
-  ].filter((h) => h && !skipped.has(h));
-  const secrets = await secretInputs(deps.queue, run);
+  ].filter(
+    (h) =>
+      h && (!skipped.has(h) || lacking.has(h)) && !(run.controllerSteps && CONTROLLER_NAMES.has(h)),
+  );
+  // The values of the inputs it shows as ***: what an error must not say either.
+  const secrets = await deps.queue.secretsOf(run.id).catch(() => []);
   // AFS-349: a run lost with its worker did not go to its end either: its hosts read as a stop
   // does (stopped at the step they were in), never "went well" or "not changed" on a guess. A
   // late report's end is said beside the run, not as its hosts' outcome.
@@ -222,7 +254,9 @@ export async function runResults(
   // AFS-458: a run that ended so before 2.0.0-rc.2 kept no stoppedAt, only its error; it is read
   // the same way, stopped at the flow's approval when it has one only.
   // AFS-462: nor did a run whose Ansible was killed.
-  const short = cutOf(run, v as ViewOfEnd, doc.nodes);
+  const short: Cut | undefined = waitsAt
+    ? { stoppedAt: waitsAt, approval: true, between: true }
+    : cutOf(run, v as ViewOfEnd, doc.nodes);
   const cut = !!short;
   // AFS-322: a stopped run's hosts Ansible could not reach read unreachable, as they do when the
   // run goes to its end (its outcome play says so then).
@@ -254,23 +288,33 @@ export async function runResults(
   // AFS-362: where a stopped run stopped (the step it was in, and whether a failure pause after
   // the step was stopped), so its hosts say "stopped before X" as the header does.
   const notChecked = new Set(v.notChecked ?? []);
+  // A check looked at part of what the run does to them: "not changed" would be a guess.
+  const partly = new Set(v.partlyChecked ?? []);
   const unsaid = changeUnsaid(doc, summary, run.mode);
-  const outcomes = hostOutcomes(doc, summary, {
-    hosts,
-    stopped: cut,
-    ...(short?.approval && short.stoppedAt ? { stoppedAt: short.stoppedAt } : {}),
-    ...(cut && v.step?.stopped?.after ? { stoppedAfter: true } : {}),
-    secrets,
-  })
+  const outcomes = hostOutcomes(
+    doc,
+    { ...summary, ...why },
+    {
+      hosts,
+      stopped: cut,
+      ...(short?.approval && short.stoppedAt ? { stoppedAt: short.stoppedAt } : {}),
+      ...(cut && v.step?.stopped?.after ? { stoppedAfter: true } : {}),
+      secrets,
+    },
+  )
+    // It is said by the devices it failed for, and is no line itself.
+    .filter((o) => !(run.controllerSteps && CONTROLLER_NAMES.has(o.name)))
     // AFS-516: "not reached" of a lost run would be a guess: nobody heard how far it went on.
     .map((o) =>
-      run.state === 'lost' && o.outcome === 'not reached'
+      // Nor did a run that recorded nothing of what it did say so.
+      (run.state === 'lost' || short?.blind) && o.outcome === 'not reached'
         ? { ...o, outcome: 'stopped' as const, ok: false }
         : o,
     )
     .map((o) =>
       // AFS-507: no word of a change is not "not changed" where the run could not say it.
-      o.outcome === 'not changed' && (unsaid(o.name) || notChecked.has(o.name))
+      o.outcome === 'not changed' &&
+      (unsaid(o.name) || notChecked.has(o.name) || partly.has(o.name))
         ? { ...o, outcome: 'went well' as const }
         : o,
     );
@@ -283,16 +327,22 @@ export async function runResults(
     .map((line) =>
       notChecked.has(line.name)
         ? { ...line, effect: 'unknown' as const, notChecked: true as const }
-        : line,
+        : partly.has(line.name) && line.effect === 'none expected'
+          ? { ...line, effect: 'unknown' as const }
+          : line,
     )
     .map(notApproved)
     .map((line) => {
-      const reason = reasonOf(line);
+      const reason =
+        lacking.has(line.name) && line.outcome === 'not reached'
+          ? { kind: 'reported' as const, text: NOT_IN_INVENTORY }
+          : reasonOf(line);
       return reason ? { ...line, reason } : line;
     });
   const reached = countsOf(doc, outcomes);
   const counts = withNotChecked(reached, lines);
-  if (!sameCounts(run.counts, counts)) await deps.queue.setCounts(run.id, counts).catch(() => {});
+  if (!waitsAt && !sameCounts(run.counts, counts))
+    await deps.queue.setCounts(run.id, counts).catch(() => {});
   const byKey = new Map(doc.nodes.filter((n) => n.type === 'end').map((n) => [`end:${n.key}`, n]));
   const ends = reached.flatMap((c): EndReached[] => {
     const end = byKey.get(c.key);
@@ -445,7 +495,12 @@ export async function countEnded(deps: { git: Git; queue: RunQueue }, id: string
 /** AFS-407: the designer's counts, an end keyed by its key (its id says nothing to a reader). */
 export function countsOf(doc: FlowDocument, outcomes: readonly HostOutcome[]): OutcomeCount[] {
   const ends = new Map(doc.nodes.filter((n) => n.type === 'end').map((n) => [`end:${n.id}`, n]));
-  return outcomeCounts(doc, outcomes).map((c) => {
+  // AFD-559: a designer before 2.0.0-rc.11 counts a host whose rollback failed as rolled back.
+  const lost = outcomes.filter(recoveryFailed);
+  const counted = outcomeCounts(
+    doc,
+    outcomes.filter((o) => !recoveryFailed(o)),
+  ).map((c) => {
     const end = ends.get(c.key);
     return {
       key: end ? `end:${end.key}` : c.key,
@@ -454,7 +509,22 @@ export function countsOf(doc: FlowDocument, outcomes: readonly HostOutcome[]): O
       ...(end?.outcome === 'failed' ? { failed: true as const } : {}),
     };
   });
+  if (lost.length) {
+    const at = counted.findIndex((c) => !c.key.startsWith('end:') && c.key !== 'rolled back');
+    counted.splice(at < 0 ? counted.length : at, 0, {
+      key: RECOVERY_FAILED,
+      label: RECOVERY_FAILED,
+      count: lost.length,
+    });
+  }
+  return counted;
 }
+
+const RECOVERY_FAILED = 'recovery failed';
+const NOWHERE = ['unreachable', 'stopped', 'not reached'];
+/** Its rollback failed, or it failed the check of its recovery: not where it was before. */
+const recoveryFailed = (o: { outcome: string; recovery?: string }) =>
+  o.recovery === 'failed' && !NOWHERE.includes(o.outcome);
 
 const sameCounts = (a: readonly OutcomeCount[] | undefined, b: readonly OutcomeCount[]) =>
   !!a && JSON.stringify(a) === JSON.stringify(b);
@@ -546,10 +616,37 @@ const lineOf = (o: HostOutcome): HostOutcomeLine => ({
 });
 
 /**
+ * Per step that works on an Inventory target: the step or subflow the arriving hosts leave when the
+ * target's hosts are done there.
+ */
+function targetWorkers(doc: Pick<FlowDocument, 'nodes'>): Map<string, string> {
+  const out = new Map<string, string>();
+  // `target_mode` is newer than the pinned designer.
+  type Settings = { inventory_target?: string; target_mode?: string; rolling?: unknown };
+  const visit = (nodes: FlowDocument['nodes'], around?: { own?: string }) => {
+    for (const n of nodes) {
+      const set = n.settings as Settings | undefined;
+      const inner = n.subflow?.nodes;
+      const own =
+        inner?.length && set?.rolling === undefined && /^(play|job)$/.test(set?.target_mode ?? '');
+      const target = set?.inventory_target?.trim() ? (own ? { own: n.id } : {}) : around;
+      if (target) out.set(n.id, target.own ?? n.id);
+      if (inner) visit(inner, target);
+    }
+  };
+  visit(doc.nodes);
+  return out;
+}
+
+/**
  * AFS-301: the hosts that failed at a step and reached no end of the flow, although nothing failed
  * them. Ansible can give up on a playbook and end with 0 (a role a step includes is not found: the
  * step's rescue routes its hosts on to a rollback, and no later play runs, the outcome play
  * neither). Those hosts did not go well: the outcome play would have failed them.
+ *
+ * AFS-571: a host an Inventory target names works for the hosts that arrived and leaves by no wire of
+ * the flow. What it had a problem with is over once those have left the step (or the subflow whose
+ * target's hosts go through it themselves): the run went on behind it.
  */
 export function strandedHosts(doc: Pick<FlowDocument, 'nodes' | 'edges'>, s: RunSummary): string[] {
   const byId = new Map(doc.nodes.map((n) => [n.id, n]));
@@ -565,9 +662,17 @@ export function strandedHosts(doc: Pick<FlowDocument, 'nodes' | 'edges'>, s: Run
     ...s.failures.map((f) => f.host),
     ...s.unreachable,
   ]);
+  const worker = targetWorkers(doc);
+  const left = (id: string) =>
+    [s.nodes[id], s.exits?.[id]].some((ports) =>
+      Object.values(ports ?? {}).some((hosts) => hosts.length > 0),
+    );
   // Only hosts that had a problem: a host a play on localhost names is at no end either.
   const troubled = new Set(
-    Object.values(s.problems ?? {}).flatMap((byHost) => Object.keys(byHost)),
+    Object.entries(s.problems ?? {}).flatMap(([id, byHost]) => {
+      const at = worker.get(id);
+      return at && left(at) ? [] : Object.keys(byHost);
+    }),
   );
   return s.hosts.filter((h) => troubled.has(h) && !atEnd.has(h) && !failed.has(h));
 }
@@ -615,19 +720,6 @@ export function failStranded(
   return { ...s, outcome, nodes, ...(exits ? { exits } : {}) };
 }
 
-/** The values of the run's inputs it shows as ***: what an error must not say either. */
-async function secretInputs(queue: RunQueue, run: Run): Promise<string[]> {
-  const hidden = Object.entries(run.inputs)
-    .filter(([, shown]) => shown === '***')
-    .map(([name]) => name);
-  if (!hidden.length) return [];
-  const full = await queue.inputsOf(run.id).catch(() => undefined);
-  return hidden.flatMap((name) => {
-    const value = full?.[name];
-    return typeof value === 'string' && value.length >= 3 ? [value] : [];
-  });
-}
-
 /**
  * "sw-edge-04: failed at Apply config, rollback ran · recovery not verified": a line in words, for
  * agents.
@@ -671,7 +763,8 @@ export function reportedWords(words: string): string {
  * pages have the same (hostOutcomes.tsx `countOf`).
  */
 export function countKeyOf(line: HostOutcomeLine): string {
-  if (['unreachable', 'stopped', 'not reached'].includes(line.outcome)) return line.outcome;
+  if (NOWHERE.includes(line.outcome)) return line.outcome;
+  if (recoveryFailed(line)) return RECOVERY_FAILED;
   if (line.rolledBack) return 'rolled back';
   if (line.notChecked && line.ok) return 'not checked';
   if (line.end) return `end:${line.end.key}`;

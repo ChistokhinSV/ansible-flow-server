@@ -29,6 +29,7 @@ import { ApiDocs } from './apiPage';
 import { APPROVALS_CHANGED, ApprovalsPage } from './approvals';
 import { AuditPage } from './audit';
 import { AwxImportPage } from './awxImport';
+import { BehindNotice } from './behindNotice';
 import { CertificateBanner, CertificatePage } from './certificate';
 import { useNarrow } from './debugger';
 import { Entry, Setup, SignIn } from './entry';
@@ -47,16 +48,18 @@ import { NotificationsPage } from './notifications';
 import { AdminOnly, NotFound, ProjectPage, Workspace, Workspaces } from './pages';
 import { useSaidWorkspace } from './pageWorkspace';
 import { GroupPage, PeoplePage, UserPage } from './people';
+import { personShown, showPerson, watchPerson } from './person';
 import { type Reach, reachOf } from './reach';
 import { RefusedNotice } from './refusedNotice';
 import { ROLE_FOLDER, RoleEditPage } from './roleEdit';
-import { Link, match, navigate, usePath } from './router';
+import { Link, match, mayLeave, navigate, usePath } from './router';
 import { RunPage, RunsPage } from './runs';
 import { listenForSaveKey } from './saveKey';
 import { SearchBox } from './search';
 import { SecretProvidersPage } from './secretProviders';
 import { SettingsPage } from './settingsPage';
 import { SignInPage } from './signin';
+import { StartHold } from './startHold';
 import { StreamsPage } from './streams';
 import { QueuePage } from './targets';
 import { applyTheme, nextTheme, storedTheme, type ThemeChoice } from './theme';
@@ -70,7 +73,9 @@ type Session =
   | { state: 'unreachable'; message: string }
   | { state: 'setup' }
   | { state: 'signed-out' }
-  | { state: 'signed-in'; user: User };
+  | { state: 'signed-in'; user: User }
+  /** AFS-575: somebody else signed in in this browser: the page was this person's. */
+  | { state: 'other-person'; was: string };
 
 const THEME_LABEL: Record<ThemeChoice, string> = {
   dark: 'Theme: dark',
@@ -78,7 +83,11 @@ const THEME_LABEL: Record<ThemeChoice, string> = {
   system: 'Theme: as the device',
 };
 
-/** The page an address is. */
+/**
+ * The page an address is. A page of one thing (an operation, a flow, a run) has a key that names the
+ * thing: going straight from one to another starts the page over, so nothing typed or read for the
+ * first is shown, sent or saved for the second. The tabs of one thing share its key.
+ */
 function Page({
   path,
   me,
@@ -97,7 +106,14 @@ function Page({
       const [workspace, project, file] = flow.slice(1).map(decodeURIComponent);
       if (workspace && project && file)
         return (
-          <FlowPage me={me} workspace={workspace} project={project} file={file} theme={theme} />
+          <FlowPage
+            key={`${workspace}/${project}/${file}`}
+            me={me}
+            workspace={workspace}
+            project={project}
+            file={file}
+            theme={theme}
+          />
         );
     } catch {
       return <NotFound />;
@@ -111,7 +127,6 @@ function Page({
       if (workspace && project && dir && ROLE_FOLDER.test(dir))
         return (
           <RoleEditPage
-            // Another role is another draft: the page starts over.
             key={`${workspace}/${project}/${dir}`}
             me={me}
             workspace={workspace}
@@ -131,21 +146,21 @@ function Page({
   // AFS-175: actions, an action's form, and the progress of a run of one.
   if (path === '/operations') return <ActionsPage />;
   const actionRun = match('/operations/runs/:id', path);
-  if (actionRun?.id) return <ActionRunPage run={actionRun.id} />;
+  if (actionRun?.id) return <ActionRunPage key={actionRun.id} run={actionRun.id} />;
   // AFS-201: an action's settings, on its own page.
   const actionEdit = match('/operations/:id/edit', path);
-  if (actionEdit?.id) return <ActionEditPage id={actionEdit.id} />;
+  if (actionEdit?.id) return <ActionEditPage key={actionEdit.id} id={actionEdit.id} />;
   const action = match('/operations/:id', path);
-  if (action?.id) return <ActionPage id={action.id} />;
+  if (action?.id) return <ActionPage key={action.id} id={action.id} />;
   // AFS-176: a link to an action from another system (NetBox, Zabbix), with values in its query.
   const linked = match('/a/:id', path);
-  if (linked?.id) return <ActionLinkPage id={linked.id} />;
+  if (linked?.id) return <ActionLinkPage key={linked.id} id={linked.id} />;
   if (path === '/workspaces') return <Workspaces me={me} />;
   if (path === '/runs') return <RunsPage me={me} />;
   // AFS-337: Runs › Queue (before /runs/:id: no run has the id "queue").
   if (path === '/runs/queue') return <QueuePage />;
   const one = match('/runs/:id', path);
-  if (one?.id) return <RunPage id={one.id} me={me} theme={theme} />;
+  if (one?.id) return <RunPage key={one.id} id={one.id} me={me} theme={theme} />;
   if (path === '/account') return <Account me={me} tab="profile" />;
   if (path === '/account/tokens') return <Account me={me} tab="tokens" />;
   if (path === '/docs/api') return <ApiDocs theme={theme} />;
@@ -176,23 +191,29 @@ function Page({
   // AFS-329: Govern › Workers, and one worker's page (the worker.offline alert links the list).
   if (path === '/admin/workers') return me.admin ? <WorkersPage /> : <AdminOnly />;
   const worker = match('/admin/workers/:id', path);
-  if (worker?.id) return me.admin ? <WorkerPage id={worker.id} /> : <AdminOnly />;
+  if (worker?.id) return me.admin ? <WorkerPage key={worker.id} id={worker.id} /> : <AdminOnly />;
   if (path === '/admin/sign-in') return me.admin ? <SignInPage /> : <AdminOnly />;
   if (path === '/admin/people') return me.admin ? <PeoplePage tab="people" /> : <AdminOnly />;
   if (path === '/admin/groups') return me.admin ? <PeoplePage tab="groups" /> : <AdminOnly />;
   const person = match('/admin/people/:id', path);
-  if (person?.id) return me.admin ? <UserPage id={person.id} me={me} /> : <AdminOnly />;
+  if (person?.id)
+    return me.admin ? <UserPage key={person.id} id={person.id} me={me} /> : <AdminOnly />;
   const group = match('/admin/groups/:id', path);
-  if (group?.id) return me.admin ? <GroupPage id={group.id} /> : <AdminOnly />;
+  if (group?.id) return me.admin ? <GroupPage key={group.id} id={group.id} /> : <AdminOnly />;
   const environment = match('/w/:workspace/environments/:id', path);
   if (environment?.workspace && environment.id)
     return (
-      <EnvironmentPage workspace={environment.workspace} id={environment.id} admin={me.admin} />
+      <EnvironmentPage
+        key={environment.id}
+        workspace={environment.workspace}
+        id={environment.id}
+        admin={me.admin}
+      />
     );
   // AFS-424: a workspace inventory's page.
   const kept = match('/w/:workspace/inventories/:id', path);
   if (kept?.workspace && kept.id)
-    return <WorkspaceInventoryPage workspace={kept.workspace} id={kept.id} />;
+    return <WorkspaceInventoryPage key={kept.id} workspace={kept.workspace} id={kept.id} />;
   const keptPart = match('/w/:workspace/inventories/:id/:part', path);
   if (
     keptPart?.workspace &&
@@ -201,6 +222,7 @@ function Page({
   )
     return (
       <WorkspaceInventoryPage
+        key={keptPart.id}
         workspace={keptPart.workspace}
         id={keptPart.id}
         part={keptPart.part}
@@ -209,9 +231,14 @@ function Page({
   const config = match('/w/:workspace/:project/launch/:id', path);
   if (config?.workspace && config.project && config.id)
     return config.id === 'new' ? (
-      <LaunchConfigEdit workspace={config.workspace} project={config.project} />
+      <LaunchConfigEdit
+        key={`${config.workspace}/${config.project}`}
+        workspace={config.workspace}
+        project={config.project}
+      />
     ) : (
       <LaunchConfigPage
+        key={config.id}
         me={me}
         workspace={config.workspace}
         project={config.project}
@@ -226,6 +253,7 @@ function Page({
     if (tab === 'runs' || tab === 'schedules' || tab === 'settings')
       return (
         <LaunchConfigPage
+          key={part.id}
           me={me}
           workspace={part.workspace}
           project={part.project}
@@ -236,18 +264,41 @@ function Page({
   }
   const files = match('/w/:workspace/:project/files', path);
   if (files?.workspace && files.project)
-    return <FilesPage me={me} workspace={files.workspace} project={files.project} theme={theme} />;
+    return (
+      <FilesPage
+        key={`${files.workspace}/${files.project}`}
+        me={me}
+        workspace={files.workspace}
+        project={files.project}
+        theme={theme}
+      />
+    );
   // AFS-225: the project's inventory, a page of its own beside Files.
   const inventory = match('/w/:workspace/:project/inventory', path);
   if (inventory?.workspace && inventory.project)
-    return <InventoryPage me={me} workspace={inventory.workspace} project={inventory.project} />;
+    return (
+      <InventoryPage
+        key={`${inventory.workspace}/${inventory.project}`}
+        me={me}
+        workspace={inventory.workspace}
+        project={inventory.project}
+      />
+    );
 
   // AFS-46: Import from AWX, in steps, on a page of the project.
   const awx = match('/w/:workspace/:project/awx-import', path);
   if (awx?.workspace && awx.project)
-    return <AwxImportPage me={me} workspace={awx.workspace} project={awx.project} />;
+    return (
+      <AwxImportPage
+        key={`${awx.workspace}/${awx.project}`}
+        me={me}
+        workspace={awx.workspace}
+        project={awx.project}
+      />
+    );
   const workspace = match('/w/:workspace', path);
-  if (workspace?.workspace) return <Workspace me={me} workspace={workspace.workspace} />;
+  if (workspace?.workspace)
+    return <Workspace key={workspace.workspace} me={me} workspace={workspace.workspace} />;
   // AFS-84: a workspace's tabs sit under `-`, which no project's key can be.
   const inSpace = match('/w/:workspace/-/:tab', path);
   if (
@@ -257,10 +308,24 @@ function Page({
       inSpace.tab === 'credentials' ||
       inSpace.tab === 'access')
   )
-    return <Workspace me={me} workspace={inSpace.workspace} tab={`-/${inSpace.tab}`} />;
+    return (
+      <Workspace
+        key={inSpace.workspace}
+        me={me}
+        workspace={inSpace.workspace}
+        tab={`-/${inSpace.tab}`}
+      />
+    );
   const project = match('/w/:workspace/:project', path);
   if (project?.workspace && project.project)
-    return <ProjectPage me={me} workspace={project.workspace} project={project.project} />;
+    return (
+      <ProjectPage
+        key={`${project.workspace}/${project.project}`}
+        me={me}
+        workspace={project.workspace}
+        project={project.project}
+      />
+    );
   const inProject = match('/w/:workspace/:project/:tab', path);
   if (
     inProject?.workspace &&
@@ -272,6 +337,7 @@ function Page({
   )
     return (
       <ProjectPage
+        key={`${inProject.workspace}/${inProject.project}`}
         me={me}
         workspace={inProject.workspace}
         project={inProject.project}
@@ -1261,8 +1327,13 @@ export function App() {
 
   const load = useCallback(async () => {
     try {
+      // Asked anew who it is: not whether it is still the person before.
+      showPerson(undefined);
       const user = await api.me();
-      if (user) return setSession({ state: 'signed-in', user });
+      if (user) {
+        showPerson(user.id);
+        return setSession({ state: 'signed-in', user });
+      }
     } catch (e) {
       if (!(e instanceof ApiError) || e.status !== 401)
         return setSession({
@@ -1287,9 +1358,23 @@ export function App() {
   // AFS-166: Ctrl+S saves on every page, and never opens the browser's Save page dialog.
   useEffect(() => listenForSaveKey(), []);
   useEffect(() => {
-    setSignedOutHandler(() => setSession({ state: 'signed-out' }));
+    setSignedOutHandler(() => {
+      showPerson(undefined);
+      setSession({ state: 'signed-out' });
+    });
     void load();
   }, [load]);
+  useEffect(
+    () =>
+      watchPerson(() => {
+        if (!personShown()) return;
+        showPerson(undefined);
+        setSession((now) =>
+          now.state === 'signed-in' ? { state: 'other-person', was: now.user.name } : now,
+        );
+      }),
+    [],
+  );
   useEffect(() => {
     applyTheme(theme);
   }, [theme]);
@@ -1324,13 +1409,17 @@ export function App() {
       : reached.data;
   const chooseHome = (home: HomeChoice) => {
     setHomeChosen(home);
-    api.setHome(home).catch(() => setHomeChosen(undefined));
+    api.setHome(home).catch(() => {
+      setHomeChosen(undefined);
+      reached.reload();
+    });
   };
 
   const signedIn = (user: User) => {
     // /signin is only the page a refused provider sign-in comes back to: nothing is there once in.
     // The same for /setup, the address the setup code is written with (AFS-158).
     if (/^\/(signin|setup)$/.test(window.location.pathname)) navigate('/', { replace: true });
+    showPerson(user.id);
     setSession({ state: 'signed-in', user });
   };
   const me = session.state === 'signed-in' ? session.user : undefined;
@@ -1358,6 +1447,25 @@ export function App() {
             </p>
             <button type="button" className="primary" onClick={() => void load()}>
               Try again
+            </button>
+          </Entry>
+        )}
+        {session.state === 'other-person' && (
+          <Entry title="Somebody else is signed in now">
+            <p role="alert">
+              This page was {session.was}’s. Somebody else signed in in another tab of this browser,
+              so nothing more is done from this page.
+            </p>
+            <button
+              type="button"
+              className="primary"
+              onClick={() => {
+                // As after Sign out: not the page of the person before.
+                window.history.replaceState(null, '', '/');
+                void load();
+              }}
+            >
+              Go on as who is signed in now
             </button>
           </Entry>
         )}
@@ -1393,12 +1501,15 @@ export function App() {
           onTheme={() => setTheme(nextTheme(theme))}
           onHome={chooseHome}
           onSignOut={async () => {
+            // A run still being asked for, or typing, is not left without a word.
+            if (!(await mayLeave())) return;
             await api.signOut().catch(() => undefined);
             // AFS-302: change sets kept in this browser are not left for the next person.
             forgetKeptChanges();
             forgetFileChanges();
             // AFS-134: the next person starts at the start page, not this one's last page.
             window.history.replaceState(null, '', '/');
+            showPerson(undefined);
             setSession({ state: 'signed-out' });
           }}
         />
@@ -1411,6 +1522,8 @@ export function App() {
           </div>
           <main id="main" className={kind}>
             <RefusedNotice path={path} />
+            <BehindNotice />
+            <StartHold path={path} />
             {me.admin && <CertificateBanner path={path} />}
             <BarSlot.Provider value={barSlot}>
               {/* AFS-175: Home waits to know whether actions are all this person has. */}

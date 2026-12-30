@@ -2,9 +2,12 @@
 // AFS-437: and the publications with no device scope.
 // They keep working; a publication's own Settings pins it ("Run only ..."), a schedule's its
 // commit.
+import { keptBy } from './afterSave';
 import { api, type Unscoped, type UpgradeItem, type V1Use } from './api';
 import { Link } from './router';
 import { Loading, PageHead, Scroll, useLoad } from './ui';
+
+type Kept = NonNullable<Awaited<ReturnType<typeof api.upgradeReport>>['unusedValues']>[number];
 
 const settingsOf = (i: Pick<UpgradeItem, 'workspaceKey' | 'projectKey' | 'operation'>) =>
   `/w/${encodeURIComponent(i.workspaceKey)}/${encodeURIComponent(i.projectKey)}/launch/${encodeURIComponent(i.operation)}/settings`;
@@ -35,7 +38,12 @@ function Rows({ items, kind }: { items: UpgradeItem[]; kind: 'publication' | 'sc
               <td>
                 {kind === 'publication' ? i.title : i.name}
                 {i.chosen && <span className="muted"> (chosen)</span>}
-                {i.enabled === false && <span className="badge warn">off</span>}
+                {i.enabled === false && (
+                  <>
+                    {' '}
+                    <span className="badge warn">off</span>
+                  </>
+                )}
               </td>
               <td>
                 <Link to={settingsOf(i)}>
@@ -80,6 +88,50 @@ function UnscopedRows({ items }: { items: Unscoped[] }) {
                 </Link>
               </td>
               <td>{i.owner ?? 'unknown'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Scroll>
+  );
+}
+
+/** AFS-571: values kept for inputs flows no longer have: their runs are refused since 2.0. */
+function UnusedRows({ items }: { items: Kept[] }) {
+  if (!items.length)
+    return (
+      <p className="muted" data-upgrade-none="unused">
+        Every kept value has its input.
+      </p>
+    );
+  return (
+    <Scroll>
+      <table data-upgrade="unused">
+        <thead>
+          <tr>
+            <th scope="col">Operation</th>
+            <th scope="col">Input</th>
+            <th scope="col">Kept as</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((i) => (
+            <tr key={`${i.operation} ${i.name} ${i.schedule ?? ''}${i.form ?? i.stored ?? ''}`}>
+              <td>
+                <Link
+                  to={
+                    i.form
+                      ? settingsOf(i)
+                      : settingsOf(i).replace(/\/settings$/, i.schedule ? '/schedules' : '')
+                  }
+                >
+                  {i.workspaceKey}/{i.projectKey} · {i.operationName}
+                </Link>
+              </td>
+              <td>
+                <code>{i.name}</code>
+              </td>
+              <td>{keptBy(i)}</td>
             </tr>
           ))}
         </tbody>
@@ -153,6 +205,16 @@ export function UpgradeReportPage() {
                 device scope in the operation's Settings.
               </p>
               <UnscopedRows items={report.data.unscoped} />
+            </section>
+          )}
+          {report.data.unusedValues && (
+            <section className="panel" aria-labelledby="upgrade-unused">
+              <h2 id="upgrade-unused">Values without an input</h2>
+              <p className="hint">
+                Their flow no longer has the input. Before 2.0 the value was left out without a
+                word; now the run does not start until it is removed or moved to another input.
+              </p>
+              <UnusedRows items={report.data.unusedValues} />
             </section>
           )}
           {report.data.v1Use && (

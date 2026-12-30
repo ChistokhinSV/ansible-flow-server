@@ -37,6 +37,14 @@ user or password in it), and `from` when a change moved it elsewhere.
 
 While a destination is unreachable, events queue in the database (up to `100,000` rows or `7` days
 by default) and drain in order in batches of `500` with exponential retry (5 s up to 1 min).
+Each destination has a queue of its own, so one that is slow or stuck holds up no other. A syslog
+receiver that stays connected and takes nothing for 30 seconds is disconnected and counts as
+unreachable; what it was sent last comes again.
+An OpenTelemetry collector that answers with an error counts as unreachable too: an expired token
+(`401`) or a wrong path (`404`) loses nothing. Turn **Runs** off for a collector that takes no
+traces: they wait otherwise. Only an entry it refuses while it takes others (`400`, `413`, `422`, or
+`500` five times over about an hour and a half) is dropped. What is dropped, also over the limits, is
+counted on the page and recorded in the audit log as `stream.dropped`.
 Administrators are [notified](notifications.md) after 15 minutes of continuous failure, and backlog
 metrics are exposed on `/metrics` (see [Operations](operations.md)).
 

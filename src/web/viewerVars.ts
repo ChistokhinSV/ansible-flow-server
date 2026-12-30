@@ -11,6 +11,7 @@ import { withRepoFindings } from '@ansible-flow/core/flow/origin';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import { indexInputs, type VarIndex } from '@ansible-flow/core/inventory/varIndex';
 import type { HostMessage, Snapshot } from '@ansible-flow/core/protocol';
+import { personFetch } from './person';
 
 /** AFS-246: the designer's repository findings (its repoFindings), which the server adds too. */
 export const REPO_CODES = ['input-hides-inventory', 'binding-connection-local'];
@@ -44,7 +45,7 @@ export type VarsReader = (project: string, ask: VarsAsk) => Promise<VarIndex | u
 
 /** The server's route; a refusal is no index, never an error on the page. */
 export const readVars: VarsReader = async (project, ask) => {
-  const reply = await fetch(`/api/v2/projects/${encodeURIComponent(project)}/vars`, {
+  const reply = await personFetch(`/api/v2/projects/${encodeURIComponent(project)}/vars`, {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'content-type': 'application/json' },
@@ -168,7 +169,7 @@ export async function projectKeys(
   project: string,
 ): Promise<{ workspace: string; project: string } | undefined> {
   const read = async (url: string) => {
-    const reply = await fetch(url, { credentials: 'same-origin' }).catch(() => undefined);
+    const reply = await personFetch(url, { credentials: 'same-origin' }).catch(() => undefined);
     return reply?.ok ? ((await reply.json()) as { key?: string; workspace?: string }) : undefined;
   };
   const p = await read(`/api/v2/projects/${encodeURIComponent(project)}`);

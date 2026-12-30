@@ -198,7 +198,12 @@ for (const [name, config] of databases) {
         changedBy: [{ login: 'pat', name: 'PAT', what: 'schedule' }],
         mayDecide: true,
         gate: { deciders: ['SAM (change-board)'] },
+        // AFS-571: that a schedule started it, not dana by hand.
+        schedule: 'Nightly',
       });
+      expect((await call('sam', 'GET', `/runs/${run}/approvals`)).json()[0].schedule).toBe(
+        'Nightly',
+      );
       expect((await call('pat', 'GET', '/approvals')).json()[0]).toMatchObject({
         mayDecide: false,
       });
@@ -225,6 +230,46 @@ for (const [name, config] of databases) {
       const last = await fire(id);
       expect((await approve('pat', last)).statusCode).toBe(200);
       await end(last);
+    });
+
+    it('says when nobody can decide, before the launch and at the approval (AFS-571)', async () => {
+      const form = async (who: string) =>
+        (await call(who, 'GET', `/operations/${operation}/form?mode=real`)).json().approvals[0];
+      expect((await form('dana')).nobodyDecides).toBeUndefined();
+      const run = await fire(await nightly('dana', 'Alone'));
+      const seen = async (who: string) =>
+        (await call(who, 'GET', '/approvals')).json()[0].gate.nobodyDecides;
+      expect(await seen('dana')).toBeUndefined();
+      const others = (disabled: number) =>
+        db()
+          .updateTable('user_account')
+          .set({ disabled })
+          .where('id', 'in', [ids.pat as string, ids.sam as string])
+          .execute();
+      await others(1);
+      try {
+        // The only administrator launched it: nobody is left. The way to the setting is hers.
+        expect((await form('dana')).nobodyDecides).toEqual({ accessPage: '/w/net/-/access' });
+        expect(await seen('dana')).toEqual({ accessPage: '/w/net/-/access' });
+        // Somebody else's launch the administrator can decide.
+        expect((await form('ci')).nobodyDecides).toBeUndefined();
+        // With the setting on she decides her own.
+        await db()
+          .updateTable('workspace')
+          .set({ self_approve: 1 })
+          .where('id', '=', workspace)
+          .execute();
+        expect((await form('dana')).nobodyDecides).toBeUndefined();
+        expect(await seen('dana')).toBeUndefined();
+      } finally {
+        await others(0);
+        await db()
+          .updateTable('workspace')
+          .set({ self_approve: 0 })
+          .where('id', '=', workspace)
+          .execute();
+        await end(run);
+      }
     });
 
     it('a new name, a pause, or a change after the run was launched bans nobody', async () => {

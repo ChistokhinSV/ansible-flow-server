@@ -46,6 +46,8 @@ beforeEach(() => {
   const empty = () => ({ length: 0, item: () => null, [Symbol.iterator]: [][Symbol.iterator] });
   Range.prototype.getClientRects = empty as never;
   Range.prototype.getBoundingClientRect = () => new DOMRect();
+  // jsdom reads as Safari, where a focused CodeMirror asks for the selection through execCommand.
+  document.execCommand = () => false;
   try {
     window.localStorage.clear();
   } catch {}
@@ -160,6 +162,50 @@ describe('the files page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save to main' }));
     expect(await screen.findByText(/Saved 1 change as aaaaaaaaaaaa on main/)).toBeTruthy();
     expect(screen.queryByText(/Changes not saved/)).toBeNull();
+  });
+
+  it('AFS-575: Ctrl+S saves the change set; in the new-file form it is that form', async () => {
+    window.history.replaceState(null, '', '/w/net/core/files?path=templates%2Fweb.conf.j2');
+    render(<App />);
+    await screen.findByText(/last changed by/);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await screen.findByText('Changes not saved (1)');
+    routes['POST /projects/p1/files'] = () => ({
+      status: 201,
+      body: { branch: 'main', commit: 'a'.repeat(40), files: ['x'] },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'New file' }));
+    const name = (await screen.findByLabelText(/New file/)) as HTMLInputElement;
+    fireEvent.change(name, { target: { value: 'templates/new.j2' } });
+    name.focus();
+    fireEvent.keyDown(name, { key: 's', ctrlKey: true });
+    await screen.findByText('Changes not saved (2)');
+    expect(sent('POST /projects/p1/files')).toHaveLength(0);
+    screen.getByLabelText('Message').focus();
+    fireEvent.keyDown(screen.getByLabelText('Message'), { key: 's', ctrlKey: true });
+    expect(await screen.findByText(/Saved 2 changes as aaaaaaaaaaaa on main/)).toBeTruthy();
+    expect(sent('POST /projects/p1/files')).toHaveLength(1);
+  });
+
+  it('AFS-575: a save with no answer says it is not known, keeps the changes and reads the list again', async () => {
+    window.history.replaceState(null, '', '/w/net/core/files?path=templates%2Fweb.conf.j2');
+    render(<App />);
+    await screen.findByText(/last changed by/);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await screen.findByText('Changes not saved (1)');
+    const read = sent('GET /projects/p1/files?branch=main').length;
+    routes['POST /projects/p1/files'] = () => {
+      throw new TypeError('Failed to fetch');
+    };
+    screen.getByLabelText('Message').focus();
+    fireEvent.keyDown(screen.getByLabelText('Message'), { key: 's', ctrlKey: true });
+    expect(
+      await screen.findByText(/not known whether the changes were saved to main/),
+    ).toBeTruthy();
+    expect(screen.getByText('Changes not saved (1)')).toBeTruthy();
+    await waitFor(() =>
+      expect(sent('GET /projects/p1/files?branch=main').length).toBeGreaterThan(read),
+    );
   });
 
   it('AFS-492: says once why runs are refused: the status line, or the files of another branch', async () => {
@@ -382,6 +428,14 @@ describe('the files page', () => {
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Delete' })),
     );
+  });
+
+  it('the pane has a name before a file is picked (AFS-575)', async () => {
+    window.history.replaceState(null, '', '/w/net/core/files');
+    render(<App />);
+    const pane = (await screen.findByText(/Pick a file to read it/)).closest('section');
+    expect(pane?.getAttribute('aria-label')).toBe('File');
+    expect(pane?.hasAttribute('aria-labelledby')).toBe(false);
   });
 
   it('read-only people read, and get no buttons that change', async () => {

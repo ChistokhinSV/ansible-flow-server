@@ -20,10 +20,12 @@ for a restart under `restartNeeded`.
   or data directory fails). The engine is asked again and again: when it goes away while the server
   runs, `/readyz` says so within about 15 seconds, runs and environment builds wait in the queue,
   and both go on by themselves when it is back. The same holds for a server started before its
-  engine.
+  engine. It is `degraded` too while another server works on the same database (`work` in `checks`).
 
   When the disk of the data folder fills up, runs already going go on, and the part of their output
-  that could not be written is marked in it. A run that is about to start is not started: it fails
+  that could not be written is marked in it. When nothing of what Ansible did could be recorded, the
+  run fails and says so, and its devices show as stopped, their change unknown: look at them before
+  you run it again. A run that is about to start is not started: it fails
   and says that nothing ran on any device. Make room, then run it again.
 - **`GET /metrics`**: set `AFS_METRICS_TOKEN` (`openssl rand -hex 24`) to expose Prometheus metrics
   with `Authorization: Bearer <token>` (`404` when unset, `401` on wrong token) — covering runs by
@@ -34,8 +36,24 @@ for a restart under `restartNeeded`.
   include user-typed flow or host names.
 
 **While the database is away or a disk is full**, pages and the API answer `503` and say which; a
-page opened meanwhile comes back by itself. A change that was being made may or may not have been
-done: look before you make it again.
+page opened meanwhile comes back by itself. With a full disk projects can still be cloned, and a
+`git push` is refused with the reason. A change that was being made may or may not have been
+done: look before you make it again. The server stays up, runs that are going go on on their
+devices, and their ends are recorded once the database takes them again
+([Runs](runs.md) says more). No new run starts meanwhile; one that was just being prepared, also one
+that goes on after an approval, waits for it up to ten minutes, then ends and says what ran and what
+did not.
+
+**When PostgreSQL moves to another machine** (a failover) or a firewall drops its connections, a
+query gets neither an answer nor an error. The server asks PostgreSQL about one that has waited a
+minute: one it still works on goes on, for up to ten minutes (migrations and the clean-up as long as
+they take); the others end, and the next ones go over a new connection. Schedules that were due
+meanwhile fire then, as after a restart. No server restart is needed.
+
+**A standby that takes over must not lag behind.** What the old database had written last is then
+missing: a run it had already started reads as waiting, starts again, and its first step reaches
+its devices **a second time**. Use synchronous replication, or stop the server before the switch and
+look at the runs that were going before you start it again.
 
 ## Backup and restore
 
@@ -48,13 +66,17 @@ docker compose exec server node dist/server.js backup /var/lib/afs/backup.tar.gz
 sudo -u afs /usr/local/bin/ansible-flow-server backup /var/lib/ansible-flow-server/backup.tar.gz
 ```
 
+The command makes no backup, and says so, when the data folder or the PostgreSQL database it was
+pointed at has no server's data: give it the settings the server itself runs with.
+
 - **Included**: a single-transaction export of all database tables (portable between SQLite and
   PostgreSQL), Git repositories, TLS certificates and history, run outputs/views and EE build logs.
 - **Master key**: omitted by default so backups do not carry your encryption key — store
   `master.key` (or `AFS_MASTER_KEY`) separately, or pass `--with-key` and protect the archive like a
   secret.
 - **Restore**: stop the server (`restore` refuses while one runs on the data folder, or uses the
-  same PostgreSQL database) and restore into an empty data directory and database (`--force`
+  same PostgreSQL database; when the machine of that server died, PostgreSQL lets go of it within
+  some two minutes, or as soon as you start PostgreSQL again) and restore into an empty data directory and database (`--force`
   overwrites existing data) with the matching master key in place. A server that has started but was
   never used counts as empty. Mismatched keys and backups from a newer server version are refused
   before anything is replaced:
@@ -91,8 +113,31 @@ sudo systemctl start ansible-flow-server
   was taken with `--with-key` and the new server has made a key already, move that key file away
   first; the restore puts the backup's key there.
 
-A backup needs room for the database's rows in the data folder and for the archive itself. When the
-disk is full, the command says so and removes what it had written.
+**Every project's repository is checked** before a backup says that it went well, also while people
+save and runs go. If one is broken on the server itself, no backup is made and the command names the
+project and the branch; `--allow-broken` makes the backup all the same and says what is not whole.
+`restore` checks them again, because backups of earlier versions, taken while somebody saved, can
+lack a project's newest commit: it then names the project and changes nothing. With
+`--allow-broken` it restores the rest, and that project's branch goes back to the newest commit the
+backup knows and has: what was saved after it is not in the backup. A project whose newest commit is
+in the database and not in its repository is named too, by both. Both commands need `git`.
+
+A backup needs room for the database's rows in the data folder and for the archive itself (while it
+is written its name ends in `.part`), and for a copy of the files where the file system has no hard
+links; a restore needs room for the unpacked repositories. When the disk is full, the command says
+so and removes what it had written. What a killed backup left (`.afs-backup-…` in the data folder,
+and the unfinished `.part` file beside the archive it was making) is removed by the next one, also
+when that has another name.
+
+**Repositories are packed by the server**: every save leaves a few small files in its project's
+repository (`repos` in the data folder), and one that has some thousands of them is packed within the
+hour, beside saves, pushes, backups and runs. Nothing is removed from the history. When the log says
+that a repository was not packed (it is very large), stop the server and run `git gc` on it as the
+account the server runs as.
+
+**A data folder copied by hand** must belong to the account the server runs as, with all that is in
+it (`chown -R`): git does not open repositories of another account. The pages then say so for each
+project; nothing is lost.
 
 A restore that was cut off (killed, or the disk was full) is not complete: the server refuses to
 start on it and says so. Run the restore again with `--force`.
@@ -107,6 +152,9 @@ was taken from may have finished it. At the first start after a restore:
 - **Repeating schedules** go on from their next time, without a catch-up run.
 - **Messages** not sent yet stay in the delivery log as failed; an administrator can send them.
 - **Environment builds** not finished are failed: build them again.
+- **Images of environments** are not in a backup. On another machine (or after a clean-up of its
+  images) build each environment again before its flows run, unless it was pushed to a registry: a
+  run without its image fails before it starts and says so.
 - A program that sends a run start again with an `Idempotency-Key` the backup holds gets the first
   answer, for a day from the restore. The server knows nothing of what was started **after** the
   backup: such a request starts a new run, so check before you let programs send again.
@@ -132,12 +180,32 @@ removes the copy with its data.
 Never start two servers on one data folder: the second one takes no runs, and says so in its log and
 in the queue, until the first has stopped.
 
+Never run two servers on one PostgreSQL database either, each with a data folder of its own: the
+repositories and the output of runs are in the folder of one of them. The work belongs to the server
+that was first. A second one serves its pages but takes no runs, for its own worker or for remote
+ones, fires no schedules and builds nothing; its log and the queue say so, and its `/readyz` is
+`degraded`. It also refuses to save files, to commit drafts, to change branches and to take a git
+push: the commit would be missing on the server that has the work. A remote worker that reaches it
+keeps its reports and sends them again, until it reaches the server that has the work. It takes the
+work over only when the first one has said nothing for two minutes, and gives it back when that one
+returns (within a minute); after a day it keeps it. A server that starts
+again on its own data folder does not wait for a crash or a stop of its own, nor does a new
+container started beside the old one on the same volume. A copy of a data folder counts as the same
+folder and is not told apart, and servers of an earlier version do not take part: stop those first.
+
+When the database goes away in the middle of a save, the answer says that the change is made, with
+its commit, but not written down yet. Do not make it again: the pages and the runs follow by
+themselves, within half a minute after the database answers. Until then a launch waits or is
+refused, and never runs the older commit. Only the list of pushes can lack that entry.
+
 The log and the [audit log](audit.md) say what was held. Only `restore` does this: a copy of the
 data folder or of the database put back by other means looks like an ordinary restart, and the
 server goes on with its queue. A worker that still runs a run of before the restore is told to stop
 when it connects: let such runs end before you restore, when you can.
 
 ## Upgrades and rollback
+
+From 1.3, follow [Upgrading from 1.3](upgrading.md) instead: it has these steps and more.
 
 1. **Finish or cancel the work first**: let going runs end, cancel queued and waiting ones, and turn
    schedules off, above all one-time ones. A backup with work under way can run that work a second
@@ -149,9 +217,17 @@ when it connects: let such runs end before you restore, when you can.
    - **Linux service**: unpack the new release bundle and run `sudo ./install.sh`.
 3. Forward-only database migrations run automatically on startup (`changes=` in the startup log);
    check `/readyz`. They are made all together or not at all: when the start is interrupted (a
-   killed container, a power cut), start the server again and they begin anew.
+   killed container, a power cut), start the server again and they begin anew. A second server
+   started meanwhile waits until they are made. What would refuse the start is looked at first (the
+   master key, the ports, the certificate, the data folder's rights): then nothing is changed, and
+   the previous version still starts.
+   **Remote workers** of another version finish the job they have and then take none: start them with
+   the image of the server's version too, on their own data.
 4. **Rollback**: because database migrations are forward-only, stop the server, restore your
-   pre-upgrade backup into a clean data folder/database, and start the previous version.
+   pre-upgrade backup into a clean data folder/database, and start the previous version. An older
+   version does not start on a database a newer one has upgraded, and changes nothing there.
+   Versions before 2.0 say it as `corrupted migrations: previously executed migration … is
+   missing`: the database is not damaged, it is of the newer version.
 
    **Versions before 2.0.0-rc.6 go on with the work the backup had under way**: queued runs start,
    and schedules that have passed fire, also when the newer version ran them already, so a real
@@ -162,6 +238,12 @@ when it connects: let such runs end before you restore, when you can.
      waiting for an approval;
    - look at the devices of those runs, then start the server without that setting, start the
      workers, and turn the schedules on that you still want.
+
+### From 1.x: jobs that ran before and may be refused
+
+[Upgrading from 1.3](upgrading.md) has all the steps, the security faults to look after, what stops
+working and what looks different. The jobs that 2.0 refuses are
+[listed there](upgrading.md#jobs-that-may-be-refused).
 
 The [API reference](/docs/api) lists every operational and administrative endpoint and who may call
 it.

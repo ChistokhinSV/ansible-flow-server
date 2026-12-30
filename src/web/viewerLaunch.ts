@@ -9,10 +9,13 @@ import type { HostMessage } from '@ansible-flow/core/protocol';
 import type { LaunchField, LaunchPlan } from '@ansible-flow/core/run/launch';
 import { type FailureFilters, type PointSpec, pointNode } from '@ansible-flow/core/run/step';
 import type { FactsReply } from '../server/launch/facts';
-import { valueText } from '../server/launch/values';
+import { hostNames } from '../server/launch/hostNames';
+import { emptyValue, valueText } from '../server/launch/values';
 import type { LaunchCheck, LaunchForm } from './api';
 import { noHostWhy } from './noHost';
+import { personFetch } from './person';
 import { movedWords, planChangedWords, screenFacts } from './planWords';
+import { START_LEFT, START_UNKNOWN, startOnce } from './startOnce';
 
 export interface ConfigChoice {
   id: string;
@@ -57,22 +60,46 @@ export interface LauncherDeps {
 }
 
 type Reply = { ok: boolean; status: number; data: unknown };
-const call = (url: string, body?: unknown): Promise<Reply> =>
-  fetch(url, {
+const call = (
+  url: string,
+  body?: unknown,
+  extra?: Record<string, string>,
+  signal?: AbortSignal,
+): Promise<Reply & { replayed?: boolean }> =>
+  personFetch(url, {
     credentials: 'same-origin',
+    ...(signal ? { signal } : {}),
     ...(body === undefined
       ? {}
       : {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', ...extra },
           body: JSON.stringify(body),
         }),
   }).then(async (reply) => ({
     ok: reply.ok,
     status: reply.status,
+    replayed: reply.headers?.get('idempotent-replayed') === 'true',
     data: await reply.json().catch(() => undefined),
   }));
 
+/**
+ * What the dialog gives a run. It leaves a field that is empty out: one that had a text was emptied,
+ * and goes as that, so the operation's start value does not come back.
+ */
+const givenOf = (fields: readonly LaunchField[], inputs: Record<string, unknown>) => ({
+  ...Object.fromEntries(
+    fields
+      .filter((f) => !f.secret && f.text.trim() && !(f.name in inputs))
+      .map((f) => [f.name, '']),
+  ),
+  ...texts(inputs),
+});
+/** The host lists among these inputs: what the hosts on show were read for. */
+const hostsAsked = (fields: readonly LaunchField[], given: Record<string, string>) =>
+  JSON.stringify(
+    fields.filter((f) => f.type === 'host_list').map((f) => hostNames(given[f.name] ?? '')),
+  );
 /** The dialog's values as the server reads typed inputs: text per input. */
 const texts = (inputs: Record<string, unknown>) =>
   Object.fromEntries(Object.entries(inputs).map(([name, value]) => [name, valueText(value)]));
@@ -86,7 +113,18 @@ export function launcher(deps: LauncherDeps) {
   /** The dialogs open now, by token: their configuration and plan. */
   const open = new Map<
     string,
-    { config: string; choice: ConfigChoice; plan: LaunchPlan; form: Form; facts?: FactsReply }
+    {
+      config: string;
+      choice: ConfigChoice;
+      plan: LaunchPlan;
+      form: Form;
+      facts?: FactsReply;
+      /** The host lists those facts are of (hostsAsked); of the newest question, once answered. */
+      readFor?: string;
+      question?: object;
+      /** AFS-575: Cancel while a run asked for in it waits for its answer ends the sending. */
+      closed: AbortController;
+    }
   >();
   /** AFS-177: launched step by step: every step, with the person's pause points. */
   // AFS-179: a debug run pauses at the pause points (before each step when there are none), and
@@ -179,6 +217,8 @@ export function launcher(deps: LauncherDeps) {
       plan,
       form: form.data as Form,
       facts: answer,
+      readFor: hostsAsked(fields, start),
+      closed: new AbortController(),
     });
     deps.send({ type: 'launch', plan });
   }
@@ -187,10 +227,16 @@ export function launcher(deps: LauncherDeps) {
   async function check(token: string, inputs: Record<string, unknown>): Promise<void> {
     const dialog = open.get(token);
     if (!dialog) return;
+    const question = {};
+    dialog.question = question;
+    dialog.readFor = undefined;
     const read = await facts(dialog.config, {
       mode: dialog.plan.mode,
       inputs: texts(inputs),
     }).catch(() => undefined);
+    // Asked again meanwhile: the answer to come is the one of what the dialog holds.
+    if (dialog.question !== question) return;
+    dialog.readFor = hostsAsked(dialog.form.fields, texts(inputs));
     const answer = read?.ok ? (read.data as FactsReply) : undefined;
     dialog.facts = answer;
     deps.send({
@@ -214,7 +260,7 @@ export function launcher(deps: LauncherDeps) {
   ): Promise<void> {
     const dialog = open.get(token);
     if (!dialog) return;
-    const typed = texts(inputs);
+    const typed = givenOf(dialog.form.fields, inputs);
     // The dialog again, with what was typed (secrets typed again), and why when it did not start.
     const again = (notice?: string) => {
       const plan: LaunchPlan = {
@@ -253,6 +299,7 @@ export function launcher(deps: LauncherDeps) {
       if (form && hosts) {
         dialog.form = form;
         dialog.facts = hosts;
+        dialog.readFor = hostsAsked(form.fields, typed);
         const { facts: _old, factsError: _why, inventory: _file, ...rest } = dialog.plan;
         dialog.plan = {
           ...rest,
@@ -276,10 +323,32 @@ export function launcher(deps: LauncherDeps) {
     } = screenFacts(dialog.form as LaunchForm, { credentials: [] }, { mode: dialog.plan.mode });
     const moved = movedWords(shown, now);
     if (moved) return renew(moved);
-    const reply = await call(`${at}/launch`, { ...body, expect, ...stepBody(step, debug) }).catch(
-      () => undefined,
+    // The question names the hosts of what it was read for: other names since, and it asks again.
+    if (dialog.plan.mode === 'real' && dialog.readFor !== hostsAsked(dialog.form.fields, typed))
+      return renew(
+        'Nothing ran: the hosts of what you typed were not read yet. Look at the hosts it names now, then run it.',
+      );
+    // AFS-575: once, though its answer be lost.
+    const reply = await startOnce(
+      `/operations/${encodeURIComponent(dialog.config)}/launch`,
+      { ...body, expect, ...stepBody(step, debug) },
+      (given, key, end) =>
+        call(`${at}/launch`, given, { 'idempotency-key': key }, end).catch(() => undefined),
+      {
+        signal: dialog.closed.signal,
+        // The dialog's own no is Cancel: the question says what it does.
+        ask: (question, { yes, no }) =>
+          (deps.askYes ?? askYes)(
+            no === 'Cancel' ? question : `${question} Cancel opens that run.`,
+            yes ?? 'Start another',
+          ),
+      },
     );
     const refused = reply?.data as { error?: string; plan?: Record<string, unknown> } | undefined;
+    if (dialog.closed.signal.aborted) {
+      if (refused?.error === 'start_left') notify('error', START_LEFT);
+      return;
+    }
     if (refused?.error === 'plan_changed') return renew(planChangedWords(now, refused.plan));
     if (reply?.ok) {
       open.delete(token);
@@ -287,7 +356,7 @@ export function launcher(deps: LauncherDeps) {
       deps.launched((reply.data as { id: string }).id);
       return;
     }
-    again(reply ? why(reply, 'The run did not start') : 'The server does not answer');
+    again(reply ? why(reply, 'The run did not start') : START_UNKNOWN);
   }
 
   /** The page that adds a configuration of this flow, in its workspace and project. */
@@ -330,8 +399,12 @@ export function launcher(deps: LauncherDeps) {
       environment?: string;
       limit?: string;
       credentials: string[];
-      notify?: unknown;
+      notify?: { when: string; to: string[] };
+      untold?: { name: string; why: string }[];
     };
+    // AFS-572: one that is gone cannot be told by a new operation: left out, and said.
+    const gone = (from.untold ?? []).filter((u) => /^(no longer|has no access)/.test(u.why));
+    const to = from.notify?.to.filter((n) => !gone.some((u) => u.name === n)) ?? [];
     const name = await deps.askName(`${from.name} (copy)`);
     if (!name) return;
     const reply = await call(`/api/v2/projects/${encodeURIComponent(from.project)}/operations`, {
@@ -345,11 +418,25 @@ export function launcher(deps: LauncherDeps) {
       environment: from.environment ?? null,
       limit: from.limit ?? null,
       credentials: from.credentials,
-      notify: from.notify ?? null,
+      notify: from.notify && to.length ? { when: from.notify.when, to } : null,
       mode: dialog.plan.mode,
-      inputs,
+      inputs: {
+        ...Object.fromEntries(
+          dialog.form.fields
+            .filter((f) => !f.secret && !f.required && f.text.trim() && !(f.name in inputs))
+            .flatMap((f) => {
+              const empty = emptyValue(f.type);
+              return empty === undefined ? [] : [[f.name, empty]];
+            }),
+        ),
+        ...inputs,
+      },
     }).catch(() => undefined);
-    if (reply?.ok) return notify('info', `Saved as the operation "${name}".`);
+    if (reply?.ok)
+      return notify(
+        'info',
+        `Saved as the operation "${name}".${gone.length ? ` It does not tell ${gone.map((u) => `${u.name} (${u.why})`).join(', ')}.` : ''}`,
+      );
     notify(
       'error',
       reply?.status === 403
@@ -365,7 +452,10 @@ export function launcher(deps: LauncherDeps) {
     check,
     launch,
     save,
-    cancel: (token: string) => void open.delete(token),
+    cancel: (token: string) => {
+      open.get(token)?.closed.abort();
+      open.delete(token);
+    },
   };
 }
 

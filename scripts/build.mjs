@@ -13,7 +13,8 @@ const designerBundle = JSON.parse(
 ).version;
 
 await build({
-  entryPoints: { server: 'src/server/main.ts' },
+  // The layout worker is a file of its own: the server starts it as a thread.
+  entryPoints: { server: 'src/server/main.ts', layoutWorker: 'src/server/layout/worker.ts' },
   outdir: 'dist',
   bundle: true,
   platform: 'node',

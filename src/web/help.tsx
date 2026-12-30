@@ -2,10 +2,10 @@
 // not found says what was looked for. AFS-155: the guide is this server's own (guidePage.tsx).
 // AFS-279: task-first groups (edit, import, run first) and Ansible Flow Designer link.
 import { Fragment, type ReactNode } from 'react';
-import { api, type MyAccess } from './api';
+import { ApiError, api, type MyAccess } from './api';
 import { DESIGNER, GUIDE_GROUPS, GUIDE_PAGES, guide } from './guide';
 import { Link } from './router';
-import { Breadcrumb, Icon, PageHead, useLoad, WorkspaceName } from './ui';
+import { Breadcrumb, Icon, PageHead, useLoad, useRefresh, WorkspaceName } from './ui';
 
 /** A link that leaves the server: opened beside it, and it says where it goes. */
 export function OutLink({ href, children }: { href: string; children: ReactNode }) {
@@ -64,6 +64,44 @@ export function HelpPage() {
           </dl>
         </section>
       ))}
+    </>
+  );
+}
+
+/** What a page tried to read, as useLoad has it. */
+interface Tried {
+  error?: string | undefined;
+  failure?: unknown;
+  reload(): void;
+}
+
+/**
+ * Whether a page could not be read at all (no answer, the server or its database down, signed out,
+ * too many requests): that says nothing about whether what it asked for is there.
+ */
+export const notRead = (failure: unknown): boolean =>
+  failure !== undefined &&
+  !(
+    failure instanceof ApiError &&
+    failure.status >= 400 &&
+    failure.status < 500 &&
+    ![401, 408, 429].includes(failure.status)
+  );
+
+/** A page that could not be read: only why, and the way to read it again. */
+export function NotRead({ title, state }: { title: string; state: Tried }) {
+  useRefresh(state.reload);
+  return (
+    <>
+      <PageHead title={title} />
+      <p className="notice error" role="alert" data-not-read>
+        {state.error}
+      </p>
+      <p>
+        <button type="button" onClick={state.reload}>
+          Try again
+        </button>
+      </p>
     </>
   );
 }
@@ -127,24 +165,35 @@ export function Missing({
 
 /**
  * AFS-152: a project of an address that is not there, with its own breadcrumbs: the workspace is
- * linked only when the person can open it (`error`: its projects could not be read). In a
+ * linked only when the person can open it (`state.error`: its projects could not be read). In a
  * workspace the person has a level on, every project shows: one not listed does not exist.
  */
 export function MissingProject({
   workspace,
   project,
-  error,
+  state,
 }: {
   workspace: string;
   project: string;
-  /** Why the workspace's projects could not be read, if they could not. */
-  error?: string | undefined;
+  /** How reading the workspace's projects went. */
+  state: Tried;
 }) {
+  const { error } = state;
   const access = useLoad(api.myAccess, []);
   const mine = access.data;
   const hidden = !!error;
   const level = mine?.workspaces.find((w) => w.workspace.key === workspace)?.level;
   const space = hidden ? <code>{workspace}</code> : <WorkspaceName workspace={workspace} />;
+  if (notRead(state.failure))
+    return (
+      <>
+        <Breadcrumb>
+          <Link to="/workspaces">Workspaces</Link> / <Link to={`/w/${workspace}`}>{workspace}</Link>{' '}
+          / <span aria-current="page">{project}</span>
+        </Breadcrumb>
+        <NotRead title={project} state={state} />
+      </>
+    );
   return (
     <>
       <Breadcrumb>

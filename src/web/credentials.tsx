@@ -5,11 +5,14 @@
 // private key can come from a file. And the choice of the credential a project's git source signs
 // in with. AFS-241: each secret part is stored here or taken from a secret provider (a reference,
 // with a Test read that never shows the value).
+
 import { useId, useState } from 'react';
 import {
+  ADDRESS_FIELD,
   BECOME_METHODS,
   type CredentialKind,
   envNameProblem,
+  envValueProblem,
   fieldProblem,
   GIT_KINDS,
   KIND_NAME,
@@ -18,6 +21,7 @@ import {
   privateKeyLocked,
   privateKeyProblem,
   SPEC,
+  sshUserProblem,
 } from '../server/secrets/kinds';
 import {
   PROVIDER_KIND_NAME,
@@ -27,9 +31,17 @@ import {
   refProblem,
   type SecretRef,
 } from '../server/secrets/providers/types';
+import {
+  gitServers,
+  notGitServer,
+  sameServer,
+  secretAgain,
+  serverAgain,
+} from '../server/secrets/sameServer';
 import { api, type Credential } from './api';
+import { useChangedSince, wasOf } from './changedSince';
 import { ask } from './confirm';
-import { Link } from './router';
+import { closeForm, Link } from './router';
 import {
   AdminNames,
   Field,
@@ -96,7 +108,8 @@ export function holds(c: Credential): string {
   const read = Object.entries(refs).map(
     ([n, r]) => `${c.kind === 'env' ? n : inWords(n)} ${fromWords(r)}`,
   );
-  return [...fields, ...secret, ...read].join(' · ');
+  const servers = c.servers?.length ? [`for ${c.servers.join(', ')}`] : [];
+  return [...fields, ...secret, ...read, ...servers].join(' · ');
 }
 
 /** A reference as the form edits it, from one the server gave (with its path). */
@@ -420,6 +433,7 @@ function CredentialForm({
   const [description, setDescription] = useState(editing?.description ?? '');
   const [fields, setFields] = useState<Record<string, string>>(editing?.fields ?? {});
   const [secret, setSecret] = useState<Record<string, string>>({});
+  const [servers, setServers] = useState((editing?.servers ?? []).join(' '));
   const [variables, setVariables] = useState<VariableRow[]>(
     editing?.kind === 'env'
       ? editing.has.map((n) => {
@@ -442,13 +456,29 @@ function CredentialForm({
   );
   const choices = providers.data ?? [];
   // A change keeps the secret unless asked to replace it.
-  const [replace, setReplace] = useState(!editing);
+  const [replaceAsked, setReplace] = useState(!editing);
   const kindId = useId();
   const becomeList = useId();
   const spec = SPEC[kind];
   /** Whether any secret part is kept here (not all read from a provider). */
   const storedHere =
     kind === 'env' ? variables.some((v) => !v.ref) : spec.secret.some((f) => !refs[f]);
+  // AFS-574: a secret given for one server is asked again for another.
+  const at = ADDRESS_FIELD[kind];
+  const moved = !!editing && !!at && storedHere && !sameServer(editing.fields[at], fields[at]);
+  // The same for the Git servers a token or a login is for: one more, or no longer any.
+  const forGit = GIT_KINDS.includes(kind);
+  const typed = gitServers(servers.split(/[\s,]+/));
+  const kept = editing?.servers ?? [];
+  const serversChanged = forGit && typed.servers.join() !== kept.join();
+  // A login that names none is sent to none: its first one needs the password too.
+  const none = kind === 'login' && !!editing && kept.length === 0;
+  const wider =
+    serversChanged &&
+    storedHere &&
+    (kept.length > 0 || none) &&
+    (!typed.servers.length || typed.servers.some((s) => !kept.includes(s)));
+  const replace = replaceAsked || moved || wider;
   const secretPart = () =>
     kind === 'env'
       ? Object.fromEntries(
@@ -482,6 +512,10 @@ function CredentialForm({
       const problem = fieldProblem(f, fields[f] ?? '');
       if (problem) refuse(f, problem);
     }
+    const user = kind === 'ssh_key' ? (fields.username ?? '').trim() : '';
+    const userProblem = user !== editing?.fields.username ? sshUserProblem(user) : undefined;
+    if (userProblem) refuse('username', userProblem);
+    if (forGit && typed.wrong !== undefined) refuse('servers', notGitServer(typed.wrong));
     if (kind !== 'env') for (const [f, ref] of Object.entries(refs)) checkRef(f, ref);
     if (!replace) return;
     for (const f of spec.secret)
@@ -503,6 +537,8 @@ function CredentialForm({
         // AFS-150: an empty value is most likely one forgotten (a Replace gives them all again).
         if (!v.value && !v.ref)
           refuse(`variable-value-${i}`, `${n} has no value: give one, or remove it.`);
+        const unfit = v.ref ? undefined : envValueProblem(n, v.value);
+        if (unfit) refuse(`variable-value-${i}`, unfit);
         const before = seen.get(n);
         if (before !== undefined)
           refuse(
@@ -517,6 +553,48 @@ function CredentialForm({
     if (secret.privateKey && !secret.passphrase && !refs.passphrase)
       if (privateKeyLocked(secret.privateKey)) refuse('passphrase', LOCKED_KEY);
   };
+  const change = () => {
+    const refsGiven = refPart();
+    return {
+      name: name.trim(),
+      description: description.trim() || null,
+      ...(kind === 'env' ? {} : { fields: visible() }),
+      ...(serversChanged ? { servers: typed.servers } : {}),
+      ...(replace ? { secret: secretPart() } : {}),
+      // AFS-241: the references go whole; an env credential's with its variables.
+      ...(refsToo && (kind !== 'env' || replace) && (Object.keys(refsGiven).length || editing?.refs)
+        ? { refs: Object.keys(refsGiven).length ? refsGiven : null }
+        : {}),
+    };
+  };
+  const [base] = useState(() =>
+    editing
+      ? {
+          opened: { ...change(), refs: refPart() },
+          // The references are read, and sent, by an administrator only.
+          was: wasOf(editing, ['name', 'description', 'fields', ...(refsToo ? ['refs'] : [])]),
+        }
+      : { opened: {}, was: {} },
+  );
+  const changed = useChangedSince({
+    body: change,
+    ...base,
+    send: (b) => api.changeCredential(editing?.id ?? '', b),
+    done: onDone,
+    drop: onDone,
+    labels: {
+      name: 'Name',
+      description: 'Description',
+      fields: 'Settings',
+      refs: 'Read from a secret provider',
+    },
+    asSent: (field, value) =>
+      field === 'refs' && value
+        ? Object.fromEntries(
+            Object.entries(value as NonNullable<Credential['refs']>).map(([n, r]) => [n, refOf(r)]),
+          )
+        : value,
+  });
   return (
     <Form
       open
@@ -525,29 +603,17 @@ function CredentialForm({
       onCancel={onCancel}
       onSubmit={async () => {
         check();
+        if (editing) return changed.save();
         const refsGiven = refPart();
-        if (editing)
-          await api.changeCredential(editing.id, {
-            name: name.trim(),
-            description: description.trim() || null,
-            ...(kind === 'env' ? {} : { fields: visible() }),
-            ...(replace ? { secret: secretPart() } : {}),
-            // AFS-241: the references go whole; an env credential's with its variables.
-            ...(refsToo &&
-            (kind !== 'env' || replace) &&
-            (Object.keys(refsGiven).length || editing.refs)
-              ? { refs: Object.keys(refsGiven).length ? refsGiven : null }
-              : {}),
-          });
-        else
-          await api.addCredential(workspace, {
-            name: name.trim(),
-            kind,
-            ...(description.trim() ? { description: description.trim() } : {}),
-            ...(kind === 'env' ? {} : { fields: visible() }),
-            secret: secretPart(),
-            ...(refsToo && Object.keys(refsGiven).length ? { refs: refsGiven } : {}),
-          });
+        await api.addCredential(workspace, {
+          name: name.trim(),
+          kind,
+          ...(description.trim() ? { description: description.trim() } : {}),
+          ...(kind === 'env' ? {} : { fields: visible() }),
+          ...(forGit && typed.servers.length ? { servers: typed.servers } : {}),
+          secret: secretPart(),
+          ...(refsToo && Object.keys(refsGiven).length ? { refs: refsGiven } : {}),
+        });
         onDone();
       }}
     >
@@ -561,6 +627,7 @@ function CredentialForm({
               setKind(e.target.value as CredentialKind);
               setFields({});
               setSecret({});
+              setServers('');
             }}
           >
             {KINDS.map((k) => (
@@ -599,15 +666,45 @@ function CredentialForm({
           autoComplete="off"
         />
       ))}
+      {forGit && (
+        <Field
+          label="Git servers"
+          name="servers"
+          value={servers}
+          onChange={(e) => setServers(e.target.value)}
+          spellCheck={false}
+          autoComplete="off"
+          hint={`https://git.example.net. A project's repository is signed in to on these only. ${
+            kind === 'login'
+              ? 'Left empty: on none, the login is for devices.'
+              : 'Left empty: on the first one it opens.'
+          }`}
+        />
+      )}
       {/* AFS-252: the tick is about what is stored here; a provider's reference is changed
           without it, so it is not offered when every part comes from a provider. */}
       {editing && (kind === 'env' || storedHere) && (
         <label className="choice">
-          <input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} />
+          <input
+            type="checkbox"
+            checked={replace}
+            disabled={moved || wider}
+            onChange={(e) => setReplace(e.target.checked)}
+          />
           {kind === 'env'
             ? 'Replace the secret (every variable: give them all again)'
             : 'Replace the secret stored here'}
         </label>
+      )}
+      {moved && !replaceAsked && (
+        <p className="notice warn" role="status">
+          {secretAgain(spec.secret.map(inWords).join(' and '))}.
+        </p>
+      )}
+      {wider && !replaceAsked && (
+        <p className="notice warn" role="status">
+          {serverAgain(spec.secret.map(inWords).join(' and '), none)}.
+        </p>
       )}
       {kind === 'env'
         ? replace && (
@@ -676,6 +773,7 @@ function CredentialForm({
           ))}
         </datalist>
       )}
+      {changed.notice}
     </Form>
   );
 }
@@ -687,7 +785,7 @@ function CredentialForm({
 function UsedBy({ credential: c, workspace }: { credential: Credential; workspace: string }) {
   if (c.usedBy === 0) return <>nothing</>;
   if (!c.uses?.length) return <>{`${c.usedBy} ${c.usedBy === 1 ? 'use' : 'uses'}`}</>;
-  return (
+  const uses = (
     <ul className="plain">
       {c.uses.map((u) => (
         <li key={`${u.kind}-${u.id ?? u.project}`}>
@@ -721,6 +819,15 @@ function UsedBy({ credential: c, workspace }: { credential: Credential; workspac
       ))}
     </ul>
   );
+  // Many uses, one a line, made a row as tall as the page: their number, opened to read them.
+  return c.uses.length > 3 ? (
+    <details>
+      <summary>{c.usedBy} uses</summary>
+      {uses}
+    </details>
+  ) : (
+    uses
+  );
 }
 
 /**
@@ -750,7 +857,11 @@ export function WorkspaceCredentials({
       <div className="panel-head">
         <h2 id="credentials">Credentials</h2>
         {admin && open !== 'new' && (
-          <button type="button" onClick={() => setOpen('new')}>
+          <button
+            type="button"
+            className="primary"
+            onClick={() => closeForm(open, () => setOpen('new'))}
+          >
             Add credential
           </button>
         )}
@@ -823,7 +934,9 @@ export function WorkspaceCredentials({
                               ? 'It reads from a secret provider: an administrator changes it'
                               : undefined
                           }
-                          onClick={() => setOpen(open === c.id ? undefined : c.id)}
+                          onClick={() =>
+                            closeForm(open, () => setOpen(open === c.id ? undefined : c.id))
+                          }
                         >
                           Change
                         </button>
@@ -921,7 +1034,8 @@ export function GitCredentialChoice({
         </option>
         {usable.map((c) => (
           <option key={c.id} value={c.id}>
-            {c.name} ({KIND_LABEL[c.kind]})
+            {c.name} ({KIND_LABEL[c.kind]}
+            {c.kind === 'login' && !c.servers?.length ? ', names no Git server' : ''})
           </option>
         ))}
       </select>

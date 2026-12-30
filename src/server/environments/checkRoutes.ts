@@ -11,7 +11,7 @@ import { accessOf, atLeast } from '../access/grants';
 import { signedIn } from '../auth/guards';
 import type { Schema } from '../db/schema';
 import { flowAt, type LaunchConfig, LaunchConfigs } from '../launch/configs';
-import type { Git } from '../projects/git';
+import { type Git, unlessClosed } from '../projects/git';
 import { getProject } from '../projects/store';
 import { checkNeeds, flowNeeds, REQUIREMENTS_FILE, specFor } from './check';
 import { EnvironmentError, type Environments } from './environments';
@@ -39,7 +39,7 @@ export function registerFlowChecks(
     }
     let commit = config.commit ?? project.commit;
     if (!config.commit && config.gitRef)
-      commit = await deps.git.resolve(project.id, config.gitRef).catch(() => undefined);
+      commit = await deps.git.resolve(project.id, config.gitRef).catch(unlessClosed(undefined));
     if (!commit) {
       reply
         .code(422)

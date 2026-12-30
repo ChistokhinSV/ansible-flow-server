@@ -1,12 +1,13 @@
 // AFS-401 (ADR-0042 §5, §6): a configuration's launch form outside the card view: the names its
 // host lists offer, the checks a value given for it must pass, and a launch by someone who may
 // not change the flow held to it. One set of checks for the card, a link and the Launch tab.
-import { buildVarIndex } from '@ansible-flow/core/inventory/varIndex';
 import { parseInput } from '@ansible-flow/core/run/launch';
 import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
 import { INVENTORY_FILE, inventoryFs, inventoryTextAt } from '../inventories/store';
+import { namesIndex } from '../inventory/ansibleNames';
 import type { LaunchConfig } from '../launch/configs';
+import { hostNames, readHostList } from '../launch/hostNames';
 import type { LaunchForm } from '../launch/prepare';
 import { valueText } from '../launch/values';
 import type { VarIndexes } from '../projects/vars';
@@ -19,7 +20,7 @@ import {
   type InventoryNames,
   outsideGroup,
 } from './store';
-import type { Action, ActionField, ActionHosts } from './types';
+import type { Action, ActionField, ActionHosts, AtMost } from './types';
 
 interface FormDeps {
   db?: Kysely<Schema>;
@@ -44,7 +45,7 @@ export async function inventoryOf(
       if (!deps.db) return undefined;
       const text = await inventoryTextAt(deps.db, kept.id, kept.version, kept.read);
       if (text === undefined) return undefined;
-      return await buildVarIndex(inventoryFs(text), {
+      return await namesIndex(inventoryFs(text), {
         inventory: INVENTORY_FILE,
       });
     }
@@ -72,7 +73,8 @@ export function problemsOf(
       problems.push({ field: f.name, message: chosen.error });
       continue;
     }
-    const read = parseInput(f.type, value);
+    const read =
+      f.type === 'host_list' ? readHostList(value, inventory) : parseInput(f.type, value);
     if ('error' in read) {
       problems.push({ field: f.name, message: `${f.label}: ${read.error}` });
       continue;
@@ -80,12 +82,31 @@ export function problemsOf(
     if (f.type !== 'host_list' || !inventory) continue;
     // A group the inventory does not have offers no hosts: every name is outside it.
     const outside = f.group
-      ? outsideGroup(f, value, groupHosts(inventory.groups, f.group) ?? [])
+      ? outsideGroup(f, value, groupHosts(inventory.groups, f.group) ?? [], inventory.unread)
       : undefined;
     const wrong = outside ?? hostProblem(f, value, inventory);
     if (wrong) problems.push(wrong);
   }
   return problems;
+}
+
+/**
+ * AFS-573: the counts of these values nobody can check here: a name that is not a host of an
+ * inventory only the run reads whole may be a group. Its run checks them before its first step.
+ */
+export function atMostOf(
+  fields: readonly ActionField[],
+  values: Record<string, string>,
+  inventory: InventoryNames | undefined,
+): AtMost[] | undefined {
+  if (!inventory?.dynamic && !inventory?.cut) return undefined;
+  const out = fields.flatMap((f) => {
+    if (f.type !== 'host_list' || !f.max) return [];
+    const names = hostNames(values[f.name] ?? '');
+    const open = names.some((n) => !inventory.hosts.includes(n));
+    return open ? [{ label: f.label, names, max: f.max }] : [];
+  });
+  return out.length ? out : undefined;
 }
 
 /**
@@ -127,18 +148,24 @@ export async function hostsAnswer(
         }
       : {}),
     ...(index.dynamic ? { dynamic: true } : {}),
-    ...(!index.hosts.length && !groups.length
-      ? {
-          why: index.dynamic
-            ? 'The inventory finds its hosts when it runs: type the names'
-            : 'The inventory names no hosts',
-        }
-      : {}),
+    ...(index.unread ? { unread: index.unread } : {}),
+    ...(!index.dynamic && !index.unread && index.stops ? { stops: index.stops } : {}),
+    ...whyNone(index, groups),
   };
 }
 
+function whyNone(index: InventoryNames, groups: string[]): { why?: string } {
+  if (index.unread)
+    return { why: `The inventory could not be read here: ${index.unread}. Type the names` };
+  if (index.stops && !index.dynamic)
+    return { why: `A run will not start: Ansible stops reading the inventory at ${index.stops}` };
+  if (index.hosts.length || groups.length) return {};
+  if (index.dynamic) return { why: 'The inventory finds its hosts when it runs: type the names' };
+  return { why: 'The inventory names no hosts' };
+}
+
 export type Held =
-  | { inputs: Record<string, string> }
+  | { inputs: Record<string, string>; atMost?: AtMost[] }
   | { refused: { status: number; body: Record<string, unknown> } };
 
 /**
@@ -202,6 +229,7 @@ export async function heldToForm(
         },
       },
     };
+  let atMost: AtMost[] | undefined;
   if (fields.some((f) => f.type === 'host_list')) {
     const inventory = await inventoryOf(deps, config, form);
     if (!inventory && fields.some((f) => f.group || f.max))
@@ -219,6 +247,7 @@ export async function heldToForm(
     );
     if (wrong[0])
       return { refused: { status: 400, body: { error: 'invalid', ...wrong[0], problems: wrong } } };
+    atMost = atMostOf(fields, filled.texts, inventory);
   }
-  return { inputs: { ...others, ...filled.texts } };
+  return { inputs: { ...others, ...filled.texts }, ...(atMost ? { atMost } : {}) };
 }

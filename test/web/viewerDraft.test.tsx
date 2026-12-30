@@ -93,6 +93,20 @@ describe("the draft's frame", () => {
     });
   });
 
+  it('sends the edits in the order they were made, one after the other', async () => {
+    const root = document.createElement('div');
+    document.body.append(root);
+    editDraft({ root, draft: 'd1', me: 'dana', theme: 'dark', stateKey: 'k', tab: 'tab-b' });
+    const sent = () => calls.filter((c) => c.key.endsWith('/commands')).map((c) => c.body);
+    transport?.post({ type: 'command', reqId: 1, command: { kind: 'updateFlow' } });
+    transport?.post({ type: 'command', reqId: 2, command: { kind: 'updateNode' } });
+    expect(sent()).toEqual([{ command: { kind: 'updateFlow' } }]);
+    commandDone();
+    await vi.waitFor(() => expect(sent()).toHaveLength(2));
+    expect(sent()[1]).toEqual({ command: { kind: 'updateNode' } });
+    commandDone();
+  });
+
   it('hands what a paste left to look at to the page, where it stays (AFS-525)', async () => {
     const told: Record<string, unknown>[] = [];
     vi.stubGlobal('parent', { postMessage: (m: Record<string, unknown>) => told.push(m) });
@@ -282,6 +296,8 @@ describe("the draft's frame", () => {
       document.body.append(root);
       editDraft({ root, draft: 'd5', me: 'dana', theme: 'dark', stateKey: 'k', tab: 't' });
       const source = FakeSource.last as FakeSource;
+      // It answered: one that does not is opened again after 20 s (AFS-575).
+      source.emit('open', null);
       const beats = () => calls.filter((c) => c.key === 'POST /api/v2/drafts/d5/here').length;
       expect(beats()).toBe(1);
       await vi.advanceTimersByTimeAsync(20_000);

@@ -12,25 +12,39 @@
 
 import { modelOf } from '@ansible-flow/core/flow/model';
 import { flowInputUses } from '@ansible-flow/core/flow/origin';
+import type { FlowNode } from '@ansible-flow/core/flow/types';
 import { indexInputs } from '@ansible-flow/core/inventory/varIndex';
 import { checkInputs } from '@ansible-flow/core/run/launch';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { accessOf, atLeast } from '../access/grants';
-import { heldToForm } from '../actions/form';
+import { heldToForm, inventoryOf } from '../actions/form';
+import { forLauncher, pinOf } from '../actions/pinned';
 import { scopeRefusal } from '../actions/scope';
 import { actionFields, getAction } from '../actions/store';
 import { versionOf } from '../api/versions';
+import { approvalPlace, nobodyDecides } from '../approvals/gates';
 import { throughOf } from '../approvals/shapers';
+import { accessPageOf } from '../approvals/types';
 import { signedIn } from '../auth/guards';
+import { WAS, type Was } from '../changedSince';
 import { environmentImage } from '../environments/image';
 import type { InventoryReads } from '../inventories/reader';
 import {
+  INVENTORY_FILE,
   inventoryConnections,
   inventoryForLaunch,
+  inventoryFs,
   inventoryTextAt,
   PROBE_INVENTORY,
 } from '../inventories/store';
+import { namesIndex } from '../inventory/ansibleNames';
+import { Overlay, refusedInventory } from '../inventory/inventory';
+import { rangeProblem } from '../inventory/ranges';
+import { viaMcp } from '../mcp/mark';
+import { untoldNames } from '../notify/recipients';
+import { smtpSettings } from '../notify/settings';
 import { GitError } from '../projects/git';
+import { isProgram } from '../projects/lost';
 import { getProject } from '../projects/store';
 import type { VarIndexes } from '../projects/vars';
 import { pointsOnSteps } from '../runs/pointSteps';
@@ -43,6 +57,7 @@ import {
   stepAsked,
   stepsAt,
 } from '../runs/stepping';
+import { schedulesStopped } from '../schedules/unused';
 import {
   flowAt,
   type LaunchConfig,
@@ -52,7 +67,7 @@ import {
 } from './configs';
 import type { FactsReply, InventoryAnswer, InventoryQuestion } from './facts';
 import { FactsCache } from './factsCache';
-import { fingerprintOf, keepPlan, planOf, planRefusal } from './plan';
+import { fingerprintOf, planOf, planRefusal } from './plan';
 
 /** Reads a launch's inventory; the image is this server's when the launch names none. */
 export type InventoryReader = (
@@ -61,14 +76,17 @@ export type InventoryReader = (
 
 import { changedKeys } from '../audit/changes';
 import { addDevBundle, getDevBundle } from './dev';
+import { INPUT_VALUE, listInputs } from './listInputs';
 import {
-  hostListTexts,
   type LaunchForm,
   type LaunchRequest,
   type PrepareDeps,
+  type PreparedLaunch,
   prepareLaunch,
+  readHostLists,
   refusedError,
   refusedStatus,
+  varsFor,
   withoutSecrets,
 } from './prepare';
 
@@ -157,7 +175,7 @@ const REQUEST = {
     environment: text(64, 1),
     inventory: text(500, 1),
     limit: text(500),
-    // AFS-422: the devices a person confirmed for a flow that wraps a playbook.
+    // The devices the run is held to; AFS-422: also what a person confirmed of a partial pick.
     devices: { type: 'array', maxItems: 10_000, items: text(255, 1) },
     // AFS-426: read the dynamic workspace inventory again first.
     readInventory: { type: 'boolean' },
@@ -182,27 +200,10 @@ const REQUEST = {
       maxProperties: 200,
       // AFS-254: text as typed, or a JSON list (a host list as ["web-01", "web-02"]): the list
       // is read as its JSON text, as the form's field takes it.
-      additionalProperties: {
-        anyOf: [
-          { type: 'string', maxLength: 100_000 },
-          { type: 'array', maxItems: 10_000, items: { type: ['string', 'number'] } },
-        ],
-      },
+      additionalProperties: INPUT_VALUE(100_000),
     },
   },
 };
-
-/** AFS-254: inputs given as JSON lists, as the text the launch form would hold for them. */
-function asTexts(asked: LaunchRequest): LaunchRequest {
-  const inputs = asked.inputs as Record<string, string | (string | number)[]> | undefined;
-  if (!inputs || !Object.values(inputs).some(Array.isArray)) return asked;
-  return {
-    ...asked,
-    inputs: Object.fromEntries(
-      Object.entries(inputs).map(([n, v]) => [n, Array.isArray(v) ? JSON.stringify(v) : v]),
-    ),
-  };
-}
 
 /**
  * AFS-183: per flow input, one line: the steps that read it, its default, what it wins over (the
@@ -214,8 +215,10 @@ export async function inputOrigins(
   config: { project: string; flowFile: string },
   form: LaunchForm,
   repo: boolean,
-): Promise<{ origins: Record<string, string>; dynamic?: boolean } | undefined> {
-  const flow = await flowAt(deps.git, config.project, form.commit, config.flowFile).catch(
+): Promise<
+  { origins: Record<string, string>; dynamic?: boolean; inventoryProblem?: string } | undefined
+> {
+  const flow = await flowAt(deps.git, config.project, form.commit, form.flow.file).catch(
     () => undefined,
   );
   if (!flow || 'problem' in flow) return undefined;
@@ -228,12 +231,83 @@ export async function inputOrigins(
           })
           .catch(() => undefined)
       : undefined;
+  const own = form.workspaceInventory;
+  const text =
+    own && repo && deps.db
+      ? await inventoryTextAt(deps.db, own.id, own.version, own.read).catch(() => undefined)
+      : undefined;
+  const named = text
+    ? await namesIndex(inventoryFs(text), { inventory: INVENTORY_FILE })
+    : undefined;
+  const inventoryProblem = named
+    ? (named.refused ?? named.hosts.map(rangeProblem).find((p) => p))
+    : repo && !own
+      ? await repoRefusal(deps, config.project, form)
+      : undefined;
   const uses = flowInputUses(modelOf(flow.doc), index ? { index } : {});
   return {
-    origins: Object.fromEntries(Object.entries(uses).map(([name, use]) => [name, use.text])),
+    origins: Object.fromEntries(
+      Object.entries(uses).map(([name, use]) => [name, mayBeRead(use.text, flow.doc.nodes)]),
+    ),
     // AFS-410: the devices of a dynamic source are decided when the run starts.
     ...(index?.dynamic ? { dynamic: true } : {}),
+    ...(inventoryProblem ? { inventoryProblem } : {}),
   };
+}
+
+/**
+ * AFD-558: "No step reads it" is not known when a role, a playbook, a task file or a template of the
+ * flow sees every input. The designer after 2.0.0-rc.10 says it itself (`mayReadInputs`), and its
+ * words are left as they are: when the server moves to it, this goes.
+ */
+export function mayBeRead(text: string, nodes: readonly FlowNode[]): string {
+  const unread = /^No step reads it(, though a run must give it)?/;
+  if (!unread.test(text)) return text;
+  const names = new Set<string>();
+  for (const { impl } of nodes) {
+    if (!impl?.ref) continue;
+    const module = impl.ref.replace(/^ansible\.(builtin|legacy)\./, '');
+    const param = (name: string) =>
+      typeof impl.params?.[name] === 'string' ? ` ${impl.params[name]}` : '';
+    if (impl.kind === 'role') names.add(`the role ${impl.ref}`);
+    else if (impl.kind === 'playbook') names.add(`the playbook ${impl.ref}`);
+    else if (impl.kind !== 'module') continue;
+    else if (module === 'import_role') names.add(`the role${param('name')}`);
+    else if (module === 'include_tasks' || module === 'import_tasks')
+      names.add(`the task file${param('file') || param('_raw_params')}`);
+    else if (module === 'template') names.add(`the template${param('src')}`);
+  }
+  const [first, ...more] = names;
+  if (!first) return text;
+  const who = more.length ? `${first} or ${more.length} more` : first;
+  return text.replace(unread, `No step names it, but ${who} may read it`);
+}
+
+/** AFS-569: what `repoRefusal` found, by commit and inventory: a commit never changes. */
+const refusals = new WeakMap<object, Map<string, string | undefined>>();
+const REFUSALS_KEPT = 64;
+
+/** Why Ansible would not read the repository's inventory of this launch to its end. */
+async function repoRefusal(
+  deps: Pick<PrepareDeps, 'git'>,
+  project: string,
+  form: Pick<LaunchForm, 'commit' | 'inventory'>,
+): Promise<string | undefined> {
+  try {
+    const kept = refusals.get(deps.git) ?? new Map<string, string | undefined>();
+    refusals.set(deps.git, kept);
+    const key = JSON.stringify([project, form.commit, form.inventory ?? '']);
+    if (kept.has(key)) return kept.get(key);
+    const tree = await deps.git.tree(project, form.commit);
+    const overlay = new Overlay(deps.git, project, form.commit, tree);
+    const why = await refusedInventory(overlay.fs(), form.inventory ?? '');
+    if (!overlay.failed) kept.set(key, why);
+    if (kept.size > REFUSALS_KEPT) kept.delete(kept.keys().next().value as string);
+    return why;
+  } catch {
+    // The run's own check says it.
+    return undefined;
+  }
 }
 
 export function registerLaunch(
@@ -296,6 +370,22 @@ export function registerLaunch(
       return true;
     reply.code(403).send({ error: 'forbidden', message: `This needs rw on ${file}` });
     return false;
+  };
+  /**
+   * AFS-570: the operation as this person launches it: who may not change its flow runs the
+   * commit it is published at, when it is pinned to one.
+   */
+  const asLaunched = async (request: FastifyRequest, config: LaunchConfig) => {
+    const [action, project, access] = await Promise.all([
+      getAction(deps.db, config.id),
+      getProject(deps.db, config.project),
+      accessOf(deps.db, request),
+    ]);
+    const full =
+      !!project &&
+      (access?.admin === true ||
+        atLeast(access?.onFlow(project.workspace, project.id, config.flowFile), 'rw'));
+    return forLauncher(config, action, full);
   };
   /**
    * AFS-437: a prepared launch held to its publication's scope. True when it answered (refused).
@@ -406,9 +496,18 @@ export function registerLaunch(
       : undefined;
     const files =
       project && !config.commit && !config.gitRef ? await flowFiles(project.id) : undefined;
+    const pin = pinOf(await getAction(deps.db, config.id));
     const where = project
       ? await deps.queue?.whereNow(config.id, project.workspace).catch(() => undefined)
       : undefined;
+    const untold =
+      project && config.notify
+        ? await untoldNames(deps.db, config.notify.to, {
+            workspace: project.workspace,
+            project: project.id,
+            flowFile: config.flowFile,
+          })
+        : [];
     return {
       ...config,
       ...(lastRun ? { lastRun } : {}),
@@ -423,14 +522,24 @@ export function registerLaunch(
           }
         : {}),
       ...(files && !files.has(config.flowFile)
-        ? { flowGone: `There is no flow ${config.flowFile} on the project's branch` }
+        ? {
+            flowGone: `There is no flow ${config.flowFile} on the project's branch`,
+            ...(pin && (await deps.git.exists(config.project, pin, config.flowFile))
+              ? { formGoesOn: pin }
+              : {}),
+          }
         : {}),
       // AFS-338 (ADR-0041 §2): where its runs go now, with its targets' workers as they stand.
       ...(where ? { where } : {}),
+      // AFS-572: its runs may tell somebody, and the server cannot send mail.
+      ...((await smtpSettings(deps.db)) ? {} : { noMail: true }),
+      ...(untold.length ? { untold } : {}),
     };
   });
 
-  app.patch<WithId & { Body: Partial<LaunchConfigInput> & { storedInputs?: StoredChanges } }>(
+  app.patch<
+    WithId & { Body: Partial<LaunchConfigInput> & { storedInputs?: StoredChanges; was?: Was } }
+  >(
     '/api/v1/operations/:id',
     {
       schema: {
@@ -446,6 +555,7 @@ export function registerLaunch(
               maxProperties: 50,
               additionalProperties: { type: ['string', 'null'], maxLength: 20000 },
             },
+            was: WAS,
           },
         },
       },
@@ -454,7 +564,7 @@ export function registerLaunch(
       // rw on its flow: checked before; pointed at another flow, rw on that one too.
       const me = signedIn(request, reply);
       if (!me) return reply;
-      const { storedInputs, ...body } = request.body;
+      const { storedInputs, was, ...body } = request.body;
       request.body = body;
       const before = await configs.get(request.params.id);
       // AFS-400: checked before anything changes: only a secret input of the flow is stored.
@@ -487,7 +597,7 @@ export function registerLaunch(
         return reply;
       // AFS-187: a refused change names the fields it asked to change, not every field sent.
       request.auditDetail = { changed: changedKeys(request.body, before, request.body) };
-      const changed = await configs.update(request.params.id, request.body, request.user);
+      const changed = await configs.update(request.params.id, request.body, request.user, was);
       // AFS-201: which start values changed, by input name (an action's Values save here too);
       // never their values.
       const inputs = request.body.inputs
@@ -562,8 +672,9 @@ export function registerLaunch(
     },
     async (request, reply) => {
       if (!signedIn(request, reply)) return reply;
-      const found = await configs.get(request.params.id);
-      if (!found) return reply.code(404).send(NONE);
+      const saved = await configs.get(request.params.id);
+      if (!saved) return reply.code(404).send(NONE);
+      const found = await asLaunched(request, saved);
       const { dev, ref: _ref, commit: _commit, ...rest } = request.query;
       let asked: LaunchRequest = request.query;
       if (dev) {
@@ -590,10 +701,37 @@ export function registerLaunch(
           !!project &&
           (access?.admin === true ||
             atLeast(access?.onFlow(project.workspace, project.id, config.flowFile), 'rw'));
+        // AFS-571: an approval that nobody could decide is said before the launch, not after it.
+        const place = project && (await approvalPlace(deps.db, project, config.flowFile));
+        const approvals =
+          place &&
+          (await Promise.all(
+            (prepared.form.approvals ?? []).map(async (a) =>
+              (await nobodyDecides(
+                deps.db,
+                a.approvers,
+                place,
+                place.selfApprove || !request.user ? [] : [request.user.id],
+              ))
+                ? {
+                    ...a,
+                    nobodyDecides: access?.admin ? { accessPage: accessPageOf(place.key) } : {},
+                  }
+                : a,
+            ),
+          ));
+        const stopped = repo || full ? await schedulesStopped(deps, config) : [];
         return {
           ...prepared.form,
+          ...(stopped.length ? { schedulesUnused: stopped } : {}),
+          ...(approvals?.length ? { approvals } : {}),
           ...(read ? { origins: read.origins } : {}),
           ...(read?.dynamic ? { dynamic: true } : {}),
+          ...(read?.inventoryProblem ? { inventoryProblem: read.inventoryProblem } : {}),
+          // AFS-570: the page says whether this is the published commit or another.
+          ...(action && pinOf(action)
+            ? { published: { title: action.title, commit: pinOf(action) } }
+            : {}),
           ...(action?.enabled
             ? {
                 launchForm: {
@@ -655,7 +793,7 @@ export function registerLaunch(
         );
         return reply.code(201).send(bundle);
       } catch (e) {
-        if (e instanceof GitError)
+        if (e instanceof GitError && !e.code)
           return reply.code(400).send({ error: 'invalid', message: e.message });
         throw e;
       }
@@ -682,8 +820,24 @@ export function registerLaunch(
       (access?.admin === true ||
         atLeast(access?.onFlow(project.workspace, project.id, config.flowFile), 'rw'));
     if (full) return undefined;
-    const at = await prepareLaunch(deps, config, { ...asked, inputs: {} }, false);
-    if (!at.form) return undefined;
+    let at = await prepareLaunch(deps, config, { ...asked, inputs: {} }, false);
+    // Its source may be back since it was last read: looked at again, and never launched unheld.
+    if (!at.form) at = await prepareLaunch(deps, config, { ...asked, inputs: {} });
+    if (!at.form)
+      return {
+        action,
+        form: undefined,
+        held: {
+          refused: {
+            status: 422,
+            body: {
+              error: 'not_ready',
+              message: (at.ok ? undefined : at.problems[0]?.message) ?? 'The launch is not ready',
+              problems: at.ok ? [] : at.problems,
+            },
+          },
+        },
+      };
     return {
       action,
       form: at.form,
@@ -701,19 +855,23 @@ export function registerLaunch(
     form: LaunchForm,
     inputs: LaunchRequest['inputs'],
   ) => {
-    const was = hold?.form.workspaceInventory;
+    const was = hold?.form?.workspaceInventory;
     const now = form.workspaceInventory;
     if (!hold || (was?.id === now?.id && was?.version === now?.version && was?.read === now?.read))
       return undefined;
     const again = await heldToForm(deps, config, hold.action, form, inputs);
+    if (!('refused' in again)) hold.held = again;
     return 'refused' in again ? again.refused : undefined;
+  };
+  /** AFS-573: the counts of the form that only the run can check, kept with the launch. */
+  const keepCounts = (launch: PreparedLaunch, hold: Awaited<ReturnType<typeof formHold>>) => {
+    if (hold && 'atMost' in hold.held && hold.held.atMost) launch.atMost = hold.held.atMost;
   };
 
   const devRequest = async (
     projectId: string,
-    given: LaunchRequest,
+    asked: LaunchRequest,
   ): Promise<LaunchRequest | Refusal> => {
-    const asked = asTexts(given);
     if (!asked.dev && (asked.environment || asked.inventory))
       return {
         status: 400,
@@ -752,6 +910,7 @@ export function registerLaunch(
       ...rest,
       commit: bundle.commit,
       mode: 'check',
+      unpushed: true,
       ...(bundle.flowFile ? { flowFile: bundle.flowFile } : {}),
     };
   };
@@ -763,13 +922,14 @@ export function registerLaunch(
    */
   app.post<WithId & { Body: LaunchRequest }>(
     '/api/v1/operations/:id/check',
-    { schema: { ...ID, body: REQUEST } },
+    { preValidation: listInputs, schema: { ...ID, body: REQUEST } },
     async (request, reply) => {
       // Asking changes nothing, so a read-only token may ask.
       if (!request.user)
         return reply.code(401).send({ error: 'unauthorized', message: 'Sign in first' });
-      const config = await configs.get(request.params.id);
-      if (!config) return reply.code(404).send(NONE);
+      const saved = await configs.get(request.params.id);
+      if (!saved) return reply.code(404).send(NONE);
+      const config = await asLaunched(request, saved);
       const asked = await devRequest(config.project, request.body ?? {});
       if ('status' in asked) {
         const { status, ...refusal } = asked;
@@ -794,8 +954,18 @@ export function registerLaunch(
       if (moved) return reply.code(moved.status).send(moved.body);
       if (await heldToScope(request, reply, config, prepared, request.body?.engineering))
         return reply;
+      keepCounts(prepared.launch, hold);
       // AFS-436: the plan as facts, and its fingerprint to launch it with (`expect`).
       const plan = planOf(prepared.launch, prepared.form);
+      // AFS-569: said to who may read the project's files, as on the launch page.
+      const project = await getProject(deps.db, config.project);
+      const access = await accessOf(deps.db, request);
+      const inventoryProblem =
+        project &&
+        !prepared.form.workspaceInventory &&
+        atLeast(access?.onWorkspace(project.workspace), 'ro')
+          ? await repoRefusal(deps, config.project, prepared.form)
+          : undefined;
       return {
         plan,
         expect: fingerprintOf(plan),
@@ -803,7 +973,7 @@ export function registerLaunch(
           ...withoutSecrets(prepared.launch, prepared.form.fields),
           ...(request.body?.dev ? { dev: request.body.dev } : {}),
         },
-        form: prepared.form,
+        form: { ...prepared.form, ...(inventoryProblem ? { inventoryProblem } : {}) },
       };
     },
   );
@@ -820,6 +990,7 @@ export function registerLaunch(
     app.post<WithId & { Body: LaunchRequest & { groups?: boolean; fresh?: boolean } }>(
       '/api/v1/operations/:id/facts',
       {
+        preValidation: listInputs,
         schema: {
           ...ID,
           body: {
@@ -835,8 +1006,9 @@ export function registerLaunch(
       },
       async (request, reply) => {
         if (!signedIn(request, reply)) return reply;
-        const config = await configs.get(request.params.id);
-        if (!config) return reply.code(404).send(NONE);
+        const saved = await configs.get(request.params.id);
+        if (!saved) return reply.code(404).send(NONE);
+        const config = await asLaunched(request, saved);
         const { groups, fresh, ...body } = request.body ?? {};
         const asked = await devRequest(config.project, body);
         if ('status' in asked) {
@@ -846,9 +1018,7 @@ export function registerLaunch(
         // Not a look at the source: the dialog asks often, and the run looks before it starts.
         const prepared = await prepareLaunch(deps, config, asked, false);
         const form = prepared.form;
-        const flow =
-          form &&
-          (await flowAt(deps.git, config.project, form.commit, asked.flowFile ?? config.flowFile));
+        const flow = form && (await flowAt(deps.git, config.project, form.commit, form.flow.file));
         if (!form || !flow || 'problem' in flow) {
           const problems = prepared.ok ? [] : prepared.problems;
           return reply.code(422).send({
@@ -861,9 +1031,14 @@ export function registerLaunch(
           form.fields.map((f) => [f.name, asked.inputs?.[f.name] ?? f.text]),
         );
         // AFS-191: a host list typed as JSON reads as its names; a broken one is said at its field.
-        const lists = hostListTexts(form.fields, typed);
-        const read = 'error' in lists ? lists : checkInputs(form.fields, lists.texts);
-        const inputs = 'inputs' in read ? read.inputs : {};
+        const lists = await readHostLists(form.fields, typed, () =>
+          inventoryOf({ db: deps.db, vars: varsFor(deps) }, config, form),
+        );
+        const wrong = lists.problems[0];
+        const read = wrong
+          ? { field: wrong.field ?? '', error: wrong.message }
+          : checkInputs(form.fields, lists.texts);
+        const inputs = 'inputs' in read ? { ...read.inputs, ...lists.inputs } : {};
         // Where it is read, and what was typed: an answer kept for both is the answer (AFS-402).
         const ask = {
           place: [
@@ -945,14 +1120,15 @@ export function registerLaunch(
   /** Settles a launch as `check` does, and puts the run in the queue. */
   app.post<WithId & { Body: LaunchRequest & { step?: StepRequest; expect?: string } }>(
     '/api/v1/operations/:id/launch',
-    { schema: { ...ID, body: REQUEST } },
+    { preValidation: listInputs, schema: { ...ID, body: REQUEST } },
     async (request, reply) => {
       // operator on its flow: checked before. Another branch or commit than the configuration
       // names is rw's: an operator runs what was set up for them.
       const me = signedIn(request, reply);
       if (!me) return reply;
-      const config = await configs.get(request.params.id);
-      if (!config) return reply.code(404).send(NONE);
+      const saved = await configs.get(request.params.id);
+      if (!saved) return reply.code(404).send(NONE);
+      const config = await asLaunched(request, saved);
       const { step: stepBody, expect, engineering, ...body } = request.body ?? {};
       // AFS-177: step by step, as long as a pause may wait here.
       const step = stepAsked(stepBody, deps.stepTimeoutMinutes ?? STEP_TIMEOUT_MINUTES);
@@ -997,6 +1173,7 @@ export function registerLaunch(
       if (
         (body.dev ||
           (body.ref && body.ref !== config.gitRef) ||
+          // Of a pinned publication, `config` names the published commit: an older one is not theirs.
           (body.commit && !config.commit?.startsWith(body.commit.toLowerCase()))) &&
         !(await mayManage(request, reply, config.project, config.flowFile))
       )
@@ -1040,7 +1217,10 @@ export function registerLaunch(
         if ('refused' in held) return reply.code(held.refused.status).send(held.refused.body);
         asked.inputs = held.inputs;
       }
-      const prepared = await prepareLaunch(deps, config, asked);
+      const prepared = await prepareLaunch(deps, config, {
+        ...asked,
+        ...((await isProgram(deps.db, me)) ? { automatic: true } : {}),
+      });
       if (!prepared.ok)
         return reply.code(refusedStatus(prepared)).send({
           error: refusedError(prepared),
@@ -1051,6 +1231,7 @@ export function registerLaunch(
       const moved = await heldAgain(config, hold, prepared.form, asked.inputs);
       if (moved) return reply.code(moved.status).send(moved.body);
       if (await heldToScope(request, reply, config, prepared, engineering)) return reply;
+      keepCounts(prepared.launch, hold);
       // AFS-436: run what the caller was shown, or nothing. A program's real run at v2 says what
       // it expects; a person's page and v1 may leave it out, and it is checked when given.
       const plan = planOf(prepared.launch, prepared.form);
@@ -1058,7 +1239,9 @@ export function registerLaunch(
         plan,
         expect,
         required:
-          !!me.token && prepared.launch.mode === 'real' && versionOf(request.originalUrl) === 'v2',
+          !!me.token &&
+          prepared.launch.mode === 'real' &&
+          (versionOf(request.originalUrl) === 'v2' || viaMcp(request)),
         checkAt: 'POST /api/v2/operations/<id>/check',
       });
       if (refused) return reply.code(refused.status).send(refused.body);
@@ -1092,8 +1275,8 @@ export function registerLaunch(
         config.name,
         new Date(),
         request.idempotency,
+        plan,
       );
-      await keepPlan(deps.db, run.id, plan);
       // AFS-232: a run launched by a run of the same project that holds its only place says why it
       // waits (the collection's `run` with wait: true fails at once with these words).
       const held = me.token?.run ? await queue.heldByLauncher(run, me.token.run) : undefined;

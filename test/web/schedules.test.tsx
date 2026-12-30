@@ -108,14 +108,71 @@ const page = (me: object, schedules: () => unknown[]) => ({
   'GET /users': () => ({ body: [dana, ci] }),
 });
 /** AFS-85: the schedules are a tab of the configuration's page. */
-const show = (me: object) =>
-  render(
-    <LaunchConfigPage me={me as User} workspace="net" project="core" id="c1" tab="schedules" />,
-  );
+const show = (me: object, tab: 'schedules' | 'launch' = 'schedules') =>
+  render(<LaunchConfigPage me={me as User} workspace="net" project="core" id="c1" tab={tab} />);
 const section = async () =>
   (await screen.findByRole('heading', { name: 'Schedules' })).closest('section') as HTMLElement;
 
 describe('schedules of an operation', () => {
+  it('AFS-572: a paused one-time schedule reads paused and resumes; done and off take a new time', async () => {
+    const once = (id: string, name: string, extra: object) => ({
+      ...weekdays,
+      id,
+      name,
+      kind: 'once',
+      cron: undefined,
+      enabled: false,
+      next: undefined,
+      upcoming: [],
+      last: undefined,
+      onceAt: '2099-11-20T02:00:00.000Z',
+      ...extra,
+    });
+    const past = '2026-11-12T02:00:00.000Z';
+    routes = {
+      ...page(dana, () => [
+        once('s1', 'Core upgrade', {}),
+        once('s2', 'Edge upgrade', {
+          onceAt: past,
+          last: { at: '2026-11-12T02:00:04.000Z', result: 'launched' },
+        }),
+        once('s3', 'Lab upgrade', { onceAt: past }),
+        // Fired once, then given a new time.
+        once('s4', 'Site upgrade', { last: { at: past, result: 'launched' } }),
+      ]),
+      'PATCH /operations/c1/schedules/s1': () => ({ body: {} }),
+      'PATCH /operations/c1/schedules/s2': () => ({ body: {} }),
+    };
+    show(dana);
+    const box = await section();
+    const card = (name: string) => within(box).findByRole('article', { name });
+    const said = async (name: string) => {
+      const c = await card(name);
+      return [c.querySelector('h3 .badge')?.textContent, !!within(c).queryByText('Resume')];
+    };
+    expect(await said('Core upgrade')).toEqual(['paused', true]);
+    expect(await said('Edge upgrade')).toEqual(['done', false]);
+    expect(await said('Lab upgrade')).toEqual(['off', false]);
+    expect(await said('Site upgrade')).toEqual(['paused', true]);
+    expect((await card('Lab upgrade')).textContent).toContain('this time has passed');
+    fireEvent.click(within(await card('Core upgrade')).getByText('Resume'));
+    await waitFor(() =>
+      expect(sent('PATCH /operations/c1/schedules/s1')).toEqual([{ enabled: true }]),
+    );
+    // A new time for one that is done turns it on: that is what it is given for.
+    fireEvent.click(within(await card('Edge upgrade')).getByText('Change'));
+    fireEvent.change(within(await card('Edge upgrade')).getByLabelText(/^At/), {
+      target: { value: '2099-12-01T03:00' },
+    });
+    fireEvent.click(within(await card('Edge upgrade')).getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(sent('PATCH /operations/c1/schedules/s2').at(-1)).toMatchObject({
+        kind: 'once',
+        enabled: true,
+      }),
+    );
+  });
+
   it('shows one, adds one with its next times, refuses at a field, pauses, hands over', async () => {
     let list: Record<string, unknown>[] = [weekdays];
     let tries = 0;
@@ -202,6 +259,94 @@ describe('schedules of an operation', () => {
     );
   });
 
+  it('renaming one keeps an input it gives empty; the row says the values', async () => {
+    const mine = { ...weekdays, inputs: { devices: 'fw-edge-01', retries: '' } };
+    routes = {
+      ...page(dana, () => [mine]),
+      'PATCH /operations/c1/schedules/s1': (body) => ({ body: { ...mine, ...(body as object) } }),
+    };
+    show(dana);
+    const box = await section();
+    const one = await within(box).findByRole('article', { name: 'Weekdays at three' });
+    expect(one.querySelector('[data-schedule-inputs]')?.textContent).toBe(
+      'with devices: fw-edge-01; retries: (empty)',
+    );
+    const rename = async (typed?: string) => {
+      const at = await within(box).findByRole('button', { name: 'Change Weekdays at three' });
+      fireEvent.click(at);
+      fireEvent.change(await within(box).findByLabelText('Name'), { target: { value: 'Nightly' } });
+      for (const value of typed === undefined ? [] : [typed, ''])
+        fireEvent.change(within(box).getByLabelText('retries'), { target: { value } });
+      const before = sent('PATCH /operations/c1/schedules/s1').length;
+      fireEvent.click(within(box).getByRole('button', { name: 'Save' }));
+      await waitFor(() =>
+        expect(sent('PATCH /operations/c1/schedules/s1').length).toBeGreaterThan(before),
+      );
+      return sent('PATCH /operations/c1/schedules/s1').at(-1);
+    };
+    expect(await rename()).toMatchObject({ inputs: { devices: 'fw-edge-01', retries: '' } });
+    // Typed in and cleared: the start value, as the field says.
+    expect(((await rename('4')) as { inputs: object }).inputs).toEqual({ devices: 'fw-edge-01' });
+  });
+
+  it('a value for an input the flow lost is said, and moved or removed in the form (AFS-572)', async () => {
+    const mine = {
+      ...weekdays,
+      inputs: { devices: 'fw-edge-01', site: 'production' },
+      unused: [{ name: 'site', why: 'gone' }],
+    };
+    routes = {
+      ...page(dana, () => [mine]),
+      'PATCH /operations/c1/schedules/s1': (body) => ({ body: { ...mine, ...(body as object) } }),
+    };
+    show(dana);
+    const box = await section();
+    const one = await within(box).findByRole('article', { name: 'Weekdays at three' });
+    expect(one.querySelector('[data-schedule-unused]')?.textContent).toBe(
+      'It keeps a value for site, and its flow has no such input.It launches nothing at its next time until this is settled: Change removes the value or moves it to another input.',
+    );
+    const saved = async (press: string) => {
+      fireEvent.click(await within(box).findByRole('button', { name: /^Change Weekdays/ }));
+      expect(box.querySelector('[data-unused="site"]')?.textContent).toContain('(production)');
+      const before = sent('PATCH /operations/c1/schedules/s1').length;
+      fireEvent.click(within(box).getByRole('button', { name: press }));
+      expect(box.querySelector('[data-unused="site"]')).toBeNull();
+      fireEvent.click(within(box).getByRole('button', { name: 'Save' }));
+      await waitFor(() =>
+        expect(sent('PATCH /operations/c1/schedules/s1').length).toBeGreaterThan(before),
+      );
+      return (sent('PATCH /operations/c1/schedules/s1').at(-1) as { inputs: object }).inputs;
+    };
+    expect(await saved('Move it to retries')).toEqual({
+      devices: 'fw-edge-01',
+      retries: 'production',
+    });
+    expect(await saved('Remove site')).toEqual({ devices: 'fw-edge-01' });
+  });
+
+  it('a value its operation keeps for an input the flow lost is said there too', async () => {
+    routes = page(dana, () => [{ ...weekdays, operationUnused: [{ name: 'site', why: 'gone' }] }]);
+    show(dana);
+    const one = await within(await section()).findByRole('article', { name: 'Weekdays at three' });
+    expect(one.querySelector('[data-schedule-unused]')?.textContent).toBe(
+      "Its operation keeps a start value for site, and its flow has no such input.It launches nothing at its next time until this is settled: the operation's Launch tab removes its value or moves it to another input.",
+    );
+  });
+
+  it('the Launch tab names the schedules that would launch nothing (AFS-572)', async () => {
+    const schedulesUnused = [{ id: 's1', name: 'Weekdays at three', inputs: ['site'] }];
+    routes = {
+      ...page(dana, () => []),
+      'GET /operations/c1/form?': () => ({ body: { ...form, schedulesUnused } }),
+    };
+    show(dana, 'launch');
+    const link = await screen.findByRole('link', { name: 'Schedules tab' });
+    expect(link.getAttribute('href')).toBe('/w/net/core/launch/c1/schedules');
+    expect(link.closest('[data-schedules-unused]')?.textContent).toContain(
+      'Its schedule Weekdays at three (site) keeps a value',
+    );
+  });
+
   it('Delete gives the focus to the heading and says so (AFS-309)', async () => {
     let list: Record<string, unknown>[] = [weekdays];
     routes = {
@@ -221,6 +366,41 @@ describe('schedules of an operation', () => {
     expect(within(box).getByRole('status').textContent).toBe(
       'Deleted the schedule "Weekdays at three"',
     );
+  });
+
+  it('AFS-575: an add with no answer says it is not known, shows the list, and asks before a second', async () => {
+    let list: Record<string, unknown>[] = [];
+    const questions: string[] = [];
+    let yes = false;
+    vi.stubGlobal('confirm', (question: string) => {
+      questions.push(question);
+      return yes;
+    });
+    routes = page(dana, () => list);
+    const answering = globalThis.fetch;
+    let made = 0;
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+      if (init.method !== 'POST') return answering(url, init);
+      made += 1;
+      list = [...list, { ...weekdays, id: `n${made}`, name: 'Nightly check', upcoming: [] }];
+      throw new TypeError('Failed to fetch');
+    });
+    show(dana);
+    const box = await section();
+    fireEvent.click(await within(box).findByRole('button', { name: 'Add schedule' }));
+    fireEvent.change(within(box).getByLabelText('Name'), { target: { value: 'Nightly check' } });
+    fireEvent.change(within(box).getByLabelText('Cron'), { target: { value: '0 3 * * *' } });
+    fireEvent.click(within(box).getByRole('button', { name: 'Add schedule' }));
+    expect(await within(box).findByText(/not known whether this was added/)).toBeTruthy();
+    expect(await within(box).findByRole('article', { name: 'Nightly check' })).toBeTruthy();
+    expect(questions).toEqual([]);
+    fireEvent.click(within(box).getByRole('button', { name: 'Add schedule' }));
+    expect(await within(box).findByText('Not added again.')).toBeTruthy();
+    expect(questions).toEqual([expect.stringMatching(/may have been added already/)]);
+    expect(made).toBe(1);
+    yes = true;
+    fireEvent.click(within(box).getByRole('button', { name: 'Add schedule' }));
+    await waitFor(() => expect(made).toBe(2));
   });
 
   it('a one-time At is on the clocks of the time zone given (AFS-139)', async () => {
@@ -383,6 +563,32 @@ describe('schedules of an operation', () => {
     expect((await within(box).findByRole('alert')).textContent).toContain('There is no flow');
     fireEvent.click(within(one).getByRole('button', { name: 'Change Weekdays at three' }));
     await waitFor(() => expect(within(box).queryByRole('alert')).toBeNull());
+  });
+
+  it('one whose owner cannot sign in does not run: why, and the way on (AFS-572)', async () => {
+    const gone = (how: string) => ({ ...weekdays, owner: { id: 'u9', login: 'rita', gone: how } });
+    routes = { ...page(dana, () => [gone('deleted')]), 'GET /users': () => ({ body: [dana] }) };
+    show(dana);
+    const one = await within(await section()).findByRole('article', { name: 'Weekdays at three' });
+    expect(within(one).getByRole('status').textContent).toBe(
+      'It does not run: its owner rita no longer exists. Hand it to a service account or yourself below.',
+    );
+    expect(within(one).getByText('Next').nextElementSibling?.textContent).toBe('does not run');
+    // No service account on this server: it is theirs to take.
+    routes['PATCH /operations/c1/schedules/s1'] = () => ({ body: weekdays });
+    fireEvent.change(await within(one).findByLabelText('Hand to a service account or yourself'), {
+      target: { value: dana.id },
+    });
+    fireEvent.click(within(one).getByRole('button', { name: 'Hand over' }));
+    await waitFor(() =>
+      expect(sent('PATCH /operations/c1/schedules/s1')).toEqual([{ owner: dana.id }]),
+    );
+    cleanup();
+    routes = page(omar, () => [gone('disabled')]);
+    show(omar);
+    expect((await screen.findByText(/It does not run/)).textContent).toContain(
+      'rita is disabled. An administrator can hand it to a service account, or enable them again.',
+    );
   });
 
   it('an operator reads them and changes nothing', async () => {

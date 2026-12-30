@@ -59,6 +59,8 @@ const galaxy: Galaxy = {
 const asked: string[][] = [];
 const dockerfiles: string[] = [];
 let failBuild = false;
+/** Images a container still holds. */
+const busy = new Set<string>();
 const runner: Runner = async (_command, args, { log }) => {
   asked.push(args);
   if (args[0] === 'build') {
@@ -76,6 +78,10 @@ const runner: Runner = async (_command, args, { log }) => {
         ].join('\n'),
       );
     return { code: failBuild ? 1 : 0, stdout: '' };
+  }
+  if (args[0] === 'rmi' && busy.has(args[1] as string)) {
+    log?.('Error response from daemon: conflict: image is being used by running container 0123\n');
+    return { code: 1, stdout: '' };
   }
   if (args[0] === 'run')
     return {
@@ -327,6 +333,31 @@ for (const [name, config] of databases) {
       ).toBe(b.image);
     });
 
+    it('installs from the collection server the versions came from, and from Galaxy by default', async () => {
+      const env = (await call('omar', 'GET', '/workspaces/net/environments')).json()[0];
+      const usual = (await build(env.id)).image;
+      expect(dockerfiles.at(-1)).toContain('ansible-galaxy collection install --collections-path');
+      galaxy.server = 'https://hub.example.com/api/galaxy/';
+      try {
+        const b = await build(env.id);
+        expect(b.state).toBe('done');
+        expect(dockerfiles.at(-1)).toContain(
+          "ansible-galaxy collection install --server 'https://hub.example.com/api/galaxy/' --collections-path",
+        );
+        // Another server is another image: its collections may be others under the same versions.
+        expect(b.image).not.toBe(usual);
+        const yml = await call('omar', 'GET', `/environments/${env.id}/execution-environment.yml`);
+        expect(parse(yml.body).dependencies.galaxy.collections).toContainEqual({
+          name: 'cisco.ios',
+          version: '11.7.0',
+          source: 'https://hub.example.com/api/galaxy/',
+        });
+      } finally {
+        delete galaxy.server;
+        await build(env.id);
+      }
+    });
+
     it('fails what it cannot do, with why', async () => {
       const env = (await call('omar', 'GET', '/workspaces/net/environments')).json()[0];
       offline = true;
@@ -414,6 +445,75 @@ for (const [name, config] of databases) {
       const image = env.current;
       expect((await call('rita', 'DELETE', `/environments/${env.id}`)).statusCode).toBe(204);
       expect(asked.filter((a) => a[0] === 'rmi').map((a) => a[1])).toContain(image);
+    });
+
+    /** A run of the operation's flow in this image, which has not ended. */
+    const runIn = async (image: string): Promise<{ id: string; number: number }> => {
+      const run = (await call('rita', 'POST', `/operations/${configId}/launch`, {})).json();
+      await db().updateTable('run').set({ ee_image: image }).where('id', '=', run.id).execute();
+      return run;
+    };
+    const stop = async (run: { id: string }) =>
+      expect((await call('rita', 'POST', `/runs/${run.id}/cancel`)).statusCode).toBe(202);
+    const removed = (image: string) => asked.filter((a) => a[0] === 'rmi' && a[1] === image).length;
+    const own = async (name: string): Promise<{ id: string; spec: object }> => {
+      // The same tags as on the other database.
+      asked.length = 0;
+      return (
+        await call('rita', 'POST', '/workspaces/net/environments', {
+          name,
+          kind: 'spec',
+          keep: 1,
+          spec: { python: ['netaddr'] },
+        })
+      ).json();
+    };
+    const rebuilt = async (env: { id: string; spec: object }, python: string[]) => {
+      await call('rita', 'PATCH', `/environments/${env.id}`, { spec: { ...env.spec, python } });
+      return (await build(env.id)).image as string;
+    };
+
+    it('an image a run still needs is kept, and goes once it has ended (AFS-571)', async () => {
+      const env = await own('kept-for-a-run');
+      const first = (await build(env.id)).image;
+      const run = await runIn(first);
+      await rebuilt(env, ['netaddr', 'paramiko']);
+      expect(removed(first)).toBe(0);
+      await stop(run);
+      await environments.tidy();
+      expect(removed(first)).toBe(1);
+      await environments.tidy();
+      expect(removed(first)).toBe(1);
+    });
+
+    it('is not deleted while a run needs its image, and says which (AFS-571)', async () => {
+      const { id } = await own('for-a-run');
+      const { image } = await build(id);
+      const run = await runIn(image);
+      const refused = await call('rita', 'DELETE', `/environments/${id}`);
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json().message).toContain(`Run #${run.number} of`);
+      await stop(run);
+      // AFS-571: a container that is on its way out still holds it: it is removed later.
+      busy.add(image);
+      expect((await call('rita', 'DELETE', `/environments/${id}`)).statusCode).toBe(204);
+      expect(removed(image)).toBe(1);
+      busy.clear();
+      await environments.tidy();
+      expect(removed(image)).toBe(2);
+      await environments.tidy();
+      expect(removed(image)).toBe(2);
+    });
+
+    it('an old image that was in use when it was its turn is removed later (AFS-571)', async () => {
+      const env = await own('in-use');
+      const first = await rebuilt(env, ['netaddr', 'textfsm']);
+      busy.add(first);
+      await rebuilt(env, ['netaddr', 'ttp']);
+      expect(removed(first)).toBe(1);
+      busy.clear();
+      await environments.tidy();
+      expect(removed(first)).toBe(2);
     });
 
     it("AFS-163: an administrator picks the server's default image from an environment", async () => {

@@ -48,6 +48,9 @@ says how many are ticked but not saved yet; **Find** says when it matches no one
   cannot contain the login, and are stored as `argon2id` hashes. **After five wrong passwords for a
   login within 15 minutes, sign-in for that login waits.** Sessions expire after 8 hours idle (7
   days max), and the last administrator cannot be demoted, disabled or deleted.
+- **What depends on a person**: the question before **Disable** or **Delete** names the operations
+  that tell them of runs, their schedules and signed links (these stop) and the approvals that wait
+  for them.
 - **What is open ends too**: when access is taken away (a grant or group, a token revoked or past its
   end, a sign-out, a disabled account), a run, draft or project someone was following live stops
   within about a second. The run itself goes on. A page left open does not count as using a session.
@@ -86,7 +89,8 @@ Code extension, scripts and [MCP agents](api-and-mcp.md#agents-mcp) authenticate
   Revoking the token just made, before **I have copied it**, closes its box too.
   They expire in 90 days by default (up to 365 days), stop
   immediately when revoked or when their owner is disabled, and cannot create/revoke tokens or
-  change passwords (those require an interactive session).
+  change passwords. An administrator's token adds users and service accounts, but not with a password,
+  and makes nobody an administrator. Those require an interactive session.
 - **Scoping options**: restrict a token to **one workspace** (`403 out_of_scope` outside it; the lists of
   runs, approvals, the queue, the inbox and search give that workspace's only), mark it
   **read-only** (`403 read_only_token` on writes), or explicitly opt in to **MCP approvals**

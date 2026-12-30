@@ -10,13 +10,23 @@
 // page in a browser cannot push with someone's cookie, and never the person's password.
 import { PassThrough, type Readable } from 'node:stream';
 import { createGunzip } from 'node:zlib';
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { sql } from 'kysely';
 import { type Access, accessOf, atLeast } from '../access/grants';
 import { recordAudit } from '../audit/store';
 import type { SessionUser } from '../auth/sessions';
-import { type GitService, MAX_PUSH_BYTES, scrub } from './git';
+import { outageWords } from '../db/outage';
+import {
+  endGit,
+  type GitAuth,
+  GitError,
+  type GitService,
+  MAX_PUSH_BYTES,
+  RepoClosed,
+  scrub,
+} from './git';
 import type { ProjectDeps } from './routes';
-import { getWorkspace, listProjects, type Project, type PushedRef, recordPushes } from './store';
+import { getWorkspace, listProjects, type Project, type PushedRef } from './store';
 
 /** A clone or fetch asks the source first when the last look is older than this. */
 export const FRESH_MS = 10_000;
@@ -50,6 +60,15 @@ export function registerGit(app: FastifyInstance, deps: ProjectDeps): void {
 
   const refuse = (reply: FastifyReply, code: number, message: string) =>
     reply.code(code).type('text/plain; charset=utf-8').send(`${message}\n`);
+
+  /** Git shows its person the words of a refusal only as plain text. */
+  const errorHandler = async (e: FastifyError, request: FastifyRequest, reply: FastifyReply) => {
+    const ping = async () => void (await sql`select 1`.execute(db));
+    const why = e instanceof RepoClosed ? e.message : await outageWords(e, ping);
+    if (!why) throw e;
+    request.log.error({ err: e }, 'A git request failed');
+    return refuse(reply, 503, why);
+  };
 
   /** The person a token signs in, allowed to do this; else answers and gives undefined. */
   const who = (request: FastifyRequest, reply: FastifyReply): SessionUser | undefined => {
@@ -87,6 +106,17 @@ export function registerGit(app: FastifyInstance, deps: ProjectDeps): void {
       refuse(reply, 403, 'You may read this project, not push to it');
       return undefined;
     }
+    // AFS-568: a push taken by a server that has not the work would be missing on the one that has.
+    const why = push
+      ? await git.mayChange().then(
+          () => '',
+          (e: Error) => e.message,
+        )
+      : '';
+    if (why) {
+      refuse(reply, 503, why);
+      return undefined;
+    }
     return { user, project };
   };
 
@@ -98,6 +128,7 @@ export function registerGit(app: FastifyInstance, deps: ProjectDeps): void {
 
   app.get<{ Params: Params; Querystring: { service?: string } }>(
     '/git/:workspace/:repo/info/refs',
+    { errorHandler },
     async (request, reply) => {
       const service = request.query.service;
       if (service !== 'git-upload-pack' && service !== 'git-receive-pack')
@@ -108,6 +139,7 @@ export function registerGit(app: FastifyInstance, deps: ProjectDeps): void {
       const { project } = found;
       // A clone or a fetch of a project with a source gets what the source has now. A source
       // that does not answer is the project's state; the mirror still answers the client.
+      if (push) git.needRoom();
       const stale = !project.sync.at || Date.now() - Date.parse(project.sync.at) >= freshMs;
       if (project.gitUrl && !push && stale) await sync.sync(project.id);
       else await git.ensure(project.id, project.gitRef);
@@ -133,25 +165,56 @@ export function registerGit(app: FastifyInstance, deps: ProjectDeps): void {
       if (!found) return reply;
       const { user, project } = found;
 
+      // AFS-568: a client may go away while its push waits for its turn: git would then wait for
+      // the rest of the request, and everybody else for git.
+      let gone = reply.raw.destroyed;
+      let onGone = () => {};
+      reply.raw.once('close', () => {
+        gone = true;
+        onGone();
+      });
+
       const serve = async () => {
+        if (gone) return;
         const before = push ? await git.refs(project.id) : undefined;
-        const auth =
-          push && project.gitUrl ? await sync.auth(project).catch(() => undefined) : undefined;
-        const child = git.serve(project.id, toGit(service), {
-          protocol: push ? undefined : protocolOf(request),
-          protectedRef: project.gitRef,
-          upstream: project.gitUrl,
-          auth,
-        });
+        let auth: GitAuth | undefined;
+        let target: Awaited<ReturnType<typeof git.pushTarget>> = { upstream: project.gitUrl };
+        if (push && project.gitUrl)
+          try {
+            auth = await sync.auth(project);
+            target = await git.pushTarget(project.gitUrl, auth);
+          } catch (e) {
+            if (!(e instanceof GitError)) throw e;
+            target = { upstream: project.gitUrl, refused: e.message };
+          }
+        if (gone) return;
+        const guard = push ? git.pushGuard() : undefined;
+        const start = () =>
+          git.serve(project.id, toGit(service), {
+            protocol: push ? undefined : protocolOf(request),
+            protectedRef: project.gitRef,
+            ...target,
+            auth,
+            ...(guard ? { ask: guard.dir } : {}),
+          });
+        let child: ReturnType<typeof start>;
+        try {
+          child = start();
+        } catch (e) {
+          guard?.end();
+          throw e;
+        }
         // The answer ends only when the server's own bookkeeping is done: a client that reads
         // the project right after its push sees the pushed commit.
         const out = new PassThrough();
         child.stdout.pipe(out, { end: false });
+        let ending: Promise<void> | undefined;
         const stop = () => {
-          if (child.exitCode === null) child.kill();
+          guard?.refuse();
+          ending ??= endGit(child, true);
         };
         const timer = setTimeout(stop, RPC_TIMEOUT_MS);
-        reply.raw.on('close', stop);
+        onGone = stop;
         let said = '';
         child.stderr.on('data', (chunk: Buffer) => {
           if (said.length < 4000) said += chunk.toString('utf8');
@@ -182,7 +245,10 @@ export function registerGit(app: FastifyInstance, deps: ProjectDeps): void {
           child.on('error', () => resolve(null));
           child.on('close', resolve);
         });
+        // Before anybody hears that it failed, and before the next one has its turn.
+        await ending;
         clearTimeout(timer);
+        guard?.end();
         try {
           if (code !== 0)
             request.log.warn(
@@ -196,7 +262,17 @@ export function registerGit(app: FastifyInstance, deps: ProjectDeps): void {
             if (before.get(ref) !== after.get(ref))
               pushed.push({ ref, from: before.get(ref), to: after.get(ref) });
           if (!pushed.length) return;
-          await recordPushes(db, project.id, user, pushed);
+          // For a project with a source this asks the source again: it is the truth.
+          if (!(await sync.pushed(project, pushed, user)) && !project.gitUrl) {
+            // AFS-568: the work went in the moment between the hook's question and the branch.
+            request.log.error(
+              { by: user.login, project: project.key },
+              'A push came as another server took the work of the database: it is in the repository of this server only',
+            );
+            // The answer is cut off: a push that is missing there does not end as a success.
+            out.destroy(new Error('Another server has the work of the database'));
+            return;
+          }
           await recordAudit(db, {
             actor: { id: user.id, login: user.login },
             ...(user.token ? { token: user.token.id } : {}),
@@ -227,8 +303,6 @@ export function registerGit(app: FastifyInstance, deps: ProjectDeps): void {
             },
             'Push',
           );
-          // For a project with a source this asks the source again: it is the truth.
-          await sync.refresh(project.id);
         } catch (e) {
           request.log.error({ err: e, project: project.key }, 'Recording a push failed');
         } finally {
@@ -240,6 +314,14 @@ export function registerGit(app: FastifyInstance, deps: ProjectDeps): void {
       return reply;
     };
 
-  app.post<{ Params: Params }>('/git/:workspace/:repo/git-upload-pack', rpc('git-upload-pack'));
-  app.post<{ Params: Params }>('/git/:workspace/:repo/git-receive-pack', rpc('git-receive-pack'));
+  app.post<{ Params: Params }>(
+    '/git/:workspace/:repo/git-upload-pack',
+    { errorHandler },
+    rpc('git-upload-pack'),
+  );
+  app.post<{ Params: Params }>(
+    '/git/:workspace/:repo/git-receive-pack',
+    { errorHandler },
+    rpc('git-receive-pack'),
+  );
 }

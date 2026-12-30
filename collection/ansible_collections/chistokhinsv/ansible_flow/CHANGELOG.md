@@ -26,6 +26,15 @@ the server's own version there.
   its operation in `operation`, not `config`.
 - `schedule` returns the schedule's operation in `operation`.
 
+### Fixed
+
+- `run`, `run_relaunch` and `run_cancel` with `wait: true` keep asking until `wait_timeout` when the server is away
+  for a while (it restarts, say), and no longer fail after a few seconds while the run goes on. A refusal still ends
+  the wait at once. When no answer comes at all, the task fails, names the run, and says that its result is not known
+  (`state: unknown`).
+- A start whose answer was lost is sent again for as long as the task waits, and never starts a second run. When it
+  gives up, it says that a run may have been started.
+
 ## 1.3.1
 
 No changes: released with Ansible Flow Server 1.3.1.

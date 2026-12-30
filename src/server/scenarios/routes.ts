@@ -8,7 +8,7 @@ import { signedIn } from '../auth/guards';
 import type { Schema } from '../db/schema';
 import { fullCommit } from '../launch/configs';
 import { FLOW_FILE } from '../projects/flows';
-import { type Git, GitError } from '../projects/git';
+import { type Git, GitError, unlessClosed } from '../projects/git';
 import { scenariosOf } from '../projects/historyRoutes';
 import { getProject, type Project } from '../projects/store';
 import { CHECKED_BEFORE, type ScenarioChecks, ScenarioError, verdictWords } from './checks';
@@ -46,7 +46,7 @@ export function registerScenarios(app: FastifyInstance, deps: ScenarioRouteDeps)
     }
     const ref = branch ?? project.gitRef;
     if (!branch && project.commit) return { commit: project.commit, ref };
-    const tip = await git.resolve(project.id, ref).catch(() => undefined);
+    const tip = await git.resolve(project.id, ref).catch(unlessClosed(undefined));
     return tip
       ? { commit: tip, ref }
       : { status: 404, message: `The project has no branch ${ref}` };

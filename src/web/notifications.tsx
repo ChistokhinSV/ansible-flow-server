@@ -3,6 +3,8 @@
 // mail server, the key webhooks are signed with) and a test message. The log comes first: it is
 // what is looked at day to day; the settings are made once (AFS-88).
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { deliveryCursor, smtpAddress } from '../server/notify/types';
+import { AGAIN_HINT, sameServer } from '../server/secrets/sameServer';
 import { api, type Delivery, type NotifySettings, type SmtpSecurity } from './api';
 import { ask } from './confirm';
 import { Link } from './router';
@@ -25,7 +27,9 @@ const EVENT_LABEL: Record<string, string> = {
   'approval.decided': 'approval decided',
   'run.ended': 'run ended',
   'run.out-of-contact': 'run out of contact',
-  'schedule.refused': 'schedule refused',
+  'schedule.refused': 'schedule did not run',
+  'link.refused': 'signed link did not run',
+  'project.commits-lost': 'commits gone from the source',
   'certificate.expiring': 'certificate',
   'stream.failing': 'event stream failing',
   'worker.offline': 'worker offline',
@@ -51,6 +55,14 @@ function SmtpForm({
   const [password, setPassword] = useState('');
   const [from, setFrom] = useState(smtp?.from ?? '');
   const securityId = useId();
+  // AFS-574: the password was given for one mail server: another asks for it again.
+  const moved =
+    !!smtp?.hasPassword &&
+    !sameServer(
+      smtpAddress(smtp),
+      smtpAddress({ host, security, port: port.trim() ? Number(port) : undefined }),
+    );
+  const kept = smtp?.hasPassword ? 'Kept. Type a new one to replace it.' : undefined;
   return (
     <Form
       more={more}
@@ -92,11 +104,12 @@ function SmtpForm({
       <Field label="User" value={user} onChange={(e) => setUser(e.target.value)} />
       <Field
         label="Password"
+        name="password"
         type="password"
         autoComplete="new-password"
         value={password}
         onChange={(e) => setPassword(e.target.value)}
-        hint={smtp?.hasPassword ? 'Kept. Type a new one to replace it.' : undefined}
+        hint={moved && user.trim() ? AGAIN_HINT : moved ? undefined : kept}
       />
       <Field
         label="Sender"
@@ -258,6 +271,21 @@ function DeliveryLog({
     setOlder([]);
     setMore(true);
   }, [status]);
+  // The newest page is read again on a timer: what new messages push off its end stays shown, once
+  // older ones are. It would be on neither page.
+  const shown = useRef<Delivery[]>([]);
+  useEffect(() => {
+    const before = shown.current;
+    shown.current = newest ?? [];
+    setOlder((kept) =>
+      kept.length
+        ? [
+            ...before.filter((b) => ![...(newest ?? []), ...kept].some((n) => n.id === b.id)),
+            ...kept,
+          ]
+        : kept,
+    );
+  }, [newest]);
   const list = newest && [...newest, ...older.filter((o) => !newest.some((n) => n.id === o.id))];
   const last = list?.at(-1);
   // AFS-485: Show older goes with the last page: the focus stays on the line it was in.
@@ -267,7 +295,10 @@ function DeliveryLog({
     if (!last) return;
     setOlderError(undefined);
     try {
-      const page = await api.deliveries({ ...(status ? { status } : {}), before: last.createdAt });
+      const page = await api.deliveries({
+        ...(status ? { status } : {}),
+        before: deliveryCursor(last),
+      });
       setOlder([...older, ...page]);
       setMore(page.length >= LOG_PAGE);
     } catch (e) {
@@ -279,9 +310,9 @@ function DeliveryLog({
       <h2 id="log" className="sr-only">
         Delivery log
       </h2>
-      <div className="filters">
-        <label className="inline" htmlFor={statusId}>
-          Status{' '}
+      <div className="filter-grid">
+        <label htmlFor={statusId}>
+          Status
           <select id={statusId} value={status} onChange={(e) => onStatus(e.target.value)}>
             <option value="">all</option>
             <option value="pending">being tried</option>
@@ -322,15 +353,23 @@ function DeliveryLog({
                     {d.recipient}
                     {/* AFS-144: a test is sent to an address, not a person: said once. */}
                     <div className="muted">
-                      {d.target === d.recipient ? d.channel : `${d.channel}: ${d.target}`}
+                      {!d.target
+                        ? ''
+                        : d.target === d.recipient
+                          ? d.channel
+                          : `${d.channel}: ${d.target}`}
                     </div>
+                    {/* AFS-572: told in place of others: why. */}
+                    {d.why && <div className="muted">{d.why}</div>}
                   </td>
                   <td>
                     <span className={`badge ${TONE[d.status] ?? ''}`}>
                       {d.status === 'pending'
                         ? 'being tried'
                         : d.status === 'failed'
-                          ? 'given up'
+                          ? d.target
+                            ? 'given up'
+                            : 'told to nobody'
                           : 'sent'}
                     </span>
                     {d.attempts > 1 && <div className="muted">{d.attempts} tries</div>}
@@ -342,7 +381,7 @@ function DeliveryLog({
                         Next try <Time at={d.nextAt} />
                       </div>
                     )}
-                    {d.status === 'failed' && (
+                    {d.status === 'failed' && d.target && (
                       <div>
                         <button
                           type="button"

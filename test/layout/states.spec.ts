@@ -94,3 +94,31 @@ test("a trusted summary's styles stay in its box", async ({ page }) => {
   });
   expect(found).toEqual({ out: [], classes: 0 });
 });
+
+test('a double tap on Approve… or Reject… at 390 x 844 decides nothing (AFS-575)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const sent: string[] = [];
+  await page.route(/\/api\/v2\/runs\/[^/]+\/approvals\/[^/]+$/, (route) => {
+    sent.push(route.request().postData() ?? '');
+    return route.fulfill({ status: 409, json: { error: 'conflict', message: 'Not in this test' } });
+  });
+  await page.goto(`${stack.base}/approvals`);
+  const card = page.locator('.decision').first();
+  await card.getByLabel(/^Comment/).fill('No NOC slot', { timeout: 45_000 });
+  for (const name of [/^Approve…/, /^Reject…/]) {
+    await card.getByRole('button', { name }).dblclick();
+    const dialog = page.getByRole('dialog');
+    // The whole question is on the screen, with the run it is about, and still asks.
+    await expect(dialog).toContainText(/ of .+ #\d+/);
+    await expect(dialog).toBeInViewport({ ratio: 1 });
+    await expect(dialog.getByRole('button', { name: 'Keep waiting' })).toBeFocused();
+    expect(sent).toEqual([]);
+    await dialog.getByRole('button', { name: 'Keep waiting' }).click();
+    await expect(dialog).toBeHidden();
+  }
+  await card.getByRole('button', { name: /^Approve…/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Approve' }).click();
+  await expect.poll(() => sent.length).toBe(1);
+});

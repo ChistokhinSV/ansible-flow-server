@@ -12,7 +12,7 @@ import type { Config } from '../../src/server/config';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
 import { createLogger } from '../../src/server/log';
-import { Git } from '../../src/server/projects/git';
+import { Git, GitError } from '../../src/server/projects/git';
 import {
   createProject,
   createWorkspace,
@@ -78,6 +78,29 @@ for (const [name, config] of databases) {
       expect((await listWorkspaces(db()))[0]?.projects).toBe(1);
       await expect(deleteWorkspace(db(), net.id)).rejects.toMatchObject({ code: 'not_empty' });
       await deleteProject(db(), (await listProjects(db(), net.id))[0]?.id ?? '');
+      // AFS-566: a credential left behind is named, not a "could not do this".
+      const at = new Date().toISOString();
+      await db()
+        .insertInto('credential')
+        .values({
+          id: 'c1',
+          workspace_id: net.id,
+          name: 'netops-ssh',
+          kind: 'login',
+          fields_json: '{}',
+          has_json: '[]',
+          refs_json: null,
+          description: null,
+          secret_enc: 'x',
+          created_at: at,
+          updated_at: at,
+        })
+        .execute();
+      await expect(deleteWorkspace(db(), net.id)).rejects.toMatchObject({
+        code: 'not_empty',
+        message: 'The workspace still has credentials: netops-ssh. Delete them first',
+      });
+      await db().deleteFrom('credential').where('id', '=', 'c1').execute();
       await deleteWorkspace(db(), net.id);
       expect(await listWorkspaces(db())).toEqual([]);
       await expect(deleteWorkspace(db(), net.id)).rejects.toMatchObject({ code: 'not_found' });
@@ -334,6 +357,94 @@ describe('bringing a project up to date', () => {
     expect(await sync.tick(new Date(Date.now() + 61_000))).toBe(1);
     expect((await getProject(database.db, due.id))?.commit).toBe(commit);
   });
+
+  // R5T7: one git host that did not answer held the regular look of all projects for two minutes.
+  it('a source that does not answer holds back neither the others nor their next look', async () => {
+    const silent = await project({ pollSeconds: 60 });
+    const well = await createProject(
+      database.db,
+      silent.workspace,
+      { key: 'well', name: 'Well', gitUrl: repo.dir, pollSeconds: 60 },
+      true,
+    );
+    const fetch = git.fetch.bind(git);
+    let go = () => {};
+    const held = new Promise<void>((r) => {
+      go = r;
+    });
+    git.fetch = async (id, ...rest) => {
+      if (id === silent.id) await held;
+      await fetch(id, ...rest);
+    };
+    const first = sync.tick();
+    const at = async () => (await getProject(database.db, well.id))?.commit;
+    await expect.poll(at, { timeout: 10_000 }).toBeTruthy();
+    const commit = repo.commit({ 'README.md': 'new\n' });
+    // Its first look may still be ending.
+    await expect.poll(() => sync.tick(new Date(Date.now() + 61_000))).toBe(1);
+    expect(await at()).toBe(commit);
+    expect((await getProject(database.db, silent.id))?.sync.state).toBe('never');
+    go();
+    expect(await first).toBe(2);
+    expect((await getProject(database.db, silent.id))?.commit).toBe(commit);
+  });
+
+  // AFS-568: at most 8 looks were begun each 15 seconds, so many projects waited for minutes.
+  it('looks at all that are due in one round, 8 at once, and silent ones keep one place each', async () => {
+    const first = await project({ pollSeconds: 60 });
+    const more = (key: string) =>
+      createProject(
+        database.db,
+        first.workspace,
+        { key, name: key, gitUrl: repo.dir, pollSeconds: 60 },
+        true,
+      );
+    const all = [first];
+    for (let i = 0; i < 29; i++) all.push(await more(`well${i}`));
+    const silent = new Set(all.slice(0, 10).map((p) => p.id));
+    let answers = false;
+    let release = () => {};
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    const asked: string[] = [];
+    let now = 0;
+    let most = 0;
+    let eight = () => {};
+    const together = new Promise<void>((r) => {
+      eight = r;
+    });
+    const fetch = git.fetch.bind(git);
+    git.fetch = async (id, ...rest) => {
+      asked.push(id);
+      most = Math.max(most, ++now);
+      try {
+        // The first ones wait for each other, so that they are at work at one time.
+        if (now === 8) eight();
+        await together;
+        await new Promise((r) => setTimeout(r, 5));
+        if (!answers && silent.has(id)) throw new GitError('Git did not finish in 120 seconds');
+        if (answers && silent.has(id)) await held;
+        await fetch(id, ...rest);
+      } finally {
+        now--;
+      }
+    };
+    expect(await sync.tick()).toBe(30);
+    expect(new Set(asked).size).toBe(30);
+    expect(most).toBe(8);
+    // Ten silent ones, asked for longest ago: the others still have their look in this round.
+    answers = true;
+    asked.length = 0;
+    const round = sync.tick(new Date(Date.now() + 61_000));
+    await expect
+      .poll(() => asked.filter((id) => !silent.has(id)).length, { timeout: 40_000 })
+      .toBe(20);
+    expect(asked.filter((id) => silent.has(id)).length).toBe(4);
+    release();
+    expect(await round).toBe(30);
+    expect(new Set(asked).size).toBe(30);
+  }, 60_000);
 
   it("a deleted project's mirror is removed", async () => {
     const made = await project();

@@ -1,6 +1,7 @@
 // LDAP and Active Directory directories on the Sign-in page (AFS-31): administrators add one from
 // a preset (Active Directory, OpenLDAP), map its groups to server groups or administrator, test
 // it (with a login: what is found for it), and sync its people now.
+
 import { useState } from 'react';
 import {
   type Directory,
@@ -9,10 +10,13 @@ import {
   PRESETS,
 } from '../server/auth/ldap/types';
 import type { Group } from '../server/auth/users';
+import { AGAIN_HINT, sameServer } from '../server/secrets/sameServer';
 import { api } from './api';
+import { useChangedSince, wasOf } from './changedSince';
 import { ask } from './confirm';
 import { followKey } from './flowFiles';
-import { MappingRows } from './signin';
+import { closeForm } from './router';
+import { MappingRows, mappingWords } from './signin';
 import { Field, Form, Labelled, Loading, messageOf, Time, useLoad, useOpenerLanding } from './ui';
 
 type Draft = DirectoryInput & { id?: string; replacePassword: boolean };
@@ -61,6 +65,27 @@ const draftOf = (d: Directory): Draft => ({
   replacePassword: !d.hasBindPassword,
 });
 
+const DIRECTORY_LABELS: Record<string, string> = {
+  key: 'Key',
+  name: 'Name',
+  url: 'Address',
+  startTls: 'StartTLS',
+  bindDn: 'Service account',
+  userBase: 'People under',
+  userFilter: 'Person filter',
+  idAttr: 'Id attribute',
+  loginAttr: 'Login attribute',
+  nameAttr: 'Name attribute',
+  emailAttr: 'Email attribute',
+  groupMode: 'How groups are found',
+  groupBase: 'Groups under',
+  groupFilter: 'Group filter',
+  adDisabled: 'Accounts disabled in Active Directory',
+  syncMinutes: 'Sync every (minutes)',
+  enabled: 'Enabled',
+  mappings: 'Groups and administrators',
+};
+
 function DirectoryForm({
   draft,
   groups,
@@ -74,6 +99,31 @@ function DirectoryForm({
 }) {
   const [d, setD] = useState(draft);
   const set = (change: Partial<Draft>) => setD((x) => ({ ...x, ...change }));
+  // AFS-574: the password was given for one server: another asks for it again. Left empty, the server
+  // says so; only "Replace it" with nothing typed takes the password away.
+  const moved = !!draft.id && !draft.replacePassword && !sameServer(draft.url, d.url);
+  const body = (): Partial<DirectoryInput> => {
+    const { id: _id, replacePassword, bindPassword, ...rest } = d;
+    return {
+      ...rest,
+      bindDn: d.bindDn || null,
+      groupBase: d.groupMode === 'search' ? d.groupBase || null : null,
+      groupFilter: d.groupMode === 'search' ? d.groupFilter || null : null,
+      mappings: d.mappings?.filter((m) => m.value.trim()),
+      ...(replacePassword || (moved && bindPassword) ? { bindPassword: bindPassword || null } : {}),
+    };
+  };
+  const [opened] = useState(() => ({ ...body(), bindPassword: null }));
+  const changed = useChangedSince({
+    body,
+    opened,
+    was: wasOf(draft, Object.keys(DIRECTORY_LABELS)),
+    send: (b) => api.changeDirectory(d.id as string, b),
+    done: onDone,
+    drop: onDone,
+    labels: DIRECTORY_LABELS,
+    words: (field, value) => (field === 'mappings' ? mappingWords(value, groups) : undefined),
+  });
   // AFS-305: what only Active Directory has (disabled accounts, nested groups in a search) is
   // offered for it only: an OpenLDAP directory showed AD's option and hint.
   const [ad, setAd] = useState(() => isActiveDirectory(draft));
@@ -109,17 +159,8 @@ function DirectoryForm({
         submit={d.id ? 'Save' : 'Add'}
         onCancel={onCancel}
         onSubmit={async () => {
-          const { id, replacePassword, bindPassword, ...rest } = d;
-          const input: Partial<DirectoryInput> = {
-            ...rest,
-            bindDn: d.bindDn || null,
-            groupBase: d.groupMode === 'search' ? d.groupBase || null : null,
-            groupFilter: d.groupMode === 'search' ? d.groupFilter || null : null,
-            mappings: d.mappings?.filter((m) => m.value.trim()),
-            ...(replacePassword ? { bindPassword: bindPassword || null } : {}),
-          };
-          if (id) await api.changeDirectory(id, input);
-          else await api.addDirectory(input as DirectoryInput);
+          if (d.id) return changed.save();
+          await api.addDirectory(body() as DirectoryInput);
           onDone();
         }}
       >
@@ -164,7 +205,7 @@ function DirectoryForm({
           pattern="[a-z0-9][a-z0-9\-]{0,39}"
         />
         {text('Address', 'url', 'ldaps://dc1.example.net:636; ldap:// only with StartTLS')}
-        <label className="check">
+        <label className="choice">
           <input
             type="checkbox"
             checked={!!d.startTls}
@@ -178,14 +219,15 @@ function DirectoryForm({
           'The account that searches; empty: an anonymous search',
           false,
         )}
-        {d.replacePassword ? (
+        {d.replacePassword || moved ? (
           <Field
             label="Service account password"
+            name="bindPassword"
             type="password"
             autoComplete="off"
             value={d.bindPassword ?? ''}
             onChange={(e) => set({ bindPassword: e.target.value })}
-            hint="Kept sealed and never shown again"
+            hint={moved ? AGAIN_HINT : 'Kept sealed and never shown again'}
           />
         ) : (
           <p>
@@ -230,7 +272,7 @@ function DirectoryForm({
           </>
         )}
         {(ad || d.adDisabled) && (
-          <label className="check">
+          <label className="choice">
             <input
               type="checkbox"
               checked={!!d.adDisabled}
@@ -248,7 +290,7 @@ function DirectoryForm({
           onChange={(e) => set({ syncMinutes: Number(e.target.value) })}
           hint="Names, groups and administrator follow the directory; those it no longer has are disabled, signed in or not. 0: only at sign-in"
         />
-        <label className="check">
+        <label className="choice">
           <input
             type="checkbox"
             checked={!!d.enabled}
@@ -269,6 +311,7 @@ function DirectoryForm({
             </>
           }
         />
+        {changed.notice}
       </Form>
     </section>
   );
@@ -347,7 +390,12 @@ export function DirectoriesSection({ groups }: { groups: Group[] }) {
       <div className="section-head">
         <h2 id="directories">Directories (LDAP, Active Directory)</h2>
         {!editing && (
-          <button type="button" data-opens="new" onClick={() => setEditing({ ...EMPTY })}>
+          <button
+            type="button"
+            className="primary"
+            data-opens="new"
+            onClick={() => setEditing({ ...EMPTY })}
+          >
             Add a directory
           </button>
         )}
@@ -360,6 +408,7 @@ export function DirectoriesSection({ groups }: { groups: Group[] }) {
       )}
       {editing && (
         <DirectoryForm
+          key={editing.id ?? 'new'}
           draft={editing}
           groups={groups}
           onCancel={() => {
@@ -377,9 +426,58 @@ export function DirectoriesSection({ groups }: { groups: Group[] }) {
       {list.data?.length === 0 && <p className="muted">None yet.</p>}
       {list.data?.map((d) => (
         <article key={d.id} className="provider" aria-label={d.name}>
-          <h3>
-            {d.name} {!d.enabled && <span className="tag">off</span>}
-          </h3>
+          <div className="section-head">
+            <h3>
+              {d.name} {!d.enabled && <span className="tag">off</span>}
+            </h3>
+            <div className="actions">
+              <button
+                type="button"
+                data-opens={d.id}
+                aria-label={`Change ${d.name}`}
+                onClick={() => {
+                  if (editing?.id !== d.id) closeForm(editing, () => setEditing(draftOf(d)));
+                }}
+              >
+                Change
+              </button>
+              <button
+                type="button"
+                aria-label={`Sync ${d.name} now`}
+                onClick={async () => {
+                  setNote((n) => ({ ...n, [d.id]: 'Syncing…' }));
+                  const r = await api.syncDirectory(d.id).catch((e) => ({ message: messageOf(e) }));
+                  setNote((n) => ({ ...n, [d.id]: r.message }));
+                  list.reload();
+                }}
+              >
+                Sync now
+              </button>
+              <button
+                type="button"
+                className="danger"
+                onClick={async () => {
+                  if (
+                    !(await ask(
+                      `Remove ${d.name}? Its people stay; the groups, rights and disabling it gave go.`,
+                      { yes: 'Remove', danger: true },
+                    ))
+                  )
+                    return;
+                  try {
+                    await api.deleteDirectory(d.id);
+                    list.reload();
+                    landing.back();
+                  } catch (e) {
+                    setError(messageOf(e));
+                  }
+                }}
+                aria-label={`Remove ${d.name}`}
+              >
+                Remove
+              </button>
+            </div>
+          </div>
           <dl className="facts">
             <dt>Address</dt>
             <dd>
@@ -412,51 +510,6 @@ export function DirectoriesSection({ groups }: { groups: Group[] }) {
           </dl>
           <TestBox id={d.id} />
           {note[d.id] && <p aria-live="polite">{note[d.id]}</p>}
-          <div className="actions">
-            <button
-              type="button"
-              data-opens={d.id}
-              aria-label={`Change ${d.name}`}
-              onClick={() => setEditing(draftOf(d))}
-            >
-              Change
-            </button>
-            <button
-              type="button"
-              aria-label={`Sync ${d.name} now`}
-              onClick={async () => {
-                setNote((n) => ({ ...n, [d.id]: 'Syncing…' }));
-                const r = await api.syncDirectory(d.id).catch((e) => ({ message: messageOf(e) }));
-                setNote((n) => ({ ...n, [d.id]: r.message }));
-                list.reload();
-              }}
-            >
-              Sync now
-            </button>
-            <button
-              type="button"
-              className="danger"
-              onClick={async () => {
-                if (
-                  !(await ask(
-                    `Remove ${d.name}? Its people stay; the groups, rights and disabling it gave go.`,
-                    { yes: 'Remove', danger: true },
-                  ))
-                )
-                  return;
-                try {
-                  await api.deleteDirectory(d.id);
-                  list.reload();
-                  landing.back();
-                } catch (e) {
-                  setError(messageOf(e));
-                }
-              }}
-              aria-label={`Remove ${d.name}`}
-            >
-              Remove
-            </button>
-          </div>
         </article>
       ))}
     </section>

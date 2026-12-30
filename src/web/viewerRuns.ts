@@ -1,6 +1,14 @@
 // The flow's runs as the designer's Run panel gets them on a page of the server (viewer.ts).
+import { diffFlows } from '@ansible-flow/core/flow/semanticDiff';
+import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import type { PastRun } from '@ansible-flow/core/run/pastRuns';
-import type { FailureFilters, PausePoint, PointSpec, RunStep } from '@ansible-flow/core/run/step';
+import type {
+  FailureFilters,
+  PausePoint,
+  PointSpec,
+  RunStep,
+  StepCommand,
+} from '@ansible-flow/core/run/step';
 
 /** A run as the designer's run list shows it. */
 export interface RunRecord {
@@ -11,6 +19,8 @@ export interface RunRecord {
   createdAt: string;
   startedAt?: string;
   commit?: string;
+  /** The branch it was launched on; absent: the project's. */
+  ref?: string;
   operation?: { id: string; name: string };
   flow: { version: number };
   /** AFS-189: the inputs it was given, as anyone may see them (a secret one as ***). */
@@ -37,6 +47,63 @@ export function runToShow(
 ): RunRecord | undefined {
   return (me && runs.find((r) => r.requestedBy?.login === me && going(r.state))) || runs[0];
 }
+
+/** What of a step a run does not depend on. */
+const ONLY_SAID = new Set(['title', 'description']);
+/**
+ * AFS-575: whether two versions of a flow have the same steps, wired the same: only then does a run
+ * of one say anything of the other. Notes, places and titles may differ.
+ */
+export function sameSteps(a: FlowDocument, b: FlowDocument): boolean {
+  const { nodes, wires } = diffFlows(a, b);
+  return (
+    wires.length === 0 &&
+    nodes.every((n) => n.kind === 'changed' && n.fields.every((f) => ONLY_SAID.has(f.field)))
+  );
+}
+
+/**
+ * AFS-575: whether a run may be drawn on the flow shown: it ran these very steps. undefined: the
+ * flow it ran cannot be read, so it is not known. `docAt` reads the flow at a commit.
+ */
+export function runFits(docAt: (commit: string) => Promise<FlowDocument | undefined>) {
+  // Asked once for a commit, so the run's views stay in order; again when it could not be read.
+  const read = new Map<string, Promise<FlowDocument | undefined>>();
+  return async (
+    run: Pick<RunRecord, 'commit'> | undefined,
+    here: { commit: string; doc: FlowDocument },
+  ): Promise<boolean | undefined> => {
+    if (!run?.commit) return undefined;
+    if (run.commit === here.commit) return true;
+    const { commit } = run;
+    const asked = read.get(commit) ?? docAt(commit).catch(() => undefined);
+    read.set(commit, asked);
+    const doc = await asked;
+    if (!doc) {
+      read.delete(commit);
+      return undefined;
+    }
+    return sameSteps(doc, here.doc);
+  };
+}
+
+/** "branch lab, commit 9111590ab3d4": which flow a run ran. */
+export const placeOf = (run: Pick<RunRecord, 'ref' | 'commit'>): string =>
+  [run.ref ? `branch ${run.ref}` : '', run.commit ? `commit ${run.commit.slice(0, 12)}` : '']
+    .filter(Boolean)
+    .join(', ');
+
+/** Why a run is not drawn on the flow shown. */
+export const notDrawnWords = (
+  run: Pick<RunRecord, 'number' | 'ref' | 'commit'> | undefined,
+  known: boolean,
+): string => {
+  const which = run?.number ? `Run #${run.number}` : 'The run';
+  const place = run ? placeOf(run) : '';
+  return known
+    ? `${which} is not drawn here: it ran another version of this flow (${place}), whose steps are not the ones shown.`
+    : `${which} is not drawn here: the flow it ran${place ? ` (${place})` : ''} could not be read, so it is not known whether its steps are the ones shown.`;
+};
 
 /**
  * AFS-293: a step-by-step run's pause points are the run's while it goes. A page that watches a
@@ -113,6 +180,8 @@ export const pastRunOf = (run: RunRecord): PastRun =>
     hosts: run.hosts?.total ?? 0,
     failed: run.hosts?.failed ?? 0,
     flowVersion: run.flow.version,
+    // AFS-575: which flow it ran (a designer after 2.0.0-rc.10 says it in the list).
+    ...(placeOf(run) ? { place: placeOf(run) } : {}),
     ...(going(run.state) ? { running: true } : {}),
     // AFS-147: how one that did not finish ended, in the list's word (a designer after 1.0.1-rc.7).
     ...(run.state === 'failed' && run.decidedAgainst
@@ -138,6 +207,8 @@ export const runnerOf = (run: RunRecord) => ({
     // The canvas's key (the designer names it `config`); the server's reply says `operation`.
     config: run.operation?.name ?? '',
   },
+  // AFS-575: which flow it ran, on the panel's line "Where".
+  ...(placeOf(run) ? { environment: placeOf(run) } : {}),
   // AFS-189: "In this run" on a flow input a step reads directly (a designer after 1.0.2-rc.3
   // reads it; an older one ignores it).
   ...(run.inputs ? { flowInputs: run.inputs } : {}),
@@ -247,4 +318,19 @@ export function stepTitle(doc: unknown, id: string | undefined): string | undefi
     return undefined;
   };
   return find((doc as { nodes?: Node[] } | undefined)?.nodes);
+}
+
+/**
+ * What a page sends for a command to a step-by-step or debug run. Step, Continue and Retry name
+ * the pause on screen (`pause`), so the server refuses them once the run waits elsewhere; with
+ * none known there is nothing to answer yet. Stop and Pause are for the run, wherever it is.
+ */
+export function stepAsk(
+  command: StepCommand,
+  pause: string | undefined,
+): { command: StepCommand; pause?: string } | { error: string } {
+  if (command === 'stop' || command === 'pause') return { command };
+  return pause
+    ? { command, pause }
+    : { error: 'Where the run waits is not read yet: try again in a moment' };
 }

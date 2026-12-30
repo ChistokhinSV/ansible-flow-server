@@ -37,6 +37,8 @@ export const FEATURES = [
   'library-save',
   // AFS-435 (ADR-0044 §4): an `Idempotency-Key` on a run start: a resend never starts a second run.
   'idempotency-keys',
+  // POST /api/v1/runs/:id/step takes `pause`, the pause a Step, Continue or Retry is meant for.
+  'step-pause',
 ] as const;
 
 export interface ServerMeta {

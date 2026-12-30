@@ -72,6 +72,7 @@ const ITEMS = [
     verbs: ['open', 'step', 'continue'],
     run: { id: 'r5', number: 5, flow, mode: 'check' },
     pause: {
+      id: 'p-1',
       before: 'Push baseline',
       stopsAt: new Date(now.getTime() + 59 * 60_000).toISOString(),
     },
@@ -167,6 +168,20 @@ afterEach(() => {
 });
 
 describe('home, the inbox', () => {
+  it('one not decided in time is not said to be rejected (AFS-575)', async () => {
+    routes = {
+      ...PROJECTS,
+      'GET /session': () => ({ body: dana }),
+      'GET /runs?limit=100': () => ({ body: [run(1, 'failed')] }),
+      'GET /approvals': () => ({ body: [] }),
+      'GET /inbox': () => ({ body: inbox([], { today: day({ runs: 1, real: 1, rejected: 1 }) }) }),
+    };
+    render(<App />);
+    expect(
+      (await screen.findByRole('link', { name: '1 not approved' })).getAttribute('href'),
+    ).toContain('rejected');
+  });
+
   it('greets, says the day in a sentence and four numbers, and lists what needs you with what you may do', async () => {
     const stepped: unknown[] = [];
     routes = {
@@ -253,7 +268,7 @@ describe('home, the inbox', () => {
     const stepButton = within(paused).getByRole('button', { name: /^Step:/ });
     stepButton.focus();
     fireEvent.click(stepButton);
-    await vi.waitFor(() => expect(stepped).toEqual([{ command: 'step' }]));
+    await vi.waitFor(() => expect(stepped).toEqual([{ command: 'step', pause: 'p-1' }]));
     // AFS-356 (R1E1-2): the run takes a moment to move on: the row says it was asked, and the
     // button keeps the keyboard's focus.
     expect(stepButton.textContent).toBe('Stepping…');
@@ -419,6 +434,93 @@ describe('home, the inbox', () => {
     }
   });
 
+  it('AFD-559: Step answers the pause the row shows; refused at another, the row is read again', async () => {
+    const item = ITEMS.find((i) => i.kind === 'paused') as (typeof ITEMS)[number];
+    let shown: object[] = [item];
+    const stepped: unknown[] = [];
+    routes = {
+      ...PROJECTS,
+      'GET /session': () => ({ body: dana }),
+      'GET /runs?limit=100': () => ({ body: [] }),
+      'GET /approvals': () => ({ body: [] }),
+      'GET /inbox': () => ({ body: inbox(shown) }),
+      'POST /runs/r5/step': (body) => {
+        stepped.push(body);
+        shown = [{ ...item, pause: { before: 'Reload the firewall', id: 'p-2' } }];
+        return {
+          status: 409,
+          body: {
+            error: 'conflict',
+            message: 'Nothing was sent: the run waits at another pause now',
+          },
+        };
+      },
+    };
+    render(<App />);
+    const go = await screen.findByRole('button', { name: /^Step:/ });
+    go.focus();
+    fireEvent.click(go);
+    expect((await screen.findByText(/another pause now/)).getAttribute('role')).toBe('alert');
+    expect(stepped).toEqual([{ command: 'step', pause: 'p-1' }]);
+    await screen.findByText(/Reload the firewall/);
+    // A row that cannot name its pause offers its page only.
+    cleanup();
+    shown = [{ ...item, pause: { before: 'Push baseline' } }];
+    render(<App />);
+    await screen.findByText(/Push baseline/);
+    expect(screen.queryByRole('button', { name: /^(Step|Continue):/ })).toBeNull();
+  });
+
+  it('AFS-572: a schedule and a signed link that launched nothing say why, and open their page', async () => {
+    const place = { workspace: lab, project: { id: 'p2', key: 'core', name: 'Core' } };
+    const of = (by: 'schedule' | 'link', name: string, times: number) => ({
+      kind: 'not-launched',
+      id: `${name}.1`,
+      ...place,
+      title: `${name} did not run`,
+      since: minutesAgo(180),
+      verbs: ['open'],
+      notLaunched: {
+        by,
+        id: name,
+        name,
+        operation: { id: 'op1', name: 'Nightly backup' },
+        why: 'The flow has 1 error',
+        times,
+      },
+    });
+    routes = {
+      ...PROJECTS,
+      'GET /session': () => ({ body: dana }),
+      'GET /runs?limit=100': () => ({ body: [] }),
+      'GET /approvals': () => ({ body: [] }),
+      'GET /inbox': () => ({
+        body: inbox([of('schedule', 'At three', 4), of('link', 'Zabbix', 1)]),
+      }),
+    };
+    render(<App />);
+    const row = async (name: string) =>
+      (await screen.findByRole('link', { name: `Open: ${name} did not run` })).closest(
+        'li',
+      ) as HTMLElement;
+    const schedule = await row('At three');
+    // AFS-575: "nothing waits" is not said beside two that do.
+    const needs = screen.getByText('Needs you', { selector: '.label' }).closest('li');
+    expect(needs?.textContent).toMatch(/oldest 3 h/);
+    expect(schedule.textContent).toMatch(
+      /schedule of Nightly backup · The flow has 1 error · refused 4 times, first /,
+    );
+    expect(within(schedule).getByRole('link').getAttribute('href')).toBe(
+      '/w/lab/core/launch/op1/schedules',
+    );
+    expect(within(schedule).getByRole('checkbox')).toBeTruthy();
+    const link = await row('Zabbix');
+    expect(link.textContent).toMatch(/signed link of Nightly backup/);
+    expect(within(link).getByRole('link').getAttribute('href')).toBe(
+      '/w/lab/core/launch/op1/settings',
+    );
+  });
+
   it('AFS-363: a paused run whose row leaves Needs you after Continue leaves the focus in the list', async () => {
     let shown = ITEMS;
     let continued = false;
@@ -485,6 +587,26 @@ describe('home, the inbox', () => {
     } finally {
       if (width) Object.defineProperty(HTMLElement.prototype, 'clientWidth', width);
     }
+  });
+
+  it('AFS-575: says what is not listed, with where it is', async () => {
+    routes = {
+      ...PROJECTS,
+      'GET /session': () => ({ body: dana }),
+      'GET /runs?limit=8': () => ({ body: [] }),
+      'GET /inbox': () => ({
+        body: inbox(ITEMS, { unlisted: { failed: 3, draft: 1, request: 2 } }),
+      }),
+    };
+    render(<App />);
+    const failed = await screen.findByRole('link', { name: '3 older failed or lost runs' });
+    expect(failed.getAttribute('href')).toBe('/runs?state=failed');
+    expect(failed.closest('p')?.textContent).toBe(
+      'Not listed here: 3 older failed or lost runs, 1 older draft. They come up as those above are done.',
+    );
+    expect(screen.getByRole('link', { name: '2 newer runs' }).getAttribute('href')).toBe(
+      '/runs?state=waiting',
+    );
   });
 
   it('narrows to one workspace, kept in the address', async () => {

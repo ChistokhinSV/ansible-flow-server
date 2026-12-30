@@ -22,6 +22,7 @@ import { optionA } from '@ansible-flow/core/engine/optionA';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import type { RunView } from '@ansible-flow/core/protocol';
 import { CONTAINER, runProcess } from '@ansible-flow/core/run/command';
+import type { RunSummary } from '@ansible-flow/core/run/events';
 import { summarizeRun } from '@ansible-flow/core/run/events';
 import { runsDir } from '@ansible-flow/node/run/pastRuns';
 import type { RunFlowHooks, RunFlowRequest } from '@ansible-flow/node/run/runFlow';
@@ -44,7 +45,7 @@ import {
   type Project,
 } from '../../src/server/projects/store';
 import { ProjectSync } from '../../src/server/projects/sync';
-import { followContainer } from '../../src/server/runs/container';
+import { type EngineCli, engineCli, followContainer } from '../../src/server/runs/container';
 import { registrySignIn, runCredentials } from '../../src/server/runs/credentials';
 import {
   Executor,
@@ -53,11 +54,14 @@ import {
   usernsOptions,
 } from '../../src/server/runs/executor';
 import { FolderHold } from '../../src/server/runs/folderHold';
+import { runOutcomes, strandedHosts } from '../../src/server/runs/outcomes';
 import { OutputFile } from '../../src/server/runs/outputFile';
 import { RunQueue } from '../../src/server/runs/queue';
 import { registryOf } from '../../src/server/runs/registry';
+import { hostSteps } from '../../src/server/runs/routes';
 import { rootFromGenerated, writeGenerated } from '../../src/server/runs/workdir';
 import { createCredential, updateCredential } from '../../src/server/secrets/credentials';
+import { seal } from '../../src/server/secrets/crypto';
 import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
 import { createSecretProvider } from '../../src/server/secrets/providers/store';
 import { FakeEngine } from './helpers/engine';
@@ -221,6 +225,7 @@ function executor(
       timeoutMs: options.timeoutMs ?? 60_000,
       heartbeatMs: 30,
       dbAgainMs: 20,
+      prepareWaitMs: 100,
       pollMs: 20,
       ...(options.repoConfig ? { repoConfig: options.repoConfig } : {}),
       ...(options.defaultImage ? { defaultImage: options.defaultImage } : {}),
@@ -250,7 +255,7 @@ function executor(
   );
   return { ex, seen };
 }
-const until = async (check: () => Promise<boolean>, ms = 5000) => {
+const until = async (check: () => Promise<boolean>, ms = 30_000) => {
   const end = Date.now() + ms;
   while (Date.now() < end) {
     if (await check()) return;
@@ -260,6 +265,83 @@ const until = async (check: () => Promise<boolean>, ms = 5000) => {
 };
 const ended = (id: string) =>
   until(async () => !['queued', 'running'].includes((await queue.get(id))?.state ?? ''));
+
+describe('a run the server could not prepare, or was cut off in', () => {
+  it('says in plain words that the database went away, and that nothing ran', async () => {
+    const { ex, seen } = executor(async () => ({ rc: 0 }));
+    const run = await launch();
+    const start = queue.start;
+    queue.start = async () => {
+      throw Object.assign(new Error('the database system is shutting down'), { code: '57P03' });
+    };
+    try {
+      await ex.start();
+      await ended(run.id);
+    } finally {
+      queue.start = start;
+      await ex.stop();
+    }
+    const after = await queue.get(run.id);
+    expect(seen).toHaveLength(0);
+    expect(after?.state).toBe('failed');
+    expect(after?.error).toBe(
+      "Not started: the server's database did not answer as the run was being prepared, so nothing ran on any device. Run it again",
+    );
+    expect(readFileSync(ex.outputFile(run.id), 'utf8')).not.toContain('shutting down');
+  });
+
+  it('leaves no key: what a killed server left is removed as it starts, the folder is not', async () => {
+    const folder = join(dataDir, 'secrets-tmp');
+    mkdirSync(join(folder, 'cut-off'), { recursive: true });
+    writeFileSync(join(folder, 'cut-off', 'ssh_key'), 'left');
+    const { ex } = executor(async () => ({ rc: 0 }));
+    await ex.start();
+    await ex.stop();
+    expect(readdirSync(folder)).toEqual([]);
+  });
+});
+
+describe('Ansible that left no events (AFS-571)', () => {
+  const outcome = async (id: string) => {
+    const run = (await queue.get(id)) as NonNullable<Awaited<ReturnType<RunQueue['get']>>>;
+    return { run, lines: await runOutcomes({ git, queue }, run) };
+  };
+  const ending = async (rc: number | undefined, said: string[]) => {
+    const { ex } = executor(async (_, hooks) => {
+      for (const l of said) hooks.log?.(l);
+      return { rc, error: 'The run produced no events' };
+    });
+    const run = await launch();
+    queue.devicesOf = async () => ['fw-edge-01'];
+    try {
+      await ex.start();
+      await ended(run.id);
+    } finally {
+      queue.devicesOf = undefined;
+      await ex.stop();
+    }
+    return outcome(run.id);
+  };
+  const PLAY = 'PLAY [Hello] *****';
+  const FULL =
+    "[WARNING]: Callback dispatch 'v2_runner_on_ok' failed for plugin 'afd_trace': [Errno 28] No space left on device";
+
+  it.each([0, 2, 4])(
+    'names the full disk and each device as not known, whatever code it ends with: %s',
+    async (rc) => {
+      const { run, lines } = await ending(rc, [PLAY, FULL, 'changed: [fw-edge-01]']);
+      expect(run.state).toBe('failed');
+      expect(run.error).toMatch(/^Ansible ran, .*No space left on device.*look at them/);
+      expect(lines).toMatchObject([{ name: 'fw-edge-01', outcome: 'stopped', ok: false }]);
+    },
+  );
+
+  it('is still "did not start" when the code says so and it began no play', async () => {
+    const { run, lines } = await ending(4, ['ERROR! the playbook could not be read']);
+    expect(run.error).toMatch(/^The run produced no events: ERROR!/);
+    expect(lines).toBeUndefined();
+  });
+});
 
 describe("the repository's Ansible config (AFS-80)", () => {
   it('is read in the run image over the run checkout and goes into the run', async () => {
@@ -328,7 +410,52 @@ describe("the repository's Ansible config (AFS-80)", () => {
     await ex.stop();
     expect((await queue.get(run.id))?.state).toBe('succeeded');
     expect(seen[0]?.request.callbacks).toBeUndefined();
+    expect(readFileSync(ex.outputFile(run.id), 'utf8')).toContain(
+      "Note: the repository's Ansible config could not be read",
+    );
   });
+
+  it('AFS-571: one that cannot be read stops a run whose repository needs it', async () => {
+    const { ex, seen } = executor(async () => ({ rc: 0 }), {
+      repoConfig: async (o) => {
+        mkdirSync(join(o.root, 'group_vars'));
+        writeFileSync(join(o.root, 'group_vars', 'all.yml'), 'mtu: 9000\n');
+        writeFileSync(join(o.root, 'ansible.cfg'), '[defaults]\ncallbacks_enabled = audit\n');
+        throw new Error('The Ansible probe did not start in time\nno space left on device');
+      },
+    });
+    const run = await launch();
+    await ex.start();
+    await ended(run.id);
+    await ex.stop();
+    expect(seen).toHaveLength(0);
+    expect(await queue.get(run.id)).toMatchObject({
+      state: 'failed',
+      error:
+        "Not started: the repository's Ansible config could not be read in the image afd-ee:2.19 (The Ansible probe did not start in time: no space left on device), and the run needs it for group_vars/, callbacks_enabled in ansible.cfg, so nothing ran on any device. Run it again",
+    });
+  });
+});
+
+it('AFS-569: afs_credential in a file of the repository is said in the output', async () => {
+  const { ex } = executor(async () => ({ rc: 0 }), {
+    repoConfig: async (o) => {
+      writeFileSync(
+        join(o.root, 'hosts.ini'),
+        '[edge]\nfw-01 afs_credential=lab-ssh\n# afs_credential=x\n',
+      );
+      writeFileSync(join(o.root, 'ansible.cfg'), '[defaults]\ninventory = hosts.ini\n');
+      return { callbacks: undefined } as never;
+    },
+  });
+  const run = await launch();
+  await database.db.updateTable('run').set({ inventory: null }).where('id', '=', run.id).execute();
+  await ex.start();
+  await ended(run.id);
+  await ex.stop();
+  expect(readFileSync(ex.outputFile(run.id), 'utf8')).toContain(
+    'Note: hosts.ini, line 2: afs_credential is read in workspace inventories only',
+  );
 });
 
 describe('input values (AFS-182)', () => {
@@ -369,6 +496,138 @@ describe('a debug run (AFS-214)', () => {
       debug: true,
       failures: { failed: true },
     });
+  });
+});
+
+describe('what a run hides', () => {
+  // The words of a run are masked wherever they are read; the names in it are not.
+  const ENV = 'env-S3CR3T-value';
+  const b64 = (text: string) => Buffer.from(text).toString('base64');
+  const file = (request: RunFlowRequest) =>
+    join(runsDir(request.storage, request.doc.flow.id), request.id, 'events.jsonl');
+  const say = (request: RunFlowRequest, events: Record<string, unknown>[]) => {
+    mkdirSync(join(file(request), '..'), { recursive: true });
+    writeFileSync(file(request), events.map((e) => `${JSON.stringify(e)}\n`).join(''));
+  };
+
+  it('AFS-574: a credential value an older engine wrote into its events is read and kept masked', async () => {
+    let path = '';
+    let during = '';
+    const { ex } = executor(async (request, hooks) => {
+      path = file(request);
+      say(request, [
+        { event: 'play', node: 'A', name: '[a] Read' },
+        {
+          event: 'result',
+          status: 'ok',
+          host: 'fw-edge-01',
+          node: 'A',
+          task: `Read with ${ENV}`,
+          action: 'ansible.builtin.command',
+          out: { stdout: `token ${ENV}`, stderr: b64(`netops:${ENV}`) },
+        },
+        {
+          event: 'inputs',
+          host: 'fw-edge-01',
+          node: 'A',
+          task: '[a] record inputs',
+          inputs: { header: { value: `Bearer ${ENV}` } },
+        },
+        { event: 'stats', hosts: {}, custom: { afd_outputs: { 'fw-edge-01': { said: ENV } } } },
+      ]);
+      const summary = {
+        ...summarizeRun(readFileSync(path, 'utf8'), {}),
+        outcome: { 'fw-edge-01': `refused ${ENV}` },
+      };
+      hooks.report({
+        id: request.id,
+        mode: request.mode,
+        startedAt: request.startedAt,
+        state: 'running',
+        summary,
+      });
+      during = JSON.stringify([await queue.events(run.id), await queue.view(run.id)]);
+      return { rc: 2, summary, error: `Ended with ${ENV}` };
+    });
+    const run = await launch();
+    await ex.start();
+    await ended(run.id);
+    await ex.stop();
+    expect(during).toContain('fw-edge-01');
+    expect(during).not.toContain('S3CR3T');
+    const view = JSON.stringify(await queue.view(run.id));
+    expect(view).toContain('Bearer ********');
+    expect(view).not.toContain('S3CR3T');
+    expect((await queue.get(run.id))?.error).not.toContain('S3CR3T');
+    const steps = hostSteps((await queue.events(run.id)).join('\n'), 'fw-edge-01');
+    expect(JSON.stringify(steps)).toContain('token ********');
+    expect(JSON.stringify(steps)).not.toContain('S3CR3T');
+    // On the disk too, and so in a backup; nothing of the values is left beside the events.
+    const kept = readFileSync(path, 'utf8');
+    expect(kept).toContain('fw-edge-01');
+    expect(kept).not.toContain('S3CR3T');
+    expect(kept).not.toContain(b64(ENV).slice(4, 14));
+    expect(readdirSync(join(path, '..'))).toEqual(['events.jsonl']);
+  });
+
+  it('AFS-574: the engine gets the values of an environment credential to mask', async () => {
+    let external: unknown;
+    const { ex } = executor(async (request) => {
+      const env = request.env.kind === 'container' ? request.env : undefined;
+      const mount = env?.mounts.find((m) => m.dest === '/afd-cred');
+      external = JSON.parse(
+        readFileSync(join(mount?.src as string, 'external-secrets.json'), 'utf8'),
+      );
+      return { rc: 0 };
+    });
+    const run = await launch();
+    await ex.start();
+    await ended(run.id);
+    await ex.stop();
+    expect(external).toEqual([ENV]);
+  });
+
+  it('AFS-574: an input the flow calls secret is hidden in every form, whatever its name', async () => {
+    const PIN = 'Fict-pin-4471-aa';
+    const { ex } = executor(async (request, hooks) => {
+      say(request, [
+        { event: 'play', node: 'A', name: '[a] Read' },
+        {
+          event: 'result',
+          status: 'ok',
+          host: 'fw-edge-01',
+          node: 'A',
+          task: 'Show',
+          out: { stdout: b64(PIN), msg: b64(`netops:${PIN}`) },
+        },
+      ]);
+      hooks.log?.(`said ${b64(PIN)} and ${b64(`netops:${PIN}`)}`);
+      return { rc: 0, summary: summarizeRun(readFileSync(file(request), 'utf8'), {}) };
+    });
+    const commit = source.commit({
+      'flows/hello.flow.yaml': HELLO.replace(
+        '    api_token:\n      type: string\n',
+        '    vpin:\n      type: string\n      secret: true\n    api_token:\n      type: string\n',
+      ),
+    });
+    await sync.sync(project.id);
+    try {
+      const run = await launch({ inputs: { api_token: 'input-S3CR3T', vpin: PIN } });
+      expect(run.commit).toBe(commit);
+      expect(run.inputs.vpin).toBe('***');
+      await ex.start();
+      await ended(run.id);
+      await ex.stop();
+      const said =
+        readFileSync(ex.outputFile(run.id), 'utf8') + (await queue.events(run.id)).join('\n');
+      expect(said).toContain('said ******** and ');
+      expect(said).not.toContain(b64(PIN));
+      for (const part of said.match(/[\w+/]{12,}={0,2}/g) ?? [])
+        expect(Buffer.from(part, 'base64').toString()).not.toContain('pin-4471');
+    } finally {
+      source.commit({ 'flows/hello.flow.yaml': HELLO });
+      await sync.sync(project.id);
+    }
   });
 });
 
@@ -526,6 +785,22 @@ describe('a run', () => {
       'The run produced no events: docker: Error response from daemon: dial tcp: lookup x.invalid: no such host.',
     );
 
+    // AFS-571: an environment's image that is gone (a restore on a new machine) is no login problem.
+    const lost = executor(async (_request, hooks) => {
+      hooks.log?.("Unable to find image 'afs-ee/net-edge:0123abcd' locally");
+      hooks.log?.(
+        "docker: Error response from daemon: pull access denied for afs-ee/net-edge, repository does not exist or may require 'docker login'",
+      );
+      return { rc: 125, error: 'The run produced no events' };
+    });
+    const without = await launch();
+    await lost.ex.start();
+    await ended(without.id);
+    await lost.ex.stop();
+    expect((await queue.get(without.id))?.error).toBe(
+      "Not started: the environment's image afs-ee/net-edge is not on this machine, so nothing ran on any device. Build the environment again, then run it again",
+    );
+
     // Ansible's own words, as a limit that leaves no host gets them (seen on the lab server).
     const LIMIT =
       '[ERROR]: Specified inventory, host pattern and/or --limit leaves us with no hosts to target.';
@@ -539,7 +814,7 @@ describe('a run', () => {
     await limited.ex.stop();
     // AFS-147: said plainly: which targets, which limit, which inventory.
     expect((await queue.get(none2.id))?.error).toBe(
-      'No host ran: none of the targets (fw-edge-01) is in the inventory',
+      'No host ran: fw-edge-01 has no hosts in the inventory',
     );
     const limited2 = executor(async (_request, hooks) => {
       hooks.log?.(LIMIT);
@@ -574,14 +849,205 @@ describe('a run', () => {
         },
       },
     );
+    const run = await launch({ inputs: { devices: 'fw-edge-01, ghost-01' } });
+    await ex.start();
+    await ended(run.id);
+    await ex.stop();
+    // AFS-569: it did not do what it was launched for, and says which device it left out.
+    expect(await queue.get(run.id)).toMatchObject({
+      state: 'failed',
+      error: 'Not in the inventory Ansible read, so nothing ran there: ghost-01',
+    });
+    expect(await queue.view(run.id)).toMatchObject({
+      skippedTargets: ['ghost-01'],
+      neverReached: ['ghost-01'],
+    });
+    const now = (await queue.get(run.id)) as NonNullable<Awaited<ReturnType<typeof queue.get>>>;
+    expect((await runOutcomes({ git, queue }, now))?.map((l) => [l.name, l.ok])).toEqual([
+      ['fw-edge-01', true],
+      ['ghost-01', false],
+    ]);
+    expect(questions).toHaveLength(1);
+    expect(questions[0]?.commit).toBe(run.commit);
+  });
+
+  it('AFS-569: what Ansible said of the names counts, not another reading: an empty group is there', async () => {
+    const seen: string[] = [];
+    const go = async (event: object, hosts: string[], limit?: string) => {
+      const { ex } = executor(
+        async (request) => {
+          const dir = join(runsDir(request.storage, request.doc.flow.id), request.id as string);
+          mkdirSync(dir, { recursive: true });
+          const events = [event, { event: 'play', name: 'Start' }];
+          writeFileSync(
+            join(dir, 'events.jsonl'),
+            events.map((e) => `${JSON.stringify({ ts: 1, ...e })}\n`).join(''),
+          );
+          return {
+            summary: {
+              nodes: {},
+              outcome: {},
+              failures: [],
+              unreachable: [],
+              hosts,
+              stoppedEarly: false,
+            },
+          };
+        },
+        { missingTargets: async () => ['spare'] },
+      );
+      const run = await launch({
+        inputs: { devices: 'fw-edge-01, spare' },
+        ...(limit ? { limit } : {}),
+      });
+      await ex.start();
+      await ended(run.id);
+      await ex.stop();
+      seen.push(readFileSync(ex.outputFile(run.id), 'utf8'));
+      return { run: await queue.get(run.id), view: await queue.view(run.id) };
+    };
+    const well = await go({ event: 'afs_inventory', missing: [], empty: ['spare'] }, [
+      'fw-edge-01',
+    ]);
+    expect(well.run?.state, well.run?.error).toBe('succeeded');
+    expect(well.view).not.toHaveProperty('skippedTargets');
+    expect(well.view).not.toHaveProperty('neverReached');
+    expect(seen[0]).toContain('No hosts in the group spare, so nothing ran there');
+    // A name that is not there is no success, whatever the other reading says.
+    const gone = await go({ event: 'afs_inventory', missing: ['spare'] }, ['fw-edge-01']);
+    expect(gone.run).toMatchObject({
+      state: 'failed',
+      error: 'Not in the inventory Ansible read, so nothing ran there: spare',
+    });
+    // Nor is a run in which no host ran.
+    const none = await go(
+      { event: 'afs_inventory', missing: [], empty: ['fw-edge-01', 'spare'] },
+      [],
+    );
+    expect(none.run).toMatchObject({
+      state: 'failed',
+      error: 'No host ran: fw-edge-01, spare have no hosts in the inventory',
+    });
+    // AFS-566: said once, and the two halves agree.
+    const both = await go(
+      { event: 'afs_inventory', missing: ['fw-edge-01'], empty: ['spare'] },
+      [],
+    );
+    expect(both.run?.error).toBe(
+      'No host ran: fw-edge-01 is not in the inventory, and spare has no hosts there',
+    );
+  });
+
+  it('AFS-569: gives the run the names it is for, and says why its inventory refused it', async () => {
+    let names: unknown;
+    let env: NodeJS.ProcessEnv | undefined;
+    queue.wantedOf = async () => ({ names: ['fw-edge-01'], read: ['sw-edge-01'] });
+    const { ex } = executor(
+      async (request, hooks) => {
+        const dir = join(runsDir(request.storage, request.doc.flow.id), request.id as string);
+        mkdirSync(dir, { recursive: true });
+        const spec = {
+          command: 'docker',
+          args: ['run', 'image', 'sh', '-c', 'ansible-playbook x'],
+        };
+        const execution = await hooks.execute?.({ ...spec, env: {} } as never, {}, () => true);
+        await execution?.exit;
+        names = JSON.parse(readFileSync(join(dir, 'afs-wanted.json'), 'utf8'));
+        return { rc: 4, error: 'The run produced no events' };
+      },
+      {
+        engine: {
+          follow: ((_spec: unknown, processEnv: NodeJS.ProcessEnv, said: (t: string) => void) => {
+            env = processEnv;
+            said(
+              'Not started: Ansible could not read the inventory inventory/hosts.yaml to its end',
+            );
+            return {
+              terminate: () => {},
+              exit: Promise.resolve(4),
+              left: false,
+              notStarted: false,
+            };
+          }) as never,
+        },
+      },
+    );
     const run = await launch();
     await ex.start();
     await ended(run.id);
     await ex.stop();
-    expect((await queue.get(run.id))?.state).toBe('succeeded');
-    expect(await queue.view(run.id)).toMatchObject({ skippedTargets: ['ghost-01'] });
-    expect(questions).toHaveLength(1);
-    expect(questions[0]?.commit).toBe(run.commit);
+    delete queue.wantedOf;
+    expect(names).toEqual(['fw-edge-01', 'sw-edge-01']);
+    expect(env?.AFS_WANTED).toBe('/afd-run/afs-wanted.json');
+    expect(await queue.get(run.id)).toMatchObject({
+      state: 'failed',
+      error: 'Not started: Ansible could not read the inventory inventory/hosts.yaml to its end',
+    });
+  });
+
+  it('AFS-571: a pattern is no device, whatever file and check of its own the designer has', async () => {
+    const go = async (devices: string, itsMissing: string[], ourMissing: string[]) => {
+      let asked: unknown;
+      const { ex } = executor(
+        async (request, hooks) => {
+          // As the designer's runner from 2.0.0 does: its own list, unless it is given one.
+          const its = (request as { wanted?: string[] }).wanted ?? [devices];
+          const dir = join(runsDir(request.storage, request.doc.flow.id), request.id as string);
+          mkdirSync(dir, { recursive: true });
+          writeFileSync(join(dir, 'wanted.json'), JSON.stringify(its));
+          const args = ['run', 'image', 'sh', '-c', 'ansible-playbook x'];
+          const spec = { command: 'docker', args, env: {} };
+          await (await hooks.execute?.(spec as never, {}, () => true))?.exit;
+          expect(JSON.parse(readFileSync(join(dir, 'wanted.json'), 'utf8'))).toEqual([]);
+          const ours = join(dir, 'afs-wanted.json');
+          asked = existsSync(ours) ? JSON.parse(readFileSync(ours, 'utf8')) : [];
+          const events = [
+            { event: 'afs_inventory', missing: ourMissing, empty: [] },
+            { event: 'inventory', missing: itsMissing },
+            { event: 'play', name: 'Start' },
+          ];
+          writeFileSync(
+            join(dir, 'events.jsonl'),
+            events.map((e) => `${JSON.stringify({ ts: 1, ...e })}\n`).join(''),
+          );
+          return {
+            summary: {
+              nodes: {},
+              outcome: {},
+              failures: [],
+              unreachable: [],
+              hosts: ['fw-edge-01'],
+              stoppedEarly: false,
+            },
+          };
+        },
+        {
+          engine: {
+            follow: (() => ({
+              terminate: () => {},
+              exit: Promise.resolve(0),
+              left: false,
+              notStarted: false,
+            })) as never,
+          },
+        },
+      );
+      const run = await launch({ inputs: { devices } });
+      await ex.start();
+      await ended(run.id);
+      await ex.stop();
+      return { asked, run: await queue.get(run.id), view: await queue.view(run.id) };
+    };
+    const well = await go('all:!sw-edge-01', ['all:!sw-edge-01'], []);
+    expect(well.run?.state, well.run?.error).toBe('succeeded');
+    expect(well.view).not.toHaveProperty('neverReached');
+    // A name of the pattern the inventory does not have is still no success.
+    const gone = await go('fw-edge-01:ghost', ['fw-edge-01:ghost'], ['ghost']);
+    expect(gone.asked).toContain('ghost');
+    expect(gone.run).toMatchObject({
+      state: 'failed',
+      error: 'Not in the inventory Ansible read, so nothing ran there: ghost',
+    });
   });
 
   it('names the targets Ansible skipped, on a run that went well too (AFS-147)', async () => {
@@ -637,7 +1103,7 @@ describe('a run', () => {
     await quiet.ex.stop();
     expect(await queue.get(noEvents.id)).toMatchObject({
       state: 'failed',
-      error: 'The run produced no events',
+      error: expect.stringMatching(/^Ansible may have run, .*could not be recorded/),
     });
 
     const second = executor(async () => ({
@@ -767,6 +1233,109 @@ describe('a run', () => {
     }
   });
 
+  /** A run of `flow` whose Ansible wrote these events and ended with `rc`, as the queue keeps it. */
+  const runOf = async (
+    list: Record<string, unknown>[],
+    {
+      flow = HELLO,
+      mode = 'real',
+      rc = 0,
+    }: { flow?: string; mode?: 'real' | 'check'; rc?: number } = {},
+  ) => {
+    const events = `${[{ event: 'start', tells: 2 }, ...list].map((e) => JSON.stringify(e)).join('\n')}\n`;
+    const { routes } = optionA.generate(parseYaml(flow) as FlowDocument, { source: 'a.flow.yaml' });
+    const { ex } = executor(async (request) => {
+      const dir = join(runsDir(request.storage, request.doc.flow.id), request.id);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'events.jsonl'), events);
+      return { rc, summary: summarizeRun(events, routes) };
+    });
+    const run = await launch({ mode }, ...(flow === WRAP ? [wrapped] : []));
+    await ex.start();
+    await ended(run.id);
+    await ex.stop();
+    const view = (await queue.view(run.id)) as RunView & {
+      notChecked?: string[];
+      partlyChecked?: string[];
+    };
+    return { run: await queue.get(run.id), view };
+  };
+  const idIn = (flow: string, key: string) =>
+    (parseYaml(flow) as FlowDocument).nodes.find((n) => n.key === key)?.id as string;
+  const WORD = { msg: 'Command would have run if not in check mode' };
+
+  it('a check that skips a command of the flow’s own steps says it learned nothing (AFD-559)', async () => {
+    const node = idIn(HELLO, 'hello');
+    const task = { event: 'result', node, action: 'ansible.builtin.shell' };
+    const { run, view } = await runOf(
+      [
+        { event: 'play', name: '[hello] Hello', node },
+        { ...task, status: 'ok', host: 'fw-edge-01', action: 'ansible.builtin.ping' },
+        { ...task, status: 'skipped', host: 'fw-edge-01', out: WORD },
+        { ...task, status: 'ok', host: 'fw-edge-02', action: 'ansible.builtin.file' },
+        { ...task, status: 'skipped', host: 'fw-edge-02', out: WORD },
+        // A condition of the author left these out: no word of Ansible's, or an open one.
+        { ...task, status: 'skipped', host: 'fw-edge-03' },
+        { ...task, status: 'skipped', host: 'fw-edge-04', out: { msg: 'All items skipped' } },
+        { event: 'stats' },
+      ],
+      { mode: 'check' },
+    );
+    expect(run).toMatchObject({ state: 'succeeded' });
+    expect(view.notChecked).toEqual(['fw-edge-01']);
+    expect(view.partlyChecked).toEqual(['fw-edge-02']);
+  });
+
+  it.each([
+    ['never answers again', undefined, 'failed'],
+    ['answers only from the controller', 'ansible.builtin.debug', 'failed'],
+    ['answers after its reboot', 'ansible.builtin.wait_for_connection', 'succeeded'],
+  ])('a device lost under ignore_unreachable that %s (AFD-559)', async (_what, action, state) => {
+    const step = idIn(WRAP, 'hello');
+    const host = 'fw-edge-01';
+    const { run } = await runOf(
+      [
+        { event: 'play', name: 'Upgrade', node: null, steps: [step] },
+        { event: 'result', status: 'ok', host, task: 'firmware', action: 'ansible.builtin.copy' },
+        {
+          event: 'result',
+          status: 'unreachable',
+          host,
+          task: 'reboot',
+          action: 'ansible.builtin.shell',
+        },
+        ...(action ? [{ event: 'result', status: 'ok', host, task: 'then', action }] : []),
+        { event: 'stats' },
+      ],
+      { flow: WRAP },
+    );
+    expect(run).toMatchObject({ state });
+    if (state === 'failed') expect(run?.error).toContain('could not be reached: fw-edge-01');
+  });
+
+  it('a device Ansible gave up on is not said to have no task in the playbook (AFD-559)', async () => {
+    const step = idIn(WRAP, 'hello');
+    const { run, view } = await runOf(
+      [
+        { event: 'play', name: 'Upgrade', node: null, steps: [step] },
+        {
+          event: 'result',
+          status: 'unreachable',
+          host: 'sw-edge-01',
+          task: 'copy',
+          action: 'copy',
+        },
+        { event: 'stats' },
+      ],
+      { flow: WRAP, rc: 4 },
+    );
+    expect(view.summary?.outcome).toEqual({});
+    expect(run).toMatchObject({
+      state: 'failed',
+      error: expect.stringMatching(/^1 of 1 host could not be reached: sw-edge-01/),
+    });
+  });
+
   it('fails when Ansible ended with 0 before hosts that failed reached an end (AFS-301)', async () => {
     // A role a step includes is not found: the step's rescue routes the host on through a wired
     // fail port (to a rollback), then Ansible gives up on the playbook and ends with 0. No later
@@ -796,6 +1365,71 @@ describe('a run', () => {
         '1 of 1 host failed at Read a few facts: Ansible ended the run before it reached an end of the flow',
       hosts: { total: 1, failed: 1 },
     });
+  });
+
+  it('a target host that failed inside and was rescued there does not fail the run (AFS-571)', () => {
+    const at = (key: string, more: object = {}) => ({ id: key, key, type: 'task', ...more });
+    const wire = (from: string, port: string, to: string) => ({
+      from: { node: from, port },
+      to: { node: to, port: 'in' },
+    });
+    /** `upgrade` works on fw-04 for the hosts that arrive; `install` fails there, `repair` helps. */
+    const of = (settings: object, holder = 'upgrade') =>
+      ({
+        nodes: [
+          at('start', { type: 'start' }),
+          at('upgrade', {
+            type: 'subflow',
+            ...(holder === 'upgrade' ? { settings } : {}),
+            subflow: {
+              nodes: [
+                at('install', holder === 'install' ? { settings } : {}),
+                at('repair', holder === 'install' ? { settings } : {}),
+              ],
+              edges: [wire('install', 'failed_hosts', 'repair')],
+            },
+          }),
+          at('done', { type: 'end' }),
+        ],
+        edges: [wire('start', 'ok_hosts', 'upgrade'), wire('upgrade', 'ok_hosts', 'done')],
+      }) as unknown as FlowDocument;
+    const target = { inventory_target: 'fw-04' };
+    const failed = (host: string) => ({ [host]: { task: 't', status: 'failed' as const } });
+    const summary = (nodes: RunSummary['nodes'], problems: RunSummary['problems']): RunSummary => ({
+      nodes,
+      problems,
+      outcome: {},
+      failures: [],
+      unreachable: [],
+      hosts: ['fw-01', 'fw-04'],
+      stoppedEarly: false,
+    });
+    const install = failed('fw-04');
+    // The hosts that arrived take the ports of each step, and those of a play's target their own.
+    const together = { install: { failed_hosts: ['fw-01'] } };
+    const own = { install: { failed_hosts: ['fw-04'] } };
+    const on = { upgrade: { ok_hosts: ['fw-01'] } };
+    const play = { ...target, target_mode: 'play' };
+    expect(strandedHosts(of(target), summary({ ...together, ...on }, { install }))).toEqual([]);
+    expect(
+      strandedHosts(of(target, 'install'), summary({ ...together, ...on }, { install })),
+    ).toEqual([]);
+    for (const target_mode of ['play', 'job'])
+      expect(
+        strandedHosts(of({ ...target, target_mode }), summary({ ...own, ...on }, { install })),
+      ).toEqual([]);
+    // Ansible gave up in the repair: nothing went on behind it, and the run did not go well.
+    for (const [doc, nodes] of [
+      [of(target), together],
+      [of(play), own],
+    ] as const) {
+      expect(strandedHosts(doc, summary(nodes, { install, repair: install }))).toEqual(['fw-04']);
+      expect(strandedHosts(doc, summary(nodes, { repair: install }))).toEqual(['fw-04']);
+    }
+    expect(strandedHosts(of(play), summary(own, { install }))).toEqual(['fw-04']);
+    // A host of the flow itself, and a step without a target.
+    const flowHost = summary(on, { install: failed('fw-01'), upgrade: failed('fw-04') });
+    expect(strandedHosts(of({}), flowHost)).toEqual(['fw-04']);
   });
 
   it('stops when someone cancels it, when it takes too long, and when the server stops', async () => {
@@ -989,6 +1623,12 @@ describe('a run', () => {
       );
       expect(killed.view).toMatchObject({ cutOff: true, stoppedAt: facts });
     }
+    // AFS-571: it gave up before any task: nobody has to look at the devices.
+    const early = await run(
+      `${JSON.stringify({ event: 'start', ts: 1 })}\n${JSON.stringify({ event: 'play', name: 'x', node: ping, ts: 1 })}`,
+      4,
+    );
+    expect(early.run?.error).toMatch(/\(Ansible ended with code 4\)\. No task ran on any device$/);
     // AFS-516: a failure the flow handled earlier is not why Ansible was killed.
     handled = true;
     const later = await run(events(), 137);
@@ -1224,10 +1864,172 @@ describe('a run', () => {
     expect(await registrySignIn(db, key, [locked.id])).toBeUndefined();
     const env = await runCredentials(db, key, [creds[3] as string], join(root, 'y'));
     expect(env).toMatchObject({
-      options: ['-e', 'NETBOX_TOKEN'],
+      options: [
+        '-e',
+        'NETBOX_TOKEN',
+        '-e',
+        'AFD_EXTERNAL_SECRETS_FILE=/afd-cred/external-secrets.json',
+      ],
       processEnv: { NETBOX_TOKEN: 'env-S3CR3T-value' },
     });
     expect(env.secrets).toEqual(['env-S3CR3T-value']);
+  });
+
+  it("a credential's variables reach the run, and do not steer the server's own engine client (AFS-574)", async () => {
+    // The engine's client as the server starts it, saying what it was given.
+    const script = join(root, 'client.cjs');
+    writeFileSync(
+      script,
+      `const args = process.argv.slice(2);
+       const at = args.indexOf('--env-file');
+       const file = at < 0 ? '' : require('node:fs').readFileSync(args[at + 1], 'utf8');
+       console.log('CLIENT ' + JSON.stringify({ args, file, env: process.env }));`,
+    );
+    const said: { args: string[]; file: string; env: Record<string, string> }[] = [];
+    const client: EngineCli = {
+      start: (args, on, spec) => engineCli(process.execPath).start([script, ...args], on, spec),
+      ask: async () => '',
+    };
+    const values = {
+      DOCKER_HOST: 'tcp://192.0.2.66:2375',
+      DOCKER_CONTEXT: 'elsewhere',
+      CONTAINER_HOST: 'tcp://192.0.2.66:2376',
+      https_proxy: 'http://proxy.example.net:3128',
+      SITE_TOKEN: 'two\nlines',
+      // The usual names of a team's own keys and files: many lines, as before.
+      SSH_PRIVATE_KEY: '-----BEGIN KEY-----\nabc\n-----END KEY-----\n',
+      GOOGLE_APPLICATION_CREDENTIALS_JSON: '{\n  "type": "service_account"\n}',
+      SSH_KNOWN_HOSTS: 'sw-edge-01 ssh-ed25519 AAAA\nfw-01 ssh-ed25519 AAAB',
+      SSL_CA_BUNDLE_PEM: 'one\ntwo',
+      REGISTRY_CA: 'one\ntwo',
+    };
+    const given = await createCredential(database.db, key, project.workspace, {
+      name: 'engine variables',
+      kind: 'env',
+      secret: values,
+    });
+    const { ex } = executor(
+      async (request, hooks) => {
+        const options = request.env.kind === 'container' ? request.env.options : [];
+        const args = ['run', '--rm', ...options, 'img', 'sh', '-c', 'ansible-playbook x'];
+        const going = await hooks.execute?.({ command: 'docker', args, env: {} }, {}, () => false);
+        return { rc: (await going?.exit) ?? 1, state: 'done' };
+      },
+      {
+        engine: {
+          follow: (spec, env, _log, o) =>
+            followContainer(
+              spec,
+              env,
+              (line) => {
+                if (line.startsWith('CLIENT ')) said.push(JSON.parse(line.slice(7)));
+              },
+              { ...o, cli: client },
+            ),
+        },
+      },
+    );
+    const configs = new LaunchConfigs(database.db, git);
+    const c = (await configs.get(config)) as NonNullable<Awaited<ReturnType<typeof configs.get>>>;
+    const prepared = await prepareLaunch(
+      { db: database.db, git, sync },
+      { ...c, credentials: [given.id] },
+      { inputs: { api_token: 'input-S3CR3T' } },
+    );
+    if (!prepared.ok) throw new Error(JSON.stringify(prepared.problems));
+    const run = await queue.enqueue(
+      prepared.launch,
+      withoutSecrets(prepared.launch, prepared.form.fields).inputs,
+      { id: 'u1', login: 'dana' },
+      'Hello',
+    );
+    await ex.start();
+    await ended(run.id);
+    await ex.stop();
+    const [got] = said;
+    // Each variable the container gets: by name from the client's environment, or from the file.
+    const reaches = Object.keys(values).filter(
+      (name) =>
+        got?.file.split('\n').includes(`${name}=${values[name as keyof typeof values]}`) ||
+        got?.args.some((a, i) => a === '-e' && got.args[i + 1] === name && got.env[name]),
+    );
+    expect(reaches).toEqual(Object.keys(values));
+    for (const [name, value] of Object.entries(values))
+      if (!value.includes('\n')) expect(got?.env[name], name).not.toBe(value);
+    // In no argument, and the file is gone after.
+    expect(got?.args.join(' ')).not.toContain('192.0.2.66');
+    const file = got?.args[(got?.args.indexOf('--env-file') ?? 0) + 1] ?? '';
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it('a variable no run can be given is refused when saved and at launch, and a run that has it says so (AFS-574)', async () => {
+    const db = database.db;
+    const lines = { DOCKER_AUTH_CONFIG: '{\n"auths": {}\n}' };
+    const save = (name: string, secret: Record<string, string>) =>
+      createCredential(db, key, project.workspace, { name, kind: 'env', secret });
+    await expect(save('new lines', lines)).rejects.toThrow(
+      /DOCKER_AUTH_CONFIG has a value of more than one line.*another name/,
+    );
+    // One saved before the check.
+    const old = await save('old lines', { DOCKER_AUTH_CONFIG: 'x', OTHER: 'other-S3CR3T' });
+    await db
+      .updateTable('credential')
+      .set({
+        secret_enc: seal(
+          key,
+          JSON.stringify({ ...lines, OTHER: 'other-S3CR3T' }),
+          `credential:${old.id}`,
+        ),
+      })
+      .where('id', '=', old.id)
+      .execute();
+    // It can still be renamed; its values given again are looked at.
+    await updateCredential(db, key, old.id, { name: 'older lines' });
+    await expect(updateCredential(db, key, old.id, { secret: lines })).rejects.toThrow(
+      /more than one line/,
+    );
+    const configs = new LaunchConfigs(db, git);
+    const c = (await configs.get(config)) as NonNullable<Awaited<ReturnType<typeof configs.get>>>;
+    const launching = (deps: Partial<Parameters<typeof prepareLaunch>[0]>) =>
+      prepareLaunch(
+        { db, git, sync, ...deps },
+        { ...c, credentials: [old.id] },
+        { inputs: { api_token: 'input-S3CR3T' } },
+      );
+    const refused = await launching({ queue });
+    expect(refused.ok ? [] : refused.problems).toEqual([
+      {
+        field: 'credentials',
+        message: expect.stringMatching(/^The credential "older lines": DOCKER_AUTH_CONFIG has/),
+      },
+    ]);
+    // Queued before the upgrade: the reason is the run's error and in its output, though the
+    // designer's runner drops the words of what it could not start.
+    const queued = await launching({});
+    if (!queued.ok) throw new Error(JSON.stringify(queued.problems));
+    const run = await queue.enqueue(
+      queued.launch,
+      withoutSecrets(queued.launch, queued.form.fields).inputs,
+      { id: 'u1', login: 'dana' },
+      'Hello',
+    );
+    const { ex } = executor(async (request, hooks) => {
+      const options = request.env.kind === 'container' ? request.env.options : [];
+      const args = ['run', '--rm', ...options, 'img', 'x'];
+      try {
+        await hooks.execute?.({ command: 'docker', args, env: {} }, {}, () => false);
+      } catch {}
+      return { state: 'error', error: 'The run could not be started', rc: undefined };
+    });
+    await ex.start();
+    await ended(run.id);
+    await ex.stop();
+    const why = /^Not started: DOCKER_AUTH_CONFIG has a value of more than one line/;
+    expect(await queue.get(run.id)).toMatchObject({
+      state: 'failed',
+      error: expect.stringMatching(why),
+    });
+    expect(readFileSync(ex.outputFile(run.id), 'utf8')).toContain('Not started: DOCKER_AUTH');
   });
 
   it("with rootless podman, the image's user is the server's (AFS-36)", () => {
@@ -1409,9 +2211,9 @@ describe('a run', () => {
         ['none', 1, noWire, /^Not started: .* nothing ran on any device$/],
         ['created', 125, broken, /^Not started: .* nothing ran on any device$/],
         // It may have started and been removed since: not said to be nothing.
-        ['none', 125, broken, /^The run produced no events/],
+        ['none', 125, broken, /^Ansible may have run, /],
         // It ran and left no events.
-        ['exited', 125, broken, /^The run produced no events/],
+        ['exited', 125, broken, /^Ansible may have run, /],
       ] as const) {
         const engine = new FakeEngine();
         const { ex } = executor(failsToStart, {

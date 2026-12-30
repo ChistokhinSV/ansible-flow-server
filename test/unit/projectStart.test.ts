@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { gzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { samplesDir } from '@ansible-flow/assets';
 import type { FastifyInstance } from 'fastify';
 import { zipSync } from 'fflate';
@@ -93,6 +93,23 @@ describe('archives', () => {
     expect(text(fromTar, 'flows/a.flow.yaml')).toBe('a');
   });
 
+  it('takes the zip of Windows PowerShell 5.1: folders with a backslash at the end (AFS-568)', async () => {
+    const bytes = zip({
+      'net\\roles\\': '',
+      'net\\roles\\ntp\\': '',
+      'net\\roles\\ntp\\tasks\\main.yml': '- debug:\n',
+      'net\\site.yml': '- hosts: all\n',
+    });
+    expect([...(await archiveFiles(bytes, LIMITS)).keys()].sort()).toEqual([
+      'roles/ntp/tasks/main.yml',
+      'site.yml',
+    ]);
+    // A name that really is a file and a folder is said, not a failure of the server.
+    await expect(archiveFiles(zip({ a: 'x', 'a-b': 'y', 'a/c': 'z' }), LIMITS)).rejects.toThrow(
+      'The archive has a as a file and as a folder',
+    );
+  });
+
   it('refuses paths that leave the project, a .git folder, links, and what is not an archive', async () => {
     expect(await refusal(archiveFiles(zip({ '../evil.yml': 'x' }), LIMITS))).toMatch(
       /outside the project: "..\/evil.yml"/,
@@ -121,6 +138,53 @@ describe('archives', () => {
     expect(await refusal(archiveFiles(zip({ 'empty/': '' }), LIMITS))).toBe(
       'The archive has no files',
     );
+  });
+
+  // AFS-568: an error on the entry that nobody listens to ends the process: Vitest then fails the
+  // run with an unhandled error, whatever the test itself says.
+  it('refuses what is wrong in the middle of an entry, and goes on living', async () => {
+    const entries = (...names: string[]) => names.map((name) => ({ name, text: 'some bytes\n' }));
+    for (const name of ['../escape.txt', '/etc/cron.d/x', 'C:/x', 'p/.git/config'])
+      for (const all of [entries(name), entries('ok.txt', name, 'after.txt')])
+        expect(await refusal(archiveFiles(await tarGz(all), LIMITS))).toMatch(
+          /outside the project|\.git folder/,
+        );
+    const sized = { maxBytes: 100_000, maxFiles: 2 };
+    // Within what the tar as a whole may be, and over what its files may be together.
+    const large = await tarGz([
+      { name: 'a', text: 'x'.repeat(60_000) },
+      { name: 'b', text: 'x'.repeat(41_000) },
+    ]);
+    expect(await refusal(archiveFiles(large, sized))).toMatch(/unpacks to more than/);
+    expect(await refusal(archiveFiles(await tarGz(entries('a', 'b', 'c')), sized))).toBe(
+      'The archive has more than 2 files',
+    );
+    const link = { name: 'l', type: 'symlink' as const, linkname: '/etc' };
+    expect(await refusal(archiveFiles(await tarGz([...entries('a'), link]), LIMITS))).toMatch(
+      /symlink entry/,
+    );
+    // Cut inside a file, and in the packing around it.
+    const whole = await tarGz(entries('a.txt'));
+    const cut = gzipSync(gunzipSync(whole).subarray(0, 515));
+    expect(await refusal(archiveFiles(cut, LIMITS))).toBe('The tar.gz file is damaged');
+    expect(await refusal(archiveFiles(whole.subarray(0, whole.length - 20), LIMITS))).toBe(
+      'The tar.gz file is damaged',
+    );
+    // An error that comes late still comes within this.
+    await new Promise((r) => setTimeout(r, 50));
+  });
+
+  it('refuses a zip cut off anywhere, also between two files', async () => {
+    const whole = zip({ 'a.txt': 'first', 'b.txt': 'second' });
+    const second = whole.indexOf('PK\x03\x04', 4, 'latin1');
+    for (const at of [20, 40, second, second + 10, whole.length - 30])
+      expect(await refusal(archiveFiles(whole.subarray(0, at), LIMITS))).toMatch(
+        /^The zip file is damaged/,
+      );
+    const odd = Buffer.from(whole);
+    // A way of packing nobody has.
+    odd.writeUInt16LE(99, 8);
+    expect(await refusal(archiveFiles(odd, LIMITS))).toMatch(/^The zip file is damaged/);
   });
 
   it('counts what is unpacked: a small file that unpacks too large, and too many files', async () => {
@@ -309,6 +373,21 @@ describe('starting a hosted project over the API', () => {
     const refused = await call(omar, 'POST', url, zip({ '../x': 'x' }), 'application/zip');
     expect(refused.statusCode).toBe(400);
     expect(refused.json().message).toMatch(/outside the project/);
+    // AFS-568: the same in a tar.gz, on both ways in, and the server answers after it.
+    const hostile = await tarGz([{ name: '../escape.txt', text: 'x\n' }]);
+    const out = await call(omar, 'POST', url, hostile, 'application/gzip');
+    expect([out.statusCode, out.json().message]).toEqual([
+      400,
+      'The archive has a path outside the project: "../escape.txt"',
+    ]);
+    const unpack = await call(omar, 'POST', `/api/v2/projects/${project.id}/files`, {
+      changes: [{ op: 'unpack', path: 'dz', base64: hostile.toString('base64'), replace: true }],
+    });
+    expect([unpack.statusCode, unpack.json().message]).toEqual([
+      422,
+      'The archive has a path outside the project: "../escape.txt"',
+    ]);
+    expect((await call(omar, 'GET', '/api/v2/workspaces')).statusCode).toBe(200);
     const started = await call(omar, 'POST', url, archive, 'application/gzip');
     expect(started.statusCode).toBe(201);
     const commit = started.json().commit;
@@ -322,6 +401,7 @@ describe('starting a hosted project over the API', () => {
       'dana refused 409',
       'lina refused 403',
       'omar ok 201',
+      'omar refused 400',
       'omar refused 400',
     ]);
   });

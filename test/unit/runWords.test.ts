@@ -2,11 +2,13 @@
 import type { RunView } from '@ansible-flow/core/protocol';
 import { describe, expect, it } from 'vitest';
 import {
+  beforeAnyTask,
   exitWords,
   failedWhy,
   noHostWhy,
   pathOf,
   plainStepLine,
+  saysMissing,
   skippedTarget,
   stoppedBy,
   titleOf,
@@ -41,7 +43,7 @@ describe('a run in words (AFS-147)', () => {
 
   it('says why no host ran: the limit, the targets, the inventory', () => {
     expect(noHostWhy({ targets: ['all'], inventory: 'inventory.ini' })).toBe(
-      'No host ran: none of the targets (all) is in the inventory inventory.ini',
+      'No host ran: all has no hosts in the inventory inventory.ini',
     );
     expect(noHostWhy({ targets: ['sw-edge-01'], limit: 'nosuchhost' })).toBe(
       'No host ran: the limit nosuchhost matched none of the targets (sw-edge-01) in the inventory',
@@ -50,6 +52,98 @@ describe('a run in words (AFS-147)', () => {
     expect(noHostWhy({ targets: ['ghost'], limit: 'ghost', skipped: ['ghost'] })).toMatch(
       /none of the targets \(ghost\) is in the inventory/,
     );
+  });
+
+  it('names only what the inventory does not have (AFS-571)', () => {
+    // A group that is there, with no hosts in it.
+    expect(noHostWhy({ targets: ['spare'] })).toBe(
+      'No host ran: spare has no hosts in the inventory',
+    );
+    expect(noHostWhy({ targets: ['spare', 'ghost'], skipped: ['ghost'] })).toBe(
+      'No host ran: ghost is not in the inventory, and spare has no hosts there',
+    );
+    // Run again for one host that is gone: the others are there, and were not asked for.
+    expect(
+      noHostWhy({ targets: ['fw-01', 'fw-02'], limitHosts: ['fw-02'], skipped: ['fw-02'] }),
+    ).toBe('No host ran: fw-02 is not in the inventory');
+  });
+
+  it('a group without hosts is there, whatever held the run to it (AFS-569)', () => {
+    const words = 'No host ran: spare has no hosts in the inventory hosts.yml';
+    const run = { targets: ['edge', 'spare'], inventory: 'hosts.yml' };
+    expect(noHostWhy({ ...run, limitHosts: ['spare'] })).toBe(words);
+    expect(noHostWhy({ ...run, limit: 'spare' })).toBe(words);
+    expect(noHostWhy({ ...run, limitHosts: ['fw-09'] })).toMatch(/held to \(fw-09\) is one of/);
+    expect(noHostWhy({ ...run, limit: 'core' })).toMatch(/the limit core matched none/);
+  });
+
+  it('a name that is gone is said once (AFS-566)', () => {
+    const gone = ['edge'];
+    expect(saysMissing(noHostWhy({ targets: ['edge'], skipped: gone }), gone)).toBe(true);
+    expect(saysMissing(noHostWhy({ targets: ['edge', 'a'], skipped: gone }), gone)).toBe(true);
+    expect(saysMissing('No host ran: the limit edge matched none of the targets', gone)).toBe(
+      false,
+    );
+    expect(saysMissing('1 of 2 hosts failed at edge', gone)).toBe(false);
+  });
+
+  it('a run that ended before any task says no device is half-way (AFS-571)', () => {
+    const lines = (...kinds: string[]) => kinds.map((k) => JSON.stringify({ event: k })).join('\n');
+    expect(beforeAnyTask(lines('start', 'play'), 4)).toBe(true);
+    expect(beforeAnyTask(lines('start', 'play', 'host'), 4)).toBe(false);
+    expect(beforeAnyTask(lines('start', 'play', 'result'), 1)).toBe(false);
+    // Killed: its last lines may be missing.
+    expect(beforeAnyTask(lines('start', 'play'), 137)).toBe(false);
+    expect(beforeAnyTask('', 4)).toBe(false);
+  });
+
+  it('names the controller beside the devices, and does not count it (AFS-571)', () => {
+    const note = { id: 'n9', title: 'Note', settings: { inventory_target: 'localhost' } };
+    const failed = view({
+      hosts: ['fw-01', 'fw-02', 'localhost'],
+      outcome: { 'fw-01': 'Failed', 'fw-02': 'Failed' },
+      problems: { n9: { localhost: { task: '[note] Note', status: 'failed' } } } as never,
+      nodes: { n9: { failed_hosts: ['fw-01', 'fw-02'] } } as never,
+    });
+    const own = { ...failed, summary: { ...failed.summary, targetFailed: { n9: ['localhost'] } } };
+    expect(failedWhy(own as RunView, [...nodes, note], undefined)).toMatch(
+      /^2 of 2 hosts failed.*, and the controller \(localhost\) at Note$/,
+    );
+    const alone = { ...own, summary: { ...own.summary, outcome: {} } };
+    expect(failedWhy(alone as RunView, [...nodes, note], undefined)).toBe(
+      'The controller (localhost) failed at Note',
+    );
+    // AFS-571: as a play of an imported playbook, which it goes through itself.
+    const settings = { inventory_target: 'localhost', target_mode: 'play' };
+    const play = {
+      id: 'n8',
+      title: 'Report',
+      settings,
+      subflow: { nodes: [{ id: 'n9', title: 'Note' }] },
+    };
+    const report = {
+      ...own,
+      summary: {
+        ...own.summary,
+        targetFailed: { n8: ['localhost'] },
+        nodes: { n8: { failed_hosts: ['fw-01', 'fw-02'] }, n9: { failed_hosts: ['localhost'] } },
+      },
+    };
+    expect(failedWhy(report as never, [...nodes, play] as never, undefined)).toMatch(
+      /^2 of 2 hosts failed.*, and the controller \(localhost\) at Note$/,
+    );
+    // Where the run is for localhost, it is a device.
+    const local = view({ hosts: ['localhost'], outcome: { localhost: 'Failed' } });
+    expect(failedWhy(local, [note], undefined)).toMatch(/^1 of 1 host failed/);
+  });
+
+  it('says a failed task in words, not its whole result (AFS-571)', () => {
+    expect(
+      exitWords(
+        2,
+        'fatal: [fw-01]: FAILED! => {"changed": true, "cmd": "x", "msg": "non-zero return code", "rc": 1}',
+      ),
+    ).toBe('One or more hosts failed: fw-01: non-zero return code (Ansible ended with code 2)');
   });
 
   it('says how many hosts failed and where, then the exit code in words', () => {
@@ -82,6 +176,24 @@ describe('a run in words (AFS-147)', () => {
     expect(failedWhy(v, nodes, 4)).toBe(
       '1 of 3 hosts could not be reached: b (Ansible ended with code 4: one or more hosts could not be reached)',
     );
+    // Beside hosts that failed too: the code says the same.
+    const both = view({
+      hosts: ['a', 'b', 'c'],
+      failures: [{ host: 'a', node: 'n1', task: 'check' }] as never,
+      unreachable: ['b'],
+    });
+    expect(failedWhy(both, nodes, 4)).toBe(
+      '1 of 3 hosts failed at Pre-checks, 1 could not be reached (b) (Ansible ended with code 4: one or more hosts could not be reached)',
+    );
+  });
+
+  it('names the step whose own target failed (AFD-559)', () => {
+    const v = view({
+      hosts: ['fw-01', 'sw-edge-01'],
+      problems: { n1: { 'sw-edge-01': { task: 'drain', status: 'failed' } } } as never,
+      targetFailed: { n1: ['sw-edge-01'] },
+    } as never);
+    expect(failedWhy(v, nodes, 2)).toMatch(/^1 of 2 hosts failed at Pre-checks/);
   });
 });
 

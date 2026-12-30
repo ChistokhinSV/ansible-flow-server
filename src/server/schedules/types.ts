@@ -2,6 +2,7 @@
 // application uses them without the server's code.
 
 import type { FlowError } from '../flowErrors';
+import type { UnusedValue } from '../launch/unused';
 
 export type ScheduleKind = 'cron' | 'once';
 export type MissedPolicy = 'once' | 'skip';
@@ -24,12 +25,17 @@ export interface Schedule {
   mode?: 'check' | 'real';
   /** Input values, as typed, over the configuration's start values. Never a secret. */
   inputs: Record<string, string>;
+  /** AFS-572: those of them its flow no longer takes: it launches nothing until they are settled. */
+  unused?: UnusedValue[];
+  /** The same of values its operation keeps, for which its launches are refused too. */
+  operationUnused?: UnusedValue[];
   /** A pinned commit; absent: the newest on the configuration's branch when it fires. */
   commit?: string;
   missed: MissedPolicy;
   overlap: OverlapPolicy;
   /** AFS-153: `name` is the owner's name, for the pages to show (absent when they have none). */
-  owner: { id: string; login: string; name?: string };
+  /** AFS-572: `gone`: the owner cannot sign in any more, so every fire is refused. */
+  owner: { id: string; login: string; name?: string; gone?: 'disabled' | 'deleted' };
   /** When it fires next; absent while disabled or after a one-time schedule fired. */
   next?: string;
   /** The next few times, for people to check the cron reads as they meant. */

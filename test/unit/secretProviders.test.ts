@@ -713,7 +713,7 @@ describe('secret providers over the API', () => {
     const changed = await call('PATCH', `/api/v2/admin/secret-providers/${p.id}`, admin, {
       key: p.key,
       name: p.name,
-      settings: { ...p.settings, address: 'https://vault2.example.net:8200' },
+      settings: { ...p.settings, address: 'https://vault.example.net:8200/vault' },
       workspaces: p.workspaces,
     });
     expect(changed.statusCode).toBe(200);
@@ -723,7 +723,7 @@ describe('secret providers over the API', () => {
     });
     // Switched to a token: the token is asked, the AppRole parts and mount are not kept.
     const token = await call('PATCH', `/api/v2/admin/secret-providers/${p.id}`, admin, {
-      settings: { address: 'https://vault2.example.net:8200', auth: 'token', authMount: 'ar' },
+      settings: { address: 'https://vault.example.net:8200/vault', auth: 'token', authMount: 'ar' },
       secret: { token: 'hvs.fictional-token' },
     });
     expect(token.statusCode).toBe(200);

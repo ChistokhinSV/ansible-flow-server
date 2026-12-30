@@ -2,14 +2,18 @@
 // page (cards), an action's short form (only what it asks, what will happen in words, Run), and
 // the plain progress view of a run of it. No canvas, no YAML, no Ansible words. And the action's
 // settings, links and grants (AFS-201: on its own page, /operations/<id>/edit).
+
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import {
   actionEditAddress,
+  EMPTY_PARAM,
   type PublishedStanding,
   publishedWords,
   runnersWords,
   UNSAVED_WORDS,
 } from '../server/actions/types';
+import { hostNames, hostText } from '../server/launch/hostNames';
+import { givenTexts, runsWhenEmpty } from '../server/launch/values';
 import { ActionLinks, ValueLink } from './actionLinks';
 import {
   type Action,
@@ -20,18 +24,23 @@ import {
   type ActionProgress,
   type ActionSettings,
   ApiError,
+  answerLost,
   api,
   type LaunchRequest,
 } from './api';
+import { useChangedSince, wasOf } from './changedSince';
 import { ask } from './confirm';
 import { launchHeld } from './heldDevices';
 import { midnight, runAddress } from './home';
 import { type HostOutcomeLine, HostOutcomes } from './hostOutcomes';
 import { LiveStream } from './liveStream';
+import { OlderState } from './lostCommits';
 import { formChangedWords } from './planWords';
-import { holdUnsaved, Link, navigate, useSearch } from './router';
+import { UPDATE_LATEST } from './publishedValues';
+import { holdUnsaved, Link, navigate, useHash, useSearch, useUnsaved } from './router';
 import { statusWords } from './runReport';
 import { StateBadge, useMarkFailedRead } from './runs';
+import { useHere } from './startHold';
 import {
   ago,
   Copyable,
@@ -51,20 +60,33 @@ export const actionAddress = (id: string) => `/operations/${encodeURIComponent(i
 export { actionEditAddress };
 
 /**
- * AFS-201: the full link to an action with these values filled in (the empty ones left for the
- * person who opens it), to hand to someone. An action never asks a secret, so none is in it.
+ * AFS-201: the full link to an action with these values filled in, to hand to someone. An empty one
+ * is left for the person who opens it, unless it has a start value: emptied, it is named as empty
+ * (EMPTY_PARAM), or that value would come back. An action never asks a secret, so none is in it.
  */
-export function linkWithValues(origin: string, id: string, values: Record<string, string>): string {
-  const query = new URLSearchParams(
-    Object.entries(values)
-      .map(([name, value]) => [name, value.trim()] as [string, string])
-      .filter(([, value]) => value),
-  ).toString();
+export function linkWithValues(
+  origin: string,
+  id: string,
+  values: Record<string, string>,
+  starts: Record<string, string> = {},
+): string {
+  const query = queryOf(values, starts);
   return `${origin}/a/${encodeURIComponent(id)}${query ? `?${query}` : ''}`;
 }
+
+function queryOf(values: Record<string, string>, starts: Record<string, string>): string {
+  const given = Object.entries(values).map(([name, value]) => [name, value.trim()] as const);
+  const query = new URLSearchParams(given.filter(([, v]) => v).map(([n, v]) => [n, v]));
+  const emptied = given.filter(([n, v]) => !v && starts[n]?.trim()).map(([n]) => n);
+  if (emptied.length) query.set(EMPTY_PARAM, emptied.join(','));
+  return query.toString();
+}
+
 export const progressAddress = (run: string) => `/operations/runs/${encodeURIComponent(run)}`;
 
-const names = (text: string) =>
+const names = hostNames;
+/** Choices as typed: between commas, of an input of any kind. */
+const choiceNames = (text: string) =>
   text
     .split(',')
     .map((n) => n.trim())
@@ -72,8 +94,8 @@ const names = (text: string) =>
 /** A chip pressed: in or out of the list; AFS-207: for a list of one host, it takes the place. */
 export const toggle = (text: string, name: string, one = false) => {
   const have = names(text);
-  if (have.includes(name)) return have.filter((n) => n !== name).join(', ');
-  return one ? name : [...have, name].join(', ');
+  if (have.includes(name)) return hostText(have.filter((n) => n !== name));
+  return hostText(one ? [name] : [...have, name]);
 };
 
 /** AFS-207: what a host list takes, in words: "one host", "up to 3 hosts". */
@@ -86,7 +108,7 @@ export const sentence = (text: string) => {
 
 /** AFS-207: a host list's value with how many hosts it names, when it is more than its names. */
 export function valueWords(field: ActionField, value: string, count?: number): string {
-  if (!value) return '(none)';
+  if (!value) return runsWhenEmpty(field, value) ?? '(none)';
   if (field.type !== 'host_list' || count === undefined || count === names(value).length)
     return value;
   return `${value} (${count === 1 ? 'one host' : `${count} hosts`})`;
@@ -123,7 +145,7 @@ export function pickedWords(picked: readonly string[], sizes: Record<string, num
 
 /** AFS-207: how many hosts a host list's value names, from the group sizes the form read. */
 function countOf(value: string, hosts: ActionHosts | undefined): number | undefined {
-  if (!hosts?.sizes || hosts.dynamic) return undefined;
+  if (!hosts?.sizes || hosts.dynamic || hosts.unread) return undefined;
   let n = 0;
   for (const name of names(value)) n += hosts.sizes[name] ?? 1;
   return n;
@@ -254,7 +276,7 @@ function OperationCard({
               You ran it {ago(a.lastRun.createdAt)}: {a.lastRun.words}
             </>
           ) : (
-            'Not run yet'
+            'You have not run it yet'
           )}
         </span>
         <span className="op-marks">
@@ -265,7 +287,7 @@ function OperationCard({
             // still run, and the approvals a real run waits for pass by themselves.
             <span
               className="check-mark"
-              title="Ansible's check mode: it reports what would change. Steps set to run even in a check still run, and approvals pass by themselves."
+              title="Ansible's check mode: it reports what would change, where a step supports it. Steps set to run even in a check still run, and approvals pass by themselves."
             >
               Check · shows what would change
             </span>
@@ -320,8 +342,10 @@ export function ActionsPage({ home }: { home?: boolean }) {
   const inPlace = cards.filter((a) => !chosen || a.workspace.key === chosen);
   const searching = query.trim().length > 0;
   const shown = searching ? inPlace.filter((a) => catalogMatches(a, query)) : inPlace;
-  const favourites = searching ? [] : shown.filter((a) => a.favourite);
-  const recent = searching ? [] : recentOf(shown);
+  // One operation is said once: its card with its star, not three times under three headings.
+  const once = searching || inPlace.length === 1;
+  const favourites = once ? [] : shown.filter((a) => a.favourite);
+  const recent = once ? [] : recentOf(shown);
   const shared = sharedTitles(shown);
   const star = async (card: ActionCard) => {
     const on = !card.favourite;
@@ -330,8 +354,10 @@ export function ActionsPage({ home }: { home?: boolean }) {
     try {
       await api.star(card.id, on);
     } catch (e) {
-      setStars((s) => ({ ...s, [card.id]: !on }));
+      // AFS-575: refused, or not known: the server's list says which it is.
+      setStars(({ [card.id]: _asked, ...others }) => others);
       setProblem(messageOf(e));
+      if (answerLost(e)) actions.reload();
     }
   };
   const list = (items: readonly ActionCard[]) => (
@@ -424,6 +450,10 @@ interface Picks {
   why?: string;
   /** AFS-215: a dynamic source finds hosts when it runs: other names may be typed. */
   dynamic?: boolean;
+  /** Why a part of the inventory could not be read here: other names may be typed too. */
+  unread?: string;
+  /** The file and line at which Ansible stops reading the inventory. */
+  stops?: string;
 }
 
 /** AFS-215: how many names the picker lists at once; a search narrows the rest. */
@@ -458,18 +488,18 @@ function HostPicker({
   const all = p?.names ?? [];
   const sizes = p?.sizes ?? {};
   // Free names: a source that finds hosts when it runs, or nothing to pick from.
-  const free = !!p && (!!p.dynamic || (!all.length && !!p.why));
+  const free = !!p && (!!p.dynamic || !!p.unread || (!all.length && !!p.why));
   const typed = query.trim();
   const q = typed.toLowerCase();
   const matching = all.filter((n) => !q || n.toLowerCase().includes(q));
   const shown = matching.slice(0, PICKER_MOST);
   const takesGroup = (n: string) => !(one && sizes[n] !== undefined);
   const offerTyped =
-    free && !!typed && !/[\s,]/.test(typed) && !all.includes(typed) && !picked.includes(typed);
+    free && !!typed && !typed.includes(',') && !all.includes(typed) && !picked.includes(typed);
   const pick = (n: string) => {
     if (!takesGroup(n)) return;
-    if (picked.includes(n)) onChange(picked.filter((x) => x !== n).join(', '));
-    else onChange(one ? n : [...picked, n].join(', '));
+    if (picked.includes(n)) onChange(hostText(picked.filter((x) => x !== n)));
+    else onChange(hostText(one ? [n] : [...picked, n]));
     setQuery('');
   };
   const counter = field.max ? `${picked.length} of ${field.max}` : pickedWords(picked, sizes);
@@ -480,7 +510,7 @@ function HostPicker({
   const takeOut = (n: string) => {
     const at = picked.indexOf(n);
     const rest = picked.filter((x) => x !== n);
-    onChange(rest.join(', '));
+    onChange(hostText(rest));
     const next = rest[at] ?? rest[at - 1];
     land(() =>
       next
@@ -604,8 +634,13 @@ function HostPicker({
         <small className="muted" id={`${id}-hint`}>
           {hint}
           {free
-            ? `${hint ? ' ' : ''}${p?.dynamic ? 'Names the inventory finds when it runs may be typed: they are checked when the run starts.' : `${p?.why ?? ''}.`}`
+            ? `${hint ? ' ' : ''}${p?.unread ? `The inventory could not be read here: ${p.unread}. Other names may be typed: they are checked when the run starts.` : p?.dynamic ? 'Names the inventory finds when it runs may be typed: they are checked when the run starts.' : `${p?.why ?? ''}.`}`
             : ''}
+        </small>
+      )}
+      {p?.stops && all.length > 0 && (
+        <small className="bad-text">
+          A run will not start: Ansible stops reading the inventory at {p.stops}.
         </small>
       )}
       {problem && (
@@ -642,8 +677,10 @@ export function ActionInput({
   const one = field.max === 1;
   const sizes = hosts && hosts !== 'reading' ? hosts.sizes : undefined;
   // AFS-207: how many it takes, said with the help line.
+  const uses = runsWhenEmpty(field, value);
   const hint = [
     field.help ? sentence(field.help) : undefined,
+    uses ? `Empty: it runs with ${uses}.` : undefined,
     field.max ? `It takes ${takesWords(field.max)}.` : undefined,
   ]
     .filter(Boolean)
@@ -842,13 +879,22 @@ export function picksFor(
     const inGroup = data.inGroup?.[field.group];
     return inGroup?.length
       ? { names: inGroup }
-      : { names: [], why: `The inventory names no hosts in ${field.group}` };
+      : {
+          names: [],
+          why: data.unread
+            ? `Who is in ${field.group} cannot be told: the inventory could not be read here (${data.unread})`
+            : data.stops
+              ? `A run will not start: Ansible stops reading the inventory at ${data.stops}`
+              : `The inventory names no hosts in ${field.group}`,
+        };
   }
   return {
     names: [...data.groups, ...data.hosts],
     ...(data.sizes ? { sizes: data.sizes } : {}),
     ...(data.why ? { why: data.why } : {}),
     ...(data.dynamic ? { dynamic: true } : {}),
+    ...(data.unread ? { unread: data.unread } : {}),
+    ...(data.stops ? { stops: data.stops } : {}),
   };
 }
 
@@ -857,6 +903,8 @@ export function picksFor(
  * again or open that run. Resolves with the progress page to open; throws the other refusals.
  */
 export async function startAction(
+  /** Of the page it is asked for on (useHere). */
+  signal: AbortSignal,
   id: string,
   values: Record<string, string>,
   from?: { link: true; reply?: string | undefined },
@@ -869,7 +917,7 @@ export async function startAction(
   // AFS-422: a pick that only partly survives is confirmed first, then run with those devices.
   const run = (again?: boolean) =>
     launchHeld(id, {} as { devices?: string[] }, (_id, body) =>
-      api.runAction(id, values, from, again, body.devices, shown?.seen),
+      api.runAction(signal, id, values, from, again, body.devices, shown?.seen),
     );
   try {
     return progressAddress((await run()).id);
@@ -945,15 +993,19 @@ export function ActionFormView({
     f.fields.map((x) => [x.name, typed[x.name] ?? start?.[x.name] ?? x.text]),
   );
   const given = only ? f.fields.filter((x) => !only.includes(x.name)) : [];
+  // AFS-575: what was typed or picked is asked about before the page is left, as on other forms.
+  const release = useUnsaved(f.fields.some((x) => values[x.name] !== (start?.[x.name] ?? x.text)));
 
   const showMoved = (now: ActionFormData) => {
     setError(formChangedWords(f, now));
     setFresh(now);
   };
 
+  const here = useHere();
   const run = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
+    const on = here();
     setError(undefined);
     const empty = f.fields.filter((x) => x.required && !values[x.name]?.trim());
     if (empty.length) {
@@ -968,9 +1020,7 @@ export function ActionFormView({
       // group is, for the question.
       let counts: Record<string, number> | undefined;
       if (f.fields.some((x) => x.type === 'host_list')) {
-        const query = new URLSearchParams(
-          Object.entries(values).filter(([, v]) => v.trim()) as [string, string][],
-        ).toString();
+        const query = queryOf(values, Object.fromEntries(f.fields.map((x) => [x.name, x.text])));
         const checked = await api.actionLink(id, query).catch(() => undefined);
         if (f.seen && checked?.form.seen && checked.form.seen !== f.seen) {
           showMoved(checked.form);
@@ -1015,7 +1065,9 @@ export function ActionFormView({
           return;
         }
       }
-      navigate(await startAction(id, values, from, f));
+      const progress = await startAction(on, id, givenTexts(values, f.fields), from, f);
+      release();
+      navigate(progress);
     } catch (e) {
       const now = movedForm(e);
       if (now) {
@@ -1072,6 +1124,7 @@ export function ActionFormView({
               {...(x.hosts ? { hosts: picksFor(x, hosts) } : {})}
             />
           ))}
+          <OlderState lost={f.commitsLost} project={f.operationPage?.split('/launch/')[0]} />
           <div className="happens">
             <h2>What will happen</h2>
             <ul>
@@ -1094,7 +1147,12 @@ export function ActionFormView({
               <button
                 type="button"
                 onClick={async () => {
-                  const link = linkWithValues(window.location.origin, id, values);
+                  const link = linkWithValues(
+                    window.location.origin,
+                    id,
+                    values,
+                    Object.fromEntries(f.fields.map((x) => [x.name, x.text])),
+                  );
                   setByHand(undefined);
                   try {
                     await navigator.clipboard.writeText(link);
@@ -1108,7 +1166,6 @@ export function ActionFormView({
                 Copy a link with these values
               </button>
             )}
-            <Link to="/operations">Back to operations</Link>
           </div>
           {copied && (
             <p className="muted small" role="status">
@@ -1118,20 +1175,13 @@ export function ActionFormView({
           {byHand && <Copyable text={byHand} label="the link" />}
         </form>
       )}
-      <p className="muted small">
-        {f.ask.length ? `Questions about it: ask ${f.ask.join(' or ')}.` : ''}
-        {f.operationPage && (
-          <>
-            {' '}
-            <Link to={f.operationPage}>Its operation</Link>
-          </>
-        )}
-        {f.editPage && (
-          <>
-            {' '}
-            <Link to={f.editPage}>Change this operation</Link>
-          </>
-        )}
+      {f.ask.length > 0 && (
+        <p className="muted small">Questions about it: ask {f.ask.join(' or ')}.</p>
+      )}
+      <p className="links">
+        {!f.blocked && <Link to="/operations">Back to operations</Link>}
+        {f.operationPage && <Link to={f.operationPage}>Its operation</Link>}
+        {f.editPage && <Link to={f.editPage}>Change this operation</Link>}
       </p>
     </section>
   );
@@ -1341,15 +1391,37 @@ function PublicationCommit({
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const land = useFocusLanding();
+  const box = useRef<HTMLDivElement>(null);
+  const at = (what: string) => () => box.current?.querySelector<HTMLElement>(what);
   const data = state.data;
+  // AFS-575: the notice on the values (publishedValues.tsx) leads here with the preview open.
+  const asked = useHash() === `#${UPDATE_LATEST}` && !!data?.pinned && data.latest !== data.pinned;
+  useEffect(() => {
+    if (!asked) return;
+    setOpen(true);
+    box.current?.scrollIntoView?.({ block: 'center' });
+    land(() => box.current?.querySelector<HTMLElement>('[data-update-to]'));
+  }, [asked, land]);
+  /** Done or cancelled: the address no longer asks, so the same link opens it again. */
+  const close = () => {
+    setOpen(false);
+    if (window.location.hash === `#${UPDATE_LATEST}`)
+      window.history.replaceState(
+        window.history.state,
+        '',
+        `${window.location.pathname}${window.location.search}`,
+      );
+  };
   if (!data) return null;
   const pinTo = async (to: string) => {
     setBusy(true);
     setError(undefined);
     try {
       await api.updatePublication(config, to);
-      setOpen(false);
+      close();
       onChange();
+      land(at('[data-commit-words]'));
     } catch (e) {
       setError(messageOf(e));
       state.reload();
@@ -1380,18 +1452,25 @@ function PublicationCommit({
     );
   const behind = data.latest && data.latest !== data.pinned;
   return (
-    <div className="publication-commit" data-publication-commit="pinned">
-      <p className="muted">
+    <div className="publication-commit" data-publication-commit="pinned" ref={box}>
+      <p className="muted" tabIndex={-1} data-commit-words>
         {behind
           ? `${data.branch ?? 'Its branch'} has moved on to ${short(data.latest as string)}${
               data.commits.length
                 ? ` (${data.commits.length}${data.more ? '+' : ''} newer commit${data.commits.length === 1 && !data.more ? '' : 's'})`
                 : ''
             }.`
-          : `It runs the newest commit of ${data.branch ?? 'its branch'}.`}
+          : `That is the newest commit of ${data.branch ?? 'its branch'} now. A later one is taken only when you choose it here.`}
       </p>
       {behind && !open && (
-        <button type="button" onClick={() => setOpen(true)} data-update-latest>
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(true);
+            land(at('[data-update-to]'));
+          }}
+          data-update-latest
+        >
           Update to latest
         </button>
       )}
@@ -1414,6 +1493,26 @@ function PublicationCommit({
             </ul>
           )}
           {data.more && <p className="muted">And older ones.</p>}
+          {!!data.gone?.length && (
+            <p className="warn-text" data-form-loses>
+              The form stops asking for {data.gone.map((g) => `${g.label} (${g.name})`).join(', ')}:
+              the flow at {short(data.latest as string)} has no such input
+              {data.added?.length ? ` (its new inputs: ${data.added.join(', ')})` : ''}. Runners can
+              no longer give it, so a run uses what the flow does without it. Change the form after
+              the update to ask for the new name.
+            </p>
+          )}
+          {!!data.unused?.length && (
+            <p className="warn-text" data-unused-values>
+              Start values with no input there: {data.unused.join(', ')}. The form does not run at
+              that commit until they are removed or moved to another input.
+            </p>
+          )}
+          {data.unread && (
+            <p className="warn-text">
+              The flow at {short(data.latest as string)} cannot be read: {data.unread}
+            </p>
+          )}
           <p>
             {data.files.length
               ? `Files it changes: ${data.files.map((f) => `${f.file} (${f.change})`).join(', ')}${
@@ -1425,12 +1524,20 @@ function PublicationCommit({
             <button
               type="button"
               className="primary"
+              data-update-to
               disabled={busy}
               onClick={() => pinTo(data.latest as string)}
             >
               Update to {short(data.latest as string)}
             </button>
-            <button type="button" disabled={busy} onClick={() => setOpen(false)}>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                close();
+                land(at('[data-update-latest]'));
+              }}
+            >
               Cancel
             </button>
           </div>
@@ -1475,6 +1582,22 @@ export async function inventoryGroupSizes(
     return undefined;
   }
 }
+
+const PUBLICATION_LABELS: Record<string, string> = {
+  title: 'Title',
+  summary: 'What it does',
+  asked: 'What it asks',
+  mode: 'It runs',
+  confirm: 'Asks to confirm',
+  enabled: 'Enabled',
+  scope: 'Device scope',
+  reply: 'Result back',
+  commit: 'The commit it runs',
+  follow: 'Follows its branch',
+};
+
+const scopeWords = (s: { allow: string[]; max: number }) =>
+  `${s.allow.join(', ')}, at most ${s.max === 1 ? 'one device' : `${s.max} devices`}`;
 
 /** The action of a configuration: make it one, change its words, and who may run it. */
 export function ConfigActionSection({
@@ -1534,47 +1657,121 @@ export function ConfigActionSection({
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
 
+  const hostList = (n: string) => inputs.find((i) => i.name === n)?.type === 'host_list';
+  /** What the form sends, as it stands. */
+  const bodyOf = (
+    settings: ActionSettings,
+    rows: Record<string, AskedRow>,
+    allow: string[],
+    max: number,
+  ) => ({
+    ...settings,
+    asked: Object.entries(rows)
+      .filter(([, r]) => r.on)
+      .map(([n, r]) => ({
+        name: n,
+        label: r.label.trim(),
+        ...(r.help.trim() ? { help: r.help.trim() } : {}),
+        ...(choiceNames(r.choices).length ? { choices: choiceNames(r.choices) } : {}),
+        ...(r.group.trim() ? { group: r.group.trim() } : {}),
+        ...(hostList(n) && r.start.trim() ? { start: hostText(names(r.start)) } : {}),
+        ...(hostList(n) && Number(r.max) > 0 ? { max: Number(r.max) } : {}),
+      })),
+    scope: allow.length ? { allow, max } : null,
+  });
+  const body = () => bodyOf(settings, rows, names(scopeAllow), Number(scopeMax));
+  /** AFS-575: the publication as it was when the form was opened, and what untouched it sends. */
+  const [base, setBase] = useState<{
+    was: Record<string, unknown>;
+    opened: Record<string, unknown>;
+  }>({ was: {}, opened: {} });
+  const changed = useChangedSince({
+    body: () => ({ ...body() }),
+    ...base,
+    whole: true,
+    send: (b) => {
+      // Unpublished meanwhile: published again as it stands here, not half of it.
+      const all: Record<string, unknown> = b.title ? b : { ...body(), was: b.was };
+      // AFS-572: only turned off, it keeps what it asks, also what the flow no longer has.
+      if (all.enabled === false && JSON.stringify(all.asked) === JSON.stringify(base.opened.asked))
+        all.asked = action?.asked ?? all.asked;
+      return api.setConfigAction(config, all as unknown as ActionSettings);
+    },
+    done: (now) => {
+      setSaved(action ? 'The published operation is changed.' : 'It is published now.');
+      close();
+      state.reload();
+      onChange?.();
+      // AFS-413: a first publish ends on the operation's form as its runners see it. AFS-575: a
+      // person may stay (typing elsewhere on this page), so the section is read again first.
+      if (!action && now.enabled) navigate(`/operations/${encodeURIComponent(config)}#published`);
+    },
+    drop: () => {
+      close();
+      state.reload();
+    },
+    labels: PUBLICATION_LABELS,
+    // The form shows the inputs the flow has: another field asked for is no change of it.
+    asSent: (field, value) =>
+      field === 'asked' && Array.isArray(value)
+        ? value.filter((a: { name: string }) => inputs.some((i) => i.name === a.name && !i.secret))
+        : value,
+    words: (field, value) =>
+      field === 'mode' && value
+        ? value === 'real'
+          ? 'for real'
+          : 'as a check'
+        : field === 'commit' && typeof value === 'string'
+          ? value.slice(0, 12)
+          : field === 'scope' && value
+            ? scopeWords(value as NonNullable<Action['scope']>)
+            : undefined,
+  });
+
   const start = (a: Action | undefined) => {
-    setSettings(
-      a
-        ? {
-            title: a.title,
-            summary: a.summary,
-            asked: a.asked,
-            mode: a.mode,
-            confirm: a.confirm,
-            enabled: a.enabled,
-            reply: a.reply ?? null,
-            // AFS-436: as it is; one made before pins keeps following until this is changed.
-            ...(a.commit ? { follow: false } : a.follow ? { follow: true } : {}),
-          }
-        : { ...NEW, title: name },
-    );
+    const settings: ActionSettings = a
+      ? {
+          title: a.title,
+          summary: a.summary,
+          asked: a.asked,
+          mode: a.mode,
+          confirm: a.confirm,
+          enabled: a.enabled,
+          reply: a.reply ?? null,
+          // AFS-436: as it is; one made before pins keeps following until this is changed.
+          ...(a.commit ? { follow: false } : a.follow ? { follow: true } : {}),
+        }
+      : { ...NEW, title: name };
+    setSettings(settings);
     // AFS-437: the scope as typed: its groups or hosts, and how many at most.
     setScopeAllow(a?.scope?.allow.join(', ') ?? '');
     setScopeMax(a?.scope ? String(a.scope.max) : '');
     setSaved(undefined);
-    setRows(
-      Object.fromEntries(
-        inputs
-          .filter((i) => !i.secret)
-          .map((i) => {
-            const asked = a?.asked.find((x) => x.name === i.name);
-            return [
-              i.name,
-              {
-                on: !!asked,
-                label: asked?.label ?? i.name,
-                help: asked?.help ?? i.description ?? '',
-                choices: asked?.choices?.join(', ') ?? '',
-                group: asked?.group ?? '',
-                start: asked?.start ?? '',
-                max: asked?.max ? String(asked.max) : '',
-              },
-            ];
-          }),
-      ),
+    const rows = Object.fromEntries(
+      inputs
+        .filter((i) => !i.secret)
+        .map((i) => {
+          const asked = a?.asked.find((x) => x.name === i.name);
+          return [
+            i.name,
+            {
+              on: !!asked,
+              label: asked?.label ?? i.name,
+              help: asked?.help ?? i.description ?? '',
+              choices: asked?.choices?.join(', ') ?? '',
+              group: asked?.group ?? '',
+              start: asked?.start ?? '',
+              max: asked?.max ? String(asked.max) : '',
+            },
+          ];
+        }),
     );
+    setRows(rows);
+    setBase({
+      // Not published: a publication somebody made meanwhile is not saved over.
+      was: a ? wasOf(a, Object.keys(PUBLICATION_LABELS)) : { title: null },
+      opened: { ...bodyOf(settings, rows, a?.scope?.allow ?? [], a?.scope?.max ?? 0) },
+    });
     setError(undefined);
     setEditing(true);
     land(() => panel.current?.querySelector<HTMLElement>('input[name="title"]'));
@@ -1602,7 +1799,9 @@ export function ConfigActionSection({
       return;
     }
     // AFS-254: a group and choices do not go together; neither is dropped without a word.
-    const both = Object.values(rows).find((r) => r.on && r.group.trim() && names(r.choices).length);
+    const both = Object.values(rows).find(
+      (r) => r.on && r.group.trim() && choiceNames(r.choices).length,
+    );
     if (both) {
       setError(
         `${both.label.trim() || 'A host list'}: give Choices or Only hosts of group, not both. A group narrows the hosts to its own; choices name them.`,
@@ -1620,31 +1819,9 @@ export function ConfigActionSection({
       setError('Device scope: name the groups or hosts it may run on, or clear the count.');
       return;
     }
-    const scope = allow.length ? { allow, max } : null;
     setBusy(true);
     try {
-      const hostList = (n: string) => inputs.find((i) => i.name === n)?.type === 'host_list';
-      const asked = Object.entries(rows)
-        .filter(([, r]) => r.on)
-        .map(([n, r]) => ({
-          name: n,
-          label: r.label.trim(),
-          ...(r.help.trim() ? { help: r.help.trim() } : {}),
-          ...(names(r.choices).length ? { choices: names(r.choices) } : {}),
-          ...(r.group.trim() ? { group: r.group.trim() } : {}),
-          ...(hostList(n) && r.start.trim() ? { start: names(r.start).join(', ') } : {}),
-          ...(hostList(n) && Number(r.max) > 0 ? { max: Number(r.max) } : {}),
-        }));
-      await api.setConfigAction(config, { ...settings, asked, scope });
-      setSaved(action ? 'The published operation is changed.' : 'It is published now.');
-      close();
-      // AFS-413: a first publish ends on the operation's form as its runners see it.
-      if (!action && settings.enabled) {
-        navigate(`/operations/${encodeURIComponent(config)}#published`);
-        return;
-      }
-      state.reload();
-      onChange?.();
+      await changed.save();
     } catch (e) {
       setError(messageOf(e));
       land(() => panel.current?.querySelector<HTMLElement>('button[type="submit"]'));
@@ -1655,7 +1832,6 @@ export function ConfigActionSection({
 
   if (!state.data) return <Loading state={state} />;
   if (!manage && !action) return null;
-  const hostList = (n: string) => inputs.find((i) => i.name === n)?.type === 'host_list';
   /** A host list's line under Hosts: what narrows it, or how many it takes, or its start. */
   const hostLine = (a: Action['asked'][number]) =>
     a.group || a.max || a.start || (a.choices?.length && hostList(a.name));
@@ -1679,7 +1855,14 @@ export function ConfigActionSection({
           <StandingLine standing={state.data.standing} />
         )}
         {action && !editing && manage && action.mode === 'real' && (
-          <PublicationCommit config={config} action={action} onChange={state.reload} />
+          <PublicationCommit
+            config={config}
+            action={action}
+            onChange={() => {
+              state.reload();
+              onChange?.();
+            }}
+          />
         )}
         {!action && !editing && (
           <p className="muted" data-no-launch-form>
@@ -1711,6 +1894,14 @@ export function ConfigActionSection({
                 {action.asked.length
                   ? action.asked.map((a) => `${a.label} (${a.name})`).join(', ')
                   : 'nothing'}
+                {!!state.data.standing?.gone?.length && (
+                  <p className="warn-text" data-gone-fields>
+                    Not on the form: {state.data.standing.gone.map((g) => g.label).join(', ')}. The
+                    flow it runs has no input{' '}
+                    {state.data.standing.gone.map((g) => g.name).join(', ')}. Change the form to ask
+                    for what the flow takes now.
+                  </p>
+                )}
               </dd>
             </div>
             <div>
@@ -1739,7 +1930,7 @@ export function ConfigActionSection({
               <dt>Device scope</dt>
               <dd data-scope-line>
                 {action.scope
-                  ? `${action.scope.allow.join(', ')}, at most ${action.scope.max === 1 ? 'one device' : `${action.scope.max} devices`} a run`
+                  ? `${scopeWords(action.scope)} a run`
                   : 'none: a run reaches any device its form lets a runner pick'}
               </dd>
             </div>
@@ -1862,33 +2053,34 @@ export function ConfigActionSection({
                             </Labelled>
                           )}
                           {/* AFS-254: kept in sight while it holds a group, so it is not lost. */}
-                          {i.type === 'host_list' && (!names(r.choices).length || !!r.group) && (
-                            <Labelled
-                              label="Only hosts of group"
-                              hint="An inventory group: the form offers only its hosts, and takes no others. Empty: any."
-                            >
-                              {(props) => (
-                                <>
-                                  <input
-                                    {...props}
-                                    maxLength={200}
-                                    spellCheck={false}
-                                    list={`${id}-groups`}
-                                    value={r.group}
-                                    onChange={(e) => set({ group: e.target.value })}
-                                  />
-                                  {/* AFS-207: the inventory's groups, offered as one types. */}
-                                  <datalist id={`${id}-groups`}>
-                                    {Object.entries(inventory.data ?? {}).map(([g, n]) => (
-                                      <option key={g} value={g}>
-                                        {`${n} ${n === 1 ? 'host' : 'hosts'}`}
-                                      </option>
-                                    ))}
-                                  </datalist>
-                                </>
-                              )}
-                            </Labelled>
-                          )}
+                          {i.type === 'host_list' &&
+                            (!choiceNames(r.choices).length || !!r.group) && (
+                              <Labelled
+                                label="Only hosts of group"
+                                hint="An inventory group: the form offers only its hosts, and takes no others. Empty: any."
+                              >
+                                {(props) => (
+                                  <>
+                                    <input
+                                      {...props}
+                                      maxLength={200}
+                                      spellCheck={false}
+                                      list={`${id}-groups`}
+                                      value={r.group}
+                                      onChange={(e) => set({ group: e.target.value })}
+                                    />
+                                    {/* AFS-207: the inventory's groups, offered as one types. */}
+                                    <datalist id={`${id}-groups`}>
+                                      {Object.entries(inventory.data ?? {}).map(([g, n]) => (
+                                        <option key={g} value={g}>
+                                          {`${n} ${n === 1 ? 'host' : 'hosts'}`}
+                                        </option>
+                                      ))}
+                                    </datalist>
+                                  </>
+                                )}
+                              </Labelled>
+                            )}
                           {i.type === 'host_list' && (
                             <Labelled
                               label="How many hosts"
@@ -1983,7 +2175,8 @@ export function ConfigActionSection({
               <legend>Device scope</legend>
               <p className="hint">
                 Every run of this operation stays inside it: this form, links, the API, schedules,
-                Run again. A launch outside it is refused before it starts. Empty: no scope.
+                Run again. A launch outside it is refused before it starts. A scope needs both
+                fields; both empty: no scope.
               </p>
               <label>
                 Groups, hosts or patterns it may run on
@@ -2019,6 +2212,7 @@ export function ConfigActionSection({
               />
               Enabled (off: nobody can run it; its settings and grants are kept)
             </label>
+            {changed.notice}
             {error && (
               <p className="notice error" role="alert">
                 {error}
@@ -2202,10 +2396,14 @@ function ActionGrants({
     setBusy(true);
     setNote(undefined);
     try {
-      const g = await api.grantAction(
-        config,
-        kind === 'user' ? { user: who.trim() } : { group: who.trim() },
-      );
+      // AFS-575: a person's full name, as the list beside it shows, stands for their login when it
+      // is one person's.
+      const typed = who.trim();
+      const named = people?.users.some((u) => u.login === typed)
+        ? []
+        : (people?.users.filter((u) => u.name.toLowerCase() === typed.toLowerCase()) ?? []);
+      const login = named.length === 1 && named[0] ? named[0].login : typed;
+      const g = await api.grantAction(config, kind === 'user' ? { user: login } : { group: typed });
       setNote({
         ok: true,
         text: `${g.principal.type === 'group' ? `Group ${g.principal.name}` : g.principal.name} may run ${title} now.`,

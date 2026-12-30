@@ -92,12 +92,16 @@ const comparison = obj(
   'How one thing compares: same, differs (and how; a secret input only that it differs) or not verified',
 );
 /** AFS-493: someone besides the launcher who decided what a run does. */
+const SCHEDULE_NAME = {
+  ...str,
+  description: 'The schedule that started its run, by name; empty when it is deleted since',
+};
 const RUN_CHANGER = obj({ id: str, login: str, what: of('schedule', 'operation') }, { name: str });
 /** AFS-407: how many of a run's hosts ended in one place. */
 const OUTCOME_COUNT = obj(
   { key: str, label: str, count: int },
   { failed: { const: true } },
-  'How many hosts ended in one place: an end of the flow (end:<key>, by its result label or title), else rolled back, failed, unreachable, stopped, not reached or unknown',
+  'How many hosts ended in one place: an end of the flow (end:<key>, by its result label or title), else rolled back, recovery failed, failed, unreachable, stopped, not reached or unknown',
 );
 /** AFS-213: how one host of a run that ended went. */
 const HOST_OUTCOME = obj(
@@ -146,6 +150,10 @@ const INBOX_KINDS = [
   'twice',
   // AFS-426: a dynamic workspace inventory whose newest read failed.
   'inventory',
+  // AFS-572: a schedule or a signed link that launched nothing.
+  'not-launched',
+  // AFS-568: commits a project's source no longer has.
+  'commits-lost',
 ];
 
 /** An object: the fields it always has, and those it may have. */
@@ -161,6 +169,32 @@ export function obj(
     properties: { ...always, ...maybe },
   };
 }
+const COMMITS_LOST = obj(
+  {
+    id: str,
+    branch: str,
+    at: time,
+    from: str,
+    count: int,
+    commits: listOf(obj({ commit: str, subject: str, author: str, at: time }, { savedBy: str })),
+  },
+  {
+    to: str,
+    readdressedBy: str,
+    runs: obj({}, { project: { const: true }, operations: strings }),
+    seen: obj({ by: str, at: time }),
+    waits: obj(
+      {},
+      {
+        runs: listOf(obj({ id: str, number: int, flow: str }, { waiting: { const: true } })),
+        drafts: strings,
+        pinned: strings,
+      },
+    ),
+  },
+  'Commits a branch had and its source no longer has: `from` is where the branch was (a branch made from it has them again), `to` where it is since (absent: the branch is gone), `waits` what still hangs on them',
+);
+
 /** A named resource with more fields (written out: a closed check needs them in one object). */
 function withFields(
   name: 'TokenInfo' | 'PublicationToken',
@@ -315,9 +349,46 @@ const LIBRARY_SAVED = obj(
   { notLinked: str, adopt: obj({ design: str, source: open(obj({})) }) },
   'The subflow saved to the library',
 );
+/** AFS-569: what still uses a name that a change of an inventory takes away. */
+const STILL_NAMED = listOf(
+  obj(
+    {
+      name: str,
+      kind: of('group', 'host'),
+      by: listOf(
+        obj(
+          { operation: obj({ id: str, name: str, project: str, workspace: str }), where: str },
+          { schedule: obj({ id: str, name: str }), form: bool, pinned: bool },
+        ),
+      ),
+    },
+    { now: str },
+  ),
+);
 const SAVED_FILES = {
   always: { branch: str, files: strings },
   maybe: { commit: str, unchanged: { const: true } },
+};
+
+/** AFS-571: why a kept value is of no use: no such input, a secret one now, or not one any more. */
+const UNUSED_WHY = of('gone', 'secret', 'plain');
+/** What a save leaves behind (AFS-571, AFS-575). */
+const LEFT_BEHIND = {
+  stillOn: {
+    ...listOf(obj({ name: str, commit: str })),
+    description:
+      'The published operations that read what was saved and go on with an older commit, without it',
+  },
+  unusedValues: {
+    ...listOf(
+      obj(
+        { operation: str, operationName: str, name: str, why: UNUSED_WHY },
+        { stored: { const: true }, schedule: str, form: { const: true } },
+      ),
+    ),
+    description:
+      'Values kept for inputs the saved flows no longer have (of an operation, its schedule or its form): its runs do not start until each is removed or moved',
+  },
 };
 
 /** Resources other answers add to. */
@@ -506,6 +577,11 @@ export const SCHEMAS = {
     },
     {
       description: str,
+      servers: {
+        ...strings,
+        description:
+          "The Git servers a git token or a login is sent to as a project's sign-in, each like https://git.example.net. Left out: a login is sent to none, and for a token the first repository it opens decides. One more needs the secret again",
+      },
       uses: listOf(
         obj(
           {
@@ -744,6 +820,7 @@ export const SCHEMAS = {
         { count: int, avoidWorker: obj({ id: str, name: str }), reasons: strings },
       ),
       hostLimit: obj({ count: int, hosts: strings }),
+      controllerSteps: bool,
       pausedBefore: {
         ...str,
         description: 'A step-by-step run paused before this step (its title)',
@@ -856,6 +933,7 @@ export const SCHEMAS = {
     {
       changedBy: listOf(RUN_CHANGER),
       signedLink: str,
+      schedule: SCHEDULE_NAME,
       deadline: time,
       message: str,
       intent: str,
@@ -864,8 +942,14 @@ export const SCHEMAS = {
       decidedAt: time,
       comment: str,
       hosts: strings,
+      notHere: listOf(obj({ name: str, words: str }, { reason: str })),
       decidedByName: str,
       deciders: strings,
+      administrators: {
+        const: true,
+        description: 'An administrator who is none of `deciders` can decide it too',
+      },
+      nobodyDecides: obj({}, { accessPage: str }),
       next: obj({}, { approved: str, rejected: str, timeout: str }),
       after: strings,
       rejectedAfter: strings,
@@ -947,7 +1031,17 @@ export const SCHEMAS = {
               },
             ),
             approval: obj({ gate: str, step: str, requestedBy: str }, { deciders: strings }),
-            pause: obj({ before: str }, { after: bool, stopsAt: time }),
+            pause: obj(
+              { before: str },
+              {
+                after: bool,
+                stopsAt: time,
+                id: {
+                  ...str,
+                  description: 'The pause, for the `pause` of POST /runs/:id/step',
+                },
+              },
+            ),
             failure: obj(
               {},
               {
@@ -966,6 +1060,18 @@ export const SCHEMAS = {
             certificate: obj({ notAfter: time, daysLeft: int, names: strings }),
             setting: obj({ refused: listOf(obj({ name: str, label: str, why: str })) }, {}),
             inventory: obj({ id: str, name: str, error: str }, { lastGood: time }),
+            notLaunched: obj(
+              {
+                by: of('schedule', 'link'),
+                id: str,
+                name: str,
+                operation: obj({ id: str, name: str }),
+                why: str,
+                times: int,
+              },
+              { off: { const: true } },
+            ),
+            commitsLost: COMMITS_LOST,
           },
         ),
       ),
@@ -999,7 +1105,13 @@ export const SCHEMAS = {
         description: 'AFS-226: when the newest unread item of each kind began to wait',
       },
     },
-    {},
+    {
+      unlisted: {
+        ...obj({}, Object.fromEntries(INBOX_KINDS.map((k) => [k, int]))),
+        description:
+          'How many unread items of a kind are not in `items` (absent: all are there). At most 100 of approval, request, paused and contact are listed, those that wait longest; of every other kind the newest 20',
+      },
+    },
     "What needs you now, across the workspaces you may see, and the day's numbers",
   ),
   // AFS-299: what POST /inbox/read did.
@@ -1041,7 +1153,13 @@ export const SCHEMAS = {
       gate: ref('Gate'),
       mayDecide: bool,
     },
-    { requestedByName: str, why: str, changedBy: listOf(RUN_CHANGER), signedLink: str },
+    {
+      requestedByName: str,
+      why: str,
+      changedBy: listOf(RUN_CHANGER),
+      signedLink: str,
+      schedule: SCHEDULE_NAME,
+    },
     'An approval as the inbox lists it',
   ),
   FlowSummary: obj(
@@ -1089,6 +1207,20 @@ export const SCHEMAS = {
       credentialNames: strings,
       environmentInfo: obj({ name: str }, { image: str, why: str }),
       flowGone: str,
+      formGoesOn: {
+        ...str,
+        description:
+          'With `flowGone`: the commit its published form goes on with, which has the flow',
+      },
+      noMail: {
+        const: true,
+        description: 'This server has no mail server: nobody is told by mail',
+      },
+      untold: {
+        ...listOf(obj({ name: str, why: str })),
+        description:
+          'Those of `notify` nobody is told through now, and why. When it is all of them, whose the run is, the operators of the flow or the administrators are told instead',
+      },
       where: {
         ...obj(
           {
@@ -1159,13 +1291,17 @@ export const SCHEMAS = {
     },
     {
       ref: str,
+      // AFS-568: the branch's source lost commits, and nobody has read that yet.
+      commitsLost: obj({ branch: str, count: int }),
       inventory: str,
       workspaceInventory: obj({ id: str, name: str, version: int }, { read: int }),
       eeImage: str,
       limit: str,
       origins: textMap,
       steps: strings,
-      approvals: listOf(obj({ title: str, approvers: strings })),
+      approvals: listOf(
+        obj({ title: str, approvers: strings }, { nobodyDecides: obj({}, { accessPage: str }) }),
+      ),
       happens: obj(
         {
           contact: { type: 'string', enum: ['yes', 'no', 'unknown'] },
@@ -1181,6 +1317,7 @@ export const SCHEMAS = {
         },
       ),
       dynamic: bool,
+      inventoryProblem: str,
       // AFS-422: a flow that wraps a playbook: the devices it runs on, and the picked names that do not.
       devices: obj({ run: strings, dropped: listOf(obj({ name: str, why: str })) }),
       launchForm: obj({
@@ -1192,6 +1329,18 @@ export const SCHEMAS = {
         ),
         limited: bool,
       }),
+      // AFS-570: the commit its publication is pinned to: who may not change the flow runs that.
+      published: obj({ title: str, commit: str }),
+      unused: {
+        ...listOf(obj({ name: str, why: UNUSED_WHY }, { stored: { const: true } })),
+        description:
+          'Values the operation keeps that the flow has no input for: a launch is refused',
+      },
+      schedulesUnused: {
+        ...listOf(obj({ id: str, name: str, inputs: strings })),
+        description:
+          'Its schedules that are on and keep a value for an input their flow no longer takes: they launch nothing',
+      },
     },
     'What a launch would run, as a form: the inputs with the values they start with',
   ),
@@ -1206,7 +1355,11 @@ export const SCHEMAS = {
       inputs: textMap,
       missed: of('once', 'skip'),
       overlap: of('skip', 'queue'),
-      owner: person,
+      owner: obj(
+        { id: str, login: str },
+        { name: str, gone: of('disabled', 'deleted') },
+        'Whose grants it runs with; `gone`: they cannot sign in, so every fire is refused',
+      ),
       upcoming: listOf(time),
       createdBy: str,
       createdAt: time,
@@ -1218,6 +1371,16 @@ export const SCHEMAS = {
       offWhy: str,
       mode,
       commit: str,
+      unused: {
+        ...listOf(obj({ name: str, why: UNUSED_WHY }, { stored: { const: true } })),
+        description:
+          'Values it keeps that its flow has no input for (in the list of schedules): it launches nothing until each is removed or moved',
+      },
+      operationUnused: {
+        ...listOf(obj({ name: str, why: UNUSED_WHY }, { stored: { const: true } })),
+        description:
+          'The same of values its operation keeps (in the list of schedules): it launches nothing until they are settled on the operation',
+      },
       next: time,
       last: obj(
         { at: time, result: of('ok', 'skipped', 'refused', 'failed') },
@@ -1310,6 +1473,7 @@ export const SCHEMAS = {
       replies: of('netbox', 'zabbix'),
       commit: str,
       inventory: str,
+      commitsLost: obj({ branch: str, count: int }),
       seen: str,
     },
     "A published operation's form: the inputs it asks, and what will happen; `commit` and `inventory`: what it runs with; `seen`: the fingerprint of all of it, to send back with a run",
@@ -1489,7 +1653,14 @@ export const SCHEMAS = {
   ),
   UserReach: obj(
     USER_REACH.always,
-    USER_REACH.maybe,
+    {
+      ...USER_REACH.maybe,
+      leaving: obj(
+        {},
+        { tells: strings, schedules: strings, links: strings, approvals: strings },
+        'What depends on them, by name: operations that tell them, their schedules and signed links, approvals waiting for them',
+      ),
+    },
     'What one person reaches, workspace by workspace; an administrator reaches all, without rows',
   ),
   Draft: obj(
@@ -1548,7 +1719,13 @@ export const SCHEMAS = {
       attempts: int,
       createdAt: time,
     },
-    { run: str, nextAt: time, lastError: str, sentAt: time },
+    {
+      why: { ...str, description: 'Why this one is told, when nobody it was for can be' },
+      run: str,
+      nextAt: time,
+      lastError: str,
+      sentAt: time,
+    },
     'One message to one place, as the delivery log shows it',
   ),
   NotifySettings: obj(
@@ -1872,11 +2049,26 @@ export const ANSWERS = {
     },
     {
       limitHosts: listOf(str),
+      wanted: {
+        ...listOf(str),
+        description: 'The names it is started for: those its inventory lacks did not run',
+      },
+      alsoRead: {
+        ...listOf(str),
+        description:
+          'Devices the server read of the inventory for those names: one Ansible does not have is said, and is no failure',
+      },
+      atMost: {
+        ...listOf(obj({ label: str, names: listOf(str), max: int })),
+        description:
+          'How many hosts these names of an input may come to on the inventory Ansible reads: more of them, and nothing runs',
+      },
       inventoryText: { ...str, description: "AFS-424: the run's workspace inventory (YAML)" },
       inventoryProblem: { ...str, description: 'AFS-489: why the run cannot have its inventory' },
       gate: open(obj({})),
       approvals: open(obj({})),
       earlierEvents: listOf(str),
+      ranIn: listOf(str),
       step: open(obj({})),
     },
     'A job the worker takes: the run, its lease and what it needs but its secrets',
@@ -2107,8 +2299,13 @@ export const ANSWERS = {
       onBranch: bool,
       more: bool,
       moreFiles: int,
+      // AFS-575
+      gone: listOf(obj({ name: str, label: str })),
+      added: strings,
+      unused: strings,
+      unread: str,
     },
-    'What "Update to latest" brings: the commits since the pinned one (at most 50) and the files they change',
+    'What "Update to latest" brings: the commits since the pinned one (at most 50) and the files they change; `gone`: fields the form asks for that the flow has no input for there (they go off the form); `added`: inputs the flow takes there and not now; `unused`: start values it has no input for there; `unread`: why the flow cannot be read there',
   ),
   upgradeReport: obj(
     {
@@ -2117,9 +2314,10 @@ export const ANSWERS = {
     },
     {
       unscoped: listOf(values),
+      unusedValues: listOf(values),
       v1Use: listOf(obj({ route: str, caller: str, count: int, lastAt: time })),
     },
-    'Publications and schedules with real runs that follow a branch, each with the commit it runs now (`runs`); `unscoped`: publications with no device scope, with their owners; `v1Use`: calls to /api/v1 by route and caller (a token by its name and owner), newest first',
+    'Publications and schedules with real runs that follow a branch, each with the commit it runs now (`runs`); `unscoped`: publications with no device scope, with their owners; `unusedValues`: values operations, their schedules and their forms keep for inputs their flows no longer have, which stop their runs; `v1Use`: calls to /api/v1 by route and caller (a token by its name and owner), newest first',
   ),
   launchCheck: obj(
     {
@@ -2188,6 +2386,16 @@ export const ANSWERS = {
       inGroup: { type: 'object', additionalProperties: strings },
       sizes: { type: 'object', additionalProperties: int },
       why: str,
+      unread: {
+        ...str,
+        description:
+          'Why a part of the inventory could not be read here: a name it does not list may be given, and is checked when the run starts',
+      },
+      stops: {
+        ...str,
+        description:
+          'The file and line at which Ansible stops reading the inventory: a run will not start',
+      },
       scope: obj({ allow: strings, max: int }, {}, 'AFS-447: the scope the names are cut to'),
     },
     'The inventory names a host list of a published operation offers',
@@ -2218,7 +2426,15 @@ export const ANSWERS = {
       tokens: listOf(ref('PublicationToken')),
       standing: obj(
         { runners: int },
-        { byRole: int, branch: str, commit: str, pinned: str, unsaved: bool },
+        {
+          byRole: int,
+          branch: str,
+          commit: str,
+          pinned: str,
+          unsaved: bool,
+          // AFS-575: fields it asks for that the flow it runs has no input for: not on the form.
+          gone: listOf(obj({ name: str, label: str })),
+        },
       ),
       place: obj({
         workspaceKey: str,
@@ -2415,9 +2631,12 @@ export const ANSWERS = {
       ),
       line: str,
       reasons: listOf(obj({ code: str, hosts: listOf(HOST_AT), preselected: bool })),
-      may: obj({ again: bool, change: bool, debug: bool }, { why: str }),
+      may: obj(
+        { again: bool, change: bool, debug: bool },
+        { commit: bool, failed: bool, real: bool, why: str },
+      ),
     },
-    'What Run again offers for a run: how its hosts went, what a host limit changes, its approvals; `reasons`: its hosts by why they are offered (one reason a host), `preselected` ones ticked to start with; `sets.notOk` (1.x) also holds rollbacks, missing approvals, stops and hosts not reached',
+    'What Run again offers for a run: how its hosts went, what a host limit changes, its approvals; `reasons`: its hosts by why they are offered (one reason a host), `preselected` ones ticked to start with; `sets.notOk` (1.x) also holds rollbacks, missing approvals, stops and hosts not reached; `may.failed`: not the whole run, but its hosts that did not go well, in the mode it had; `may.real` false: a check run they may not run for real',
   ),
   repositoryCheck: obj(
     { ok: bool },
@@ -2436,6 +2655,8 @@ export const ANSWERS = {
     "A project's branches (with their newest commits, for who may see the repository)",
   ),
   branchChanged: obj({ name: str, commit: str }, {}, 'The branch, and its commit'),
+  commitsLost: listOf(COMMITS_LOST),
+  commitsLostOne: COMMITS_LOST,
   flowChanges: obj(
     {
       from: str,
@@ -2505,6 +2726,7 @@ export const ANSWERS = {
       ...SAVED_FILES.maybe,
       repointed: listOf(obj({ id: str, name: str, from: str, to: str })),
       turnedOff: listOf(obj({ id: str, name: str, why: str })),
+      ...LEFT_BEHIND,
     },
     'The commit made (201), or nothing to change (200)',
   ),
@@ -2512,7 +2734,7 @@ export const ANSWERS = {
     {
       branch: str,
       commit: str,
-      inventories: listOf(obj({ path: str }, { named: bool, usedBy: strings })),
+      inventories: listOf(obj({ path: str }, { named: bool, all: strings, usedBy: strings })),
       mayChange: bool,
     },
     {
@@ -2555,12 +2777,12 @@ export const ANSWERS = {
             ),
           ),
         },
-        {},
+        { stillNamed: STILL_NAMED },
         'What the change would make (preview)',
       ),
       obj(
         { inventory: ref('WorkspaceInventory') },
-        { lines: strings, unchanged: bool },
+        { lines: strings, unchanged: bool, stillNamed: STILL_NAMED },
         'The version saved (201), or nothing to change (200)',
       ),
     ],
@@ -2587,10 +2809,19 @@ export const ANSWERS = {
             ),
           ),
         },
-        { model: open(obj({})), hostVarsLeftOut: bool },
+        { model: open(obj({})), hostVarsLeftOut: bool, stillNamed: STILL_NAMED },
         'What the change would write (preview)',
       ),
-      obj(SAVED_FILES.always, { ...SAVED_FILES.maybe, lines: strings }, 'The commit made'),
+      obj(
+        SAVED_FILES.always,
+        {
+          ...SAVED_FILES.maybe,
+          lines: strings,
+          stillNamed: STILL_NAMED,
+          stillOn: LEFT_BEHIND.stillOn,
+        },
+        'The commit made',
+      ),
     ],
   },
   librarySaved: { anyOf: [LIBRARY_PLAN, LIBRARY_SAVED] },
@@ -2624,7 +2855,13 @@ export const ANSWERS = {
     anyOf: [
       obj(
         { commit: str },
-        { unchanged: { const: true }, coAuthors: strings, added: strings },
+        {
+          unchanged: { const: true },
+          coAuthors: strings,
+          added: strings,
+          leftOut: strings,
+          ...LEFT_BEHIND,
+        },
         'The commit made',
       ),
       obj(
@@ -2820,7 +3057,10 @@ export const ANSWERS = {
         ),
       ),
     },
-    { workers: { ...listOf(TARGET_WORKER), description: 'For administrators' } },
+    {
+      more: { ...int, description: 'How many more wait: the oldest 500 are listed' },
+      workers: { ...listOf(TARGET_WORKER), description: 'For administrators' },
+    },
     'The queued runs you may see, oldest first',
   ),
   workerTargets: obj(

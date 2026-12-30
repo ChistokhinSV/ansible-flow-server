@@ -21,8 +21,10 @@
 import { randomUUID } from 'node:crypto';
 import type { ServerResponse } from 'node:http';
 import type { FlowCommand } from '@ansible-flow/core/flow/commands';
+import { parseFlow } from '@ansible-flow/core/flow/document';
 import { scriptPath, scriptPathProblem } from '@ansible-flow/core/flow/script';
 import { SCRIPT_READ_LIMIT } from '@ansible-flow/core/flow/scriptFields';
+import { walkNodes } from '@ansible-flow/core/flow/walk';
 import type {
   CatalogRequest,
   CatalogStatus,
@@ -31,13 +33,15 @@ import type {
 } from '@ansible-flow/core/protocol';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
-import { accessOf } from '../access/grants';
+import { accessOf, atLeast } from '../access/grants';
+import { afterSave } from '../actions/afterSave';
+import { KEEP_ALIVE_MS, sayAlive } from '../api/streams';
 import { signedIn } from '../auth/guards';
 import type { SessionUser } from '../auth/sessions';
 import type { Schema } from '../db/schema';
 import { environmentImage } from '../environments/image';
 import { FlowError, snapshotOf } from '../projects/flows';
-import { GitError } from '../projects/git';
+import { type Git, GitError } from '../projects/git';
 import type { RepoRoles } from '../projects/roles';
 import { getProject } from '../projects/store';
 import type { CatalogState } from '../runs/catalogs';
@@ -52,7 +56,6 @@ const HERE_MS = 45_000;
 const FLUSH_MS = 3_000;
 /** How often a stream reads the draft's revision (an edit made through another server). */
 const LOOK_MS = 1_500;
-const KEEP_ALIVE_MS = 25_000;
 /** AFS-393: how long the role list waits for an image's collection roles the first time. */
 const ROLES_WAIT_MS = 20_000;
 
@@ -126,6 +129,8 @@ export function registerDrafts(
     roles?: RepoRoles;
     /** AFS-451: a repository file at a commit, for a script step's text (the designer's `script`). */
     files?: { read(projectId: string, commit: string, path: string): Promise<Buffer | undefined> };
+    /** What a save leaves behind on an older commit is read from the repository. */
+    git?: Git;
     /** How long a save waits for the others' typing (tests: shorter). */
     flushMs?: number;
   },
@@ -402,16 +407,22 @@ export function registerDrafts(
       savingListeners.set(id, savingSet);
       // An edit made through another server is seen here by its revision; a draft saved or
       // discarded there is gone here.
+      let looked = Date.now();
       const looking = setInterval(() => {
-        void drafts.text(id).then((t) => {
-          if (!t) {
-            send('discarded', {});
-            finish();
-          } else if (t.revision > revision) catchUp();
-        });
+        void drafts
+          .text(id)
+          .then((t) => {
+            looked = Date.now();
+            if (!t) {
+              send('discarded', {});
+              finish();
+            } else if (t.revision > revision) catchUp();
+          })
+          // The database is away: it is looked at again.
+          .catch(() => undefined);
       }, LOOK_MS);
       const alive = setInterval(() => {
-        if (open) raw.write(': still here\n\n');
+        if (open) sayAlive(raw, looked);
       }, KEEP_ALIVE_MS);
       const finish = () => {
         if (!open) return;
@@ -631,8 +642,19 @@ export function registerDrafts(
       const body = request.body ?? {};
       await flushPages(request.params.id, me, body.tab);
       const { tab: _tab, answerConflicts, ...options } = body;
+      const of = await drafts.get(request.params.id);
       try {
-        return await drafts.save(request.params.id, { ...editorOf(me), email }, options);
+        const done = await drafts.save(request.params.id, { ...editorOf(me), email }, options);
+        const project = of && !done.unchanged ? await getProject(deps.db, of.project) : undefined;
+        const left =
+          of && project && deps.git
+            ? await afterSave(deps.db, deps.git, project, {
+                branch: project.gitRef,
+                commit: done.commit,
+                files: [of.file, ...(done.added ?? [])],
+              }).catch(() => ({}))
+            : {};
+        return { ...done, ...left };
       } catch (e) {
         // AFS-149: the pages ask for clashes as an answer, not a refusal (a 409 is a console error).
         if (answerConflicts && e instanceof DraftError && e.code === 'conflict')
@@ -667,7 +689,7 @@ export function registerDrafts(
       try {
         return reply.code(201).send(await drafts.asCommit(request.params.id, editorOf(me)));
       } catch (e) {
-        if (e instanceof GitError)
+        if (e instanceof GitError && !e.code)
           return reply.code(422).send({ error: 'refused', message: e.message });
         return failed(reply, e);
       }
@@ -706,6 +728,41 @@ export function registerDrafts(
         : { state: 'error', environment: state.image, message: state.error };
 
   /**
+   * What of the repository's files this person sees through one flow. Reading the workspace: all.
+   * With rights on the flow only: the scripts and roles the flow itself names, as committed (a
+   * draft can be made to name any file); who edits it still picks from all the roles.
+   */
+  interface Sight {
+    script(path: string): boolean;
+    role(name: string): boolean;
+  }
+  async function sightOf(
+    request: FastifyRequest,
+    project: { id: string; workspace: string },
+    file: string,
+    commit: string | undefined,
+  ): Promise<Sight> {
+    const access = await accessOf(deps.db, request);
+    if (atLeast(access?.onWorkspace(project.workspace), 'ro'))
+      return { script: () => true, role: () => true };
+    const edits = atLeast(access?.onFlow(project.workspace, project.id, file), 'rw');
+    const text = commit
+      ? await deps.files?.read(project.id, commit, file).catch(() => undefined)
+      : undefined;
+    const scripts = new Set<string>();
+    const roles = new Set<string>();
+    for (const node of walkNodes(text && parseFlow(text.toString('utf8')).doc?.nodes))
+      for (const impl of [node.impl, node.undo])
+        if (typeof impl?.ref !== 'string') continue;
+        else if (impl.kind === 'script') scripts.add(scriptPath(impl.ref));
+        else if (impl.kind === 'role') roles.add(impl.ref.trim());
+    return {
+      script: (path) => scripts.has(path),
+      role: (name) => edits || roles.has(name),
+    };
+  }
+
+  /**
    * The module catalog of the flow's image, as the designer asks it: search, a plugin's docs,
    * the names for Jinja completion, the catalog's state (`status`) and Rebuild. While the image's
    * catalog is first read, the answer says so (202 with the state).
@@ -728,7 +785,14 @@ export function registerDrafts(
       const project = await drafts.projectOf(request.params.id);
       if (!draft || !project)
         return reply.code(404).send({ error: 'not_found', message: 'No such draft' });
-      return catalogAnswer(project.id, draft.file, request.body.request, reply, draft.baseCommit);
+      return catalogAnswer(
+        project.id,
+        draft.file,
+        request.body.request,
+        reply,
+        draft.baseCommit,
+        await sightOf(request, project, draft.file, draft.baseCommit),
+      );
     },
   );
 
@@ -765,7 +829,14 @@ export function registerDrafts(
       const asked = request.body.request;
       if (asked.op === 'rebuild')
         return reply.code(403).send({ error: 'forbidden', message: 'Edit the flow to rebuild' });
-      return catalogAnswer(project.id, request.query.path, asked, reply, project.commit);
+      return catalogAnswer(
+        project.id,
+        request.query.path,
+        asked,
+        reply,
+        project.commit,
+        await sightOf(request, project, request.query.path, project.commit),
+      );
     },
   );
 
@@ -809,9 +880,11 @@ export function registerDrafts(
     projectId: string,
     ref: string,
     commit: string | undefined,
+    sight: Sight,
   ): Promise<ScriptInfo | null> {
     if (!deps.files || !commit || typeof ref !== 'string' || scriptPathProblem(ref)) return null;
     const path = scriptPath(ref);
+    if (!sight.script(path)) return null;
     const bytes = await deps.files.read(projectId, commit, path).catch(() => undefined);
     if (!bytes || bytes.length > SCRIPT_READ_LIMIT) return null;
     return { path, text: bytes.toString('utf8') };
@@ -823,7 +896,8 @@ export function registerDrafts(
     asked: CatalogRequest | { op: 'status' },
     reply: FastifyReply,
     /** The commit the flow shown is at: its repository's roles are read there. */
-    commit?: string,
+    commit: string | undefined,
+    sight: Sight,
   ) {
     // AFD-351: the repository's own roles come from git, not from the image's catalog. AFS-393:
     // then the roles of the collections in the flow's image, which the probe lists in it.
@@ -833,7 +907,7 @@ export function registerDrafts(
       let repo: RoleInfo[];
       try {
         const dir = file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : '';
-        repo = await deps.roles.roles(projectId, commit, dir);
+        repo = (await deps.roles.roles(projectId, commit, dir)).filter((r) => sight.role(r.name));
       } catch {
         return reply
           .code(404)
@@ -845,7 +919,8 @@ export function registerDrafts(
     }
     // AFS-451 (AFD-458): a script step's text, from which the canvas reads what it takes. Null,
     // as in VS Code, when it cannot be read: not a script path, no such file, or too large.
-    if (asked.op === 'script') return { result: await scriptText(projectId, asked.path, commit) };
+    if (asked.op === 'script')
+      return { result: await scriptText(projectId, asked.path, commit, sight) };
     if (!deps.catalog)
       return reply.code(422).send({ error: 'refused', message: 'This server reads no catalogs' });
     const image = await imageOf(projectId, file);

@@ -1,11 +1,13 @@
 // Every address of the server's API, described once: what it does, who may call it, and which
 // workspace it reaches. From this list come the OpenAPI document (/api/v1/openapi.json) and the
 // check that keeps a token made for one workspace inside it. A route under /api/ or /git/ that
-// is not in the list stops the server from being built, so none goes undescribed or unchecked.
+// is not in the list stops the server from being built, so none goes undescribed or unchecked. So
+// does one elsewhere (/mcp, /healthz) that does not say itself who may call it (`config.open`).
 import type { FastifyInstance, FastifyRequest, RouteOptions } from 'fastify';
 import type { Kysely } from 'kysely';
 import { accessOf, atLeast, type Level } from '../access/grants';
 import { READS } from '../audit/routes';
+import { SIGN_IN } from '../auth/guards';
 import type { Schema } from '../db/schema';
 import { type McpToolDoc, mcpTools } from '../mcp/routes';
 import { serverMeta } from '../meta';
@@ -253,13 +255,19 @@ export const ROUTES: Record<string, RouteDoc> = {
     'People',
     'administrators',
     'server',
-  )('Add a user, or a service account (`service: true`, no password)', one('User', 201)),
+  )(
+    'Add a user, or a service account (`service: true`, no password). With a password or `admin: true` it takes a session, not a token',
+    one('User', 201),
+  ),
   'GET /api/v1/users/:id': S('People', 'administrators', 'server')('One user', one('User')),
   'PATCH /api/v1/users/:id': S(
     'People',
     'administrators',
     'server',
-  )('Change a user: name, contact, administrator, disabled', one('User')),
+  )(
+    'Change a user: name, contact, administrator, disabled. Making someone an administrator takes a session, not a token',
+    one('User'),
+  ),
   'PUT /api/v1/users/:id/password': S(
     'People',
     'administrators',
@@ -417,6 +425,22 @@ export const ROUTES: Record<string, RouteDoc> = {
   )(
     "Delete a branch (?name=, ?force=true for one with commits not on the project's branch)",
     json(ANSWERS.branchChanged),
+  ),
+  'GET /api/v1/projects/:id/lost-commits': S(
+    'Projects',
+    'signed in',
+    P,
+  )(
+    "Commits the project's source no longer has (kept here for a while), the newest first",
+    json(ANSWERS.commitsLost),
+  ),
+  'POST /api/v1/projects/:id/lost-commits/:lost/seen': S(
+    'Projects',
+    'signed in',
+    P,
+  )(
+    'Says that somebody read it: real runs that nobody starts by hand go on',
+    json(ANSWERS.commitsLostOne),
   ),
   'GET /api/v1/projects/:id/pushes': S(
     'Projects',
@@ -576,7 +600,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     P,
   )(
-    'Save a change set as one commit on a branch: write (text or base64), delete, move (files or folders) and unpack (a zip or tar.gz into a folder); refused when the branch changed the same files since `base` (a change may name the commit it was made on itself, as its own `base`). Operations that run a flow it deletes or moves have their schedules turned off (`turnedOff`), unless `repoint` makes those of a moved flow run it from its new file (`repointed`)',
+    'Save a change set as one commit on a branch: write (text or base64), delete, move (files or folders) and unpack (a zip or tar.gz into a folder); refused when the branch changed the same files since `base` (a change may name the commit it was made on itself, as its own `base`). Operations that run a flow it deletes or moves have their schedules turned off (`turnedOff`), unless `repoint` makes those of a moved flow run it from its new file (`repointed`). `stillOn`: the published operations that read what changed and go on with an older commit; `unusedValues`: values kept for inputs the flows no longer have',
     { ...json(ANSWERS.filesSaved, 201), also: 200 },
   ),
   // AFS-225 (ADR-0040 §1): the inventory editor.
@@ -585,7 +609,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     P,
   )(
-    "The project's inventory at a commit (?commit=, default the branch's newest; ?inventory= another one than ansible.cfg names): its sources (and whether each can be changed here, else why), groups as a tree, hosts with their groups, variables with the file and line each is written at (values of vaulted and secret-looking names masked), problems, and `inventories`, the files to choose from; ?host= reads one host's variables of a large inventory",
+    "The project's inventory at a commit (?commit=, default the branch's newest; ?inventory= another one than ansible.cfg names): its sources (and whether each can be changed here, else why), groups as a tree, hosts with their groups, variables with the file and line each is written at (values of vaulted and secret-looking names masked), problems, and `inventories`, the files to choose from (when ansible.cfg names several, the first is `ansible.cfg` with `all`: those together, as a run reads them, and the default); ?host= reads one host's variables of a large inventory",
     json(ANSWERS.inventory),
   ),
   'POST /api/v1/projects/:id/inventory/changes': S(
@@ -593,7 +617,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     P,
   )(
-    "Change the inventory: the `inventory` tool's ops (add_host, remove_host, rename_host, move_host, add_group, remove_group, rename_group, move_group, set_var with `where`, remove_var), all or none, at `base`, as one commit by you (`create` makes a new YAML inventory first). With `preview`: the diff per file (masked), the lines saying each change and the inventory as it would be; nothing is written. 409 when the branch changed the same files since `base`; 422 with the reason for an op that cannot be done (`choose`: the files a new group could go to)",
+    "Change the inventory: the `inventory` tool's ops (add_host, remove_host, rename_host, move_host, add_group, remove_group, rename_group, move_group, set_var with `where`, remove_var; `file` on the last two: the file to change, for a variable written in several), all or none, at `base`, as one commit by you (`create` makes a new YAML inventory first). With `preview`: the diff per file (masked), the lines saying each change and the inventory as it would be; nothing is written. 409 when the branch changed the same files since `base`; 422 with the reason for an op that cannot be done (`choose`: the files a new group could go to). `stillNamed`, in both answers: the operations, forms and schedules that still use a group or host the change renames or removes",
     { ...json(ANSWERS.inventoryChanged, 201), also: 200 },
   ),
   // AFS-202 (ADR-0040 §2): Save to Library.
@@ -898,7 +922,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrators',
     C,
   )(
-    "Change an operation. `storedInputs` (AFS-400): secret inputs of the flow to store, by name; write-only, sealed with the server's key, used by every launch that gives no value of its own (schedules and published operations too) and masked in the run; null or an empty text forgets one. The launch form marks such an input `stored`. 400 for an input that is not secret",
+    "Change an operation: what is left out stays as it is. With `was` (settings as you read them), refused with 409 `changed_since` when somebody changed one since. `storedInputs` (AFS-400): secret inputs of the flow to store, by name; write-only, sealed with the server's key, used by every launch that gives no value of its own (schedules and published operations too) and masked in the run; null or an empty text forgets one. The launch form marks such an input `stored`. 400 for an input that is not secret",
     one('Operation'),
   ),
   'DELETE /api/v1/operations/:id': S(
@@ -919,7 +943,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     C,
   )(
-    'What a launch would run, or what stands in its way (422). `plan` is the facts it would run with (commit, flow, mode, targets and devices in order, inventory and its version, inputs with secrets only as given or stored, credentials, image, approvals, steps that change devices in a check); `expect` is their fingerprint, to launch with',
+    'What a launch would run, or what stands in its way (422). `plan` is the facts it would run with (commit, flow, mode, targets and devices in order, inventory and its version, inputs with secrets only as given or stored, credentials, image, approvals, steps that change devices in a check); `expect` is their fingerprint, to launch with; `form.inventoryProblem` says why Ansible would not read the inventory to its end (the run then does not start). Send `devices` (host names) to hold the run to fewer devices than its inputs name: each must be one the launch would run on, else 422 and nothing runs',
     json(ANSWERS.launchCheck),
   ),
   'POST /api/v1/operations/:id/facts': S(
@@ -935,7 +959,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     C,
   )(
-    "The inventory's hosts and groups by name, for the host lists of its launch form",
+    "The inventory's hosts and groups by name, for the host lists of its launch form; with ref, commit or dev, as the inventory is there (rw on the flow)",
     json(ANSWERS.publishedHosts),
   ),
   'POST /api/v1/operations/:id/launch': S(
@@ -943,7 +967,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrators',
     C,
   )(
-    'Launch: the run goes in the queue. `expect` (from `check` with the same body) runs only that plan: when its facts changed, 409 `plan_changed` with the plan now, and nothing runs; a real run by a token at /api/v2 must send it (428 `plan_expected`). `readInventory` true reads a dynamic workspace inventory again first; `typedHosts` {hosts, group} adds hosts no inventory has to its inventory for this check run, in one of its groups (rw on the workspace)',
+    'Launch: the run goes in the queue. `expect` (from `check` with the same body) runs only that plan: when its facts changed, 409 `plan_changed` with the plan now, and nothing runs; a real run by a token at /api/v2 must send it (428 `plan_expected`). `readInventory` true reads a dynamic workspace inventory again first; `typedHosts` {hosts, group} adds hosts no inventory has to its inventory for this check run, in one of its groups (rw on the workspace). `devices` (host names) holds the run to fewer devices than its inputs name: each must be one the launch would run on, else 422 and nothing runs',
     one('Run', 201),
   ),
 
@@ -968,7 +992,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'may run the published operation',
     C,
   )(
-    'AFS-176: what a link to a published operation gives (its query: values by input name, `_reply` where the result goes back): the form, the values, what is missing or not right, and whether it is ready to confirm. Nothing runs',
+    'AFS-176: what a link to a published operation gives (its query: values by input name, `_reply` where the result goes back, `_empty` the inputs that are empty on purpose, by name between commas): the form, the values, what is missing or not right, and whether it is ready to confirm. Nothing runs',
     json(ANSWERS.publishedLink),
   ),
   'GET /api/v1/operations/published/:id/hosts': S(
@@ -992,7 +1016,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'may run the published operation',
     C,
   )(
-    "`expect` (from `check` with the same body) runs only that plan: 409 `plan_changed` with the plan now when it moved; a real run by a person's token at /api/v2 must send it (428), a signed link need not. `seen` (from the form) runs only what that form showed: 409 `operation_changed` with the `form` now when the mode, the commit, the inventory or the form moved; a real run by a signed-in page must send `seen` or `expect` (428 `page_outdated`). Run a published operation with the values it asks (inputs by name); an input it does not ask is refused. The run goes in the queue. `reply` (a NetBox object `dcim.device:1`, a Zabbix event `event:2048`) is where its result goes back when the operation says so. A system with no person runs it with a signed link: `Authorization: Bearer afsl_…`, in the header only",
+    "`expect` (from `check` with the same body) runs only that plan: 409 `plan_changed` with the plan now when it moved; a real run by a person's token at /api/v2 must send it (428), a signed link need not. `seen` (from the form) runs only what that form showed: 409 `operation_changed` with the `form` now when the mode, the commit, the inventory or the form moved; a real run by a signed-in page must send `seen` or `expect` (428 `page_outdated`). Run a published operation with the values it asks (inputs by name); an input it does not ask is refused. `devices` (host names) holds it to fewer devices, as for a launch. The run goes in the queue. `reply` (a NetBox object `dcim.device:1`, a Zabbix event `event:2048`) is where its result goes back when the operation says so. A system with no person runs it with a signed link: `Authorization: Bearer afsl_…`, in the header only",
     json(ANSWERS.publishedRunStarted, 201),
   ),
   'GET /api/v1/operations/published/runs/:id': S(
@@ -1024,7 +1048,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrators',
     C,
   )(
-    'Publish an operation, or change its publication: title, sentence, the inputs it asks, mode, confirm, on or off',
+    'Publish an operation, or change its publication: title, sentence, the inputs it asks, mode, confirm, on or off. What is left out of confirm, enabled, reply, scope and follow stays as it is. With `was` (the settings as you read them; `{"title": null}` for one not published yet), refused with 409 `changed_since` when somebody changed one since',
     one('Publication'),
   ),
   'GET /api/v1/operations/:id/publication/update': S(
@@ -1032,7 +1056,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrators',
     C,
   )(
-    'What "Update to latest" brings a pinned publication: the commits since its commit (at most 50) and the files they change. Nothing changes',
+    'What "Update to latest" brings a pinned publication: the commits since its commit (at most 50), the files they change, and the fields its form loses with them. Nothing changes',
     json(ANSWERS.publicationUpdate),
   ),
   'POST /api/v1/operations/:id/publication/update': S(
@@ -1048,7 +1072,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrators',
     'server',
   )(
-    'Publications and schedules with real runs that follow a branch, each with the commit it runs now. They keep working; pin them to run one commit',
+    'Publications and schedules with real runs that follow a branch, each with the commit it runs now. They keep working; pin them to run one commit. `unusedValues`: values kept for inputs flows no longer have, for which runs are refused',
     json(ANSWERS.upgradeReport),
   ),
   'DELETE /api/v1/operations/:id/publication': S(
@@ -1146,7 +1170,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     R,
   )(
-    'The run as it goes, as server-sent events: run, view, output, end',
+    'The run as it goes, as server-sent events: run, view, output, end, and `alive` every 15 seconds while the server can read it (every stream has it)',
     EVENTS('run, view, output and end: the run as it goes'),
   ),
   'POST /api/v1/runs/:id/cancel': S(
@@ -1167,7 +1191,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrators',
     R,
   )(
-    'Drive a step-by-step run: `command` step (run the next step, pause again), continue (run on to a pause point), pause (pause before the next step), stop (end before the next step), retry (a debug run paused where hosts failed: run the step again on them; changes on hosts are not undone); `points`: new pause points (step ids, or a step key when only one step has it; in a debug run also {node, condition, hits, log}; a point on no step of the flow of the run: 422); `failures` {failed, unreachable}: which failures pause a debug run. A debug run is driven by who launched it and administrators (Stop: operators too)',
+    'Drive a step-by-step run: `command` step (run the next step, pause again), continue (run on to a pause point), pause (pause before the next step), stop (end before the next step), retry (a debug run paused where hosts failed: run the step again on them; changes on hosts are not undone); `pause`: the pause that step, continue or retry answers, its id as GET /runs/:id/view has it (`step.paused.id`; also in the inbox): 409 when the run waits at another pause by then or went on, so nothing runs that was not looked at (send it always; without it the command answers whichever pause is current); `points`: new pause points (step ids, or a step key when only one step has it; in a debug run also {node, condition, hits, log}; a point on no step of the flow of the run: 422); `failures` {failed, unreachable}: which failures pause a debug run. A debug run is driven by who launched it and administrators (Stop: operators too)',
     one('Run', 202),
   ),
   'POST /api/v1/runs/:id/inspect': S(
@@ -1316,7 +1340,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     R,
   )(
-    "How each host of a run that ended went, one line per host (`page`, 500 a page; `count`, the key of one of `counts`: only the hosts it counts, and `total` is theirs): `outcome` changed, not changed (what its steps reported to Ansible, in a check what they would change: not an effect checked on the device), went well (a run that does not say what changed), failed, unreachable, stopped or not reached; `step` where it went wrong; `stoppedWhere` before, after, at or in that step for a stopped host; `end` the end of the flow it reached ({key, title, label, failed}: `label` is the end's result label, else its title); `rolledBack` when a rollback step ran for it (then `ok` is false, whatever end it reached); `recovery` verified, failed or not verified: what is known of the device after the rollback (verified only when a step that verifies the recovery then went well for it); `effect` verified, none expected or unknown: what is known of the device itself, apart from what Ansible reported (none expected only where no step that ran could have changed it: in a check a module or role step only reports, in a real run it reported no change; unknown where a shell, command, raw, script or playbook step ran, a real change went unchecked, a step failed or the run stopped in one); `error` the first failed task's message, masked, at most 300 characters; `notApproved` rejected or timed out when its approval let it go no further. `counts` the run's hosts counted once each by where they ended, adding up to the total: an end of the flow (`end:<key>`, by its label), else rolled back (a rollback ran for it, whatever end it reached), failed, unreachable, stopped, not reached or unknown (the run does not say). Empty while the run goes",
+    "How each host of a run that ended went, one line per host (`page`, 500 a page; `count`, the key of one of `counts`: only the hosts it counts, and `total` is theirs): `outcome` changed, not changed (what its steps reported to Ansible, in a check what they would change: not an effect checked on the device), went well (a run that does not say what changed), failed, unreachable, stopped or not reached; `step` where it went wrong; `stoppedWhere` before, after, at or in that step for a stopped host; `end` the end of the flow it reached ({key, title, label, failed}: `label` is the end's result label, else its title); `rolledBack` when a rollback step ran for it (then `ok` is false, whatever end it reached); `recovery` verified, failed or not verified: what is known of the device after the rollback (verified only when a step that verifies the recovery then went well for it); `effect` verified, none expected or unknown: what is known of the device itself, apart from what Ansible reported (none expected only where no step that ran could have changed it: in a check a module or role step only reports, in a real run it reported no change; unknown where a shell, command, raw, script or playbook step ran, a real change went unchecked, a step failed or the run stopped in one); `error` the first failed task's message, masked, at most 300 characters; `notApproved` rejected or timed out when its approval let it go no further. `counts` the run's hosts counted once each by where they ended, adding up to the total: an end of the flow (`end:<key>`, by its label), else rolled back (a rollback ran for it, whatever end it reached), recovery failed (its rollback or the check of its recovery failed), failed, unreachable, stopped, not reached or unknown (the run does not say). Empty while the run goes",
     json(ANSWERS.runHosts),
   ),
   'GET /api/v1/runs/:id/hosts.csv': S(
@@ -1579,7 +1603,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     I,
   )(
-    "Change an inventory, as a new version made at `base` (the version it was read at): the `inventory` tool's ops (add_host, remove_host, rename_host, move_host, add_group, remove_group, rename_group, move_group, set_var, remove_var; variables are written in the inventory), all or none, or the whole `text` (a value still shown hidden is the one of the same host or group and name; 422 naming it where that is not certain). `note` says what it did, else the lines of the change. With `preview`: the diff (masked), the lines and the inventory as it would be; nothing is written. 409 when it was saved since `base`; 422 with the reason for a change that cannot be made",
+    "Change an inventory, as a new version made at `base` (the version it was read at): the `inventory` tool's ops (add_host, remove_host, rename_host, move_host, add_group, remove_group, rename_group, move_group, set_var, remove_var; variables are written in the inventory), all or none, or the whole `text` (a value still shown hidden is the one of the same host or group and name; 422 naming it where that is not certain). `begun`, the version the text was typed from when it goes over a newer one, puts what it undoes of others first in the lines. `note` says what it did, else the lines of the change. With `preview`: the diff (masked), the lines and the inventory as it would be; nothing is written. 409 when it was saved since `base`; 422 with the reason for a change that cannot be made",
     { ...json(ANSWERS.workspaceInventoryChanged, 201), also: 200 },
   ),
   'GET /api/v1/inventories/:id/versions': S(
@@ -2066,7 +2090,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     'self',
   )(
-    'The queued runs you may see, oldest first: each with its targets (the reached ones marked) and why it waits, in words; administrators also get the workers with their free slots',
+    'The queued runs you may see, oldest first: each with its targets (the reached ones marked) and why it waits, in words; administrators also get the workers with their free slots (not with a token for one workspace)',
     json(ANSWERS.queue),
   ),
   'GET /api/v1/worker-targets': S('Workers', 'rw on the workspace', {
@@ -2274,6 +2298,8 @@ const NEEDS: Record<string, Who> = {
   'GET /api/v1/projects/:id/branches': 'can see',
   // AFS-206: the pushes' messages and authors are the repository's: ro on it, as History.
   'GET /api/v1/projects/:id/pushes': 'ro',
+  'GET /api/v1/projects/:id/lost-commits': 'ro',
+  'POST /api/v1/projects/:id/lost-commits/:lost/seen': 'rw on the workspace',
   'GET /api/v1/projects/:id/flows': 'can see',
   'GET /api/v1/projects/:id/access': 'can see',
   'GET /api/v1/projects/:id/flows/view': 'ro',
@@ -2433,12 +2459,22 @@ const NEEDS: Record<string, Who> = {
   'GET /api/v1/projects/:id/script-fields': 'rw on the workspace',
   // AFS-240: another branch or commit than its configuration names, a dev run, and a debug run
   // need rw on the flow: checked by the handler.
-  'POST /api/v1/runs/:id/relaunch/check': 'operator',
-  'POST /api/v1/runs/:id/relaunch': 'operator',
+  // AFS-570: and who was given its form to run, for a run of that form: checked by the handler.
+  'POST /api/v1/runs/:id/relaunch/check': 'ro',
+  'POST /api/v1/runs/:id/relaunch': 'ro',
   // An approver sees what they decide: approve counts as ro; deciding is checked by the handler
   // (the approve grant, the approval's approvers, self-approval).
   'GET /api/v1/runs/:id/approvals': 'ro',
   'POST /api/v1/runs/:id/approvals/:node': 'ro',
+};
+const RELAUNCHERS =
+  'operator on its flow, or ro and the published form it was started with; never more than this person could start now (the guide, "Who may run what again"); rw for any other commit, mode or value';
+/** AFS-566: who may, where the level a route asks for is not enough: its handler decides. */
+const WHO_SAYS: Record<string, string> = {
+  'POST /api/v1/runs/:id/approvals/:node':
+    'who may decide it (the approval names them, else those with Approve on the flow; administrators always), other than who launched the run unless the workspace allows that',
+  'POST /api/v1/runs/:id/relaunch/check': RELAUNCHERS,
+  'POST /api/v1/runs/:id/relaunch': RELAUNCHERS,
 };
 /**
  * AFS-253: a refusal in the words of who may, where the level alone would mislead: an operator
@@ -2806,8 +2842,8 @@ export function openApi(routes: Seen[], version: ApiVersion = 'v1'): Record<stri
       tags: [doc.tag],
       description:
         title === doc.summary
-          ? `Who: ${doc.who}.`
-          : `${doc.summary}${/[.!?]$/.test(doc.summary) ? '' : '.'}\n\nWho: ${doc.who}.`,
+          ? `Who: ${WHO_SAYS[`${route.method} ${route.url}`] ?? doc.who}.`
+          : `${doc.summary}${/[.!?]$/.test(doc.summary) ? '' : '.'}\n\nWho: ${WHO_SAYS[`${route.method} ${route.url}`] ?? doc.who}.`,
       operationId: `${method}${openPath(route.url).replace(/[^A-Za-z0-9]+(.)?/g, (_m, c: string) => (c ?? '').toUpperCase())}`,
       ...(parameters.length ? { parameters } : {}),
       ...(schema.body
@@ -2873,6 +2909,12 @@ export function openApi(routes: Seen[], version: ApiVersion = 'v1'): Record<stri
                       properties: { field: { type: 'string' }, message: { type: 'string' } },
                     },
                   },
+                  now: {
+                    type: 'object',
+                    description:
+                      '`changed_since` (409): the settings of `was` that are another by now, as they are now (null: not set). Nothing was saved',
+                    additionalProperties: true,
+                  },
                 },
               },
             },
@@ -2900,6 +2942,30 @@ export function openApi(routes: Seen[], version: ApiVersion = 'v1'): Record<stri
   };
 }
 
+declare module 'fastify' {
+  interface FastifyContextConfig {
+    /** For a route outside /api/ and /git/, which the catalog does not check: who may call it. */
+    open?: string;
+  }
+}
+
+/**
+ * AFS-570: what a request is in the catalog. Fastify answers HEAD with the GET route by itself: it is
+ * the same question, so the same rules are asked. Looked up by its own name it had none, and told
+ * who may not see a project that it is there, and how long its answer is.
+ */
+const keyOf = (method: string, route: string | undefined) =>
+  `${method === 'HEAD' ? 'GET' : method} ${route}`;
+
+/** Who calls without an account here: a route for them asks for what they have itself. */
+const WITHOUT_ACCOUNT: ReadonlySet<Who> = new Set([
+  'anyone',
+  'push hook token',
+  'may run the published operation',
+  'worker',
+  'worker registration token',
+]);
+
 interface Refusal {
   status: 403 | 404;
   error: string;
@@ -2910,14 +2976,44 @@ export function registerCatalog(app: FastifyInstance, deps: { db: Kysely<Schema>
   const seen: Seen[] = [];
   app.addHook('onRoute', (route) => {
     for (const method of [route.method].flat()) {
-      if (method === 'HEAD') continue;
       const own = route.url.startsWith('/api/') || route.url.startsWith('/git/');
-      if (!own) continue;
-      const key = `${method} ${route.url}`;
+      const key = keyOf(method, route.url);
+      if (!own) {
+        if (route.config?.open) continue;
+        throw new Error(`${key} does not say who may call it: give it \`config.open\``);
+      }
       if (!ROUTES[key])
         throw new Error(`${key} is not described in api/catalog.ts: say what it does and reaches`);
+      if (method === 'HEAD') continue;
       seen.push({ method, url: route.url, ...(route.schema ? { schema: route.schema } : {}) });
     }
+  });
+
+  // AFS-570: who is not signed in is told so here, for every route that is not for them, before
+  // anything of the request is looked at. Left to each handler, one that forgot to ask gave a
+  // workspace's people to whoever knew its key. Git clients are asked by their own routes, in
+  // their own way (gitHttp.ts).
+  app.addHook('preValidation', async (request, reply) => {
+    const route = request.routeOptions.url;
+    if (request.user || !route?.startsWith('/api/')) return;
+    const key = keyOf(request.method, route);
+    // AFS-144: the pages ask this one whether anyone is signed in, and it answers nobody itself.
+    if (key === 'GET /api/v1/session') return;
+    const who = ROUTES[key]?.who;
+    if (who && WITHOUT_ACCOUNT.has(who)) return;
+    return reply.code(401).send(SIGN_IN);
+  });
+
+  // AFS-570: a stream has no head to give without being opened: asked for one, it would stay open
+  // and go on listening for nobody. Said before anything is looked up, so it tells of no run.
+  app.addHook('preValidation', async (request, reply) => {
+    if (request.method !== 'HEAD') return;
+    const doc = ROUTES[keyOf(request.method, request.routeOptions.url)];
+    if (!doc?.returns || !('events' in doc.returns)) return;
+    return reply
+      .code(405)
+      .header('allow', 'GET')
+      .send({ error: 'method_not_allowed', message: 'A stream of events answers GET only' });
   });
 
   // AFS-145: a read-only token is refused before its body is checked: it must not learn what a
@@ -2943,7 +3039,7 @@ export function registerCatalog(app: FastifyInstance, deps: { db: Kysely<Schema>
     const scope = request.user?.token?.workspace;
     const route = request.routeOptions.url;
     if (!scope || !route) return undefined;
-    const doc = ROUTES[`${request.method} ${route}`];
+    const doc = ROUTES[keyOf(request.method, route)];
     if (!doc || doc.reach === 'self' || doc.reach === 'anyone') return undefined;
     if (typeof doc.reach === 'object' && 'projectQuery' in doc.reach && doc.reach.narrows) {
       const { projectQuery, operationQuery, workspaceQuery } = doc.reach;
@@ -2965,7 +3061,7 @@ export function registerCatalog(app: FastifyInstance, deps: { db: Kysely<Schema>
   const levelRefusal = async (request: FastifyRequest): Promise<Refusal | undefined> => {
     const route = request.routeOptions.url;
     if (!route || !request.user) return undefined;
-    const key = `${request.method} ${route}`;
+    const key = keyOf(request.method, route);
     const doc = ROUTES[key];
     if (!doc) return undefined;
     if (doc.who === 'manage on the workspace') {
@@ -3022,7 +3118,7 @@ export function registerCatalog(app: FastifyInstance, deps: { db: Kysely<Schema>
   // AFS-461: a stream is one request that goes on for hours: what was right when it opened is asked
   // again while it goes, for every route that answers with events, so a new one is covered too.
   app.addHook('preHandler', async (request, reply) => {
-    const doc = ROUTES[`${request.method} ${request.routeOptions.url}`];
+    const doc = ROUTES[keyOf(request.method, request.routeOptions.url)];
     if (!doc?.returns || !('events' in doc.returns)) return;
     watchStream(deps.db, request, reply.raw, async (now) => {
       const refused = (await scopeRefusal(now)) ?? (await levelRefusal(now));

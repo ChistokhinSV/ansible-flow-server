@@ -161,14 +161,15 @@ operation:
 """
 
 from ansible.module_utils.basic import AnsibleModule
-from ansible.module_utils.common.text.converters import to_native
 
 from ansible_collections.chistokhinsv.ansible_flow.plugins.module_utils.afs import (
     AFSClient,
     AFSError,
     connection_argument_spec,
+    end_refused,
     ensure_absent,
     ensure_present,
+    kept_text,
     seg,
 )
 
@@ -219,12 +220,15 @@ def main():
             environment = client.environment_id(workspace["id"], environment)
         credentials = None
         if p["credentials"] is not None:
-            credentials = [client.credential_id(workspace["id"], c) for c in p["credentials"]]
+            credentials = list(dict.fromkeys(client.credential_id(workspace["id"], c) for c in p["credentials"]))
         notify = None
         if p["notify"] is not None:
             given = dict((k, v) for k, v in p["notify"].items() if v)
             if given and not (given.get("when") and given.get("to")):
                 module.fail_json(msg="notify takes both when and to; {} tells nobody")
+            if given:
+                # As the server keeps them: each once, without blanks around.
+                given["to"] = [t for t in dict.fromkeys(kept_text(t) for t in given["to"]) if t]
             notify = given
 
         wanted = dict(
@@ -256,7 +260,7 @@ def main():
         if current is None and notify:
             diff["after"]["notify"] = notify
     except AFSError as e:
-        module.fail_json(msg=to_native(e), status=e.status, error=e.error)
+        end_refused(module, e, "operation")
     module.exit_json(changed=changed, diff=diff, operation=config)
 
 

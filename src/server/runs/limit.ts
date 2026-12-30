@@ -5,6 +5,8 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CONTAINER, shQuote } from '@ansible-flow/core/run/command';
+import { hostsOf, type InventoryNames } from '../actions/store';
+import { patternWords } from '../launch/hostNames';
 import { limitFile } from './hostSets';
 
 /** AFS-240: a run again of some hosts: the file in its folder that limits it to them. */
@@ -42,18 +44,55 @@ const CONTROLLER_NAMES = ['localhost', '127.0.0.1', '::1'];
 /**
  * AFS-444: a limit pattern that also lets the controller in. A run with approvals carries its host
  * sets from one segment to the next in plays on localhost; a limit without it skips them ("no
- * hosts matched") and the run never reaches its approval. Localhost is added only to a plain list
- * of names and groups: in a pattern with `&` or `!` parts, Ansible applies those to the whole list,
- * localhost included, so adding it there would change nothing it can promise.
+ * hosts matched") and the run never reaches its approval. Ansible puts what a limit leaves out
+ * (`!`) after what it takes, wherever they stand, so localhost stays in beside `!sw-edge-01`; a
+ * limit of only such parts begins with all, which another name in it would take away. What `&`
+ * cuts down to leaves localhost out whatever is added: limitWithoutController says so at the
+ * check, and the run's own check (limitGuard) before its first step.
  */
 export function withController(limit: string | undefined): string | undefined {
   const pattern = limit?.trim();
   if (!pattern || pattern.startsWith('@')) return limit;
-  const parts = pattern.split(/[,:]/).map((p) => p.trim());
-  if (parts.some((p) => p.startsWith('&') || p.startsWith('!'))) return limit;
-  if (parts.some((p) => CONTROLLER_NAMES.includes(p))) return limit;
-  return `${pattern},localhost`;
+  // Beside a comma Ansible no longer cuts at colons or blanks: the words are said one by one.
+  const words = patternWords(pattern);
+  if (words.some((w) => CONTROLLER_NAMES.includes(w))) return limit;
+  const takes = words.some((w) => !/^[!&]/.test(w));
+  return [...(takes ? [] : ['all']), ...words, 'localhost'].join(',');
 }
+
+/** Whether a limit has parts that take hosts out again, so localhost may not stay in it. */
+export const cutsDown = (limit: string | undefined): boolean =>
+  !!limit && patternWords(limit).some((w) => /^[!&]/.test(w));
+
+/**
+ * AFS-571: why a run with approvals cannot keep localhost in this limit, where the inventory tells
+ * it for sure; a part it cannot tell is asked of Ansible before the first step.
+ */
+export function limitWithoutController(
+  limit: string,
+  inventory: InventoryNames | undefined,
+): string | undefined {
+  const known = inventory && !inventory.dynamic && !inventory.cut ? inventory : undefined;
+  const listed = (hosts: readonly string[]) => hosts.some((h) => CONTROLLER_NAMES.includes(h));
+  const cut = patternWords(limit).find((w) => {
+    const name = w.slice(1).trim();
+    if (w.startsWith('!')) return name === 'localhost';
+    if (!w.startsWith('&') || CONTROLLER_NAMES.includes(name) || !known) return false;
+    if (!listed(known.hosts)) return true;
+    const got = hostsOf(name, known);
+    return !got.patterns.length && !listed(got.hosts);
+  });
+  return cut === undefined ? undefined : withoutController(limit, cut);
+}
+
+const withoutController = (limit: string, part: string) =>
+  `The limit ${short(limit)} leaves out localhost (${short(part)}), where this run passes its devices on to its approval: ${LIMIT_WAY}`;
+
+const short = (text: string) => (text.length > 80 ? `${text.slice(0, 77)}...` : text);
+
+/** What to write instead, said at the check and by the run's own check. */
+export const LIMIT_WAY =
+  'name the devices or groups it is for, with commas between them, and leave devices out with ! only';
 
 /** The arguments of a container run with `--limit <limit>` added to its ansible-playbook. */
 export function withLimit(args: readonly string[], limit: string | undefined): string[] {

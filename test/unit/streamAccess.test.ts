@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createGrant, deleteGrant } from '../../src/server/access/grants';
+import { KEEP_ALIVE_MS, sayAlive } from '../../src/server/api/streams';
 import { buildApp } from '../../src/server/app';
 import { SESSION_COOKIE, startSession } from '../../src/server/auth/sessions';
 import { createToken, revokeToken } from '../../src/server/auth/tokens';
@@ -231,4 +232,12 @@ describe('an open stream ends with its reader’s access (AFS-461)', () => {
     expect(await end(seen)).toBe(true);
     expect(seen.text).toContain('sign in again');
   }, 60_000);
+});
+
+it('a stream says it is there only when what it looks at could be read (AFS-575)', () => {
+  const written: string[] = [];
+  const raw = { write: (t: string) => written.push(t) } as never;
+  sayAlive(raw);
+  sayAlive(raw, Date.now() - KEEP_ALIVE_MS);
+  expect(written).toEqual(['event: alive\ndata: null\n\n', ': still here\n\n']);
 });

@@ -15,11 +15,20 @@
 
 import { runTool } from '@ansible-flow/core/ai/handlers';
 import { TOOL_SPECS } from '@ansible-flow/core/ai/specs';
+import type { StepPause } from '@ansible-flow/core/run/step';
 import { Server, WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/server';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
 import { Access } from '../access/grants';
-import { comparedLines, evidenceWords, type Gate, throughWords, waysOut } from '../approvals/types';
+import {
+  absentWords,
+  comparedLines,
+  evidenceWords,
+  type Gate,
+  NOBODY_DECIDES,
+  throughWords,
+  waysOut,
+} from '../approvals/types';
 import type { Schema } from '../db/schema';
 import type { Inbox, InboxItem, InboxVerb } from '../inbox/types';
 import { INVENTORY_TOOL, listInventory } from '../inventory/mcp';
@@ -37,6 +46,8 @@ import {
 import { ACTIVE, type RunState } from '../runs/queue';
 import { summaryPlain } from '../runs/summaries';
 import { type RunTarget, targetsWords } from '../runs/targets';
+import { playTitle } from '../runs/words';
+import { argumentProblem } from './args';
 import { READ_TOOLS, ServerFlowIO } from './flowIO';
 import { MCP_CALL, MCP_HEADER } from './mark';
 
@@ -47,7 +58,7 @@ const INSTRUCTIONS = `Tools of an Ansible Flow Server: the flows of its projects
 Flows are named <workspace>/<project>/<file> (flow_list); read one with flow_describe. Flows change in git, not here.
 A run is launched from an operation (operation_list): run_check says what a launch would run (commit, inputs, hosts) or what is in the way; run_launch queues it. A real run needs run_check's expect: show the user its plan and get their go-ahead first. Follow it with run_status and run_output; run_stop stops it.
 run_relaunch runs a run again: the same commit, inputs and credentials, all its hosts or those of the reasons named (reasons: ["failed", "unreachable"]; a rollback or a missing approval only when the user says so), in check mode if asked; its approvals are asked again. run_status says how each host went.
-A run launched with step: true pauses before each step until someone says Step, Continue or Stop on its page; run_step says it for an agent, and run_inspect reads a paused debug run's variables and evaluates expressions there, only with a token made to allow run control and when the user has told you to.
+A run launched with step: true pauses before each step until someone says Step, Continue or Stop on its page; run_step says it for an agent (name the pause run_status showed: pause.id, so it never answers a later one), and run_inspect reads a paused debug run's variables and evaluates expressions there, only with a token made to allow run control and when the user has told you to.
 A run of a flow with approvals waits at each until a person decides (approval_list). Approvals stay with people: approval_decide works only with a token made to allow it, and only for someone allowed to decide.
 inventory lists a project's inventory as its files have it (read-only: inventories change in git).
 scenarios says how a flow's scenario tests went at a commit (passed in Ansible, failed, simulated only, not checked) and each scenario's hosts; with history, the verdict of each commit that changed the flow or its scenarios. check: true asks for a check now, only with a token made to allow run control and when the user has told you to.
@@ -81,10 +92,23 @@ const LAUNCH = {
   ref: str('Another branch to run the newest commit of (needs rw on the flow)'),
   commit: str('A commit to run, its id: 7 to 40 hex digits (needs rw on the flow)'),
   limit: str("Ansible's --limit, in place of the operation's; empty: no limit"),
+  devices: {
+    type: 'array',
+    items: { type: 'string' },
+    minItems: 1,
+    description:
+      'Host names the run is held to: fewer than it would run on by its inputs. It is refused when a name is not one of those',
+  },
   inputs: {
     type: 'object',
-    description: 'The flow\'s inputs as text, by name: "fw-edge-01, fw-edge-02" is a host list',
-    additionalProperties: { type: 'string' },
+    description:
+      'The flow\'s inputs as text, by name: "fw-edge-01, fw-edge-02" is a host list, and so is ["fw-edge-01", "fw-edge-02"]; "" or [] is given empty, one left out takes its start value',
+    additionalProperties: {
+      anyOf: [
+        { type: ['string', 'number', 'boolean'] },
+        { type: 'array', items: { type: ['string', 'number'] } },
+      ],
+    },
   },
   step: {
     type: 'boolean',
@@ -226,7 +250,7 @@ export const SERVER_TOOLS: ServerTool[] = [
     name: 'run_status',
     title: 'Run status',
     description:
-      'How a run stands: its state, why a queued run waits and where it may go (waits), the worker it ran on, whether that worker is out of contact or the run was lost with it and how far each host got then (contact), why it failed, its approvals, once it ended its hosts counted once each by where they ended (results: "5 hosts: 2 upgraded · 1 rolled back · 2 skipped", by the end\'s result label) and how each host went (change reported or no change reported: what its steps told Ansible, not a checked effect on the device; effect: verified, none expected or unknown, what is known of the device itself: none expected only where no step that ran could have changed it, unknown where a shell, command, raw, script or playbook step ran or a real change went unchecked; failed at a step, unreachable, not reached, the end it reached, after a rollback whether its recovery was verified, failed or not verified, with the first error), hosts per step, and what it gave back (the flow\'s outputs, per host)',
+      'How a run stands: its state, why a queued run waits and where it may go (waits), the worker it ran on, whether that worker is out of contact or the run was lost with it and how far each host got then (contact), why it failed, its approvals, the pause a step-by-step or debug run waits at (pause: its id for run_step, the step, the hosts), once it ended its hosts counted once each by where they ended (results: "5 hosts: 2 upgraded · 1 rolled back · 2 skipped", by the end\'s result label) and how each host went (change reported or no change reported: what its steps told Ansible, not a checked effect on the device; effect: verified, none expected or unknown, what is known of the device itself: none expected only where no step that ran could have changed it, unknown where a shell, command, raw, script or playbook step ran or a real change went unchecked; failed at a step, unreachable, not reached, the end it reached, after a rollback whether its recovery was verified, failed or not verified, with the first error), hosts per step, and what it gave back (the flow\'s outputs, per host)',
     readOnly: true,
     inputSchema: object({ run: str('The run id') }, ['run']),
   },
@@ -259,12 +283,15 @@ export const SERVER_TOOLS: ServerTool[] = [
     name: 'run_step',
     title: 'Drive a step-by-step run',
     description:
-      'Step (run the next step, pause again), continue (run on to a pause point), pause (pause before the next step) or stop (end before the next step) for a step-by-step run. Only with a token made to allow run control, and only when the user has told you to',
+      'Step (run the next step, pause again), continue (run on to a pause point), pause (pause before the next step) or stop (end before the next step) for a step-by-step run; retry (a debug run paused where hosts failed: the step runs again on them, what it changed is not undone). Pass pause, the pause.id of run_status you looked at: step, continue and retry are then refused when the run waits at another pause by now (read run_status again before you go on). Without it the command answers whichever pause is current. Only with a token made to allow run control, and only when the user has told you to',
     readOnly: false,
     inputSchema: object(
       {
         run: str('The run id'),
         command: { type: 'string', enum: ['step', 'continue', 'pause', 'stop', 'retry'] },
+        pause: str(
+          'step, continue and retry: the pause they answer, as run_status names it (pause.id); refused at any other pause',
+        ),
       },
       ['run', 'command'],
     ),
@@ -461,6 +488,8 @@ function itemPath(item: InboxItem): string {
   if (item.kind === 'certificate') return '/admin/certificate';
   if (item.kind === 'draft' && item.draft && item.workspace && item.project)
     return `/w/${encodeURIComponent(item.workspace.key)}/${encodeURIComponent(item.project.key)}/flow/${item.draft.file}?edit=1`;
+  if (item.notLaunched && item.workspace && item.project)
+    return `/w/${encodeURIComponent(item.workspace.key)}/${encodeURIComponent(item.project.key)}/launch/${encodeURIComponent(item.notLaunched.operation.id)}/${item.notLaunched.by === 'schedule' ? 'schedules' : 'settings'}`;
   if (item.run)
     return item.run.asRunner
       ? `/operations/runs/${encodeURIComponent(item.run.id)}`
@@ -511,6 +540,9 @@ export function inboxLine(item: InboxItem, origin: string): string {
   return `- [${where}] ${item.read ? '(read) ' : ''}${what}. ${origin}${itemPath(item)} · since ${item.since}. You may: ${item.verbs.map((v) => VERB_WORDS[v]).join('; ')}.`;
 }
 
+/** Kinds that wait for somebody: past the most that are listed, the newest are left out. */
+const LISTED_OLDEST: ReadonlySet<string> = new Set(['approval', 'paused', 'contact']);
+
 /** AFS-276: the inbox in words: what needs you, then your runs that wait for others. */
 export function inboxText(inbox: Inbox, origin: string): string {
   const needs = inbox.items.filter((i) => i.kind !== 'request');
@@ -524,10 +556,16 @@ export function inboxText(inbox: Inbox, origin: string): string {
       : 'Nothing needs you.',
     ...needs.map((i) => inboxLine(i, origin)),
   ];
-  if (needs.length < inbox.count)
-    lines.push(`(${inbox.count - needs.length} more not listed: the newest 20 of each kind are.)`);
+  const { request, ...more } = inbox.unlisted ?? {};
+  // AFS-575: which are missing is said: what waits is listed from the oldest, the rest from the newest.
+  const left = Object.entries(more).map(
+    ([kind, n]) =>
+      `${n} ${kind} (${LISTED_OLDEST.has(kind) ? 'newer' : 'older'} than those listed)`,
+  );
+  if (left.length) lines.push(`Not listed here: ${left.join(', ')}.`);
   if (others.length)
     lines.push('Your runs that wait for someone else:', ...others.map((i) => inboxLine(i, origin)));
+  if (request) lines.push(`Not listed here: ${request} more that wait, newer than those listed.`);
   return lines.join('\n');
 }
 
@@ -539,6 +577,9 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
 
   /** The server's own API, as the caller (their token), marked as MCP's. */
   const api = async (authorization: string, method: string, url: string, body?: unknown) => {
+    // An argument of `..` in the path would lead to another route.
+    if (/\/(\.|%2e){1,2}(\/|$)/i.test(url.split('?')[0] ?? ''))
+      return { status: 404, json: { message: 'There is no such object' }, text: '' };
     const res = await app.inject({
       method: method as 'GET',
       url,
@@ -571,10 +612,12 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
     };
     const get = async (url: string) => api(authorization, 'GET', url);
 
+    /** An id goes into the path of a route: nothing but an id is taken for one (AFS-566). */
+    const plainId = (text: string) => (/^[\w-]{1,100}$/.test(text) ? text : undefined);
     /** A project named <workspace>/<project>, or its id. */
     const projectId = async (name: string): Promise<string | undefined> => {
       const [ws, key] = name.split('/');
-      if (!key) return name;
+      if (!key) return plainId(name);
       const r = await get(`/api/v1/workspaces/${encodeURIComponent(ws as string)}/projects`);
       return (r.json as { id: string; key: string }[] | undefined)?.find?.((p) => p.key === key)
         ?.id;
@@ -582,7 +625,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
     /** An operation named <workspace>/<project>/<name>, or its id. */
     const configId = async (name: string): Promise<string | undefined> => {
       const parts = name.split('/');
-      if (parts.length < 3) return name;
+      if (parts.length < 3) return plainId(name);
       const project = await projectId(`${parts[0]}/${parts[1]}`);
       if (!project) return undefined;
       const r = await get(`/api/v1/projects/${project}/operations`);
@@ -806,23 +849,23 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
             | undefined
         )?.summary;
         const said = summary?.summaries;
+        const paused =
+          state === 'running'
+            ? (view.json as { step?: { paused?: StepPause } } | undefined)?.step?.paused
+            : undefined;
         // AFS-337 (ADR-0041 §6): where a queued run waits and why, in the queue's words; the
         // worker a run ran on by name.
         const runJson = r.json as {
           state?: string;
           ranOn?: { name: string };
+          waits?: { reason: string };
           contact?: { lostAt: string; limit: string; worker: string };
           lost?: { reason: string; at: string };
           lostReport?: LostReport;
           lateReport?: { receivedAt: string; outcome?: string };
         };
-        const queued =
-          runJson.state === 'queued'
-            ? ((await get('/api/v1/queue')).json as
-                | { runs?: { run: { id: string }; reason: string; targets: unknown[] }[] }
-                | undefined)
-            : undefined;
-        const place = queued?.runs?.find((q) => q.run.id === String(run));
+        // AFS-571: the run's own answer says it, however long the queue is.
+        const place = runJson.waits;
         return json({
           ...(r.json as object),
           ...(place ? { waits: place.reason.replaceAll('`', '') } : {}),
@@ -830,6 +873,16 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
           // AFS-332 (ADR-0041 §3): out of contact or lost with its worker, in words.
           ...contactWords(runJson),
           ...(results ? { results } : {}),
+          ...(paused
+            ? {
+                pause: {
+                  id: paused.id,
+                  [paused.kind === 'failure' ? 'after' : 'before']: playTitle(paused.play),
+                  hosts: paused.hosts,
+                  ...(paused.failed?.length ? { failed: paused.failed.map((f) => f.host) } : {}),
+                },
+              }
+            : {}),
           approvals:
             approvals.status === 200
               ? (approvals.json as Record<string, unknown>[]).map((g) => ({
@@ -970,11 +1023,14 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
               // AFS-395: what the flow found for the approvers, as text.
               ...(gate.summary ? { summary: summaryPlain(gate.summary) } : {}),
               // AFS-412: what this run found before the approval, apart from the earlier check.
-              ...(gate.summary || gate.hosts?.length
+              ...(gate.summary || gate.hosts?.length || gate.notHere?.length
                 ? {
                     found: {
                       ...(gate.summary ? { summary: summaryPlain(gate.summary) } : {}),
                       ...(gate.hosts?.length ? { waitingHosts: gate.hosts } : {}),
+                      ...(gate.notHere?.length
+                        ? { didNotGetHere: gate.notHere.map(absentWords) }
+                        : {}),
                     },
                   }
                 : {}),
@@ -1002,11 +1058,12 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
               ...(throughWords(a).length ? { launchedThrough: throughWords(a) } : {}),
               mayDecide: a.mayDecide,
               ...(a.why ? { why: a.why } : {}),
+              ...(gate.nobodyDecides ? { nobodyDecides: NOBODY_DECIDES } : {}),
             };
           }),
         );
       },
-      run_step: async ({ run, command }) => {
+      run_step: async ({ run, command, pause }) => {
         if (!token?.mcpRunControl)
           return {
             text: 'This token may not drive step-by-step runs: they stay with people. Ask the user to press Step, Continue or Stop on the page of the run, or to make a token that allows agents to drive runs.',
@@ -1016,11 +1073,18 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
           authorization,
           'POST',
           `/api/v1/runs/${encodeURIComponent(String(run))}/step`,
-          { command },
+          { command, ...(pause ? { pause } : {}) },
         );
         if (r.status !== 202) return refused(r);
         const after = r.json as { number: number };
-        return { text: `Run ${after.number}: ${String(command)} sent` };
+        const unnamed = !pause && ['step', 'continue', 'retry'].includes(String(command));
+        return {
+          text: `Run ${after.number}: ${String(command)} sent${
+            unnamed
+              ? '. No pause was named, so it answered the one that was current: next time pass pause (pause.id of run_status), and it never answers a pause you have not seen'
+              : ''
+          }`,
+        };
       },
       // AFS-179: variables, evaluate and watch at a debug run's pause, as the Debugger panel asks.
       run_inspect: async ({ run, ...ask }) => {
@@ -1167,8 +1231,11 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
       let answer: Answer;
       try {
         if (READ_TOOLS.includes(name)) answer = await runTool(io, name, input);
-        else if (tools[name]) answer = await tools[name](input);
-        else answer = { text: `No tool ${name} on this server`, isError: true };
+        else if (tools[name]) {
+          const schema = SERVER_TOOLS.find((t) => t.name === name)?.inputSchema;
+          const wrong = schema && argumentProblem(schema, input);
+          answer = wrong ? { text: wrong, isError: true } : await tools[name](input);
+        } else answer = { text: `No tool ${name} on this server`, isError: true };
       } catch (e) {
         answer = { text: `Error: ${(e as Error).message}`, isError: true };
       }
@@ -1211,9 +1278,10 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
     }
   };
 
-  app.post('/mcp', handle);
+  const open = 'who has an access token: the handler asks, each tool goes through /api/v2';
+  app.post('/mcp', { config: { open } }, handle);
   // Stateless: there is no stream to open (GET) or session to end (DELETE).
-  app.get('/mcp', async (_request, reply) =>
+  app.get('/mcp', { config: { open: 'anyone: it is refused' } }, async (_request, reply) =>
     reply
       .code(405)
       .header('allow', 'POST')

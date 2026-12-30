@@ -17,6 +17,7 @@ import { runInventory } from '../../src/server/inventories/credentials';
 import {
   answerText,
   InventoryReads,
+  READS_AT_ONCE,
   READS_KEPT,
   type SourceRead,
   sourceFile,
@@ -448,6 +449,47 @@ describe('dynamic workspace inventories', () => {
     expect(job?.inventoryText).toContain('192.0.2.10');
   });
 
+  it('hides a credential in the read error and in what the source gives back, not from runs', async () => {
+    const lines = ['ZmljdGlvbmFsLWxpbmUtb25l', 'ZmljdGlvbmFsLWxpbmUtdHdv'];
+    const pem = `-----BEGIN KEY-----\n${lines.join('\n')}\n-----END KEY-----\n`;
+    const { id } = await createCredential(db(), key, workspace, {
+      name: 'source-key',
+      kind: 'env',
+      secret: { SOURCE_KEY: pem, SOURCE_WORD: 'größe-fict1onal' },
+    } as never);
+    const made = await call('POST', `/workspaces/${workspace}/inventories`, {
+      name: 'Keyed source',
+      kind: 'dynamic',
+      credentials: [id],
+    });
+    held = async () => {
+      throw new Error(
+        `Inventory script returned non-zero exit code 1: ${lines[1]} and gr\\u00f6\\u00dfe-fict1onal, yes }`,
+      );
+    };
+    const failed = await call('POST', `/inventories/${made.json.id}/read`);
+    expect(failed.json.outcome.error).toBe(
+      'Inventory script returned non-zero exit code 1: ******** and ********, yes }',
+    );
+    held = async () =>
+      JSON.stringify({
+        _meta: { hostvars: { 'fw-01': { ansible_host: '192.0.2.10', motd: `hi ${lines[0]}` } } },
+        edge: { hosts: ['fw-01'], vars: { banner: pem, ntp_server: '192.0.2.1' } },
+      });
+    expect((await call('POST', `/inventories/${made.json.id}/read`)).json.outcome.ok).toBe(true);
+    held = undefined;
+    const shown = await call('GET', `/inventories/${made.json.id}?host=fw-01`);
+    const text = JSON.stringify(shown.json.model);
+    for (const line of lines) expect(text).not.toContain(line);
+    expect(text).toContain('banner');
+    expect(text).toContain('(hidden: a secret of a credential the inventory reads with)');
+    expect(text).toContain('192.0.2.1');
+    // The run gets the values, as JSON.
+    const run = JSON.parse((await inventoryTextAt(db(), made.json.id, 1, 1)) ?? '');
+    expect(run.all.children.edge.vars.banner).toBe(pem);
+    expect((await call('DELETE', `/inventories/${made.json.id}`)).status).toBe(200);
+  });
+
   it('reads again before a launch that asks, for a device just added at the source', async () => {
     answer = { 'fw-01': '192.0.2.10', 'sw-edge-01': '192.0.2.21' };
     // Without asking, the last good answer: the new device is not there yet.
@@ -746,5 +788,70 @@ describe('dynamic workspace inventories', () => {
     const count = reads.length;
     await inventoryReads.tick();
     expect(reads.length).toBe(count);
+  });
+  it('a source that never answers holds up no other, also when more become due meanwhile', async () => {
+    const setUp = async (name: string) => {
+      const id = (
+        await call('POST', `/workspaces/${workspace}/inventories`, { name, kind: 'dynamic' })
+      ).json.id as string;
+      const row = await db()
+        .selectFrom('workspace_inventory')
+        .select('text')
+        .where('id', '=', id)
+        .executeTakeFirstOrThrow();
+      await db()
+        .updateTable('workspace_inventory')
+        .set({ text: `${row.text}\n# ${name}\n`, next_read_at: '2000-01-01T00:00:00.000Z' })
+        .where('id', '=', id)
+        .execute();
+      return id;
+    };
+    const readOf = async (id: string) =>
+      (
+        await db()
+          .selectFrom('workspace_inventory')
+          .select('last_read')
+          .where('id', '=', id)
+          .executeTakeFirstOrThrow()
+      ).last_read;
+    let release = () => {};
+    const hanging = new Promise<string>((_, reject) => {
+      release = () => reject(new Error('The read took longer than 5 minutes and was stopped'));
+    });
+    let going = 0;
+    let most = 0;
+    held = async (r) => {
+      most = Math.max(most, ++going);
+      try {
+        return await (r.text.includes('# silent') ? hanging : listed({ 'fw-01': '192.0.2.10' }));
+      } finally {
+        going--;
+      }
+    };
+    const silent = await setUp('silent');
+    const good = await setUp('good');
+    const first = inventoryReads.tick();
+    try {
+      await expect.poll(() => readOf(good)).toBe(1);
+      // Added while the first look still waits: the next look reads it, and not the silent one again.
+      const later = await Promise.all([1, 2, 3, 4, 5, 6].map((n) => setUp(`later ${n}`)));
+      const before = reads.length;
+      await inventoryReads.tick();
+      expect(await Promise.all(later.map(readOf))).toEqual(later.map(() => 1));
+      expect(reads.length - before).toBe(later.length);
+      expect(most).toBeLessThanOrEqual(READS_AT_ONCE);
+      expect(await readOf(silent)).toBeNull();
+    } finally {
+      release();
+      await first;
+      held = undefined;
+    }
+    const row = await db()
+      .selectFrom('workspace_inventory')
+      .select(['read_error', 'next_read_at'])
+      .where('id', '=', silent)
+      .executeTakeFirstOrThrow();
+    expect(row.read_error).toContain('took longer than 5 minutes');
+    expect(Date.parse(row.next_read_at as string)).toBeGreaterThan(Date.now());
   });
 });

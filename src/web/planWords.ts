@@ -12,6 +12,7 @@ const WORDS: [string, string][] = [
   ['stepDevices', 'the devices'],
   ['limit', 'the devices'],
   ['typedHosts', 'the devices'],
+  ['atMost', 'the devices'],
   ['again', 'the devices'],
   ['inventory', 'the inventory'],
   ['commit', 'the commit'],

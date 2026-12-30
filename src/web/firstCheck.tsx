@@ -6,7 +6,7 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { freeConfigName } from '../server/firstCheck/names';
-import { api, call, type LaunchConfig, type Project } from './api';
+import { api, call, create, type LaunchConfig, type Project } from './api';
 import { Link, navigate } from './router';
 import { messageOf, useLoad } from './ui';
 
@@ -136,7 +136,10 @@ export function RunWithFields({
           ))}
         </select>
         <small id={`${id}-cred-hint`} className="muted">
-          None is allowed: hosts that need a password or key will be unreachable.
+          None is allowed: hosts that need a password or key will be unreachable.{' '}
+          <Link to={`${base.split('/').slice(0, 3).join('/')}/-/credentials`}>
+            Add a credential
+          </Link>
         </small>
       </div>
       <div className="field">
@@ -307,8 +310,7 @@ export function FirstCheckSheet({
     setBusy(true);
     setProblem(undefined);
     try {
-      const made = await call<FirstCheckDone>(
-        'POST',
+      const made = await create<FirstCheckDone>(
         `/projects/${encodeURIComponent(project.id)}/first-check`,
         {
           ...(flow
@@ -419,14 +421,15 @@ export function FirstCheckSheet({
               <p className="fc-note">
                 Makes the operation <strong>{configName}</strong> and starts a{' '}
                 <strong>check run</strong>; when the flow asks for inputs, its launch form opens
-                first. A check reports what would change; tasks marked{' '}
+                first. A check reports what would change, where a step supports it; tasks marked{' '}
                 <code>check_mode: false</code> still run.
               </p>
             ) : (
               <p className="fc-note">
                 Makes one commit on <strong>{offer.branch}</strong>, the operation{' '}
                 <strong>{configName}</strong>, and starts a <strong>check run</strong>. A check
-                reports what would change; tasks marked <code>check_mode: false</code> still run.
+                reports what would change, where a step supports it; tasks marked{' '}
+                <code>check_mode: false</code> still run.
               </p>
             )}
             {problem && (

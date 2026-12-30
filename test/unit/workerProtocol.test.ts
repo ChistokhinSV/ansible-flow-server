@@ -27,10 +27,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RunView } from '@ansible-flow/core/protocol';
 import type { ScenarioResult } from '@ansible-flow/core/scenario/scenarios';
+import { runsDir } from '@ansible-flow/node/run/pastRuns';
 import type { RunFlowHooks, RunFlowRequest } from '@ansible-flow/node/run/runFlow';
 import type { FastifyInstance } from 'fastify';
+import { sql } from 'kysely';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../../src/server/app';
+import { gatesOf } from '../../src/server/approvals/gates';
 import { listAudit } from '../../src/server/audit/store';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
@@ -66,6 +69,8 @@ const HELLO = readFileSync(join(__dirname, '../fixtures/hello.flow.yaml'), 'utf8
   '    devices:',
   '    api_token:\n      type: string\n    devices:',
 );
+/** The runs whose approvers were told that an approval waits. */
+const askedFor: string[] = [];
 const root = mkdtempSync(join(tmpdir(), 'afs-wp-'));
 
 /** Every file under a folder, with its text. */
@@ -196,6 +201,7 @@ let git: Git;
 let sync: ProjectSync;
 let queue: RunQueue;
 let registry: WorkerRegistry;
+let jobs: WorkerJobs;
 let app: FastifyInstance;
 let source: TestRepo;
 let project: Project;
@@ -228,6 +234,10 @@ beforeAll(async () => {
   source = testRepo({
     'flows/hello.flow.yaml': HELLO,
     'flows/hello.scenarios.yaml': SCENARIOS,
+    'flows/approval.flow.yaml': readFileSync(
+      join(__dirname, '../fixtures/approval.flow.yaml'),
+      'utf8',
+    ),
     'README.md': 'x\n',
   });
   const workspace = (await createWorkspace(db, { key: 'net', name: 'Network' })).id;
@@ -269,7 +279,7 @@ beforeAll(async () => {
     })
   ).id;
   const hub = new RunHub();
-  const jobs = new WorkerJobs({
+  jobs = new WorkerJobs({
     db,
     queue,
     git,
@@ -281,6 +291,7 @@ beforeAll(async () => {
     defaultImage: async () => 'afd-ee:2.19',
     timeoutMinutes: () => 30,
     recordInputs: () => true,
+    approvalWaiting: (run) => void askedFor.push(run),
     scenarioResult: async (run, result) => {
       scenarioResults.push({ run, result });
     },
@@ -1382,36 +1393,46 @@ describe('AFS-472: a refused report, a lost answer, a full disk', () => {
     await proxy.close();
   }, 30_000);
 
-  it('a worker that restarts before its start was answered says that nothing ran', async () => {
-    const dir = join(root, 'spool-starting');
-    const job = { run: 'r1', token: 't1', server: 'https://flows.example.com' };
-    const first = spool(dir, { job });
-    first.output('Run 7 of Hello\n');
-    await first.starting();
-    await until(
-      () => existsSync(dir) && readdirSync(dir).some((name) => name.endsWith('.events.json')),
-    );
-    const got: { route: string; body: unknown }[] = [];
-    const again = await Outbox.resume(
-      {
-        dir,
-        budget: new SpoolBudget(10_000_000),
-        send: async (route, body) => {
-          got.push({ route, body });
-          return 'ok';
+  it.each([
+    ['a run', {}, /^Not started: .*nothing ran on any device/],
+    [
+      'the part after an approval (AFS-567)',
+      { later: true as const },
+      /^Stopped before its next part: .*stands, and nothing after them ran/,
+    ],
+  ])(
+    'a worker that restarts before the start of %s was answered says what ran',
+    async (_, part, said) => {
+      const dir = join(root, `spool-starting-${Object.keys(part).length}`);
+      const job = { run: 'r1', token: 't1', server: 'https://flows.example.com', ...part };
+      const first = spool(dir, { job });
+      first.output('Run 7 of Hello\n');
+      await first.starting();
+      await until(
+        () => existsSync(dir) && readdirSync(dir).some((name) => name.endsWith('.events.json')),
+      );
+      const got: { route: string; body: unknown }[] = [];
+      const again = await Outbox.resume(
+        {
+          dir,
+          budget: new SpoolBudget(10_000_000),
+          send: async (route, body) => {
+            got.push({ route, body });
+            return 'ok';
+          },
+          mask: (t) => t,
+          log: quiet,
+          gone: () => undefined,
         },
-        mask: (t) => t,
-        log: quiet,
-        gone: () => undefined,
-      },
-      job.server,
-    );
-    await again?.outbox.close();
-    expect(got.at(-1)).toMatchObject({
-      route: 'finish',
-      body: { outcome: 'failed', error: expect.stringMatching(/^Not started: .*nothing ran/) },
-    });
-  });
+        job.server,
+      );
+      await again?.outbox.close();
+      expect(got.at(-1)).toMatchObject({
+        route: 'finish',
+        body: { outcome: 'failed', error: expect.stringMatching(said) },
+      });
+    },
+  );
 
   it('a full disk: the report is kept in memory and sent in order, and nothing is thrown', async () => {
     // A file where the spool folder must be: every write fails, as on a full disk.
@@ -1507,7 +1528,363 @@ describe('AFS-472: a refused report, a lost answer, a full disk', () => {
     const job = (await post('/api/v1/worker/claim', { free: 1 })).json();
     const url = `/api/v1/worker/jobs/${run.id}/segments`;
     for (let i = 0; i < 2; i++)
-      expect((await post(url, { name: 'start', dir: 'seg-1' }, job.token)).statusCode).toBe(200);
-    expect(await queue.segments(run.id)).toHaveLength(1);
+      expect(
+        (await post(url, { name: 'start', dir: 'seg-1', image: ['a1'] }, job.token)).statusCode,
+      ).toBe(200);
+    // AFS-571: with the image it runs in, which the part after an approval may need to know.
+    expect(job.ranIn).toEqual([]);
+    expect(await queue.segments(run.id)).toMatchObject([{ name: 'start', image: ['a1'] }]);
+  });
+
+  it("a remote worker's run knows the names asked for from those only read here (AFS-569)", async () => {
+    const w = await registered('dc-east-31');
+    queue.wantedOf = async () => ({ names: ['fw-01'], read: ['README', 'sw-edge-01'] });
+    const spec = { command: 'docker', args: ['run', 'img', 'sh', '-c', 'ansible-playbook x'] };
+    const follow = (() => ({
+      terminate: () => {},
+      exit: Promise.resolve(4),
+      left: false,
+      notStarted: false,
+    })) as never;
+    const { agent } = worker(
+      w.token,
+      async (request, hooks) => {
+        const dir = join(runsDir(request.storage, request.doc.flow.id), request.id as string);
+        mkdirSync(dir, { recursive: true });
+        await (await hooks.execute?.({ ...spec, env: {} } as never, {}, () => true))?.exit;
+        const asked = JSON.parse(readFileSync(join(dir, 'afs-wanted.json'), 'utf8'));
+        expect(asked).toEqual(['fw-01', 'README', 'sw-edge-01']);
+        const said = { event: 'afs_inventory', missing: ['README'] };
+        writeFileSync(join(dir, 'events.jsonl'), `${JSON.stringify(said)}\n`);
+        return { rc: 0 };
+      },
+      port,
+      { follow },
+    );
+    await agent.start();
+    const run = await launch(w.id, 'dc-east-31');
+    await until(async () => /succeeded|failed/.test(String(await stateOf(run.id))), 15_000);
+    await agent.stop();
+    delete queue.wantedOf;
+    expect(await queue.get(run.id)).toMatchObject({ state: 'succeeded' });
+    expect(outputOf(run.id)).toContain('README');
+  }, 30_000);
+
+  it('a run that left no record of what it did names its devices as unknown (AFS-571)', async () => {
+    const w = await registered('dc-east-29');
+    const spent = await app.inject({
+      method: 'POST',
+      url: '/api/v1/workers/register',
+      payload: { registration: w.token, version: VERSION, engine: 'docker', os: 'linux' },
+    });
+    const token = spent.json().token as string;
+    const post = (url: string, payload: object, lease?: string) =>
+      app.inject({ method: 'POST', url, headers: headers(token, lease), payload });
+    await post('/api/v1/worker/heartbeat', { free: 2 });
+    const run = await launch(w.id, 'dc-east-29');
+    const job = (await post('/api/v1/worker/claim', { free: 1 })).json();
+    await post(`/api/v1/worker/jobs/${run.id}/start`, { dir: 'r-1' }, job.token);
+    const before = queue.devicesOf;
+    queue.devicesOf = async () => ['sw-edge-01', 'sw-edge-02'];
+    const error = 'The run produced no events';
+    const view = { id: 'r-1', mode: 'real', state: 'error', rc: 0, cutOff: true, error };
+    const end = { outcome: 'failed', error, view };
+    const done = await post(`/api/v1/worker/jobs/${run.id}/finish`, end, job.token);
+    queue.devicesOf = before;
+    expect(done.statusCode, done.body).toBe(200);
+    expect(((await queue.view(run.id)) as RunView).summary?.hosts).toEqual([
+      'sw-edge-01',
+      'sw-edge-02',
+    ]);
+  });
+
+  it("AFS-571: an approval's time counts from when it opens here, whatever the worker's clock says", async () => {
+    const w = await registered('dc-east-26');
+    const spent = await app.inject({
+      method: 'POST',
+      url: '/api/v1/workers/register',
+      payload: { registration: w.token, version: VERSION, engine: 'docker', os: 'linux' },
+    });
+    const token = spent.json().token as string;
+    const post = (url: string, payload: object, lease?: string) =>
+      app.inject({ method: 'POST', url, headers: headers(token, lease), payload });
+    await post('/api/v1/worker/heartbeat', { free: 2 });
+    /** A run of the flow with a 30 minute approval, reported as reached with this `gate`. */
+    const reach = async (gate: object, change: object = {}) => {
+      const run = await launch(w.id, 'dc-east-26');
+      await database.db
+        .updateTable('run')
+        .set({ flow_file: 'flows/approval.flow.yaml', ...change })
+        .where('id', '=', run.id)
+        .execute();
+      const job = (await post('/api/v1/worker/claim', { free: 1 })).json();
+      await post(`/api/v1/worker/jobs/${run.id}/start`, { dir: 'r-1' }, job.token);
+      const body = {
+        gate: {
+          node: { id: '01JCRBN0000000000000000003', key: 'gate', title: 'Approve the change' },
+          segment: 'start',
+          carried: {},
+          ...gate,
+        },
+      };
+      const answer = await post(`/api/v1/worker/jobs/${run.id}/wait`, body, job.token);
+      expect(answer.statusCode, answer.body).toBe(200);
+      expect(await stateOf(run.id)).toBe('waiting');
+      return (await gatesOf(database.db, run.id))[0]?.deadline;
+    };
+    const minutes = (deadline?: string) => (Date.parse(deadline ?? '') - Date.now()) / 60_000;
+    const past = new Date(Date.now() - 60 * 60_000).toISOString();
+    const ahead = new Date(Date.now() + 90 * 60_000).toISOString();
+    expect(minutes(await reach({ deadline: past, timeoutSeconds: 120 }))).toBeCloseTo(2, 0);
+    // A worker of an earlier version says the deadline alone: the time is the flow's.
+    expect(minutes(await reach({ deadline: past }))).toBeCloseTo(30, 0);
+    expect(minutes(await reach({ deadline: ahead }))).toBeCloseTo(30, 0);
+    // No commit has the flow of a debug run: nobody's clock is trusted, it waits for a person.
+    expect(await reach({ deadline: past }, { dev_bundle: 'b-1' })).toBeUndefined();
+    expect(await reach({})).toBeUndefined();
+  });
+
+  it('AFS-567: an approval the database did not take at once opens once, and asks its people once', async () => {
+    const w = await registered('dc-east-28');
+    const spent = await app.inject({
+      method: 'POST',
+      url: '/api/v1/workers/register',
+      payload: { registration: w.token, version: VERSION, engine: 'docker', os: 'linux' },
+    });
+    const token = spent.json().token as string;
+    const post = (url: string, payload: object, lease?: string) =>
+      app.inject({ method: 'POST', url, headers: headers(token, lease), payload });
+    await post('/api/v1/worker/heartbeat', { free: 2 });
+    const run = await launch(w.id, 'dc-east-28');
+    await database.db
+      .updateTable('run')
+      .set({ flow_file: 'flows/approval.flow.yaml' })
+      .where('id', '=', run.id)
+      .execute();
+    const job = (await post('/api/v1/worker/claim', { free: 1 })).json();
+    await post(`/api/v1/worker/jobs/${run.id}/start`, { dir: 'r-1' }, job.token);
+    const gate = {
+      node: { id: '01JCRBN0000000000000000003', key: 'gate', title: 'Approve the change' },
+      segment: 'start',
+      carried: {},
+    };
+    const reached = () => post(`/api/v1/worker/jobs/${run.id}/wait`, { gate }, job.token);
+    // The gate goes in, the run's own record does not: nothing of it may stay.
+    await sql`create trigger away before update on run when new.state = 'waiting'
+      begin select raise(abort, 'database is locked'); end`.execute(database.db);
+    expect((await reached()).statusCode).toBeGreaterThanOrEqual(500);
+    await sql`drop trigger away`.execute(database.db);
+    expect(await gatesOf(database.db, run.id)).toEqual([]);
+    expect(await stateOf(run.id)).toBe('running');
+    // It is taken, but the answer does not reach the worker: it says it again.
+    expect((await reached()).statusCode).toBe(200);
+    expect((await reached()).statusCode).toBe(200);
+    expect((await gatesOf(database.db, run.id)).map((g) => g.status)).toEqual(['waiting']);
+    expect(await stateOf(run.id)).toBe('waiting');
+    expect(askedFor.filter((id) => id === run.id)).toHaveLength(1);
+  });
+
+  /** A job begun by hand, and what its worker may say of it. */
+  const begun = async (name: string) => {
+    const w = await registered(name);
+    const spent = await app.inject({
+      method: 'POST',
+      url: '/api/v1/workers/register',
+      payload: { registration: w.token, version: VERSION, engine: 'docker', os: 'linux' },
+    });
+    const token = spent.json().token as string;
+    const post = (url: string, payload: object, lease?: string, to = app) =>
+      to.inject({ method: 'POST', url, headers: headers(token, lease), payload });
+    await post('/api/v1/worker/heartbeat', { free: 2 });
+    const run = await launch(w.id, name);
+    const job = (await post('/api/v1/worker/claim', { free: 1 })).json();
+    await post(`/api/v1/worker/jobs/${run.id}/start`, { dir: 'r-1' }, job.token);
+    const say = (seq: number, items: object[], to = app) =>
+      post(`/api/v1/worker/jobs/${run.id}/events`, { seq, items }, job.token, to);
+    const seq = async () =>
+      (
+        await database.db
+          .selectFrom('run')
+          .select('events_seq')
+          .where('id', '=', run.id)
+          .executeTakeFirstOrThrow()
+      ).events_seq;
+    return { run, say, seq, folder: join(root, 'server', 'runs', project.id, 'workers', run.id) };
+  };
+  /** The database does not take the number of a batch while this goes on. */
+  const numberRefused = async (work: () => Promise<void>) => {
+    await sql`create trigger away before update of events_seq on run
+      begin select raise(abort, 'database is locked'); end`.execute(database.db);
+    try {
+      await work();
+    } finally {
+      await sql`drop trigger away`.execute(database.db);
+    }
+  };
+
+  it('AFS-571: a batch the disk did not take is not said to be kept, and comes again once', async () => {
+    const { run, say, seq, folder } = await begun('dc-crops-1');
+    const batch = [
+      { kind: 'output', text: 'TASK [one] ü\n' },
+      { kind: 'events', dir: 'r-1', text: '{"event":"play"}\n' },
+      { kind: 'output', text: 'TASK [two]\n' },
+    ];
+    // The events file cannot be written.
+    mkdirSync(join(folder, 'r-1', 'events.jsonl'), { recursive: true });
+    expect((await say(1, batch)).statusCode).toBeGreaterThanOrEqual(500);
+    expect(await seq()).toBe(0);
+    rmSync(join(folder, 'r-1', 'events.jsonl'), { recursive: true });
+    // A line of the server's own comes in between.
+    const file = join(root, 'server', 'output', `${run.id}.log`);
+    writeFileSync(file, '-- out of contact --\n', { flag: 'a' });
+    expect((await say(1, batch)).json()).toEqual({ kept: 1 });
+    expect(outputOf(run.id)).toBe('TASK [one] ü\n-- out of contact --\nTASK [two]\n');
+    expect(readFileSync(join(folder, 'r-1', 'events.jsonl'), 'utf8')).toContain('play');
+    expect((await say(1, batch)).json()).toEqual({ kept: 1 });
+    // Kept whole, and its number did not get in: nothing is there twice.
+    const next = [{ kind: 'output', text: 'TASK [three]\n' }];
+    await numberRefused(async () => {
+      expect((await say(2, next)).statusCode).toBeGreaterThanOrEqual(500);
+    });
+    // Sent again while the first is still being kept: one of them does it.
+    const both = await Promise.all([say(2, next), say(2, next)]);
+    expect(both.some((r) => r.statusCode === 200)).toBe(true);
+    expect(both.every((r) => [200, 503].includes(r.statusCode))).toBe(true);
+    expect((await say(2, next)).json()).toEqual({ kept: 2 });
+    expect(outputOf(run.id).match(/TASK \[\w+\]/g)).toEqual([
+      'TASK [one]',
+      'TASK [two]',
+      'TASK [three]',
+    ]);
+  });
+
+  it('R6T8: a part the disk never takes holds the rest of the report up for a while only', async () => {
+    const { run, say, seq, folder } = await begun('dc-crops-4');
+    const file = join(folder, 'r-1', 'events.jsonl');
+    const steps = { kind: 'events', dir: 'r-1', text: '{"event":"play"}\n' };
+    const batch = (text: string) => [steps, { kind: 'output', text }];
+    // Nobody may write it, and that stays so.
+    mkdirSync(file, { recursive: true });
+    expect((await say(1, batch('TASK [one]\n'))).statusCode).toBeGreaterThanOrEqual(500);
+    jobs.giveUpMs = 50;
+    await new Promise((done) => setTimeout(done, 100));
+    try {
+      expect((await say(1, batch('TASK [one]\n'))).json()).toEqual({ kept: 1 });
+      expect((await say(2, [{ kind: 'output', text: 'TASK [two]\n' }])).json()).toEqual({
+        kept: 2,
+      });
+      // Kept, but for its number: it comes again, and is there once all the same.
+      await numberRefused(async () => {
+        expect((await say(3, batch('TASK [three]\n'))).statusCode).toBeGreaterThanOrEqual(500);
+      });
+      expect((await say(3, batch('TASK [three]\n'))).json()).toEqual({ kept: 3 });
+      // The wait is not begun anew with every batch.
+      expect((await say(4, batch('TASK [four]\n'))).json()).toEqual({ kept: 4 });
+    } finally {
+      jobs.giveUpMs = 600_000;
+    }
+    expect(await seq()).toBe(4);
+    const output = outputOf(run.id);
+    expect(output.match(/TASK \[\w+\]/g)).toEqual([
+      'TASK [one]',
+      'TASK [two]',
+      'TASK [three]',
+      'TASK [four]',
+    ]);
+    // Said where people look, once, without the server's own paths.
+    expect(output.match(/could not keep the record of its steps/g)).toHaveLength(1);
+    expect(output).not.toContain('events.jsonl');
+    // It can be written again: the newest record is whole.
+    rmSync(file, { recursive: true });
+    expect((await say(5, [steps])).json()).toEqual({ kept: 5 });
+    expect(readFileSync(file, 'utf8')).toContain('play');
+  });
+
+  it('AFS-571: the first batch of a late report that comes again is under one line of its own', async () => {
+    const { run, say } = await begun('dc-crops-2');
+    await database.db
+      .updateTable('run')
+      .set({ state: 'lost', lost_reason: 'limit', ended_at: new Date().toISOString() })
+      .where('id', '=', run.id)
+      .execute();
+    const batch = [{ kind: 'output', text: 'TASK [late]\n' }];
+    await numberRefused(async () => {
+      expect((await say(1, batch)).statusCode).toBeGreaterThanOrEqual(500);
+    });
+    expect((await say(1, batch)).json()).toEqual({ kept: 1 });
+    expect((await say(2, [{ kind: 'output', text: 'PLAY RECAP\n' }])).json()).toEqual({ kept: 2 });
+    expect(outputOf(run.id)).toMatch(
+      /^-- Received from dc-crops-2 [^\n]* --\nTASK \[late\]\nPLAY RECAP\n$/,
+    );
+    expect((await queue.contactRecord(run.id)).late?.events).toBe(2);
+  });
+
+  it('AFS-571: a server without the work of its database takes no report', async () => {
+    const { run, say, seq } = await begun('dc-crops-3');
+    let works = false;
+    const second = buildApp({
+      log: createLogger({ level: 'error', format: 'json', write: () => undefined }),
+      database,
+      instance: 'second',
+      workers: registry,
+      workerJobs: new WorkerJobs({
+        db: database.db,
+        queue,
+        git,
+        key,
+        log: createLogger({ level: 'error', format: 'json', write: () => undefined }),
+        dataDir: join(root, 'second'),
+        outputFile: (id) => join(root, 'second', 'output', `${id}.log`),
+        defaultImage: async () => 'afd-ee:2.19',
+        timeoutMinutes: () => 30,
+        recordInputs: () => true,
+      }),
+      runs: queue,
+      readiness: { dataDir: join(root, 'second'), engine: () => 'docker', works: () => works },
+    });
+    try {
+      const batch = [{ kind: 'output', text: 'TASK [one]\n' }];
+      const refused = await say(1, batch, second);
+      expect(refused.statusCode).toBe(503);
+      expect(refused.json()).toMatchObject({ error: 'other_server' });
+      expect(await seq()).toBe(0);
+      expect((await say(1, batch)).json()).toEqual({ kept: 1 });
+      expect(outputOf(run.id)).toBe('TASK [one]\n');
+      works = true;
+      expect((await say(2, batch, second)).json()).toEqual({ kept: 2 });
+    } finally {
+      await second.close();
+    }
+  });
+
+  it('AFD-557: masked names from a worker of an earlier version open no approval: the run ends', async () => {
+    const w = await registered('dc-east-27');
+    const spent = await app.inject({
+      method: 'POST',
+      url: '/api/v1/workers/register',
+      payload: { registration: w.token, version: VERSION, engine: 'docker', os: 'linux' },
+    });
+    const token = spent.json().token as string;
+    const post = (url: string, payload: object, lease?: string) =>
+      app.inject({ method: 'POST', url, headers: headers(token, lease), payload });
+    await post('/api/v1/worker/heartbeat', { free: 2 });
+    const run = await launch(w.id, 'dc-east-27');
+    await database.db
+      .updateTable('run')
+      .set({ flow_file: 'flows/approval.flow.yaml' })
+      .where('id', '=', run.id)
+      .execute();
+    const job = (await post('/api/v1/worker/claim', { free: 1 })).json();
+    await post(`/api/v1/worker/jobs/${run.id}/start`, { dir: 'r-1' }, job.token);
+    const gate = {
+      node: { id: '01JCRBN0000000000000000003', key: 'gate', title: 'Approve the change' },
+      segment: 'start',
+      carried: { afd_hostsets: { flow_gate_waiting: ['********-sw1'] } },
+    };
+    const answer = await post(`/api/v1/worker/jobs/${run.id}/wait`, { gate }, job.token);
+    expect(answer.statusCode, answer.body).toBe(200);
+    expect(await stateOf(run.id)).toBe('failed');
+    expect((await queue.get(run.id))?.error).toContain('********-sw1');
+    expect(await gatesOf(database.db, run.id)).toEqual([]);
   });
 });

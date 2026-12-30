@@ -466,4 +466,31 @@ describe('Copy link for NetBox and Zabbix', () => {
     });
     expect(asked.some((a) => a.key.includes('/hosts'))).toBe(false);
   });
+
+  it('says that the run takes an older state, ready or still to fill in (AFS-568)', async () => {
+    const lost = {
+      form: {
+        ...form,
+        commitsLost: { branch: 'main', count: 1 },
+        operationPage: '/w/net/edge/launch/c1',
+      },
+    };
+    const words =
+      "1 commit that main had is gone from the source: this runs the older state of main. The project's page has what is gone.";
+    for (const more of [{}, { ready: false, missing: ['ip'], given: ['device'] }]) {
+      routes = {
+        'GET /session': () => ({ body: mia }),
+        'GET /operations/published/c1/link?device=bigip-edge-01': () => ({
+          body: link({ ...lost, ...more }),
+        }),
+      };
+      window.history.replaceState(null, '', '/a/c1?device=bigip-edge-01');
+      render(<App />);
+      await screen.findByText((_, e) => e?.tagName === 'P' && e.textContent === words);
+      expect(screen.getByRole('link', { name: "project's page" }).getAttribute('href')).toBe(
+        '/w/net/edge',
+      );
+      cleanup();
+    }
+  });
 });

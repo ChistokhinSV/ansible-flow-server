@@ -3,8 +3,10 @@
 // (api/catalog.ts checks both before the handler).
 import type { FastifyInstance } from 'fastify';
 import type { Kysely } from 'kysely';
+import { afterSave } from '../actions/afterSave';
 import { signedIn } from '../auth/guards';
 import type { Schema } from '../db/schema';
+import type { NotLaunched } from '../notify/notLaunched';
 import { type GoneFlows, turnOffGoneFlows } from '../schedules/schedules';
 import {
   type FileChange,
@@ -24,6 +26,8 @@ export interface FilesRouteDeps {
   sync: ProjectSync;
   /** An archive unpacked into a folder: at most this (the start's limit, default 50 MB). */
   archiveMaxBytes?: number;
+  /** Told of a schedule that a deleted or moved flow turned off. */
+  notLaunched?: (told: NotLaunched) => void;
 }
 
 const STATUS = { invalid: 422, not_found: 404, conflict: 409, replaces: 409 } as const;
@@ -207,6 +211,7 @@ export function registerFiles(app: FastifyInstance, deps: FilesRouteDeps): void 
               { by: me.login, project: project.key, schedules: gone.off.map((o) => o.name) },
               'Schedules turned off: their flow was moved or deleted',
             );
+          for (const o of gone.off) deps.notLaunched?.({ schedule: o.id, why: o.why, off: true });
         }
         if (!saved.unchanged)
           request.log.info(
@@ -219,11 +224,22 @@ export function registerFiles(app: FastifyInstance, deps: FilesRouteDeps): void 
             },
             'Files saved',
           );
+        // AFS-575: what it leaves behind; the save went well whatever stops this from being read.
+        const left = saved.unchanged
+          ? {}
+          : await afterSave(db, deps.git, project, saved).catch((err) => {
+              request.log.warn(
+                { err, project: project.key },
+                'What a save left behind is not known',
+              );
+              return {};
+            });
         // AFS-210: what the save did to the configurations and schedules of the flows it took away.
         return reply.code(saved.unchanged ? 200 : 201).send({
           ...saved,
           ...(gone.repointed.length ? { repointed: gone.repointed } : {}),
           ...(gone.off.length ? { turnedOff: gone.off } : {}),
+          ...left,
         });
       } catch (e) {
         // AFS-232: the branch moved on: the project's commit and "looked at" are read again now, so
@@ -238,7 +254,7 @@ export function registerFiles(app: FastifyInstance, deps: FilesRouteDeps): void 
             ...(e.head ? { head: e.head } : {}),
           });
         // A source that refused the push: its reason, without what git said around it.
-        if (e instanceof GitError)
+        if (e instanceof GitError && !e.code)
           return reply.code(400).send({ error: 'source_refused', message: e.message });
         throw e;
       }

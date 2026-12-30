@@ -10,7 +10,7 @@
 import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
 import { type BranchInfo, type Git, GitError, refProblem } from './git';
-import { type Project, ProjectError, recordPushes } from './store';
+import { type Project, ProjectError } from './store';
 import type { ProjectSync } from './sync';
 
 export interface Branch extends BranchInfo {
@@ -86,7 +86,7 @@ export async function createBranch(
   const name = input.name.trim();
   const problem = refProblem(name);
   if (problem) throw new ProjectError('invalid', problem);
-  return deps.sync.exclusive(project.id, async () => {
+  return deps.sync.changing(project.id, async () => {
     // A project with a source: look at it first, so the branch is made from what it has now.
     if (project.gitUrl) await deps.sync.refresh(project.id);
     const refs = await deps.git.refs(project.id);
@@ -104,7 +104,7 @@ export async function createBranch(
       throw e;
     }
     await deps.git.setBranch(project.id, name, { commit }, await upstreamOf(deps, project));
-    await recordPushes(deps.db, project.id, by, [{ ref: name, to: commit }], 'branch');
+    await deps.sync.landed(project, { ref: name, to: commit }, by, 'branch');
     return { name, commit };
   });
 }
@@ -122,7 +122,7 @@ export async function deleteBranch(
       'project_branch',
       `${name} is the project's branch: make another branch the project's first`,
     );
-  return deps.sync.exclusive(project.id, async () => {
+  return deps.sync.changing(project.id, async () => {
     if (project.gitUrl) await deps.sync.refresh(project.id);
     const branch = (await deps.git.branchDetails(project.id, project.gitRef)).find(
       (b) => b.name === name,
@@ -147,7 +147,7 @@ export async function deleteBranch(
       { old: branch.commit },
       await upstreamOf(deps, project),
     );
-    await recordPushes(deps.db, project.id, by, [{ ref: name, from: branch.commit }], 'branch');
+    await deps.sync.landed(project, { ref: name, from: branch.commit }, by, 'branch');
     return { name, commit: branch.commit };
   });
 }

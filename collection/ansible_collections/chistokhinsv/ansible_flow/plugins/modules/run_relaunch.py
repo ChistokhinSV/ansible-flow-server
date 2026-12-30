@@ -45,6 +45,8 @@ options:
   wait_timeout:
     description:
       - Seconds to wait at most; the task fails when the time is up (the run goes on).
+      - A server that is away meanwhile (it restarts, say) is asked again until then. When it still gives no
+        answer, the task fails and says that the result of the run is not known, with RV(state=unknown).
     type: int
     default: 3600
   poll_interval:
@@ -188,7 +190,7 @@ from ansible_collections.chistokhinsv.ansible_flow.plugins.module_utils.afs impo
     connection_argument_spec,
     run_result,
     seg,
-    wait_for_run,
+    wait_result,
 )
 
 
@@ -244,23 +246,22 @@ def main():
     if isinstance(body, str):
         module.fail_json(msg=body)
     client = AFSClient.from_module(module)
-    timed_out = None
     try:
         before = client.run(p["run_id"])
         if module.check_mode:
             module.exit_json(changed=True, relaunched_from=before["id"])
         base = "/runs/%s/relaunch" % seg(before["id"])
-        run = client.start_run(base, base + "/check", body)
+        run = client.start_run(base, base + "/check", body, wait=p["wait_timeout"] if p["wait"] else 0)
         if p["wait"]:
-            run, timed_out = wait_for_run(client, run["id"], p["wait_timeout"], p["poll_interval"],
-                                          through_approvals=p["wait_for_approvals"])
-        result = run_result(client, run, with_view=bool(p["wait"]))
+            result = wait_result(client, run, p["wait_timeout"], p["poll_interval"],
+                                 through_approvals=p["wait_for_approvals"])
+        else:
+            result = run_result(client, run, with_view=False)
         result.update(changed=True, relaunched_from=before["id"])
-        if timed_out is not None:
-            result["timed_out"] = timed_out
     except AFSError as e:
-        module.fail_json(msg=to_native(e), status=e.status, error=e.error)
-    if timed_out:
+        # A run that was started is a change, whatever became of it.
+        module.fail_json(msg=to_native(e), status=e.status, error=e.error, changed=bool(e.run), **e.run)
+    if result.get("timed_out"):
         module.fail_json(msg="Run %s is still %s after %s seconds: it goes on, see %s" % (
             result["number"], result["state"], p["wait_timeout"], result["url"]), **result)
     if p["wait"] and p["fail_on_failure"] and result["state"] in FAILED_STATES:

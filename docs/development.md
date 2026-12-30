@@ -75,7 +75,9 @@ checkout cannot build from `vendor/`; for anything others test, publish a releas
 with long names, and opens the main pages in Chromium at 390, 768, 1024 and 1440 px, dark and
 light. A page fails when it scrolls sideways, its breadcrumb takes more than two lines, a control
 is off the side of the window (a table's buttons included), something spills out of the page's
-column, or the flow's canvas gets less than 60% of its frame. It needs no secrets, lab or Docker;
+column, the flow's canvas gets less than 60% of its frame, or a control is closer than 4 px to
+another control, a text or a box it is not part of (what touches on purpose is listed, with the
+reason, in `test/layout/gaps.ts`). It needs no secrets, lab or Docker;
 CI runs it as the `layout` job. Once: `npx playwright install chromium`.
 
 - `AFS_LAYOUT_SHOTS=<folder>` keeps a screenshot of every page looked at.

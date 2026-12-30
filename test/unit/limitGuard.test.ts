@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseFlow } from '@ansible-flow/core/flow/document';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
+import { runProcess } from '@ansible-flow/core/run/command';
 import { afterAll, describe, expect, it } from 'vitest';
 import { addsController, withLimit } from '../../src/server/runs/limit';
 import {
@@ -38,7 +39,10 @@ if "--list" in args:
 hosts = set(inv["_meta"]["hostvars"])
 def match(pattern):
     out = set()
-    for p in pattern.split(","):
+    parts = [p for p in pattern.split(",") if p]
+    for p in parts:
+        if p[0] in "!&":
+            continue
         if p == "all":
             out |= hosts
         elif p in inv and p != "_meta":
@@ -48,6 +52,13 @@ def match(pattern):
         elif p in ("localhost", "127.0.0.1", "::1"):
             # Ansible takes an entry of any of the names as its localhost, else its own.
             out |= (hosts & {"localhost", "127.0.0.1", "::1"}) or {"localhost"}
+    # As Ansible: what a pattern leaves out comes after what it takes.
+    for p in parts:
+        if p[0] == "&":
+            out &= match(p[1:])
+    for p in parts:
+        if p[0] == "!":
+            out -= match(p[1:])
     return out
 found = match(args[-1])
 if "--limit" in args:
@@ -152,6 +163,29 @@ describe.skipIf(!python)(
         expect(await check(inventory as never, facts as never)).toEqual({ starts: true, said: '' });
     });
 
+    it('does not start it when the limit leaves localhost out again, naming the limit (AFS-571)', async () => {
+      const plain = { groups: { edge: ['fw-01'], lab: ['fw-01'] }, vars: { 'fw-01': {} } };
+      const own = {
+        groups: { edge: ['fw-01', 'localhost'], lab: ['fw-01'] },
+        vars: { 'fw-01': {}, localhost: CONTROLLER },
+      };
+      const facts = (limit: string) => ({
+        limit,
+        keep: `${limit},localhost`,
+        hosts: ['edge'],
+      });
+      for (const [inventory, limit] of [
+        [plain, 'edge,&lab'],
+        [own, 'fw-01,!edge'],
+      ] as const) {
+        const got = await check(inventory, facts(limit));
+        expect(got.starts).toBe(false);
+        expect(got.said).toContain(`Not started: the limit ${limit} leaves out localhost`);
+      }
+      expect(await check(plain, facts('edge,!fw-01'))).toEqual({ starts: true, said: '' });
+      expect(await check(own, facts('edge,&edge'))).toEqual({ starts: true, said: '' });
+    });
+
     it('does not start it where a playbook may name localhost, or the inventory cannot be read', async () => {
       const vars = { 'fw-01': {}, localhost: DEVICE };
       const wrapped = await check(
@@ -181,12 +215,45 @@ describe('the check in the run command (AFS-466)', () => {
     expect(() => withGuard(run('ls'))).toThrow();
   });
 
+  // AFS-571: the words are the designer's, and changed: its own builder, of the version installed.
+  it.each([
+    [false, false],
+    [true, false],
+    [true, true],
+  ])("finds its place in the designer's own command (vault %s, secrets %s)", (vault, secrets) => {
+    const env = {
+      kind: 'container',
+      engine: 'docker',
+      image: 'afd-ee:2.19',
+      mounts: [],
+      options: [],
+      source: 'default',
+      label: 'c',
+    } as unknown as Parameters<typeof runProcess>[0];
+    const request = {
+      playbook: 'site.yml',
+      check: true,
+      runDir: '/data/run',
+      hasConfig: false,
+      vault,
+      secrets,
+    };
+    const spec = runProcess(env, { root: '/repo', probe: '/probe' }, request, 'afd-run-1');
+    const own = spec.args.at(-1) as string;
+    const line = own.slice(own.lastIndexOf('ansible-playbook '));
+    const guarded = withGuard(spec.args).at(-1) as string;
+    expect(guarded.endsWith(` && ${line}`)).toBe(true);
+    expect(guarded.split('limit_guard.py')).toHaveLength(2);
+    expect(guarded.startsWith(own.slice(0, -line.length))).toBe(true);
+    expect(guarded.includes('limit_guard.py "$vp" &&')).toBe(vault);
+  });
+
   it('is asked for only where the server added localhost', () => {
     expect(addsController('fw-01', undefined)).toBe(true);
     expect(addsController(undefined, ['fw-01'])).toBe(true);
     expect(addsController('fw-01,localhost', undefined)).toBe(false);
     expect(addsController(undefined, ['localhost'])).toBe(false);
-    expect(addsController('all,!fw-01', undefined)).toBe(false);
+    expect(addsController('all,!fw-01', undefined)).toBe(true);
     expect(addsController(undefined, undefined)).toBe(false);
   });
 

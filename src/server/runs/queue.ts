@@ -14,21 +14,34 @@
 
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
+import type { RunView } from '@ansible-flow/core/protocol';
 import type { StepControl } from '@ansible-flow/core/run/step';
-import { type Kysely, sql, type Transaction } from 'kysely';
-import type { EndAtGate } from '../approvals/gates';
+import { type ExpressionBuilder, type Kysely, sql, type Transaction } from 'kysely';
+import type { AtMost } from '../actions/types';
+import {
+  approvalsOf,
+  closeGates,
+  type EndAtGate,
+  gatesOf,
+  type NewGate,
+  openGate,
+} from '../approvals/gates';
 import { changersJson, type LaunchedThrough } from '../approvals/shapers';
-import type { RunChanger } from '../approvals/types';
+import type { Gate, RunChanger } from '../approvals/types';
 import { recordAudit } from '../audit/store';
 import type { Schema } from '../db/schema';
+import { getSetting, setSetting, topNumberKey } from '../db/settings';
 import { inventoryProblem, inventoryTextAt } from '../inventories/store';
 import { DRAFT_PREFIX } from '../launch/dev';
+import type { RunPlan } from '../launch/plan';
 import type { PreparedLaunch, StepAsked } from '../launch/prepare';
 import { keepStoredInputs, openStoredInputs } from '../launch/storedInputs';
 import type { TypedHosts } from '../launch/typedHosts';
 import { serverMeta } from '../meta';
+import { variablesProblem } from '../secrets/credentials';
 import { open, seal } from '../secrets/crypto';
 import type { MasterKey } from '../secrets/masterKey';
+import { withSecretsNamed } from './carry';
 import {
   bothChanged,
   type ChangedTwice,
@@ -38,8 +51,13 @@ import {
   type LostReason,
   type LostReport,
 } from './contact';
+import { controllerAside, devicesOnly } from './controller';
 import { type LastRun, readBefore } from './cursor';
+import { guardEvents, readEvents, settleEvents } from './eventsFile';
+import { secretTexts } from './hideRun';
 import { hostCounts } from './hostCounts';
+import type { Wanted } from './inventoryCheck';
+import { JumpWatch, Silences } from './silence';
 import {
   BUILT_IN,
   DEFAULT_SETTINGS,
@@ -52,13 +70,14 @@ import {
   mayTake,
   nextStep,
   noWorkerProblem,
-  ONLINE_MS,
   probeWorker,
   queueWaitFailure,
   type RunTarget,
   resolveTargets,
+  seenNow,
   type TargetSettings,
   type TargetSpec,
+  takesJobsOf,
   type WhereNow,
   type WorkerSnap,
   waitReason,
@@ -195,6 +214,11 @@ export interface Run {
    * limit): how many, and the first of them by name.
    */
   hostLimit?: { count: number; hosts: string[] };
+  /**
+   * Some steps ran on the controller (localhost), which neither the inventory nor the launch names
+   * as a device: it is not counted or listed as one. Absent on runs of earlier versions.
+   */
+  controllerSteps?: true;
   /**
    * AFS-330 (ADR-0041 §2): where it may go: its worker targets as launched (the last resort
    * resolved), the index of the one it reached and when, and its moves along them. (`targets`
@@ -358,6 +382,12 @@ export interface Job {
   inputs: Record<string, unknown>;
   /** AFS-240: the hosts the run is limited to (its limit file), when it is a run again of some. */
   limitHosts?: string[];
+  /** AFS-569: a remote worker's: the names it is started for (`wantedOf`). */
+  wanted?: string[];
+  /** AFS-569: and the devices the server read of the inventory for those names (`Wanted.read`). */
+  alsoRead?: string[];
+  /** AFS-573: the counts it holds its inputs to, on the inventory Ansible has read. */
+  atMost?: AtMost[];
   /** AFS-424: the text of its workspace inventory, at the version it was launched with. */
   inventoryText?: string;
   /** AFS-489: why it has none though it names an inventory, and what to do. */
@@ -492,6 +522,78 @@ export interface WorkerTargets {
 
 type Db = Kysely<Schema>;
 type Row = Schema['run'];
+/** A run as lists read it: its view alone may be of megabytes, and no list shows it (AFS-567). */
+type Listed = Omit<Row, 'view_json' | 'inputs_enc'>;
+const LISTED = Object.keys({
+  id: 1,
+  number: 1,
+  project_id: 1,
+  config_id: 1,
+  config_name: 1,
+  commit_id: 1,
+  git_ref: 1,
+  flow_file: 1,
+  flow_key: 1,
+  flow_name: 1,
+  flow_version: 1,
+  mode: 1,
+  inventory: 1,
+  inventory_id: 1,
+  inventory_name: 1,
+  inventory_version: 1,
+  inventory_read: 1,
+  typed_hosts: 1,
+  plan_json: 1,
+  ee_image: 1,
+  ee_default: 1,
+  run_limit: 1,
+  inputs_shown_json: 1,
+  targets_json: 1,
+  credentials_json: 1,
+  state: 1,
+  requested_by: 1,
+  requested_login: 1,
+  created_at: 1,
+  updated_at: 1,
+  claimed_at: 1,
+  started_at: 1,
+  ended_at: 1,
+  attempts: 1,
+  lease_owner: 1,
+  lease_token: 1,
+  lease_until: 1,
+  cancel_requested: 1,
+  cancelled_by: 1,
+  error: 1,
+  host_count: 1,
+  failed_count: 1,
+  outcome_counts_json: 1,
+  run_dir: 1,
+  segments_json: 1,
+  dev_bundle: 1,
+  schedule_id: 1,
+  shaped_by_json: 1,
+  action_title: 1,
+  step_json: 1,
+  step_paused: 1,
+  step_paused_after: 1,
+  relaunch_of_json: 1,
+  limit_hosts_json: 1,
+  kind: 1,
+  worker_targets_json: 1,
+  target_reached: 1,
+  target_since: 1,
+  target_held_since: 1,
+  queued_at: 1,
+  worker_wait_from: 1,
+  moves_json: 1,
+  worker_id: 1,
+  worker_name: 1,
+  events_seq: 1,
+  contact_lost_at: 1,
+  lost_reason: 1,
+  late_report_json: 1,
+} satisfies Record<keyof Listed, 1>) as (keyof Listed)[];
 /** A run's worker targets; null for a run from before targets (only the built-in takes it). */
 const targetsOfRow = (row: Pick<Row, 'worker_targets_json'>): RunTarget[] | null =>
   row.worker_targets_json ? (JSON.parse(row.worker_targets_json) as RunTarget[]) : null;
@@ -549,6 +651,61 @@ function segmentWorkersOf(json: string | null): Pick<Run, 'segmentWorkers'> {
   );
   return new Set(said.map((s) => s.worker)).size > 1 ? { segmentWorkers: said } : {};
 }
+/** The ids of the image the last of these segments ran in; none when they were not kept. */
+export const ranInOf = (segments: readonly { image?: string[] }[]): string[] =>
+  segments.at(-1)?.image ?? [];
+/** How many queued runs are read at a time, and shown in the queue view. */
+const QUEUE_PAGE = 500;
+/** How many runs one tick moves or ends: each is told and audited; the next tick goes on. */
+const TICK_CHANGES = 500;
+/** When a server last looked at the waiting runs (AFS-571), and how long two looks may be apart. */
+const LOOKED = 'queue.looked';
+const LOOK_GAP_MS = 2 * 60_000;
+const LOOK_WRITE_MS = 25_000;
+/** `worker_wait_from` of a run that waits for its project's place alone. */
+const HELD = 'held';
+/** AFS-571: a queued run made this much after now was made while the clock was ahead. */
+const AHEAD_MS = 60_000;
+
+/** The number of a project's next run. AFS-343: scenario checks count down from -1. */
+async function nextNumber(trx: Db, project: string): Promise<number> {
+  const last = await trx
+    .selectFrom('run')
+    .select((eb) => eb.fn.max('number').as('n'))
+    .where('project_id', '=', project)
+    .where('number', '>', 0)
+    .executeTakeFirst();
+  return (
+    Math.max(Number(last?.n ?? 0), Number(await getSetting(trx, topNumberKey(project))) || 0) + 1
+  );
+}
+/** What choosing among the queued runs reads: not their inputs or what the canvas shows of them. */
+const QUEUED = [
+  'id',
+  'number',
+  'project_id',
+  'kind',
+  'schedule_id',
+  'flow_name',
+  'ee_image',
+  'attempts',
+  'created_at',
+  'started_at',
+  'queued_at',
+  'worker_wait_from',
+  'worker_targets_json',
+  'target_reached',
+  'target_held_since',
+  'moves_json',
+  'relaunch_of_json',
+] as const;
+type QueuedRow = Pick<Row, (typeof QUEUED)[number]>;
+/** The projects that may run no more now, and those with a scenario check going. */
+interface Places {
+  full: string[];
+  checking: string[];
+  isFull(row: Pick<Row, 'project_id' | 'kind'>): boolean;
+}
 /** AFS-330: the queue's columns of a run that joins the queue with these targets. */
 const freshRun = (targets: RunTarget[], at: string) => ({
   kind: 'flow',
@@ -557,6 +714,7 @@ const freshRun = (targets: RunTarget[], at: string) => ({
   target_since: at,
   target_held_since: null,
   queued_at: at,
+  worker_wait_from: null,
   moves_json: null,
   worker_id: null,
   worker_name: null,
@@ -607,6 +765,27 @@ const context = (id: string) => `run:${id}`;
 /** One lock for the whole queue on PostgreSQL; SQLite has one writer anyway. */
 const QUEUE_LOCK = 724_411_019;
 
+type Visible = { workspaces: string[]; flows: [string, string][] };
+/** The runs of these workspaces and of these flows (project, file); not for a `Visible` of none. */
+const seenBy = (visible: Visible) => (eb: ExpressionBuilder<Schema, 'run'>) =>
+  eb.or([
+    ...(visible.workspaces.length
+      ? [
+          eb(
+            'project_id',
+            'in',
+            eb
+              .selectFrom('project')
+              .select('project.id')
+              .where('project.workspace_id', 'in', visible.workspaces),
+          ),
+        ]
+      : []),
+    ...visible.flows.map(([project, file]) =>
+      eb.and([eb('project_id', '=', project), eb('flow_file', '=', file)]),
+    ),
+  ]);
+
 export class RunQueue {
   /**
    * AFS-29: told of each run that ended (succeeded, failed, cancelled, lost), however it ended,
@@ -642,6 +821,11 @@ export class RunQueue {
     return openStoredInputs(this.db, this.key, config);
   }
 
+  /** Why a run cannot take the variables of these credentials: said before it is queued. */
+  variablesProblem(credentials: readonly string[]): Promise<string | undefined> {
+    return variablesProblem(this.db, this.key, credentials);
+  }
+
   /** AFS-400: stores (or, with null, forgets) secret inputs of a configuration. */
   keepStoredInputs(config: string, changes: Record<string, string | null>): Promise<void> {
     return keepStoredInputs(this.db, this.key, config, changes);
@@ -649,6 +833,10 @@ export class RunQueue {
 
   /** AFS-515: the flow a run ran, at its commit (the app sets it; the queue has no git). */
   flowOf?: (run: Pick<Run, 'project' | 'commit' | 'flow'>) => Promise<FlowDocument | undefined>;
+  /** The devices a run was for, where it said no word of them itself (the app sets it too). */
+  devicesOf?: (run: Run) => Promise<string[]>;
+  /** AFS-569: the names a run is started for, to say which the inventory Ansible reads lacks. */
+  wantedOf?: (run: Run, limitHosts?: readonly string[]) => Promise<Wanted>;
 
   /**
    * AFS-499: the runs this server's own worker has in hand, each with its lease token. While the
@@ -656,9 +844,18 @@ export class RunQueue {
    * knows that they go, or holds their end until it can be recorded.
    */
   readonly inHand = new Map<string, string>();
+  /** A clock that never jumps, in ms; tests give their own. */
+  clock = () => performance.now();
+  private readonly silences = new Silences(LEASE_MS);
+  private readonly jumps = new JumpWatch();
+  /** Ends whose write got no answer: the lease and the time each was written with. */
+  private readonly unsaid = new Map<string, { token: string; ended: string }>();
 
   /** AFS-464: why the built-in worker of this server takes no run now (its executor says). */
   builtInWaits?: () => string | undefined;
+
+  /** Whether this server may give out runs: not beside another one on its database (serve.ts). */
+  mayTake?: () => boolean;
 
   /** AFS-330: the targeting settings now, with their defaults. */
   private settings(): TargetSettings & { queueWaitMinutes: number } {
@@ -715,7 +912,7 @@ export class RunQueue {
       const seen = row.last_seen_at ? Date.parse(row.last_seen_at) : 0;
       const heard = builtIn
         ? !builtInOff
-        : (row.state === 'active' || row.state === 'draining') && now.getTime() - seen <= ONLINE_MS;
+        : (row.state === 'active' || row.state === 'draining') && seenNow(seen, now);
       // AFS-473: without its engine it is no better than an offline one: a run moves on.
       const notReady = !builtIn && heard ? notReadyOf(row.health_json) : undefined;
       const online = heard && !notReady;
@@ -731,6 +928,7 @@ export class RunQueue {
         used: used.get(row.id) ?? 0,
         registered: row.state !== 'revoked',
         online,
+        heard: !!row.last_seen_at,
         draining: !builtIn && row.state === 'draining',
         updateNeeded: !builtIn && online && row.version !== version,
         ...(notReady ? { notReady } : {}),
@@ -972,7 +1170,7 @@ export class RunQueue {
     });
   }
 
-  private of(row: Row): Run {
+  private of(row: Listed): Run {
     return {
       id: row.id,
       number: row.number,
@@ -1035,6 +1233,7 @@ export class RunQueue {
         ? { relaunchOf: JSON.parse(row.relaunch_of_json) as RelaunchOf }
         : {}),
       ...(row.limit_hosts_json ? { hostLimit: hostLimitOf(row.limit_hosts_json) } : {}),
+      ...(controllerAside(row.plan_json) ? { controllerSteps: true as const } : {}),
       ...(row.worker_targets_json
         ? {
             workerTargets: targetsOfRow(row) ?? [],
@@ -1055,11 +1254,15 @@ export class RunQueue {
   /** AFS-332: the contact limit of a remote worker's attempt: its start, the run timeout, 15 minutes. */
   private limitOf(row: Pick<Row, 'claimed_at' | 'started_at' | 'created_at'>): number {
     const from = Date.parse(row.claimed_at ?? row.started_at ?? row.created_at);
-    return from + (this.targeting.runTimeoutMinutes ?? 120) * 60_000 + CONTACT_GRACE_MS;
+    return from + this.contactMs();
+  }
+
+  private contactMs(): number {
+    return (this.targeting.runTimeoutMinutes ?? 120) * 60_000 + CONTACT_GRACE_MS;
   }
 
   /** AFS-332: out of contact now, lost with its worker, its late report, hosts changed twice. */
-  private contactFacts(row: Row): Partial<Run> {
+  private contactFacts(row: Listed): Partial<Run> {
     const record = contactOf(row.late_report_json);
     const out: Partial<Run> = {};
     if (row.state === 'running' && row.contact_lost_at)
@@ -1091,21 +1294,16 @@ export class RunQueue {
     now = new Date(),
     /** AFS-467: the request's Idempotency-Key row, tied to the run as it is made. */
     key?: string,
+    /** Its plan: with the run from the start, as a worker takes a run at once (AFS-573). */
+    plan?: RunPlan,
   ): Promise<Run> {
     return this.locked(async (trx) => {
-      const last = await trx
-        .selectFrom('run')
-        .select((eb) => eb.fn.max('number').as('n'))
-        .where('project_id', '=', launch.project)
-        // AFS-343: scenario checks count down from -1; the first run is #1 after them too.
-        .where('number', '>', 0)
-        .executeTakeFirst();
       const id = randomUUID();
       const at = iso(now);
       const targets = await this.targetsFor(trx, launch.operation);
       const row: Row = {
         id,
-        number: Number(last?.n ?? 0) + 1,
+        number: await nextNumber(trx, launch.project),
         project_id: launch.project,
         config_id: launch.operation,
         config_name: configName ?? null,
@@ -1122,7 +1320,7 @@ export class RunQueue {
         inventory_version: launch.workspaceInventory?.version ?? null,
         inventory_read: launch.workspaceInventory?.read ?? null,
         typed_hosts: launch.typedHosts ? JSON.stringify(launch.typedHosts) : null,
-        plan_json: null,
+        plan_json: plan ? JSON.stringify(plan) : null,
         ee_image: launch.eeImage ?? null,
         ee_default: launch.eeImage ? 0 : null,
         run_limit: launch.limit ?? null,
@@ -1321,6 +1519,36 @@ export class RunQueue {
     return (JSON.parse(row.limit_hosts_json) as string[]).filter((h) => !CONTROLLERS.has(h));
   }
 
+  /**
+   * The view of a run that ended without a word of what it did to its devices (its worker was
+   * killed at once, the disk was full), when Ansible may have run: every device it was for is
+   * named, as stopped where nobody saw. Undefined when they are known, or cannot be.
+   */
+  async unseen(run: Run, view: RunView | undefined): Promise<RunView | undefined> {
+    if (view?.summary?.hosts?.length) return undefined;
+    const limited = await this.limitDevicesOf(run.id);
+    const hosts = limited.length
+      ? limited
+      : ((await this.devicesOf?.(run).catch(() => undefined)) ?? []);
+    if (!hosts.length) return undefined;
+    return {
+      id: run.id,
+      mode: run.mode,
+      startedAt: run.startedAt ?? new Date().toISOString(),
+      state: 'running',
+      ...view,
+      summary: {
+        outcome: {},
+        failures: [],
+        unreachable: [],
+        nodes: {},
+        ...view?.summary,
+        stoppedEarly: true,
+        hosts,
+      },
+    } as RunView;
+  }
+
   /** AFS-185: a person's name by their login, as the pages show people (the login if none). */
   personName(login: string): Promise<string> {
     return nameOf(this.db, login);
@@ -1334,7 +1562,7 @@ export class RunQueue {
   async list(filter: RunFilter = {}): Promise<Run[]> {
     let query = this.db
       .selectFrom('run')
-      .selectAll()
+      .select(LISTED)
       .orderBy('created_at', 'desc')
       .orderBy('number', 'desc')
       // Numbers count within a project: the id settles runs of two projects made at once, so
@@ -1424,25 +1652,7 @@ export class RunQueue {
     const visible = filter.visible;
     if (visible) {
       if (!visible.workspaces.length && !visible.flows.length) return [];
-      query = query.where((eb) =>
-        eb.or([
-          ...(visible.workspaces.length
-            ? [
-                eb(
-                  'project_id',
-                  'in',
-                  eb
-                    .selectFrom('project')
-                    .select('project.id')
-                    .where('project.workspace_id', 'in', visible.workspaces),
-                ),
-              ]
-            : []),
-          ...visible.flows.map(([project, file]) =>
-            eb.and([eb('project_id', '=', project), eb('flow_file', '=', file)]),
-          ),
-        ]),
-      );
+      query = query.where(seenBy(visible));
     }
     return (await query.execute()).map((row) => this.of(row));
   }
@@ -1484,6 +1694,7 @@ export class RunQueue {
    * and does not hold back runs of other projects behind it.
    */
   async claim(worker: string, now = new Date(), workerId = BUILT_IN): Promise<Job | undefined> {
+    if (this.mayTake?.() === false) return undefined;
     const job = await this.claimed(worker, now, workerId);
     if (job) this.onStarted?.(job.run.id);
     return job;
@@ -1494,7 +1705,10 @@ export class RunQueue {
    * which has not ended ("queue another behind it"), with that run's number. A project may run
    * more than one at once; a schedule's runs do not.
    */
-  private async behind(db: Db, rows: Row[]): Promise<Map<string, number>> {
+  private async behind(
+    db: Db,
+    rows: Pick<Row, 'id' | 'number' | 'schedule_id'>[],
+  ): Promise<Map<string, number>> {
     const schedules = [...new Set(rows.flatMap((r) => r.schedule_id ?? []))];
     const out = new Map<string, number>();
     if (!schedules.length) return out;
@@ -1513,6 +1727,74 @@ export class RunQueue {
   }
 
   /**
+   * Which projects have no place for another run now. AFS-45: scenario checks touch no device, so
+   * they do not count against a project's runs; a project checks one at a time (ADR-0041 §5).
+   */
+  private async places(db: Db): Promise<Places> {
+    const running = await db
+      .selectFrom('run')
+      .select(['project_id', 'kind', (eb) => eb.fn.countAll().as('n')])
+      .where('state', '=', 'running')
+      .groupBy(['project_id', 'kind'])
+      .execute();
+    const runs = new Map<string, number>();
+    for (const r of running)
+      if (r.kind !== 'scenarios')
+        runs.set(r.project_id, (runs.get(r.project_id) ?? 0) + Number(r.n));
+    const full = [...runs].filter(([, n]) => n >= this.limits.perProject).map(([id]) => id);
+    const checking = running.filter((r) => r.kind === 'scenarios').map((r) => r.project_id);
+    return {
+      full,
+      checking,
+      isFull: (row: Pick<Row, 'project_id' | 'kind'>) =>
+        (row.kind === 'scenarios' ? checking : full).includes(row.project_id),
+    };
+  }
+
+  /**
+   * AFS-571: every queued run, oldest first, a page at a time; with `places`, without those whose
+   * project has no place now (the database leaves them out: usually they are most of a long queue).
+   */
+  private async *queuedPages(db: Db, places?: Places): AsyncGenerator<QueuedRow[]> {
+    let last: QueuedRow | undefined;
+    for (;;) {
+      let query = db
+        .selectFrom('run')
+        .select([...QUEUED])
+        .where('state', '=', 'queued');
+      if (places?.full.length)
+        query = query.where((eb) =>
+          eb.or([eb('kind', '=', 'scenarios'), eb('project_id', 'not in', places.full)]),
+        );
+      if (places?.checking.length)
+        query = query.where((eb) =>
+          eb.or([eb('kind', '!=', 'scenarios'), eb('project_id', 'not in', places.checking)]),
+        );
+      const from = last;
+      if (from)
+        query = query
+          // Said by itself too: the index on state and created_at starts there.
+          .where('created_at', '>=', from.created_at)
+          .where((eb) =>
+            eb.or([
+              eb('created_at', '>', from.created_at),
+              eb('number', '>', from.number),
+              eb.and([eb('number', '=', from.number), eb('id', '>', from.id)]),
+            ]),
+          );
+      const rows = await query
+        .orderBy('created_at')
+        .orderBy('number')
+        .orderBy('id')
+        .limit(QUEUE_PAGE)
+        .execute();
+      if (rows.length) yield rows;
+      if (rows.length < QUEUE_PAGE) return;
+      last = rows.at(-1);
+    }
+  }
+
+  /**
    * AFS-330: `workerId` is the worker that claims (the built-in `server` unless a remote worker
    * does): it takes the oldest run it may, by the run's reached targets, the workspace, its slots
    * and the image (ADR-0041 §2). A run it may not take does not hold back the others.
@@ -1523,42 +1805,23 @@ export class RunQueue {
       const me = workers.find((w) => w.id === workerId);
       if (!me?.registered || !me.online || me.draining || me.updateNeeded || me.used >= me.slots)
         return undefined;
-      const running = await trx
-        .selectFrom('run')
-        .select(['project_id', 'kind', (eb) => eb.fn.countAll().as('n')])
-        .where('state', '=', 'running')
-        .groupBy(['project_id', 'kind'])
-        .execute();
-      // AFS-45: scenario checks touch no device, so they do not count against a project's runs;
-      // a project checks one at a time (ADR-0041 §5).
-      const byProject = new Map(
-        running.filter((r) => r.kind !== 'scenarios').map((r) => [r.project_id, Number(r.n)]),
-      );
-      const checking = new Set(
-        running.filter((r) => r.kind === 'scenarios').map((r) => r.project_id),
-      );
-      const queued = await trx
-        .selectFrom('run')
-        .selectAll()
-        .where('state', '=', 'queued')
-        .orderBy('created_at')
-        .orderBy('number')
-        .limit(500)
-        .execute();
-      const facts = await this.factsOf(trx, queued);
-      const behind = await this.behind(trx, queued);
-      const next = queued.find((row) => {
-        if (behind.has(row.id)) return false;
-        if (row.kind === 'scenarios') {
-          if (checking.has(row.project_id)) return false;
-        } else if ((byProject.get(row.project_id) ?? 0) >= this.limits.perProject) return false;
-        const targets = targetsOfRow(row);
-        // A run from before targets: the built-in worker's, as it was.
-        if (!targets) return me.builtIn;
-        // AFS-332: a run again of a lost run on another worker is not the lost run's worker's.
-        if (avoidedBy(row) === me.id) return false;
-        return mayTake(me, targets, row.target_reached ?? 0, jobOf(row, facts));
-      });
+      const places = await this.places(trx);
+      let next: QueuedRow | undefined;
+      // AFS-571: however many wait for something else, the ones behind them are looked at too.
+      for await (const queued of this.queuedPages(trx, places)) {
+        const facts = await this.factsOf(trx, queued);
+        const behind = await this.behind(trx, queued);
+        next = queued.find((row) => {
+          if (behind.has(row.id)) return false;
+          const targets = targetsOfRow(row);
+          // A run from before targets: the built-in worker's, as it was.
+          if (!targets) return me.builtIn;
+          // AFS-332: a run again of a lost run on another worker is not the lost run's worker's.
+          if (avoidedBy(row) === me.id) return false;
+          return mayTake(me, targets, row.target_reached ?? 0, jobOf(row, facts));
+        });
+        if (next) break;
+      }
       if (!next) return undefined;
       const token = randomBytes(24).toString('base64url');
       const leaseUntil = later(now, LEASE_MS);
@@ -1604,6 +1867,7 @@ export class RunQueue {
               read: row.inventory_read,
             })
           : undefined;
+      const atMost = row.plan_json ? (JSON.parse(row.plan_json) as RunPlan).atMost : undefined;
       return {
         run: this.of(row),
         token,
@@ -1615,6 +1879,7 @@ export class RunQueue {
         ...(row.limit_hosts_json
           ? { limitHosts: JSON.parse(row.limit_hosts_json) as string[] }
           : {}),
+        ...(atMost?.length ? { atMost } : {}),
         ...(inventoryText !== undefined ? { inventoryText } : {}),
         ...(why ? { inventoryProblem: why } : {}),
       };
@@ -1766,7 +2031,8 @@ export class RunQueue {
         } else {
           await trx
             .updateTable('run')
-            .set({ ...released, state: 'queued' })
+            // AFS-571: a worker had taken it: its wait for one begins again.
+            .set({ ...released, state: 'queued', worker_wait_from: iso(now) })
             .where('id', '=', row.id)
             .execute();
           out.requeued.push(row.id);
@@ -1969,7 +2235,11 @@ export class RunQueue {
         .set({
           late_report_json: JSON.stringify(next),
           ...(view !== undefined
-            ? { view_json: JSON.stringify(view), ...hostCounts(view), outcome_counts_json: null }
+            ? {
+                view_json: JSON.stringify(view),
+                ...hostCounts(devicesOnly(view, controllerAside(row.plan_json))),
+                outcome_counts_json: null,
+              }
             : {}),
           // Its report is all in: nothing more is taken with that token.
           lease_token: null,
@@ -2146,8 +2416,8 @@ export class RunQueue {
   }
 
   /** AFS-177: what a step-by-step run keeps (with its driver's last word); none for others. */
-  async stepRecord(id: string): Promise<StepRecord | undefined> {
-    const row = await this.db
+  async stepRecord(id: string, db: Db = this.db): Promise<StepRecord | undefined> {
+    const row = await db
       .selectFrom('run')
       .select('step_json')
       .where('id', '=', id)
@@ -2159,10 +2429,15 @@ export class RunQueue {
    * AFS-177: what the driver said last, for the segment after an approval. AFS-205: and who set
    * the pause points it has now, when someone changed them.
    */
-  async keepControl(id: string, control: StepRecord['control'], pointsBy?: string): Promise<void> {
-    const step = await this.stepRecord(id);
+  async keepControl(
+    id: string,
+    control: StepRecord['control'],
+    pointsBy?: string,
+    db: Db = this.db,
+  ): Promise<void> {
+    const step = await this.stepRecord(id, db);
     if (!step) return;
-    await this.db
+    await db
       .updateTable('run')
       .set({
         step_json: JSON.stringify({ ...step, control, ...(pointsBy ? { pointsBy } : {}) }),
@@ -2197,11 +2472,52 @@ export class RunQueue {
     return row?.run_dir ?? undefined;
   }
 
+  /** The values of the run's secret inputs, those it shows as ***. Never log or show this. */
+  async secretsOf(id: string): Promise<string[]> {
+    const row = await this.db
+      .selectFrom('run')
+      .select(['inputs_enc', 'inputs_shown_json'])
+      .where('id', '=', id)
+      .executeTakeFirst();
+    const shown = row ? (JSON.parse(row.inputs_shown_json) as Record<string, unknown>) : {};
+    const names = Object.keys(shown).filter((name) => shown[name] === '***');
+    if (!row || !names.length) return [];
+    const full = JSON.parse(open(this.key, row.inputs_enc, context(id))) as Record<string, unknown>;
+    return secretTexts(names.map((name) => full[name]));
+  }
+
+  /**
+   * What the run's events say, a text per part of it, without its secrets: read them only here.
+   */
+  async events(id: string, dirs?: readonly string[]): Promise<string[]> {
+    let of = dirs;
+    if (!of) {
+      const segments = await this.segments(id);
+      const last = segments.length ? undefined : await this.runDir(id);
+      of = segments.length ? segments.map((s) => s.dir) : last ? [last] : [];
+    }
+    if (!of.length) return [];
+    const inputs = await this.secretsOf(id).catch(() => []);
+    return Promise.all(of.map((dir) => readEvents(this.key, id, dir, inputs)));
+  }
+
+  /** What nobody may read in the events a run writes into `dir`, until `settleEvents`. */
+  guardEvents(id: string, dir: string, hidden: readonly string[]): Promise<void> {
+    return guardEvents(this.key, id, dir, hidden);
+  }
+
+  /** The run is over in `dir`: its events are kept without its secrets. */
+  settleEvents(id: string, dir: string): Promise<void> {
+    return settleEvents(this.key, id, dir);
+  }
+
   /**
    * AFS-28: the segments a run of a flow with approvals has run, in order, each with the
    * designer's folder of its events. A run without approvals has none (its folder is run_dir).
    */
-  async segments(id: string): Promise<{ name: string; dir: string; worker?: string }[]> {
+  async segments(
+    id: string,
+  ): Promise<{ name: string; dir: string; worker?: string; image?: string[] }[]> {
     const row = await this.db
       .selectFrom('run')
       .select('segments_json')
@@ -2214,7 +2530,7 @@ export class RunQueue {
   addSegment(
     id: string,
     token: string,
-    segment: { name: string; dir: string },
+    segment: { name: string; dir: string; image?: string[] },
     now = new Date(),
   ): Promise<boolean> {
     return this.locked(async (trx) => {
@@ -2242,12 +2558,17 @@ export class RunQueue {
   }
 
   /** How the run went so far, while it waits: what its page and canvas show. */
-  async saveView(id: string, view: unknown, now = new Date()): Promise<void> {
-    await this.db
+  async saveView(id: string, view: unknown, now = new Date(), db: Db = this.db): Promise<void> {
+    const row = await db
+      .selectFrom('run')
+      .select('plan_json')
+      .where('id', '=', id)
+      .executeTakeFirst();
+    await db
       .updateTable('run')
       .set({
         view_json: JSON.stringify(view),
-        ...hostCounts(view),
+        ...hostCounts(devicesOnly(view, controllerAside(row?.plan_json)), true),
         outcome_counts_json: null,
         updated_at: iso(now),
       })
@@ -2342,13 +2663,6 @@ export class RunQueue {
       if (!old) return undefined;
       // AFS-471: under the lock, so of several sent at once one starts.
       if (plan) await this.noRerunGoing(id, plan.limitHosts, trx);
-      const last = await trx
-        .selectFrom('run')
-        .select((eb) => eb.fn.max('number').as('n'))
-        .where('project_id', '=', old.project_id)
-        // AFS-343: as in enqueue: scenario checks' numbers are below zero.
-        .where('number', '>', 0)
-        .executeTakeFirst();
       const fresh = randomUUID();
       const at = iso(now);
       // AFS-330: a run again is a new launch: the targets its configuration gives now.
@@ -2369,7 +2683,7 @@ export class RunQueue {
       const row: Row = {
         ...old,
         id: fresh,
-        number: Number(last?.n ?? 0) + 1,
+        number: await nextNumber(trx, old.project_id),
         ...(plan
           ? {
               commit_id: plan.commit,
@@ -2461,15 +2775,23 @@ export class RunQueue {
       const state: Outcome = outcome;
       // AFS-147: who stopped it, by the name the pages show people by.
       const who = row.cancelled_by ? await nameOf(trx, row.cancelled_by) : undefined;
-      const why = state === 'cancelled' ? stoppedBy(error, who) : error;
+      const why =
+        state === 'cancelled'
+          ? stoppedBy(error, who)
+          : error && (await secretsSaid(trx, row, error));
       // AFS-499: never before it started: a worker's clock may be behind, or one here set back.
       const ended = row.started_at && row.started_at > iso(now) ? row.started_at : iso(now);
+      this.unsaid.set(id, { token, ended });
       await trx
         .updateTable('run')
         .set({
           state,
           ...(view !== undefined
-            ? { view_json: JSON.stringify(view), ...hostCounts(view), outcome_counts_json: null }
+            ? {
+                view_json: JSON.stringify(view),
+                ...hostCounts(devicesOnly(view, controllerAside(row.plan_json))),
+                outcome_counts_json: null,
+              }
             : {}),
           ended_at: ended,
           started_at: row.started_at ?? iso(now),
@@ -2486,12 +2808,33 @@ export class RunQueue {
         .execute();
       return true;
     });
-    if (done) {
-      this.ended([id]);
-      // AFS-332: a run again of a lost run whose report came late: hosts both changed are said.
-      await this.lookForChangedTwice(id).catch(() => []);
-    }
-    return done;
+    if (!done) return this.endedBefore(id, token, outcome);
+    this.unsaid.delete(id);
+    this.ended([id]);
+    // AFS-332: a run again of a lost run whose report came late: hosts both changed are said.
+    await this.lookForChangedTwice(id).catch(() => []);
+    return true;
+  }
+
+  /**
+   * Whether this end was written though the database went away before it said so: then it is told
+   * now, once (notifications, streams), and not written again.
+   */
+  async endedBefore(id: string, token: string, outcome: Outcome): Promise<boolean> {
+    const said = this.unsaid.get(id);
+    if (said?.token !== token) return false;
+    const row = await this.db
+      .selectFrom('run')
+      .select(['state', 'ended_at', 'lease_token'])
+      .where('id', '=', id)
+      .executeTakeFirst();
+    // Still leased: the write did not go through.
+    if (row?.lease_token === token) return false;
+    if (!this.unsaid.delete(id)) return false;
+    if (row?.state !== outcome || row.ended_at !== said.ended) return false;
+    this.ended([id]);
+    await this.lookForChangedTwice(id).catch(() => []);
+    return true;
   }
 
   /**
@@ -2501,22 +2844,110 @@ export class RunQueue {
   wait(id: string, token: string, now = new Date()): Promise<boolean> {
     return this.locked(async (trx) => {
       const row = await this.leased(trx, id, token, now);
-      if (!row) return false;
-      await trx
-        .updateTable('run')
-        .set({
-          state: 'waiting',
-          started_at: row.started_at ?? iso(now),
-          contact_lost_at: null,
-          lease_owner: null,
-          lease_token: null,
-          lease_until: null,
-          updated_at: iso(now),
-        })
-        .where('id', '=', id)
-        .execute();
-      return true;
+      if (row) await this.letWait(trx, row, now);
+      return !!row;
     });
+  }
+
+  private async letWait(trx: Db, row: Row, now: Date): Promise<void> {
+    await trx
+      .updateTable('run')
+      .set({
+        state: 'waiting',
+        started_at: row.started_at ?? iso(now),
+        contact_lost_at: null,
+        lease_owner: null,
+        lease_token: null,
+        lease_until: null,
+        updated_at: iso(now),
+      })
+      .where('id', '=', row.id)
+      .execute();
+  }
+
+  /**
+   * The run reached an approval: its gate opens and the run waits there, both or neither, so the
+   * same call may be made again when the database went away before it answered. `gate.id` is the
+   * caller's: a gate that is there under it was opened by the call that got no answer.
+   * `stopped`: a stop was asked for by then, so the run ends there and nobody is asked. Undefined:
+   * the run is not this worker's any more.
+   */
+  async waitAt(
+    token: string,
+    gate: NewGate & { id: string },
+    whole: RunView,
+    control?: StepRecord['control'],
+    now = new Date(),
+  ): Promise<{ view: RunView; gate: Gate; stopped?: string } | undefined> {
+    const id = gate.run;
+    const done = await this.locked(async (trx) => {
+      const viewOf = (gates: Gate[]): RunView => ({
+        ...whole,
+        state: 'running',
+        approvals: approvalsOf(gates),
+      });
+      const row = await this.leased(trx, id, token, now);
+      if (!row) {
+        const gates = await gatesOf(trx, id);
+        const there = gates.find((g) => g.id === gate.id);
+        return there && { view: viewOf(gates), gate: there };
+      }
+      const opened = await openGate(trx, gate, now);
+      const view = viewOf(await gatesOf(trx, id));
+      await this.saveView(id, view, now, trx);
+      // AFS-177: what the driver said last goes on in the segment after the decision.
+      if (control) await this.keepControl(id, control, undefined, trx);
+      await this.letWait(trx, row, now);
+      if (row.cancel_requested !== 1) return { view, gate: opened };
+      const by = row.cancelled_by ?? '';
+      const waiting = (await trx
+        .selectFrom('run')
+        .selectAll()
+        .where('id', '=', id)
+        .executeTakeFirst()) as Row;
+      const stopped = await this.stopNow(trx, waiting, by, now);
+      await closeGates(trx, id, by || undefined);
+      return { view, gate: opened, stopped };
+    });
+    if (done && 'stopped' in done && done.stopped) this.ended([id]);
+    return done;
+  }
+
+  /** Ends a run no worker has (queued, or waiting at an approval) as stopped, and says it. */
+  private async stopNow(trx: Db, row: Row, by: string, now: Date): Promise<string> {
+    // AFS-147: a run stopped before it went on says who stopped it and where it was.
+    const who = await nameOf(trx, by);
+    const gate =
+      row.state === 'waiting'
+        ? await trx
+            .selectFrom('run_gate')
+            .select(['title', 'node_id'])
+            .where('run_id', '=', row.id)
+            .where('status', '=', 'waiting')
+            .executeTakeFirst()
+        : undefined;
+    const said =
+      row.state === 'queued'
+        ? `Stopped by ${who} before it started`
+        : `Stopped by ${who} while it waited for approval${gate ? ` at ${gate.title}` : ''}`;
+    await trx
+      .updateTable('run')
+      .set({
+        state: 'cancelled',
+        cancel_requested: 1,
+        cancelled_by: by,
+        ended_at: iso(now),
+        updated_at: iso(now),
+        error: said,
+        // AFS-110: what the canvas shows of it ends too: a run stopped while it waited for a
+        // decision no longer reads as waiting there (nothing else writes its view any more).
+        ...(row.view_json
+          ? { view_json: JSON.stringify(stoppedView(row.view_json, who, gate?.node_id)) }
+          : {}),
+      })
+      .where('id', '=', row.id)
+      .execute();
+    return said;
   }
 
   /**
@@ -2552,6 +2983,9 @@ export class RunQueue {
           target_since: iso(now),
           target_held_since: null,
           queued_at: iso(now),
+          worker_wait_from: null,
+          // AFS-571: this part of the run was given to no worker yet: the attempts are its own.
+          attempts: 0,
           updated_at: iso(now),
         })
         .where('id', '=', id)
@@ -2625,38 +3059,7 @@ export class RunQueue {
       const row = await trx.selectFrom('run').selectAll().where('id', '=', id).executeTakeFirst();
       if (!row) return undefined;
       endedNow = row.state === 'queued' || row.state === 'waiting';
-      // AFS-147: a run stopped before it went on says who stopped it and where it was.
-      const who = endedNow ? await nameOf(trx, by) : by;
-      const gate =
-        row.state === 'waiting'
-          ? await trx
-              .selectFrom('run_gate')
-              .select(['title', 'node_id'])
-              .where('run_id', '=', id)
-              .where('status', '=', 'waiting')
-              .executeTakeFirst()
-          : undefined;
-      if (row.state === 'queued' || row.state === 'waiting')
-        await trx
-          .updateTable('run')
-          .set({
-            state: 'cancelled',
-            cancel_requested: 1,
-            cancelled_by: by,
-            ended_at: iso(now),
-            updated_at: iso(now),
-            error:
-              row.state === 'queued'
-                ? `Stopped by ${who} before it started`
-                : `Stopped by ${who} while it waited for approval${gate ? ` at ${gate.title}` : ''}`,
-            // AFS-110: what the canvas shows of it ends too: a run stopped while it waited for a
-            // decision no longer reads as waiting there (nothing else writes its view any more).
-            ...(row.view_json
-              ? { view_json: JSON.stringify(stoppedView(row.view_json, who, gate?.node_id)) }
-              : {}),
-          })
-          .where('id', '=', id)
-          .execute();
+      if (endedNow) await this.stopNow(trx, row, by, now);
       else if (row.state === 'running' && row.cancel_requested === 0) {
         await trx
           .updateTable('run')
@@ -2688,97 +3091,196 @@ export class RunQueue {
   }
 
   /**
+   * AFS-571: runs queued while the server's clock was ahead would wait behind every later one once
+   * the clock is right, on a busy server for as long as it was ahead. Their times move back
+   * together, so that the newest of them was made now.
+   */
+  private async clockSetBack(trx: Db, now: Date): Promise<void> {
+    const ahead = iso(new Date(now.getTime() + AHEAD_MS));
+    const rows = await trx
+      .selectFrom('run')
+      .select([
+        'id',
+        'created_at',
+        'queued_at',
+        'target_since',
+        'target_held_since',
+        'worker_wait_from',
+      ])
+      .where('state', '=', 'queued')
+      .where((eb) => eb.or([eb('created_at', '>', ahead), eb('queued_at', '>', ahead)]))
+      .execute();
+    if (!rows.length) return;
+    const newest = Math.max(
+      ...rows.flatMap((r) => [Date.parse(r.created_at), Date.parse(r.queued_at ?? '') || 0]),
+    );
+    const back = (at: string) =>
+      at > iso(now)
+        ? iso(new Date(Math.min(Date.parse(at) - newest + now.getTime(), now.getTime())))
+        : at;
+    for (const r of rows)
+      await trx
+        .updateTable('run')
+        .set({
+          created_at: back(r.created_at),
+          ...(r.queued_at ? { queued_at: back(r.queued_at) } : {}),
+          ...(r.target_since ? { target_since: back(r.target_since) } : {}),
+          ...(r.target_held_since ? { target_held_since: back(r.target_held_since) } : {}),
+          ...(r.worker_wait_from && r.worker_wait_from !== HELD
+            ? { worker_wait_from: back(r.worker_wait_from) }
+            : {}),
+        })
+        .where('id', '=', r.id)
+        .where('state', '=', 'queued')
+        .execute();
+  }
+
+  /**
    * AFS-330 (ADR-0041 §2): moves queued runs along their targets, and fails those no target took
    * within the queue wait. On the leases' ticker (serve.ts). A run moves one target at a time,
    * once the next target's condition held of the reached one for its wait without a break; each
-   * move is recorded on the run and in the audit (`run.fallback`). A server with no remote worker
-   * has no queue wait, as before workers: its runs wait for the built-in worker's slots.
+   * move is recorded on the run and in the audit (`run.fallback`).
+   *
+   * The queue wait is the time a run waits for a worker (AFS-571), counted from `worker_wait_from`.
+   * It does not count, and begins anew after, while a worker is there for the run and only its
+   * project's limit holds it. Nor while no remote worker is in use (added, but never started) and
+   * the built-in one takes its runs: as before workers, they wait for its slots.
+   *
+   * AFS-571: nor does time count in which no server looked (it was off, or its database away), for
+   * the queue wait and for a move's wait: no worker could ask for the run then, nor be seen.
    */
   async advance(now = new Date()): Promise<{ moved: number; failed: number }> {
-    const audits: { row: Row; move: Move; targets: RunTarget[] }[] = [];
+    const audits: { row: QueuedRow; move: Move; targets: RunTarget[] }[] = [];
     const failed: string[] = [];
     await this.locked(async (trx) => {
-      const queued = await trx
-        .selectFrom('run')
-        .selectAll()
-        .where('state', '=', 'queued')
-        .where('worker_targets_json', 'is not', null)
-        .orderBy('created_at')
-        .limit(500)
-        .execute();
-      if (!queued.length) return;
-      const workers = await this.workersNow(trx, now);
-      const facts = await this.factsOf(trx, queued);
+      await this.clockSetBack(trx, now);
       const waitMinutes = this.settings().queueWaitMinutes;
-      const remote = workers.some((w) => !w.builtIn);
-      // AFS-498: a run behind its schedule's last one waits for that run, not for a worker: it
-      // keeps its target, and its wait for a worker begins as that run ends.
-      const behind = remote ? await this.behind(trx, queued) : new Map<string, number>();
-      const schedules = [...new Set(queued.flatMap((r) => r.schedule_id ?? []))];
-      const free = new Map(
-        remote && schedules.length
-          ? (
-              await trx
-                .selectFrom('run')
-                .select(['schedule_id', (eb) => eb.fn.max('ended_at').as('at')])
-                .where('schedule_id', 'in', schedules)
-                .groupBy('schedule_id')
-                .execute()
-            ).map((r) => [r.schedule_id, r.at] as const)
-          : [],
-      );
-      for (const row of queued) {
-        if (behind.has(row.id)) continue;
-        const targets = targetsOfRow(row) ?? [];
-        const reached = row.target_reached ?? 0;
-        const job = jobOf(row, facts);
-        const since = Math.max(
-          Date.parse(row.queued_at ?? row.created_at),
-          Date.parse(free.get(row.schedule_id) ?? '') || 0,
+      let state: { workers: WorkerSnap[]; places: Places };
+      // Many runs change alike at once (a project gets a free place): written together.
+      const alike = new Map<string, { set: Partial<Row>; ids: string[] }>();
+      const change = (id: string, set: Partial<Row>) => {
+        const key = JSON.stringify(set);
+        const group = alike.get(key) ?? { set, ids: [] };
+        group.ids.push(id);
+        alike.set(key, group);
+      };
+      const looked = Date.parse((await getSetting(trx, LOOKED)) ?? '');
+      const apart = now.getTime() - looked;
+      // Never looked, as far as is known: counted from now too.
+      const unseen = !(apart <= LOOK_GAP_MS);
+      const seenSince = (from: number) => (from < looked ? from + apart : now.getTime());
+      let any = false;
+      for await (const page of this.queuedPages(trx)) {
+        const queued = page.filter((row) => row.worker_targets_json !== null);
+        if (!queued.length) continue;
+        any = true;
+        state ??= { workers: await this.workersNow(trx, now), places: await this.places(trx) };
+        const { workers, places } = state;
+        const facts = await this.factsOf(trx, queued);
+        const remote = workers.some((w) => !w.builtIn);
+        const inUse = workers.some((w) => !w.builtIn && w.registered && w.heard);
+        // AFS-498: a run behind its schedule's last one waits for that run, not for a worker: it
+        // keeps its target, and its wait for a worker begins as that run ends.
+        const behind = remote ? await this.behind(trx, queued) : new Map<string, number>();
+        const schedules = [...new Set(queued.flatMap((r) => r.schedule_id ?? []))];
+        const free = new Map(
+          remote && schedules.length
+            ? (
+                await trx
+                  .selectFrom('run')
+                  .select(['schedule_id', (eb) => eb.fn.max('ended_at').as('at')])
+                  .where('schedule_id', 'in', schedules)
+                  .groupBy('schedule_id')
+                  .execute()
+              ).map((r) => [r.schedule_id, r.at] as const)
+            : [],
         );
-        if (remote && now.getTime() - since >= waitMinutes * 60_000) {
+        for (const row of queued) {
+          if (behind.has(row.id)) continue;
+          const targets = targetsOfRow(row) ?? [];
+          const reached = row.target_reached ?? 0;
+          const job = jobOf(row, facts);
+          const takers = workers.filter(
+            (w) => takesJobsOf(w, targets, reached, job) && avoidedBy(row) !== w.id,
+          );
+          const held =
+            !remote ||
+            (!inUse && takers.some((w) => w.builtIn)) ||
+            (takers.length > 0 && places.isFull(row));
+          const before = row.worker_wait_from;
+          if (held !== (before === HELD))
+            change(row.id, { worker_wait_from: held ? HELD : iso(now) });
+          let since = Math.max(
+            Date.parse(row.queued_at ?? row.created_at),
+            Date.parse(free.get(row.schedule_id) ?? '') || 0,
+            before === HELD ? now.getTime() : Date.parse(before ?? '') || 0,
+          );
+          if (unseen && !held) {
+            since = seenSince(since);
+            change(row.id, { worker_wait_from: iso(new Date(since)) });
+          }
+          if (!held && now.getTime() - since >= waitMinutes * 60_000) {
+            if (failed.length >= TICK_CHANGES) continue;
+            await trx
+              .updateTable('run')
+              .set({
+                state: 'failed',
+                ended_at: iso(now),
+                error: queueWaitFailure(
+                  waitMinutes,
+                  targets,
+                  reached,
+                  workers,
+                  job,
+                  !!row.started_at,
+                ).slice(0, 2000),
+                updated_at: iso(now),
+              })
+              .where('id', '=', row.id)
+              .where('state', '=', 'queued')
+              .execute();
+            failed.push(row.id);
+            continue;
+          }
+          const heldSince =
+            unseen && row.target_held_since
+              ? iso(new Date(seenSince(Date.parse(row.target_held_since))))
+              : row.target_held_since;
+          const step = nextStep(targets, reached, heldSince, workers, job, now);
+          if (step.move) {
+            if (audits.length >= TICK_CHANGES) continue;
+            const move: Move = {
+              from: reached,
+              to: step.move.to,
+              condition: step.move.condition,
+              minutes: step.move.minutes,
+              at: iso(now),
+            };
+            await trx
+              .updateTable('run')
+              .set({
+                target_reached: step.move.to,
+                target_since: iso(now),
+                target_held_since: null,
+                moves_json: JSON.stringify([...movesOfRow(row), move]),
+                updated_at: iso(now),
+              })
+              .where('id', '=', row.id)
+              .execute();
+            audits.push({ row, move, targets });
+          } else if (step.heldSince !== row.target_held_since)
+            change(row.id, { target_held_since: step.heldSince });
+        }
+      }
+      if (any && !(apart >= 0 && apart < LOOK_WRITE_MS)) await setSetting(trx, LOOKED, iso(now));
+      for (const { set, ids } of alike.values())
+        for (let i = 0; i < ids.length; i += QUEUE_PAGE)
           await trx
             .updateTable('run')
-            .set({
-              state: 'failed',
-              ended_at: iso(now),
-              error: queueWaitFailure(waitMinutes, targets, reached, workers, job).slice(0, 2000),
-              updated_at: iso(now),
-            })
-            .where('id', '=', row.id)
+            .set(set)
+            .where('id', 'in', ids.slice(i, i + QUEUE_PAGE))
             .where('state', '=', 'queued')
             .execute();
-          failed.push(row.id);
-          continue;
-        }
-        const step = nextStep(targets, reached, row.target_held_since, workers, job, now);
-        if (step.move) {
-          const move: Move = {
-            from: reached,
-            to: step.move.to,
-            condition: step.move.condition,
-            minutes: step.move.minutes,
-            at: iso(now),
-          };
-          await trx
-            .updateTable('run')
-            .set({
-              target_reached: step.move.to,
-              target_since: iso(now),
-              target_held_since: null,
-              moves_json: JSON.stringify([...movesOfRow(row), move]),
-              updated_at: iso(now),
-            })
-            .where('id', '=', row.id)
-            .execute();
-          audits.push({ row, move, targets });
-        } else if (step.heldSince !== row.target_held_since)
-          await trx
-            .updateTable('run')
-            .set({ target_held_since: step.heldSince })
-            .where('id', '=', row.id)
-            .execute();
-      }
     });
     for (const { row, move, targets } of audits) {
       const from = targets[move.from];
@@ -2805,39 +3307,30 @@ export class RunQueue {
 
   /**
    * AFS-330: the queued runs someone may see (`visible`, as for lists; absent: all), oldest
-   * first, with their targets and why each waits.
+   * first, with their targets and why each waits: the first 500 of them (`queuedCount` says how
+   * many there are), or `run` alone, however long the queue is; `workspace`: that one's only.
    */
   async queueView(
-    visible?: { workspaces: string[]; flows: [string, string][] },
+    visible?: Visible,
     now = new Date(),
+    run?: string,
+    workspace?: string,
   ): Promise<QueuedRun[]> {
-    const rows = await this.db
-      .selectFrom('run')
-      .selectAll()
-      .where('state', '=', 'queued')
+    if (visible && !visible.workspaces.length && !visible.flows.length) return [];
+    let query = this.db.selectFrom('run').select(LISTED).where('state', '=', 'queued');
+    if (visible) query = query.where(seenBy(visible));
+    if (run) query = query.where('id', '=', run);
+    if (workspace) query = query.where(seenBy({ workspaces: [workspace], flows: [] }));
+    const seen = await query
       .orderBy('created_at')
       .orderBy('number')
-      .limit(500)
+      .orderBy('id')
+      .limit(QUEUE_PAGE)
       .execute();
-    if (!rows.length) return [];
-    const facts = await this.factsOf(this.db, rows);
-    const seen = rows.filter((row) => {
-      if (!visible) return true;
-      const workspace = facts.projects.get(row.project_id)?.workspace;
-      return (
-        (!!workspace && visible.workspaces.includes(workspace)) ||
-        visible.flows.some(([p, f]) => p === row.project_id && f === row.flow_file)
-      );
-    });
     if (!seen.length) return [];
+    const facts = await this.factsOf(this.db, seen);
     const workers = await this.workersNow(this.db, now);
-    const running = await this.db
-      .selectFrom('run')
-      .select(['project_id', (eb) => eb.fn.countAll().as('n')])
-      .where('state', '=', 'running')
-      .groupBy('project_id')
-      .execute();
-    const byProject = new Map(running.map((r) => [r.project_id, Number(r.n)]));
+    const places = await this.places(this.db);
     const builtIn = workers.find((w) => w.builtIn) as WorkerSnap;
     const behind = await this.behind(this.db, seen);
     return seen.map((row) => {
@@ -2845,7 +3338,7 @@ export class RunQueue {
       const targets = targetsOfRow(row) ?? [{ worker: builtIn.id, name: builtIn.name }];
       const reached = row.target_reached ?? 0;
       const limit = this.limits.perProject;
-      const full = (byProject.get(row.project_id) ?? 0) >= limit;
+      const full = places.isFull(row);
       return {
         run: this.of(row),
         targets: targets.map((t, i) => ({ ...t, reached: i <= reached })),
@@ -2865,6 +3358,7 @@ export class RunQueue {
                     projectFull: {
                       name: facts.projects.get(row.project_id)?.name ?? row.project_id,
                       limit,
+                      ...(row.kind === 'scenarios' ? { checks: true as const } : {}),
                     },
                   }
                 : {}),
@@ -2872,6 +3366,18 @@ export class RunQueue {
         waitingSince: row.queued_at ?? row.created_at,
       };
     });
+  }
+
+  /** AFS-571: how many queued runs someone may see, beside the ones the view shows. */
+  async queuedCount(visible?: Visible, workspace?: string): Promise<number> {
+    if (visible && !visible.workspaces.length && !visible.flows.length) return 0;
+    let query = this.db
+      .selectFrom('run')
+      .select((eb) => eb.fn.countAll().as('n'))
+      .where('state', '=', 'queued');
+    if (visible) query = query.where(seenBy(visible));
+    if (workspace) query = query.where(seenBy({ workspaces: [workspace], flows: [] }));
+    return Number((await query.executeTakeFirstOrThrow()).n);
   }
 
   /**
@@ -2942,11 +3448,13 @@ export class RunQueue {
     };
   }
 
+  private givenOffset: number | undefined;
+
   /**
    * Runs whose lease ran out: the worker stopped answering. Not started yet: back in the queue
    * (or cancelled, if that was asked; or lost after MAX_ATTEMPTS). Started: lost.
    */
-  async expire(now = new Date()): Promise<{
+  async expire(at?: Date): Promise<{
     requeued: number;
     lost: number;
     cancelled: number;
@@ -2955,13 +3463,44 @@ export class RunQueue {
     const gone: string[] = [];
     const contact: ContactChange[] = [];
     const lostNow: (ContactChange & { reason: LostReason })[] = [];
+    const now = at ?? new Date();
+    // A time that is given (tests) is as far ahead on both clocks; the difference is taken once, as
+    // its parts of a millisecond would otherwise decide between two times that are given.
+    if (at) this.givenOffset ??= this.clock() - Date.now();
+    const steady = at ? at.getTime() + (this.givenOffset as number) : this.clock();
+    const jumped = !at && this.jumps.jumped(now.getTime(), steady);
     const result = await this.locked(async (trx) => {
-      const rows = await trx
+      const going = await trx
         .selectFrom('run')
-        .selectAll()
+        .select(['id', 'lease_token', 'lease_until', 'claimed_at', 'started_at', 'created_at'])
         .where('state', '=', 'running')
-        .where('lease_until', '<=', iso(now))
         .execute();
+      const silence = this.silences.look(
+        going.map((r) => ({
+          id: r.id,
+          token: r.lease_token,
+          leaseUntil: r.lease_until,
+          since: r.claimed_at ?? r.started_at ?? r.created_at,
+        })),
+        now.getTime(),
+        steady,
+        jumped,
+      );
+      const silent = going
+        .filter((r) => r.lease_until && (silence.get(r.id)?.silentMs ?? 0) >= LEASE_MS)
+        .map((r) => r.id);
+      const rows: Row[] = [];
+      for (let i = 0; i < silent.length; i += 500)
+        rows.push(
+          ...(await trx
+            .selectFrom('run')
+            .selectAll()
+            .where('id', 'in', silent.slice(i, i + 500))
+            .execute()),
+        );
+      /** When it was last to be heard; never a time still to come (the clock was set back). */
+      const leaseEnd = (row: Row) =>
+        (row.lease_until as string) > iso(now) ? iso(now) : (row.lease_until as string);
       const counts = { requeued: 0, lost: 0, cancelled: 0, outOfContact: 0 };
       for (const row of rows) {
         if (row.lease_token && this.inHand.get(row.id) === row.lease_token) {
@@ -2994,7 +3533,7 @@ export class RunQueue {
                     ended_at: iso(now),
                     error: `Its worker stopped answering ${row.attempts} times: the check was given up`,
                   }
-                : { state: 'queued', queued_at: iso(now) }),
+                : { state: 'queued', queued_at: iso(now), worker_wait_from: null }),
             })
             .where('id', '=', row.id)
             .execute();
@@ -3008,9 +3547,9 @@ export class RunQueue {
         // the worker finishes it and reports when it reconnects. Lost only at the contact limit
         // (the attempt's start, the run timeout, 15 minutes more), when nothing came.
         if (remoteOf(row) && startedNow(row)) {
-          const lastContact = row.contact_lost_at ?? (row.lease_until as string);
+          const lastContact = row.contact_lost_at ?? leaseEnd(row);
           const limit = this.limitOf(row);
-          if (now.getTime() >= limit) {
+          if ((silence.get(row.id)?.goingMs ?? 0) >= this.contactMs()) {
             const heard = new Date(lastContact).toISOString().slice(11, 16);
             await trx
               .updateTable('run')
@@ -3101,7 +3640,7 @@ export class RunQueue {
                 lost: {
                   reason: 'stopped',
                   at: iso(now),
-                  ...(row.lease_until ? { lastContact: row.lease_until } : {}),
+                  ...(row.lease_until ? { lastContact: leaseEnd(row) } : {}),
                   ...(row.worker_name ? { worker: row.worker_name } : {}),
                 },
               } satisfies ContactRecord),
@@ -3126,21 +3665,21 @@ export class RunQueue {
               ...released,
               state: 'lost',
               ended_at: iso(now),
-              error: `Given to a worker ${row.attempts} times, and no worker started it`,
+              error: `Given to a worker ${row.attempts} times, and no worker started ${row.started_at ? 'its next part: what the parts before it did stands' : 'it'}`,
             })
             .where('id', '=', row.id)
             .execute();
         else
           await trx
             .updateTable('run')
-            .set({ ...released, state: 'queued' })
+            .set({ ...released, state: 'queued', worker_wait_from: iso(now) })
             .where('id', '=', row.id)
             .execute();
         if (begun && !row.step_paused)
           lostNow.push({
             run: { id: row.id, number: row.number, flow: row.flow_name },
             worker: { id: row.worker_id ?? BUILT_IN, name: row.worker_name ?? BUILT_IN },
-            lostAt: row.lease_until as string,
+            lostAt: leaseEnd(row),
             reason: 'stopped',
           });
         if (begun && row.step_paused) counts.cancelled++;
@@ -3330,6 +3869,31 @@ export function pausedGoneView(viewJson: string, title: string, why = pausedGone
 }
 
 /** AFS-147: a person's name by their login; the login when they have no name (or are gone). */
+/** AFD-557: a stop over a secret kept at an approval names the run's secrets, wherever it ran. */
+async function secretsSaid(
+  db: Db,
+  row: { inputs_shown_json: string; credentials_json: string },
+  error: string,
+): Promise<string> {
+  // Any other end needs no lookup.
+  if (withSecretsNamed(error, [], []) === error) return error;
+  const shown = JSON.parse(row.inputs_shown_json) as Record<string, unknown>;
+  const ids = JSON.parse(row.credentials_json) as string[];
+  const creds = ids.length
+    ? await db
+        .selectFrom('credential')
+        .select('name')
+        .where('id', 'in', ids)
+        .orderBy('name')
+        .execute()
+    : [];
+  return withSecretsNamed(
+    error,
+    Object.keys(shown).filter((name) => shown[name] === '***'),
+    creds.map((c) => c.name),
+  );
+}
+
 async function nameOf(db: Db, login: string): Promise<string> {
   const row = await db
     .selectFrom('user_account')

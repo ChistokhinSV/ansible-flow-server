@@ -29,7 +29,6 @@ type RunRow = {
 const DAY_MS = 86_400_000;
 /** Hosts changed twice are said this long, or until read. */
 export const TWICE_DAYS = 30;
-const MOST = 20;
 
 export async function contactItems(
   db: Db,
@@ -71,11 +70,10 @@ export async function contactItems(
     .where('state', '=', 'running')
     .where('contact_lost_at', 'is not', null)
     .orderBy('contact_lost_at')
-    .limit(200)
     .execute();
   for (const r of silent) {
     const place = concerns(r);
-    if (!place || out.length >= MOST) continue;
+    if (!place) continue;
     out.push({
       kind: 'contact',
       id: r.id,
@@ -90,12 +88,12 @@ export async function contactItems(
   const twice = await db
     .selectFrom('run')
     .select([...fields])
+    // Said by itself too: the index of the few runs with such a report is used then.
+    .where('late_report_json', 'is not', null)
     .where('late_report_json', 'like', '%"changedTwice"%')
     .where('updated_at', '>=', new Date(now.getTime() - TWICE_DAYS * DAY_MS).toISOString())
     .orderBy('updated_at', 'desc')
-    .limit(200)
     .execute();
-  let listed = 0;
   for (const r of twice) {
     const place = concerns(r);
     if (!place) continue;
@@ -103,7 +101,7 @@ export async function contactItems(
     if (read && !who.withRead) continue;
     const pairs = contactOf(r.late_report_json).changedTwice ?? [];
     const hosts = [...new Set(pairs.flatMap((p) => p.hosts.map((h) => h.host)))];
-    if (!hosts.length || listed++ >= MOST) continue;
+    if (!hosts.length) continue;
     const others = pairs.map((p) => `#${p.run.number}`).join(', ');
     out.push({
       kind: 'twice',

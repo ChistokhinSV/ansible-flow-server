@@ -14,16 +14,22 @@ import { resealHookSecrets } from '../projects/store';
 import { resealSettings } from '../settings/settings';
 import { resealSinks } from '../stream/store';
 import { open, seal } from './crypto';
+import { closeFields, openFields } from './gitBinding';
 import {
+  ADDRESS_FIELD,
   type CredentialKind,
   envNameProblem,
+  envValueProblem,
   fieldProblem,
   fieldValue,
+  GIT_KINDS,
   KINDS,
   LOCKED_KEY,
   privateKeyLocked,
   privateKeyProblem,
   SPEC,
+  sshUserProblem,
+  steersClient,
 } from './kinds';
 import type { MasterKey } from './masterKey';
 import { SecretReadError } from './providers/http';
@@ -36,6 +42,7 @@ import {
   refProblem,
   type SecretRef,
 } from './providers/types';
+import { gitServers, notGitServer, sameServer, secretAgain, serverAgain } from './sameServer';
 
 export type { CredentialKind } from './kinds';
 export { GIT_KINDS, KINDS } from './kinds';
@@ -52,6 +59,11 @@ export interface Credential {
   description?: string;
   /** The part that is not secret (a user name, a registry's host). */
   fields: Record<string, string>;
+  /**
+   * The Git servers a git token or a login is sent to as a project's sign-in, each like
+   * https://git.example.net. Absent: none yet, the first repository it opens decides.
+   */
+  servers?: string[];
   /** The names of the secret parts it holds; for `env`, the names of its variables. */
   has: string[];
   /**
@@ -108,6 +120,8 @@ export interface CredentialInput {
   description?: string;
   fields?: Record<string, string>;
   secret: Record<string, string>;
+  /** The Git servers it is for (a git token or a login). */
+  servers?: string[];
   /** AFS-241: secret parts taken from a secret provider, by name (they are not in `secret`). */
   refs?: Record<string, SecretRef>;
 }
@@ -143,9 +157,9 @@ function checked(
   fromProvider: string[] = [],
   /**
    * AFS-498: what a saved credential has already: the names of its variables (kept, whatever they
-   * are), and whether its secret stays as it is (a locked key saved before can still be renamed).
+   * are), and whether its secret stays as it is (a locked key saved before can still be renamed; `valuesKept`: its values, whatever its references).
    */
-  saved: { names?: string[]; secretKept?: boolean } = {},
+  saved: { names?: string[]; secretKept?: boolean; valuesKept?: boolean; username?: string } = {},
 ): { fields: Record<string, string>; secret: Record<string, string> } {
   const spec = SPEC[kind];
   if (!spec) throw invalid(`There is no kind ${kind}: use one of ${KINDS.join(', ')}`);
@@ -173,6 +187,8 @@ function checked(
       text(secret[name], `The value of ${name}`, MAX_VALUE);
       // AFS-150: a variable set to nothing is most likely a value forgotten.
       if (secret[name] === '') throw invalid(`${name} has no value: give one, or remove it`);
+      const problem = saved.valuesKept ? undefined : envValueProblem(name, secret[name] ?? '');
+      if (problem) throw invalid(problem);
     }
     return { fields: {}, secret };
   }
@@ -199,6 +215,10 @@ function checked(
       throw invalid(`This credential needs ${LABEL[name] ?? name}.`, name);
   const keyProblem = cleanSecret.privateKey ? privateKeyProblem(cleanSecret.privateKey) : undefined;
   if (keyProblem) throw invalid(keyProblem, 'privateKey');
+  // One saved before may stay: a run signs in with it as before, only git refuses it.
+  const user = kind === 'ssh_key' ? cleanFields.username : undefined;
+  const userProblem = user && user !== saved.username ? sshUserProblem(user) : undefined;
+  if (userProblem) throw invalid(userProblem, 'username');
   if (
     !saved.secretKept &&
     cleanSecret.privateKey &&
@@ -210,18 +230,29 @@ function checked(
   return { fields: cleanFields, secret: cleanSecret };
 }
 
+/** The Git servers a credential is given for, as kept. */
+function checkedServers(kind: CredentialKind, given: string[]): string[] {
+  const { servers, wrong } = gitServers(given);
+  if (wrong !== undefined) throw invalid(notGitServer(wrong), 'servers');
+  if (servers.length && !GIT_KINDS.includes(kind))
+    throw invalid('Only a git token or a login is given for Git servers', 'servers');
+  return servers;
+}
+
 const refsOf = (row: Pick<Row, 'refs_json'>): Record<string, SecretRef> =>
   row.refs_json ? (JSON.parse(row.refs_json) as Record<string, SecretRef>) : {};
 
 const credentialOf = (row: Row, usedBy = 0): Credential => {
   const refs = refsOf(row);
+  const { fields, servers } = openFields(row.fields_json);
   return {
     id: row.id,
     workspace: row.workspace_id,
     name: row.name,
     kind: row.kind as CredentialKind,
     ...(row.description ? { description: row.description } : {}),
-    fields: JSON.parse(row.fields_json) as Record<string, string>,
+    fields,
+    ...(servers.length ? { servers } : {}),
     has: JSON.parse(row.has_json) as string[],
     ...(Object.keys(refs).length
       ? {
@@ -399,6 +430,7 @@ export async function createCredential(
     withoutRefs(input.secret, refs),
     Object.keys(refs),
   );
+  const servers = checkedServers(input.kind, input.servers ?? []);
   if (
     !(await db
       .selectFrom('workspace')
@@ -415,7 +447,7 @@ export async function createCredential(
     name,
     kind: input.kind,
     description: input.description?.trim() || null,
-    fields_json: JSON.stringify(fields),
+    fields_json: closeFields(fields, servers),
     has_json: JSON.stringify([...new Set([...Object.keys(secret), ...Object.keys(refs)])].sort()),
     secret_enc: seal(key, JSON.stringify(secret), context(id)),
     refs_json: Object.keys(refs).length ? JSON.stringify(refs) : null,
@@ -439,6 +471,8 @@ export interface CredentialChange {
   fields?: Record<string, string>;
   /** Replaces the secret part, whole: what is there cannot be read to be kept. */
   secret?: Record<string, string>;
+  /** Replaces the Git servers it is for: one more needs the secret with it. */
+  servers?: string[];
   /** AFS-241: replaces the parts taken from a secret provider, whole; null: none. */
   refs?: Record<string, SecretRef> | null;
 }
@@ -465,7 +499,13 @@ export async function updateCredential(
       );
   }
   if (change.description !== undefined) set.description = change.description?.trim() || null;
-  if (change.fields !== undefined || change.secret !== undefined || change.refs !== undefined) {
+  const before = openFields(row.fields_json);
+  if (
+    change.fields !== undefined ||
+    change.servers !== undefined ||
+    change.secret !== undefined ||
+    change.refs !== undefined
+  ) {
     // The parts are checked together: what one needs may be in another.
     const refs =
       change.refs !== undefined
@@ -476,12 +516,26 @@ export async function updateCredential(
         (JSON.parse(open(key, row.secret_enc, context(id))) as Record<string, string>),
       refs,
     );
-    const fields = change.fields ?? (JSON.parse(row.fields_json) as Record<string, string>);
+    const fields = change.fields ?? before.fields;
     const good = checked(kind, fields, secret, Object.keys(refs), {
       names: JSON.parse(row.has_json) as string[],
       secretKept: change.secret === undefined && change.refs === undefined,
+      valuesKept: change.secret === undefined,
+      username: before.fields.username,
     });
-    set.fields_json = JSON.stringify(good.fields);
+    const at = ADDRESS_FIELD[kind];
+    const kept = change.secret === undefined ? Object.keys(good.secret)[0] : undefined;
+    if (at && kept && !sameServer(before.fields[at], good.fields[at]))
+      throw invalid(secretAgain(kept), kept);
+    const servers =
+      change.servers === undefined ? before.servers : checkedServers(kind, change.servers);
+    // Bound to none it would go to the next server a project names.
+    const wider = !servers.length || servers.some((s) => !before.servers.includes(s));
+    // A login without one is for devices, and goes to no Git server.
+    const none = kind === 'login' && !before.servers.length && servers.length > 0;
+    if (kept && (none || (before.servers.length && wider)))
+      throw invalid(serverAgain(kept, none), kept);
+    set.fields_json = closeFields(good.fields, servers);
     if (change.secret !== undefined || change.refs !== undefined) {
       set.has_json = JSON.stringify(
         [...new Set([...Object.keys(good.secret), ...Object.keys(refs)])].sort(),
@@ -593,10 +647,43 @@ export async function reveal(
   return {
     kind: row.kind as CredentialKind,
     name: row.name,
-    fields: JSON.parse(row.fields_json) as Record<string, string>,
+    fields: openFields(row.fields_json).fields,
     secret,
     ...(Object.keys(from).length ? { from } : {}),
   };
+}
+
+/**
+ * Why a run cannot be given the variables of these credentials: one saved before its value was
+ * refused. What a provider holds is read only when the run starts, and said then.
+ */
+export async function variablesProblem(
+  db: Db,
+  key: MasterKey,
+  ids: readonly string[],
+): Promise<string | undefined> {
+  if (!ids.length) return undefined;
+  const rows = await db
+    .selectFrom('credential')
+    .select(['id', 'name', 'has_json', 'secret_enc'])
+    .where('id', 'in', ids)
+    .where('kind', '=', 'env')
+    .execute();
+  for (const row of rows) {
+    if (!(JSON.parse(row.has_json) as string[]).some(steersClient)) continue;
+    let values: Record<string, string>;
+    try {
+      values = JSON.parse(open(key, row.secret_enc, context(row.id)));
+    } catch {
+      // It does not open: the run says so itself.
+      continue;
+    }
+    for (const [name, value] of Object.entries(values)) {
+      const problem = envValueProblem(name, value);
+      if (problem) return `The credential "${row.name}": ${problem}`;
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -666,21 +753,29 @@ export function gitAuthOf(
 const CHECK = 'secrets.check';
 const CHECK_TEXT = 'ansible-flow-server';
 
+/** Looks at the key as checkKey does, and writes nothing. `new`: the database knows no key yet. */
+export async function keyIsRight(
+  db: Db,
+  key: MasterKey | undefined,
+): Promise<'new' | 'same' | 'no key'> {
+  const row = await db
+    .selectFrom('setting')
+    .select('value')
+    .where('name', '=', CHECK)
+    .executeTakeFirst();
+  if (!row) return 'new';
+  if (!key) return 'no key';
+  open(key, row.value, CHECK);
+  return 'same';
+}
+
 /**
  * Makes sure the key is the one the stored secrets were sealed with. A new database remembers
  * the key (a sealed word, not the key). Throws a SealError when the key is another one: better
  * to refuse at start than to find out when a run needs a password.
  */
 export async function checkKey(db: Db, key: MasterKey): Promise<'new' | 'same'> {
-  const row = await db
-    .selectFrom('setting')
-    .select('value')
-    .where('name', '=', CHECK)
-    .executeTakeFirst();
-  if (row) {
-    open(key, row.value, CHECK);
-    return 'same';
-  }
+  if ((await keyIsRight(db, key)) === 'same') return 'same';
   await db
     .insertInto('setting')
     .values({ name: CHECK, value: seal(key, CHECK_TEXT, CHECK), updated_at: now() })

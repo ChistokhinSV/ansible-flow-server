@@ -104,7 +104,7 @@ export function registerLibrarySave(app: FastifyInstance, deps: LibrarySaveRoute
           message: e.message,
           ...(e.files ? { files: e.files } : {}),
         });
-      if (e instanceof GitError)
+      if (e instanceof GitError && !e.code)
         return reply.code(400).send({ error: 'source_refused', message: e.message });
       throw e;
     }

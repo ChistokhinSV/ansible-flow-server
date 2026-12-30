@@ -28,6 +28,11 @@ collections:
     version: ">=2.0.0" # for Ansible Flow Server 2.0 or newer; use 1.3.1 with a 1.3 server
 ```
 
+**Upgrade the server and the collection together.** Against a 2.0 server, version 1.3.1 can only start and read
+runs (`run`, `run_info`): its other modules and the `runs` lookup end with `410 gone`. The names of 1.3 that
+changed (`launch_config` is `operation`) are still read; see
+[Upgrading from 1.3](https://github.com/ChistokhinSV/ansible-flow-server/blob/main/docs/guide/upgrading.md#the-ansible-collection).
+
 ## Connect to the server
 
 Every module takes the same connection options:
@@ -148,6 +153,10 @@ With `wait: true` the module fails when the run ends `failed`, `cancelled` or `l
 `fail_on_failure: false`), and when `wait_timeout` is up while the run still goes. `wait_for_approvals: true`
 keeps waiting while someone decides. In Ansible check mode nothing is launched.
 
+A server that is away while the module waits (it restarts, say) is asked again until `wait_timeout`: the run goes on
+meanwhile. When it still gives no answer, the task fails with `state: unknown`: the run may have gone well, so check it
+before anything is rolled back. For that, do not set `wait_timeout` shorter than a restart of the server takes.
+
 `run` and `run_relaunch` ask the server what would run right before they start it, and start only that: when the
 commit, the inventory or the devices change in between, the task fails and nothing runs.
 
@@ -267,7 +276,8 @@ the version the task fails with `evidence_required`, naming the version to revie
 
 Run it again and nothing changes. Only the options given are compared; an option set to `""` clears a
 setting that can be empty (a description, a limit, a pinned commit). Run with `--check --diff` to see what
-would change.
+would change. On a server without the workspace yet, the tasks after it can say only that they would make
+something: they warn what is missing and the play goes on.
 
 Credentials keep their secret sealed on the server and never give it back, so it cannot be compared: the
 secret is sent when the credential is made (`update_secret: on_create`, the default). To rotate it, run with

@@ -22,6 +22,15 @@ Environments** (in the menu for administrators and the workspace's managers; edi
   **Pull** fetches and indexes its collections; private registries authenticate with a workspace
   `registry` [credential](credentials.md) on the operation.
 
+## A private collection server
+
+With `AFS_GALAXY_URL` set to a private Galaxy or Automation Hub (the address `ansible-galaxy
+--server` takes, such as `https://hub.example.com/api/galaxy/`), collections, their versions and the
+collections they depend on all come from there, and nothing is asked of the public Galaxy. The
+server has no sign-in for it: the hub must let collections be read without one, and an address with
+a user or password in it is refused. A hub with a certificate of its own needs its authority in the
+environment's extra CA certificates (for the build) and in `AFS_CA_FILE` (for the versions).
+
 ## Pushing built images to a registry
 
 A spec environment can push each good build to a registry, so that remote workers and AWX pull the
@@ -41,7 +50,10 @@ the registry's answer, and runs on the server keep using the local image. Fix th
 again. A change to the registry or its credential applies from the next build.
 
 Removing old builds beyond **Images kept** deletes only the server's local copies. The pushed images
-stay in the registry. A credential an environment pushes with cannot be deleted until the
+stay in the registry. An image that a run still needs (it is queued, going or waits at an approval) is
+kept until that run has ended, and one that is in use at that moment is tried again every ten
+minutes. An environment built here is not deleted while such a run needs it: the message names the
+runs. A credential an environment pushes with cannot be deleted until the
 environment uses another one.
 
 An environment's page names the operations that run in it under **Used by**, each a

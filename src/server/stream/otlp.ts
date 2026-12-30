@@ -7,11 +7,20 @@ import https from 'node:https';
 import { gzipSync } from 'node:zlib';
 import type { RunSummary } from '@ansible-flow/core/run/events';
 import type { AuditEntry } from '../audit/store';
+import { hideSaid } from '../secrets/said';
 import { auditLine, type RunFacts } from './syslog';
 import { problemOf } from './words';
 
 const hex = (text: string, chars: number) =>
   createHash('sha256').update(text).digest('hex').slice(0, chars);
+/** The secret inside a sign-in header: a token after its scheme, a user and password in base64. */
+function signInOf(value: string): string[] {
+  const [, scheme, given] = /^\s*(\w+)\s+(\S+)\s*$/.exec(value) ?? [];
+  if (!scheme || !given) return [];
+  if (scheme.toLowerCase() !== 'basic') return [given];
+  const pair = Buffer.from(given, 'base64').toString('utf8');
+  return [given, pair, pair.slice(pair.indexOf(':') + 1)];
+}
 /** The run's trace id: the same run sent twice is one trace. */
 export const traceIdOf = (runId: string) => hex(`afs-run:${runId}`, 32);
 /** A span id of the run: the root (`run`), `queue`, or a step's node id. */
@@ -304,15 +313,21 @@ export const tracesPayload = (spans: unknown[], resource: ReturnType<typeof reso
 
 export interface Posted {
   ok: boolean;
-  /** Worth trying again later (the collector is down or busy). */
+  /** The destination's fault, whatever is sent: worth trying again later, as it is. */
   retry: boolean;
   status?: number;
   error?: string;
-  /** What the collector refused of the payload (`partialSuccess`), in its words. */
+  /** What the collector refused of the payload (`partialSuccess`), in its words, and how much. */
   rejected?: string;
+  rejectedCount?: number;
 }
 
-const RETRY_STATUS = new Set([408, 429, 502, 503, 504]);
+/**
+ * The answers that may be about what was sent: the payload is bad or too large, or the collector
+ * fails on it (500). Every other one (an expired token, a wrong path, a redirect, too busy) is
+ * about the destination, and says nothing against the entries that wait.
+ */
+const MAY_BE_PAYLOAD = new Set([400, 413, 422, 500]);
 
 export interface PostOptions {
   ca?: string;
@@ -326,7 +341,8 @@ export interface PostOptions {
 
 /**
  * One POST of a payload to `<endpoint>/v1/logs` or `/v1/traces`; one try: the outbox tries again.
- * 2xx: sent; 408, 429, 502-504 and network errors: try again later; any other: not.
+ * 2xx: sent; 400, 413, 422 and 500: maybe because of the payload (`retry` false); any other answer
+ * and network errors: the destination's fault, try again later.
  */
 export function post(
   endpoint: string,
@@ -338,6 +354,12 @@ export function post(
   const json = JSON.stringify(payload);
   const body = o.gzip === false ? Buffer.from(json) : gzipSync(json);
   const timeoutMs = o.timeoutMs ?? 10_000;
+  // A collector that refuses may quote what it was sent.
+  const clean = (said: string) =>
+    hideSaid(
+      said,
+      Object.values(o.headers ?? {}).flatMap((v) => [v, ...signInOf(v)]),
+    );
   const client = url.protocol === 'https:' ? https : http;
   return new Promise((resolve) => {
     const request = client.request(
@@ -365,19 +387,26 @@ export function post(
           const status = response.statusCode ?? 0;
           if (status >= 200 && status < 300) {
             let rejected: string | undefined;
+            let rejectedCount = 0;
             try {
               const partial = (text ? JSON.parse(text) : {}).partialSuccess;
-              if (partial?.rejectedLogRecords || partial?.rejectedSpans)
-                rejected = `${partial.rejectedLogRecords ?? partial.rejectedSpans} rejected: ${partial.errorMessage ?? ''}`;
+              rejectedCount = Number(partial?.rejectedLogRecords || partial?.rejectedSpans) || 0;
+              if (rejectedCount)
+                rejected = `${rejectedCount} rejected: ${clean(String(partial.errorMessage ?? '')).slice(0, 300)}`;
             } catch {}
-            resolve({ ok: true, retry: false, status, ...(rejected ? { rejected } : {}) });
+            resolve({
+              ok: true,
+              retry: false,
+              status,
+              ...(rejected ? { rejected, rejectedCount } : {}),
+            });
             return;
           }
           resolve({
             ok: false,
-            retry: RETRY_STATUS.has(status),
+            retry: !MAY_BE_PAYLOAD.has(status),
             status,
-            error: `HTTP ${status}${text ? `: ${text.replace(/\s+/g, ' ').slice(0, 300)}` : ''}`,
+            error: `HTTP ${status}${text ? `: ${clean(text).replace(/\s+/g, ' ').slice(0, 300)}` : ''}`,
           });
         });
         response.on('error', (e) => resolve({ ok: false, retry: true, error: problemOf(e) }));

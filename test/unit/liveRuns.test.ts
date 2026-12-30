@@ -450,4 +450,45 @@ describe('keeping runs', () => {
     expect(existsSync(outputFile(b.id))).toBe(true);
     expect(await pruneRuns(db, { days: 90, perFlow: 2 }, outputFile, now)).toBe(0);
   });
+
+  it('gives no number twice, also when a clean-up left no run (AFS-571)', async () => {
+    const who = { id: 'u', login: 'dana' };
+    const now = new Date(Date.now() + 100 * 24 * 60 * 60 * 1000);
+    const last = await queue.enqueue(launchOf('n.flow.yaml'), {}, who);
+    await queue.cancel(last.id, 'dana');
+    await database.db.deleteFrom('run').where('id', '!=', last.id).execute();
+    expect(await pruneRuns(database.db, { days: 90, perFlow: 2 }, outputFile, now)).toBe(1);
+    const next = await queue.enqueue(launchOf('n.flow.yaml'), {}, who);
+    expect(next.number).toBe(last.number + 1);
+    await queue.cancel(next.id, 'dana');
+    expect((await queue.relaunch(next.id, who))?.number).toBe(last.number + 2);
+  });
+
+  it('keeps a run that waited long from its end, by days and by the count of its flow', async () => {
+    const db = database.db;
+    await db.deleteFrom('run').execute();
+    const now = new Date('2026-11-13T12:00:00Z');
+    const at = (daysAgo: number) => new Date(now.getTime() - daysAgo * 24 * 60 * 60 * 1000);
+    const make = async (made: number, ended: number) => {
+      const who = { id: 'u', login: 'dana' };
+      const run = await queue.enqueue(launchOf('w.flow.yaml'), {}, who, undefined, at(made));
+      await queue.cancel(run.id, 'dana');
+      await db
+        .updateTable('run')
+        .set({ ended_at: at(ended).toISOString() })
+        .where('id', '=', run.id)
+        .execute();
+      return run.id;
+    };
+    // It waited for its approval for 91 days and ended an hour ago; two others ran meanwhile.
+    const waited = await make(91, 1 / 24);
+    const first = await make(50, 50);
+    const second = await make(40, 40);
+    const gone = await make(92, 91);
+    expect(await pruneRuns(db, { days: 90, perFlow: 2 }, outputFile, now)).toBe(2);
+    const left = (await queue.list({ limit: 200 })).map((r) => r.id).sort();
+    expect(left).toEqual([waited, second].sort());
+    expect(left).not.toContain(first);
+    expect(left).not.toContain(gone);
+  });
 });

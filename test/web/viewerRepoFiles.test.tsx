@@ -46,6 +46,18 @@ describe('repository files of a flow edited in the pages', () => {
     ).toEqual([]);
   });
 
+  it('warns about a copied file outside the repository, and names the one inside', () => {
+    const files = new Set(['scripts/hello.sh', 'configs/fw-01.cfg']);
+    const said = (src: string) =>
+      repoFileFindings(bound('scripts/hello.sh', src), files).map((f) => f.fix);
+    expect(said('../../../configs/fw-01.cfg')).toEqual([
+      'Write the path from the repository root: configs/fw-01.cfg.',
+    ]);
+    expect(said('../common/motd')).toEqual([undefined]);
+    // Taken from the generated code's folder, in designers that say so and in those before.
+    expect(said('../../../configs/{{ inventory_hostname }}.cfg')).toEqual([]);
+  });
+
   it('replaces the warnings of a snapshot, and leaves it alone without the file list', () => {
     const doc = bound('scripts/hello.sh', 'files/motd');
     const snapshot = {

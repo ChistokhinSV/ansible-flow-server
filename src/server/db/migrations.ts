@@ -9,6 +9,42 @@ import { type Migration, type MigrationProvider, Migrator } from 'kysely/migrati
 import { hostCounts } from '../runs/hostCounts';
 
 const MIGRATIONS: Record<string, Migration> = {
+  // AFS-567: what the pages ask of the runs again and again, without reading every run for it (in
+  // SQLite each with its view, which stands before the newer columns in the row): the newest runs,
+  // of all and of a project, and the counts of a day by state; the runs of a worker; the few runs
+  // with a report that came late.
+  '0074_run_lists': {
+    async up(db: Kysely<unknown>) {
+      await db.schema
+        .createIndex('run_newest')
+        .on('run')
+        .columns(['kind', 'created_at', 'state', 'mode', 'project_id', 'config_id', 'flow_file'])
+        .execute();
+      await db.schema
+        .createIndex('run_project_newest')
+        .on('run')
+        .columns(['project_id', 'kind', 'created_at', 'flow_file', 'state'])
+        .execute();
+      await db.schema
+        .createIndex('run_worker')
+        .on('run')
+        .columns(['worker_id', 'state', 'ended_at'])
+        .execute();
+      await db.schema
+        .createIndex('run_late_report')
+        .on('run')
+        .columns(['updated_at'])
+        .where(sql.ref('late_report_json'), 'is not', null)
+        .execute();
+    },
+  },
+  // AFS-571: from when a queued run's wait for a worker counts (schema.ts `worker_wait_from`): the
+  // time it waited for its project's place alone is not that wait.
+  '0073_run_worker_wait': {
+    async up(db: Kysely<unknown>) {
+      await db.schema.alterTable('run').addColumn('worker_wait_from', 'text').execute();
+    },
+  },
   // AFS-478: a fire that was taken and has not ended (JSON: when it was due, and a sign of life of
   // the server that has it), so one that a stopping server cut off is found and not lost.
   '0070_schedule_firing': {
@@ -1731,6 +1767,51 @@ const ORDER = { allowUnorderedMigrations: true } as const;
 
 /** How long a start waits for another server, or a command, that is changing the same file. */
 const BUSY_MS = 120_000;
+/** The same on PostgreSQL, where the changes of a large database may take long. */
+const LOCKED_MS = 60 * 60_000;
+/** The key of Kysely's own lock, so a server of a version without this wait is waited for too. */
+const LOCK = sql.raw('3853314791062309107');
+
+export interface MigrateOptions {
+  /** Called once when another server, or a command, is changing the database. */
+  waiting?: () => void;
+  /**
+   * AFS-567: asked under the lock before the changes are made, with the names of those the database
+   * has; not when it has them all, or is of a newer version. What it throws leaves it as it was.
+   */
+  before?: (db: Kysely<unknown>, applied: string[]) => Promise<void>;
+}
+
+/**
+ * AFS-567: Kysely locks only once it has listed the tables. A server started beside one that was
+ * upgrading then asked PostgreSQL after a table that was just renamed, and ended. So the lock is
+ * taken before anything is asked, on the connection that makes the changes.
+ */
+async function alone<T>(
+  db: Kysely<unknown>,
+  work: (on: Kysely<unknown>) => Promise<T>,
+  waiting?: () => void,
+): Promise<T> {
+  return db.connection().execute(async (connection) => {
+    const until = Date.now() + LOCKED_MS;
+    for (let first = true; ; first = false) {
+      const { rows } = await sql<{
+        got: boolean;
+      }>`select pg_try_advisory_lock(${LOCK}) as got`.execute(connection);
+      if (rows[0]?.got) break;
+      if (first) waiting?.();
+      if (Date.now() > until)
+        throw new Error('Another server or command has been changing the database for an hour');
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    try {
+      return await work(connection);
+    } finally {
+      // A connection that broke has let go of it already.
+      await sql`select pg_advisory_unlock(${LOCK})`.execute(connection).catch(() => undefined);
+    }
+  });
+}
 
 /**
  * AFS-475: Kysely runs the changes in one transaction on PostgreSQL but not on SQLite, where a
@@ -1740,10 +1821,12 @@ const BUSY_MS = 120_000;
  */
 async function migrated<T extends { error?: unknown }>(
   db: Kysely<unknown>,
-  work: (migrator: Migrator) => Promise<T>,
+  work: (migrator: Migrator, on: Kysely<unknown>) => Promise<T>,
+  { waiting }: MigrateOptions = {},
 ): Promise<T> {
   const migratorOf = (on: Kysely<unknown>) => new Migrator({ db: on, provider, ...ORDER });
-  if (db.getExecutor().adapter.supportsTransactionalDdl) return work(migratorOf(db));
+  if (db.getExecutor().adapter.supportsTransactionalDdl)
+    return alone(db, (on) => work(migratorOf(on), on), waiting);
   return db.connection().execute(async (connection) => {
     const until = Date.now() + BUSY_MS;
     for (;;) {
@@ -1756,7 +1839,7 @@ async function migrated<T extends { error?: unknown }>(
       }
     }
     try {
-      const done = await work(migratorOf(connection));
+      const done = await work(migratorOf(connection), connection);
       await (done.error ? sql`rollback` : sql`commit`).execute(connection);
       return done;
     } catch (e) {
@@ -1775,6 +1858,18 @@ export async function appliedMigrations(db: Kysely<unknown>): Promise<string[]> 
   return known.filter((m) => m.executedAt).map((m) => m.name);
 }
 
+/** The changes a database says it has, those this server does not know too; read only. */
+async function appliedOf(db: Kysely<unknown>): Promise<string[]> {
+  const table = 'kysely_migration';
+  const { rows: there } = await (db.getExecutor().adapter.supportsTransactionalDdl
+    ? sql<{ yes: boolean }>`select 1 as yes where to_regclass(${table}) is not null`
+    : sql<{ yes: number }>`select 1 as yes from sqlite_master where name = ${table}`
+  ).execute(db);
+  if (!there.length) return [];
+  const { rows } = await sql<{ name: string }>`select name from ${sql.ref(table)}`.execute(db);
+  return rows.map((r) => r.name);
+}
+
 /** AFS-37: brings a new database up to one change (a restore loads rows of that schema). */
 export async function migrateTo(db: Kysely<unknown>, name: string): Promise<void> {
   const { error, results } = await migrated(db, (m) => m.migrateTo(name));
@@ -1790,11 +1885,31 @@ export async function migrateTo(db: Kysely<unknown>, name: string): Promise<void
  * when one fails (the database then has none of them) or when the database has a change
  * this server does not know: it was last used by a newer server.
  */
-export async function migrate(db: Kysely<unknown>): Promise<string[]> {
-  const { error, results } = await migrated(db, (m) => m.migrateToLatest());
+export async function migrate(
+  db: Kysely<unknown>,
+  options: MigrateOptions = {},
+): Promise<string[]> {
+  const { error, results } = await migrated(
+    db,
+    async (m, on) => {
+      if (options.before) {
+        const applied = await appliedOf(on);
+        const known = new Set(migrationNames());
+        if (applied.every((n) => known.has(n)) && applied.length < known.size)
+          await options.before(on, applied);
+      }
+      return m.migrateToLatest();
+    },
+    options,
+  );
   const failed = results?.find((r) => r.status === 'Error');
   if (error || failed) {
     const why = error instanceof Error ? error.message : String(error ?? 'unknown error');
+    const newer = /previously executed migration (\S+) is missing/.exec(why)?.[1];
+    if (newer)
+      throw new Error(
+        `The database is of a newer version of the server: it has the change ${newer}, which this version does not know. Nothing was changed. Start the newer version again, or, to go back to this one, restore the backup made before the upgrade`,
+      );
     throw new Error(
       failed
         ? `The database change ${failed.migrationName} failed: ${why}`

@@ -8,6 +8,7 @@ import io
 import json
 import socket
 
+from http.client import IncompleteRead
 from urllib.error import HTTPError
 
 import pytest
@@ -19,11 +20,13 @@ from ansible_collections.chistokhinsv.ansible_flow.plugins.module_utils.afs impo
     changes_between,
     decide_approval,
     diff_of,
+    end_refused,
     ensure_present,
     host_outcomes,
     input_texts,
     run_result,
     wait_for_run,
+    wait_result,
 )
 
 TOKEN = "afs_t0ken_s3cret_value"
@@ -211,6 +214,53 @@ def test_problems_of_a_refused_launch_are_listed(calls):
     assert "devices is required" in str(e.value) and "No inventory" in str(e.value)
 
 
+def redirect(url, to, status=302):
+    return HTTPError(url, status, "Found", {"location": to}, io.BytesIO(b""))
+
+
+@pytest.mark.parametrize("to", [
+    "https://elsewhere.example.org/api/v2/runs/r1",
+    "https://afs.example.net:8443/api/v2/runs/r1",
+    "http://afs.example.net/api/v2/runs/r1",
+    "//elsewhere.example.org/api/v2/runs/r1",
+])
+def test_the_token_does_not_follow_a_redirect_elsewhere(calls, to):
+    calls["answers"].append(redirect(URL, to))
+    with pytest.raises(AFSError, match="the token is not sent there.*set url to it"):
+        client().get("/runs/r1")
+    assert [c["url"] for c in calls["seen"]] == [URL + "/api/v2/runs/r1"]
+    # open_url itself would send every header along.
+    assert calls["seen"][0]["kwargs"]["follow_redirects"] == "none"
+
+
+def test_a_redirect_of_the_same_server_is_followed_for_reads_only(calls):
+    calls["answers"] += [redirect(URL, "/afs/api/v2/runs/r1", 308), (200, {"id": "r1"})]
+    assert client().get("/runs/r1") == {"id": "r1"}
+    assert calls["seen"][1]["url"] == URL + "/afs/api/v2/runs/r1"
+    calls["answers"].append(redirect(URL, "/afs/api/v2/projects/p1", 308))
+    with pytest.raises(AFSError, match="redirects to"):
+        client().post("/projects/p1", {"name": "x"})
+    assert len(calls["seen"]) == 3
+
+
+def test_plain_http_that_redirects_to_https_is_followed(calls):
+    calls["answers"] += [redirect(URL, URL + "/api/v2/runs/r1", 308), (200, {"id": "r1"})]
+    plain = AFSClient("http://afs.example.net:8080", TOKEN, sleep=lambda s: None)
+    assert plain.get("/runs/r1") == {"id": "r1"}
+
+
+def test_a_wrong_ca_path_is_named(tmp_path):
+    missing = tmp_path / "no-such-ca.pem"
+    with pytest.raises(AFSError) as e:
+        client(ca_path=str(missing))
+    assert "ca_path %s cannot be used: No such file" % missing in e.value.message
+    other = tmp_path / "notes.txt"
+    other.write_text(u"not a certificate")
+    with pytest.raises(AFSError) as e:
+        client(ca_path=str(other))
+    assert str(other) in e.value.message
+
+
 def test_no_token_is_refused_before_any_request():
     with pytest.raises(AFSError) as e:
         AFSClient(URL, "")
@@ -246,6 +296,45 @@ def test_empty_string_clears_a_nullable_field():
     assert changes_between({"limit": "edge-r1"}, {"limit": ""}, nullable=("limit",)) == {"limit": None}
     # Already empty (absent on the server): nothing to send.
     assert changes_between({}, {"limit": ""}, nullable=("limit",)) == {}
+
+
+@pytest.mark.parametrize("have, want", [
+    ("The core network", "The core network\n"),
+    ("Hello", " Hello "),
+    # A server that kept the blanks (an older or a newer one) has them too, or not.
+    ("Hello\n", "Hello\n"),
+    ("Hello\n", "Hello"),
+])
+def test_a_text_is_compared_as_the_server_keeps_it(have, want):
+    for field in ("name", "description", "gitUrl", "gitRef", "cron", "timezone", "flowFile", "limit"):
+        assert changes_between({field: have}, {field: want}, nullable=("description",)) == {}
+    assert changes_between({"name": "Hello"}, {"name": "Hello there\n"}) == {"name": "Hello there\n"}
+
+
+def test_blanks_alone_clear_and_a_short_commit_is_its_full_one():
+    assert changes_between({}, {"description": " \n"}, nullable=("description",)) == {}
+    assert changes_between({"description": "x"}, {"description": "\n"}, nullable=("description",)) == {
+        "description": None}
+    full = {"commit": "c300821e56a6" + "0" * 28}
+    assert changes_between(full, {"commit": "C300821"}) == {}
+    assert changes_between(full, {"commit": "c300822"}) == {"commit": "c300822"}
+    # Start values keep their blanks on the server.
+    assert changes_between({"inputs": {"motd": "hi"}}, {"inputs": {"motd": "hi\n"}}) != {}
+
+
+def test_what_the_server_answers_as_it_was_is_no_change():
+    current = {"id": "s1", "timezone": "UTC"}
+    changed, obj, diff = ensure_present(False, current, {"timezone": ""}, None, lambda c: dict(current))
+    assert (changed, diff) == (False, {"before": {}, "after": {}})
+    # A secret is never answered: sending it is a change.
+    changed, obj, diff = ensure_present(False, current, {}, None, lambda c: dict(current),
+                                        hidden=("secret",), force={"secret": {"token": "x"}})
+    assert changed
+
+
+def test_a_name_with_blanks_finds_its_object(calls):
+    calls["answers"].append((200, [{"id": "c1", "name": "Nightly backup"}]))
+    assert client().operation("p1", " Nightly backup\n")["id"] == "c1"
 
 
 def test_unordered_lists_and_nested_dicts():
@@ -306,6 +395,8 @@ def test_input_texts():
         "devices": "r1, r2", "n": "30", "dry": "true", "name": "edge", "opts": '{"a": 1}'}
     # Items a comma would split stay JSON (a list input reads it).
     assert input_texts({"words": ["a, b", "c"]}) == {"words": '["a, b", "c"]'}
+    # A variable nobody set is not given; an empty text is.
+    assert input_texts({"n": None, "note": ""}) == {"note": ""}
 
 
 # --- a run's outcome and the wait
@@ -381,6 +472,93 @@ def test_wait_times_out():
     assert timed_out and run["state"] == "running"
     assert clock.now == 30
     assert runs.looks == 4
+
+
+class AwayRuns(FakeRuns):
+    """A run whose server does not answer some of the looks: a None among the states, or an error."""
+
+    def run(self, run_id):
+        found = super(AwayRuns, self).run(run_id)
+        if found["state"] is None:
+            raise AFSError("GET /runs/r1: cannot reach it: Connection refused", no_answer=True)
+        if isinstance(found["state"], Exception):
+            raise found["state"]
+        return found
+
+    def run_url(self, run_id):
+        return URL + "/runs/" + run_id
+
+
+def test_wait_goes_on_while_the_server_is_away():
+    clock = Clock()
+    runs = AwayRuns(["running"] + [None] * 20 + ["running", "succeeded"])
+    run, timed_out = wait_for_run(runs, "r1", 600, 5, sleep=clock.sleep, clock=clock)
+    assert run["state"] == "succeeded" and not timed_out
+
+
+def test_wait_without_an_answer_says_the_result_is_not_known():
+    clock = Clock()
+    with pytest.raises(AFSError) as e:
+        wait_for_run(AwayRuns(["running", None]), "r1", 30, 5, sleep=clock.sleep, clock=clock)
+    assert clock.now == 30
+    assert "result of run 7 is not known" in str(e.value)
+    assert e.value.run == {"id": "r1", "number": 7, "url": URL + "/runs/r1", "state": "unknown"}
+
+
+@pytest.mark.parametrize("status", [401, 403, 404])
+def test_a_refusal_ends_the_wait_at_once(status):
+    clock = Clock()
+    with pytest.raises(AFSError) as e:
+        wait_for_run(AwayRuns(["running", AFSError("no", status=status)]), "r1", 600, 5, sleep=clock.sleep, clock=clock)
+    assert e.value.status == status and clock.now == 5
+
+
+def test_an_ended_run_is_read_though_the_server_goes_away_then():
+    clock = Clock()
+    runs = AwayRuns(["succeeded"])
+    views = [AFSError("busy", status=503, no_answer=True), {"summary": {"hosts": ["r1"]}}]
+
+    def run_view(run_id):
+        found = views.pop(0)
+        if isinstance(found, Exception):
+            raise found
+        return found
+
+    runs.run_view = run_view
+    out = wait_result(runs, {"id": "r1", "number": 7}, 10, 5, sleep=clock.sleep, clock=clock)
+    assert out["state"] == "succeeded" and out["hosts"] == {"r1": {"status": "ok"}} and out["timed_out"] is False
+
+
+@pytest.mark.parametrize("answer,away", [
+    ((502, b"<html>Bad gateway</html>"), True),
+    ((503, {"error": "unavailable"}), True),
+    ((504, {}), True),
+    (ConnectionResetError("reset"), True),
+    (IncompleteRead(b"{"), True),
+    ((200, b"<!doctype html><title>Back soon</title>"), True),
+    ((401, {"error": "unauthorized"}), False),
+    ((404, {"error": "not_found"}), False),
+])
+def test_what_is_no_answer_and_what_is_a_refusal(calls, answer, away):
+    calls["answers"].extend([answer] * 3)
+    with pytest.raises(AFSError) as e:
+        client().run("r1")
+    assert e.value.no_answer is away
+
+
+def test_a_lost_start_is_sent_again_while_the_task_waits_and_under_one_key(calls):
+    clock = Clock()
+    calls["answers"].extend([(200, {"expect": "sha256:ab"})] + [ConnectionResetError("reset")] * 12 + [(201, {"id": "r1"})])
+    c = AFSClient(URL, TOKEN, sleep=clock.sleep)
+    assert c.start_run("/operations/c1/launch", "/operations/c1/check", {}, wait=600, clock=clock)["id"] == "r1"
+    assert len(set(x["headers"]["Idempotency-Key"] for x in calls["seen"][1:])) == 1
+
+
+def test_a_start_without_an_answer_says_a_run_may_have_started(calls):
+    calls["answers"].extend([(200, {"expect": "sha256:ab"})] + [ConnectionResetError("reset")] * 3)
+    with pytest.raises(AFSError) as e:
+        client().start_run("/operations/c1/launch", "/operations/c1/check", {})
+    assert "Whether this started a run is not known" in str(e.value)
 
 
 # --- approvals
@@ -498,3 +676,58 @@ def test_run_result_gives_the_outputs_per_host():
     # A flow that gives nothing back, or a run not looked at closely: none.
     assert run_result(FakeView({"hosts": []}), {"id": "x2", "state": "succeeded"})["outputs"] == {}
     assert run_result(view, {"id": "x3", "state": "queued"}, with_view=False)["outputs"] == {}
+
+
+# --- check mode on a server that is not set up yet
+
+
+class Ended(Exception):
+    pass
+
+
+class FakeModule(object):
+    def __init__(self, check_mode=True, state="present"):
+        self.check_mode = check_mode
+        self.params = dict(state=state)
+        self.warnings = []
+
+    def warn(self, text):
+        self.warnings.append(text)
+
+    def exit_json(self, **result):
+        raise Ended(dict(result, failed=False))
+
+    def fail_json(self, **result):
+        raise Ended(dict(result, failed=True))
+
+
+def refused(module, error):
+    with pytest.raises(Ended) as e:
+        end_refused(module, error, "credential")
+    return e.value.args[0]
+
+
+def missing(calls):
+    calls["answers"].append((404, {"error": "not_found", "message": "no such workspace"}))
+    with pytest.raises(AFSError) as e:
+        client().need_workspace("network")
+    return e.value
+
+
+def test_check_mode_goes_on_without_what_an_earlier_task_would_make(calls):
+    module = FakeModule()
+    result = refused(module, missing(calls))
+    assert (result["failed"], result["changed"], result["credential"]) == (False, True, None)
+    assert "There is no workspace network" in module.warnings[0]
+    assert "There is no workspace network" in result["diff"]["after"]["state"]
+
+
+@pytest.mark.parametrize("module", [FakeModule(check_mode=False), FakeModule(state="absent")])
+def test_a_missing_workspace_fails_otherwise(calls, module):
+    result = refused(module, missing(calls))
+    assert (result["failed"], result["status"], module.warnings) == (True, 404, [])
+
+
+def test_check_mode_fails_on_other_refusals():
+    result = refused(FakeModule(), AFSError("no", status=403, error="forbidden"))
+    assert (result["failed"], result["error"]) == (True, "forbidden")

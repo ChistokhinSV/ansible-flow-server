@@ -9,7 +9,7 @@ import posix from 'node:path/posix';
 import type { FlowDocument, FlowNode } from '@ansible-flow/core/flow/types';
 import type { RunSummary } from '@ansible-flow/core/run/events';
 import {
-  type Document,
+  Document,
   isAlias,
   isMap,
   isScalar,
@@ -19,12 +19,35 @@ import {
   Pair,
   parseDocument,
   Scalar,
+  visit,
   YAMLMap,
+  YAMLSeq,
 } from 'yaml';
 import { hostsOf, type InventoryNames } from '../actions/store';
+import { CONNECTIONS, type Fixed, filesNamed, type NamedFile, type Own } from './fixedNames';
+import { patternWords } from './hostNames';
+import { codes, masked, piecesOf, quotedIn, textsIn } from './jinja';
+import { type ModuleTask, modulesOf, namedVariables } from './setters';
+import {
+  ANY,
+  type Assigned,
+  assign,
+  defaultsOf,
+  FAILED,
+  factName,
+  factsRead,
+  type GroupBy,
+  groupNames,
+  keepsFacts,
+  resultTexts,
+  textOf,
+  WAY,
+  type WaySet,
+  wayIn,
+} from './ways';
 
 /** Names that are the controller, never a device. */
-const CONTROLLER = new Set(['localhost', '127.0.0.1', '::1']);
+export const CONTROLLER = new Set(['localhost', '127.0.0.1', '::1']);
 /** The variable the generated code gives a wrapped playbook: the devices of the step. */
 const AFD_HOSTS = /^\s*\{\{\s*afd_hosts\s*\}\}\s*$/;
 /** Delegation to the host itself. */
@@ -46,7 +69,7 @@ const NAMES_VARIABLE = new Set(['loop_var', 'index_var', 'register']);
 
 /** The address a text sets: in its templates, or anywhere in it (`whole`: a one-line `set_fact`). */
 export function addressIn(text: string, whole = false): string | undefined {
-  const parts = whole ? [text] : [...text.matchAll(/\{[{%](.*?)[%}]\}/gs)].map((m) => m[1] ?? '');
+  const parts = whole ? [text] : codes(text).map((c) => c.code);
   for (const part of parts) {
     const found = SETS_ADDRESS.exec(part)?.[1];
     if (found) return found;
@@ -76,6 +99,9 @@ export function addressSet(value: unknown): string | undefined {
 /** Files read for one playbook, at most: a chain that goes on longer is not read. */
 const MAX_FILES = 200;
 
+/** The end of a refusal of a file named by a template. */
+export const ONLY_THEN = 'names its file only when it runs';
+
 /** A wrapped playbook as read from the repository before the run. */
 export interface PlaybookReading {
   /** Each play's host pattern, where it is (file:line). */
@@ -84,8 +110,25 @@ export interface PlaybookReading {
   controller: string[];
   /** What restricted execution cannot hold, each with where it is. */
   refused: string[];
-  /** AFS-463: every name its code may give a value to (more than it does). */
-  sets?: Set<string>;
+  /** Its `vars_prompt` without a default: nobody can answer them in a run. */
+  prompts?: { name: string; at: string }[];
+  /** AFS-463: every name its code may give a value to (more than it does), with those it writes. */
+  sets?: Assigned;
+  /** AFS-573: where its code sets the way to a device by a template. */
+  ways?: WaySet[];
+  /** The names it gives `set_stats`: after an approval they take the place of the run's inputs. */
+  stats?: Set<string>;
+  /** The folders of the playbooks read: Ansible reads the group_vars and host_vars in each. */
+  dirs?: Set<string>;
+  /** AFS-573: where it puts devices into groups, and what its loops go over, by their variable. */
+  groupBys?: GroupBy[];
+  loopTexts?: Assigned;
+  /** What the results of its tasks can be made of, by the names they are kept under. */
+  results?: Assigned;
+  /** AFS-573: its tasks by their modules: one that is not known may set any variable. */
+  modules?: ModuleTask[];
+  /** AFS-573: the files it names by a template whose values are known, asked once more later. */
+  named?: NamedFile[];
 }
 
 /** AFS-463: the code a flow's own steps pull in (roles, task files), as read before the run. */
@@ -98,8 +141,17 @@ export interface CodeReading {
   loops: Set<string>;
   /** What cannot be known before the run, each with where it is. */
   refused: string[];
-  /** Every name the code may give a value to (more than it does). */
-  sets: Set<string>;
+  /** Every name the code may give a value to (more than it does), with the values it writes. */
+  sets: Assigned;
+  /** AFS-573: where it sets the way to a device by a template. */
+  ways: WaySet[];
+  /** The names it gives `set_stats`: after an approval they take the place of the run's inputs. */
+  stats: Set<string>;
+  groupBys: GroupBy[];
+  loopTexts: Assigned;
+  results: Assigned;
+  modules: ModuleTask[];
+  named: NamedFile[];
 }
 
 /**
@@ -108,23 +160,37 @@ export interface CodeReading {
  */
 export async function readCode(
   read: Reader,
-  code: { role?: { name: string } & RoleFiles; tasks?: string; why: string },
+  code: {
+    role?: { names: readonly string[] } & RoleFiles;
+    tasks?: readonly string[];
+    why: string;
+  },
   listed: () => Promise<readonly string[]>,
+  fixed?: () => Promise<Fixed | undefined>,
 ): Promise<CodeReading> {
   const out: CodeReading = {
     controller: [],
     delegates: [],
     loops: new Set(),
     refused: [],
-    sets: new Set(),
+    sets: new Map(),
+    ways: [],
+    stats: new Set(),
+    groupBys: [],
+    loopTexts: new Map(),
+    results: new Map(),
+    modules: [],
+    named: [],
   };
-  const files = codeReader(read, code.why, { ...out, plays: [] }, out, listed);
-  if (code.role) await files.role(code.role.name, code.why, code.role);
-  if (code.tasks) await files.taskFile(posix.normalize(code.tasks), code.why);
+  const files = codeReader(read, code.why, { ...out, plays: [] }, out, listed, fixed);
+  for (const name of code.role?.names ?? []) await files.role(name, code.why, code.role);
+  for (const f of code.tasks ?? []) await files.taskFile(posix.normalize(f), code.why);
+  files.end();
   return out;
 }
 
-type Reader = (path: string) => Promise<string | undefined>;
+/** A file's text; `unread`: it is there, and why it was not read; undefined: it is not there. */
+export type Reader = (path: string) => Promise<string | { unread: string } | undefined>;
 
 /** The files of a role a step or an include names itself (`tasks_from` and its like), else `main`. */
 export interface RoleFiles {
@@ -154,16 +220,75 @@ const FILTERS =
 /** A template that reads only the facts of a host and the task's `own` names. */
 const ofFacts = (template: string, own: ReadonlySet<string>) =>
   !template.includes('{%') &&
-  [...template.matchAll(/\{\{(.*?)\}\}/gs)].every((m) =>
-    [
-      ...(m[1] ?? '')
-        .replace(/'[^']*'|"[^"]*"/g, '')
-        // An argument's name (paths=) is no variable.
-        .matchAll(/(?<![\w.])[A-Za-z_]\w*(?!\w*\s*=(?!=))/g),
-    ].every(([w]) => FACT.test(w) || FILTERS.test(w) || own.has(w)),
+  codes(template).every(
+    ({ code }) =>
+      [
+        ...masked(code)
+          // An argument's name (paths=) is no variable.
+          .matchAll(/(?<![\w.])[A-Za-z_]\w*(?!\w*\s*=(?!=))/g),
+      ].every(([w]) => FACT.test(w) || FILTERS.test(w) || own.has(w)) &&
+      // AFS-573: a fact file of the device holds what a step wrote there, also the way to a file.
+      factsRead(code).every((f) => f !== ANY && !f.test('ansible_local') && !f.test('env')),
   );
 
+/** The variables the name of a file is worked out from. */
+export const factWords = (template: string) =>
+  codes(template)
+    .flatMap(({ code }) => [...masked(code).matchAll(/(?<![\w.])ansible_\w+/g)].map(([w]) => w))
+    .filter((w) => FACT.test(w));
+
+/**
+ * AFS-573: the files of the commit that a name made of the facts of a device can be, in these
+ * folders: what is fixed in it holds, and a fact is no path. Undefined: it is made of more.
+ */
+export function filesByFacts(
+  name: string,
+  all: readonly string[],
+  folders: readonly string[],
+): string[] | undefined {
+  const code = codes(name);
+  if (
+    !code.length ||
+    !ofFacts(name, new Set()) ||
+    code.some((c) => /\b(lookup|query|q|item)\b/.test(masked(c.code))) ||
+    code.flatMap((c) => quotedIn(c.code)).some((s) => /[/\\]|\.\./.test(s))
+  )
+    return undefined;
+  const parts = piecesOf(name.trim());
+  const fixed = parts.map((p) => (p.kind === 'text' ? p.text : '')).join(' ');
+  if (/^[/~]|\\|\.\./.test(fixed) || !/\.(ya?ml|json)$/.test(fixed)) return undefined;
+  const could = new RegExp(
+    `^${parts
+      .map((p) => (p.kind === 'text' ? p.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : '[^/]*'))
+      .join('')}$`,
+  );
+  const found = all.filter((f) =>
+    folders.some((d) => {
+      const at = posix.normalize(d).replace(/\/$/, '');
+      return at === '.'
+        ? could.test(f)
+        : f.startsWith(`${at}/`) && could.test(f.slice(at.length + 1));
+    }),
+  );
+  return found.length ? found : undefined;
+}
+
+/** The turns of a loop over a written list, by its variable. */
+export function writtenLoop(task: Record<string, unknown>): Own {
+  const list = task.loop ?? task.with_items ?? task.with_list;
+  const given = (task.loop_control as { loop_var?: unknown } | undefined)?.loop_var ?? 'item';
+  return Array.isArray(list) &&
+    list.length &&
+    typeof given === 'string' &&
+    list.every((v) => (typeof v === 'string' && !TEMPLATED.test(v)) || Number.isInteger(v))
+    ? { [given]: list.map(String) }
+    : {};
+}
+
 const short = (v: string) => (v.length > 60 ? `${v.slice(0, 57)}...` : v);
+const listed = (names: readonly string[]) =>
+  names.slice(0, 4).map(short).join(', ') +
+  (names.length > 4 ? ` and ${names.length - 4} more` : '');
 
 /**
  * Reads a playbook and everything it pulls in that the repository has: imported playbooks, roles
@@ -175,18 +300,76 @@ export async function readPlaybook(
   path: string,
   /** The files of the commit, for an operation held to a device scope. */
   listed?: () => Promise<readonly string[]>,
+  /** The inventory's values, for the files it names by them. */
+  fixed?: () => Promise<Fixed | undefined>,
+  /** The same files, whatever holds the operation: to find those a fact can name. */
+  tree?: () => Promise<readonly string[]>,
 ): Promise<PlaybookReading> {
   const out: PlaybookReading = {
     plays: [],
     controller: [],
     refused: [],
-    ...(listed ? { sets: new Set<string>() } : {}),
+    prompts: [],
+    dirs: new Set(),
+    named: [],
+    ...(listed
+      ? {
+          sets: new Map(),
+          ways: [],
+          stats: new Set<string>(),
+          groupBys: [],
+          loopTexts: new Map(),
+          results: new Map(),
+          modules: [],
+        }
+      : {}),
   };
-  await codeReader(read, path, out, undefined, listed).playbook(
-    posix.normalize(path),
-    `The playbook ${path}`,
-  );
+  const files = codeReader(read, path, out, undefined, listed, fixed, tree);
+  await files.playbook(posix.normalize(path), `The playbook ${path}`);
+  files.end();
   return out;
+}
+
+/** Whether something else in the file may stand for a part of this one. */
+function anchored(n: unknown): boolean {
+  if (isMap(n)) return !!n.anchor || n.items.some((p) => anchored(p.key) || anchored(p.value));
+  if (isSeq(n)) return !!n.anchor || n.items.some(anchored);
+  return isScalar(n) && !!n.anchor;
+}
+
+/**
+ * AFS-573: a file as Ansible reads it: of a key written twice the last one counts (it only warns),
+ * and every merge (`<<`) does, the last one first.
+ */
+function asAnsible(text: string, lineCounter?: LineCounter): Document {
+  const of = parseDocument(text, {
+    ...(lineCounter ? { lineCounter } : {}),
+    uniqueKeys: false,
+  });
+  visit(of, {
+    Map(_, map) {
+      const last = new Map<unknown, Pair>();
+      for (const p of map.items) if (isScalar(p.key)) last.set(p.key.value, p as Pair);
+      const count = map.items.filter((p) => isScalar(p.key)).length;
+      if (last.size === count) return undefined;
+      const merges = map.items.filter((p) => isScalar(p.key) && p.key.value === '<<');
+      const merge = last.get('<<');
+      if (merge && merges.length > 1) {
+        const all = new YAMLSeq();
+        all.items = merges.map((p) => p.value).reverse();
+        merge.value = all;
+      }
+      map.items = map.items.filter((p, i) => {
+        if (!isScalar(p.key) || last.get(p.key.value) === p) return true;
+        if (p.key.value === '<<' || !anchored(p.value)) return false;
+        // Its anchors are read elsewhere: it stays, under a name that nothing reads.
+        p.key = new Scalar(`(written again) ${i}`);
+        return true;
+      });
+      return undefined;
+    },
+  });
+  return of;
 }
 
 /**
@@ -194,15 +377,24 @@ export async function readPlaybook(
  * a delegation is noted for the caller to work out; without, it is refused.
  */
 function codeReader(
-  read: Reader,
+  file: Reader,
   path: string,
   out: PlaybookReading,
   code?: CodeReading,
   /** AFS-463: held to a device scope: what sets a host's address is refused too. */
   files?: () => Promise<readonly string[]>,
+  fixed?: () => Promise<Fixed | undefined>,
+  tree = files,
 ) {
   const seen = new Set<string>();
   let count = 0;
+  /** A file that was not read may hold anything: it is refused, never taken as not there. */
+  const read = async (path: string): Promise<string | undefined> => {
+    const got = await file(path);
+    if (typeof got !== 'object') return got;
+    if (!out.refused.includes(got.unread)) out.refused.push(got.unread);
+    return undefined;
+  };
   /** The document being read, for its anchors. */
   let doc: Document | undefined;
   /** Reads `n`'s document with `doc` set to it: a file it pulls in has its own. */
@@ -260,7 +452,7 @@ function codeReader(
       return undefined;
     }
     const lines = new LineCounter();
-    const of = parseDocument(text, { lineCounter: lines });
+    const of = asAnsible(text, lines);
     if (of.errors.length) {
       out.refused.push(`${file} is not YAML that can be read`);
       return undefined;
@@ -323,8 +515,61 @@ function codeReader(
     return undefined;
   };
   /** A file path an import or include names, or undefined (said) when it cannot be known now. */
+  const fileGiven = (n: Node | undefined) =>
+    (isMap(n) ? text(n.get('file', true)) : text(n))?.replace(/^file=/, '');
+  /** AFS-573: the files a template names, where the inventory or the code fixes its values. */
+  const filesOf = async (given: string, where: string, what: string, turns: Own = {}) => {
+    const known = await fixed?.();
+    const { sets, groupBys } = code ?? out;
+    const own: Own = {
+      ...turns,
+      playbook_dir: from.play,
+      ...(from.role ? { role_path: from.role } : {}),
+    };
+    const values =
+      known &&
+      filesNamed(
+        given,
+        { ...known, ...(sets ? { sets } : {}), moves: known.moves || !!groupBys?.length },
+        own,
+      );
+    if (values)
+      (code ?? out).named?.push({
+        text: given,
+        values,
+        own,
+        why: `${where}: ${what} names its file`,
+      });
+    return values;
+  };
+  /** AFS-573: every file of tasks that a name made of the facts of a device can be. */
+  const byFacts = async (given: string, folders: string[], file: string, where: string) => {
+    const { play, role } = from;
+    const name = given
+      .replace(/^\{\{\s*playbook_dir\s*\}\}\//, () => (play === '.' ? '' : `${play}/`))
+      .replace(/^\{\{\s*role_path\s*\}\}\//, (all) => (role ? `${role}/` : all));
+    const found = tree && filesByFacts(name, await tree(), folders);
+    if (!found) return undefined;
+    const values: string[] = [];
+    for (const f of found) {
+      if (f === file) continue;
+      const { contents } = asAnsible((await read(f)) ?? '');
+      // Beside them lie playbooks and variables: named here, those only fail.
+      const other = (i: unknown) => isMap(i) && (i.has('hosts') || i.has('import_playbook'));
+      if (!isMap(contents) && !(isSeq(contents) && contents.items.some(other))) values.push(f);
+    }
+    if (!values.length) return undefined;
+    (code ?? out).named?.push({
+      text: name,
+      values,
+      own: {},
+      facts: true,
+      why: `${where}: include_tasks names its file`,
+    });
+    return values;
+  };
   const fileOf = (n: Node | undefined, where: string, what: string): string | undefined => {
-    const value = (isMap(n) ? text(n.get('file', true)) : text(n))?.replace(/^file=/, '');
+    const value = fileGiven(n);
     if (value === undefined || TEMPLATED.test(value)) {
       out.refused.push(`${where}: ${what} names its file only when it runs`);
       return undefined;
@@ -339,6 +584,7 @@ function codeReader(
     const inText = (s: Node) => {
       const found = addressIn(text(s) ?? '');
       if (found) sets(s, found);
+      way('', s, at(s));
     };
     // What an alias stands for is in the same file, and read there.
     if (isSeq(n)) for (const i of n.items) addresses(i, at);
@@ -347,25 +593,54 @@ function codeReader(
       for (const p of n.items) {
         const name = text(p.key) ?? '';
         const value = text(p.value) ?? '';
-        note(name);
+        // A register names its variable there; a `vars_prompt` and a loop too, below.
+        note(name, p.value as Node | null);
+        way(name, p.value as Node | null, at(p.key as Node));
         if (name === 'vars_prompt' && isSeq(p.value))
           for (const i of p.value.items) {
             const asked = isMap(i) ? (text(i.get('name', true)) ?? '') : '';
             note(asked);
-            if (ADDRESS.test(asked)) sets(i as Node, asked);
+            if (ADDRESS.test(asked) || WAY.test(asked)) sets(i as Node, asked);
           }
         if (ADDRESS.test(name)) sets(p.key as Node, name);
         else if (isScalar(p.key)) inText(p.key as Node);
         if (NAMES_VARIABLE.has(name)) {
           note(value);
-          if (ADDRESS.test(value)) sets(p.key as Node, value);
+          if (ADDRESS.test(value) || WAY.test(value)) sets(p.key as Node, value);
         }
         addresses(p.value, at);
       }
   };
   /** A name the code may give a value to: an address of the inventory may be built from it. */
-  const note = (name: string) => {
-    if (name) (code ?? out).sets?.add(name);
+  const note = (name: string, value?: Node | null) =>
+    assign((code ?? out).sets, name, value === undefined ? undefined : plain(value));
+  /** A value as data; undefined: an alias of something this does not have. */
+  const plain = (value: Node | null): unknown => {
+    const node = isAlias(value) ? doc && value.resolve(doc) : (value ?? new Scalar(''));
+    return node ? (node.toJSON() ?? '') : undefined;
+  };
+  /** The way to a device, set by a template: whether a value of the run turns it is asked later. */
+  const way = (name: string, value: Node | null, at: string, whole = false) => {
+    const given = plain(value);
+    if (given === undefined) {
+      if (WAY.test(name)) out.refused.push(`${at}: it sets ${name} by an alias that is not read`);
+      return;
+    }
+    // A map or a list is gone through by itself.
+    if (!name && typeof given === 'object') return;
+    const found = wayIn(name, given, whole);
+    if (found) (code ?? out).ways?.push({ name: found, value: textOf(given), at });
+  };
+  /** The keywords of a play, a block or a task that choose the way for all in it. */
+  const keywordWays = (item: YAMLMap, at: string) => {
+    if (!files) return;
+    for (const k of ['connection', 'port']) {
+      const value = item.get(k, true) as Node | undefined;
+      if (value) way(`ansible_${k}`, value, at);
+      // One of its own kind, which a file may be named by.
+      const kind = k === 'connection' ? text(value) : undefined;
+      if (kind !== undefined && !CONNECTIONS.includes(kind)) note('ansible_connection', value);
+    }
   };
   const varFile = async (file: string, why: string) => {
     if (seen.has(file)) return;
@@ -380,11 +655,12 @@ function codeReader(
   const looseFile = async (file: string, why: string) => {
     if (seen.has(file) || seen.has(`loose ${file}`)) return;
     seen.add(`loose ${file}`);
-    const of = parseDocument((await read(file)) ?? '');
+    const of = asAnsible((await read(file)) ?? '');
     if (isMap(of.contents))
       for (const p of of.contents.items) {
         const name = text(p.key) ?? '';
-        note(name);
+        note(name, p.value as Node | null);
+        way(name, p.value as Node | null, file);
         if (ADDRESS.test(name))
           out.refused.push(`${why}: ${file} sets ${name}, so it may connect to another device`);
       }
@@ -397,16 +673,117 @@ function codeReader(
       if (f === own || /^(\.(ya?ml|json)$|\/)/.test(f.startsWith(own) ? f.slice(own.length) : ''))
         await varFile(f, why);
   };
+  /** The facts of `set_fact` the code does not keep, and whether a `module_defaults` keeps all. */
+  const loose: [string, unknown][] = [];
+  let keepsAll = false;
+  /** AFS-573: a fact that is kept is read as `ansible_facts.<name>` too. */
+  const facts = (fact: Node, args: Node | undefined, defaults: boolean) => {
+    const given = [plain(fact), args && plain(args)];
+    const kept = given.some(keepsFacts);
+    if (kept && defaults) keepsAll = true;
+    for (const own of given)
+      for (const [name, value] of typeof own === 'string'
+        ? [...own.matchAll(/(\w+)=/g)].map((m) => [m[1] ?? '', undefined] as const)
+        : Object.entries(own ?? {})) {
+        if (name === 'cacheable') continue;
+        if (kept) assign((code ?? out).sets, factName(name), value);
+        else loose.push([name, value]);
+      }
+  };
+  /** The environment and the defaults of a play, a block or a role: for any task under them. */
+  const around: string[] = [];
+  const surround = (item: YAMLMap) => {
+    const given = data(item);
+    if (files) around.push(...textsIn([given.environment, given.module_defaults]));
+  };
+  /** A task as data, with what its aliases stand for; one that cannot be known may be anything. */
+  const data = (item: YAMLMap): Record<string, unknown> => {
+    try {
+      if (doc) return item.toJS(doc) ?? {};
+    } catch {}
+    return { unread: '{{ vars }}' };
+  };
+  /** What the result of a task is made of, for the tasks that read it. */
+  const answers = (item: YAMLMap) => {
+    if (!files) return;
+    const { results, modules } = code ?? out;
+    const kept = text(item.get('register', true));
+    const task = data(item);
+    const texts = resultTexts(task);
+    const own = modulesOf(task);
+    for (const module of own.length ? own : ['']) modules?.push({ module, texts });
+    const named = namedVariables(task);
+    for (const given of texts)
+      for (const name of [...FAILED, ...(kept ? [kept] : []), ...named])
+        assign(results, name, given);
+  };
+  const end = () => {
+    const { results, modules } = code ?? out;
+    for (const name of results?.keys() ?? [])
+      for (const given of around) assign(results, name, given);
+    for (const task of modules ?? []) task.texts.push(...around);
+    if (keepsAll)
+      for (const [name, value] of loose) assign((code ?? out).sets, factName(name), value);
+  };
+  /**
+   * AFS-573: `module_defaults` of a play, a block, a task or a role: each is what a task under it is
+   * given, so it is read as one.
+   */
+  const defaults = async (item: YAMLMap, file: string, where: string) => {
+    const given = files && (item.get('module_defaults', true) as Node | undefined);
+    if (!given) return;
+    const all = defaultsOf(plain(given));
+    if (!all) {
+      out.refused.push(`${where}: module_defaults are known only when it runs`);
+      return;
+    }
+    for (const [module, args] of all) {
+      const node = new Document(args).contents as Node | null;
+      if (!node) continue;
+      const task = new YAMLMap();
+      task.items.push(new Pair(new Scalar(module), node));
+      // Without a file it is no more than how the others are read.
+      const named = isMap(node)
+        ? ['file', 'dir', '_raw_params'].some((k) => node.has(k))
+        : module === 'include_vars';
+      if (module !== 'include_vars' || named) await effects(task, file, where, true);
+      // AFS-573: the name alone goes to every one under it.
+      else note((isMap(node) && text(node.get('name', true))) || '');
+    }
+  };
   /** AFS-463: what a task of a step's own code changes for the tasks after it. */
   const changes = async (item: YAMLMap, file: string, where: string, at: (n: Node) => string) => {
     if (!files) return;
     addresses(item, at);
+    keywordWays(item, where);
+    named(item, where);
+    await effects(item, file, where);
+    await defaults(item, file, where);
+    // A loop's variable has a value per turn.
+    if (!code) for (const name of loopsOf(item)) note(name);
+  };
+  /** AFS-573: the variables a parameter of its module names, with what they are made of. */
+  const named = (item: YAMLMap, where: string) => {
+    for (const name of namedVariables(data(item)))
+      if (TEMPLATED.test(name))
+        out.refused.push(`${where}: a task names the variable it sets only when it runs`);
+      else if (ADDRESS.test(name) || WAY.test(name))
+        out.refused.push(`${where}: it sets ${name}, so it may connect to another device`);
+      else note(name);
+  };
+  /** What its module does to the tasks after it. `given`: by a `module_defaults`. */
+  const effects = async (item: YAMLMap, file: string, where: string, given = false) => {
     const fact = key(item, 'set_fact');
+    if (fact) facts(fact, item.get('args', true) as Node | undefined, given);
     const line = text(fact) ?? '';
     for (const [, name] of line.matchAll(/(\w+)=/g)) note(name ?? '');
     const oneLine = addressIn(line, true);
+    if (line && fact) way('', fact, where, true);
     if (oneLine)
       out.refused.push(`${where}: it sets ${oneLine}, so it may connect to another device`);
+    const stats = key(item, 'set_stats');
+    const data = isMap(stats) ? stats.get('data', true) : undefined;
+    if (isMap(data)) for (const p of data.items) (code ?? out).stats?.add(text(p.key) ?? '');
     const args = text(item.get('args', true)) ?? '';
     if (
       (fact !== undefined && (TEMPLATED.test(args) || /^\s*\{[{%]/.test(line))) ||
@@ -416,14 +793,75 @@ function codeReader(
     const module = text(item.get('action', true)) ?? text(item.get('local_action', true)) ?? '';
     if (/^\s*\S*\{[{%]/.test(module) && !ofFacts(module, new Set()))
       out.refused.push(`${where}: it names its module only when it runs`);
+    const grouped = key(item, 'group_by');
+    if (grouped !== undefined) {
+      const more = item.get('args', true) as Node | undefined;
+      const names = [grouped, ...(more ? [more] : [])].flatMap((n) => groupNames(plain(n)));
+      // `args: "{{ given }}"`: any group.
+      if (TEMPLATED.test(args)) names.push(args);
+      if (given && !isMap(grouped)) names.push(text(grouped) ?? '');
+      (code ?? out).groupBys?.push({ names, at: where });
+    }
+    for (const p of item.items)
+      if (/^(loop|with_\w+)$/.test(text(p.key) ?? ''))
+        for (const name of loopsOf(item))
+          assign((code ?? out).loopTexts, name, plain(p.value as Node | null));
     const vars = key(item, 'include_vars');
     if (vars !== undefined) await included(item, vars, file, where);
+  };
+
+  /** The variables the loop of a task sets. */
+  const loopsOf = (item: YAMLMap): string[] => {
+    const control = item.get('loop_control', true);
+    return loopVars({
+      ...Object.fromEntries(item.items.map((p) => [text(p.key) ?? '', true])),
+      loop_control: isMap(control)
+        ? {
+            loop_var: text(control.get('loop_var', true)),
+            index_var: text(control.get('index_var', true)),
+          }
+        : undefined,
+    });
   };
 
   const isVars = (f: string) => /\.(ya?ml|json)$/.test(f);
   /** AFS-463: the variable files an include_vars may read, each read here for an address. */
   const included = async (item: YAMLMap, vars: Node, file: string, where: string) => {
     if (!files) return;
+    const oneLine = text(vars);
+    const more = item.get('args', true);
+    const under = [vars, more, words(oneLine ?? '')]
+      .map((n) => (isMap(n) ? n.get('name', true) : undefined))
+      .find((n) => n !== undefined) as Node | undefined;
+    const took = await includedFiles(item, vars, file, where, files);
+    // AFS-573: `name:` puts them into one variable, which is set as they are.
+    if (under === undefined) return;
+    const name = text(under) ?? '{{ name }}';
+    if (TEMPLATED.test(name))
+      out.refused.push(`${where}: include_vars names its variable only when it runs`);
+    else if (ADDRESS.test(name) || WAY.test(name))
+      out.refused.push(`${where}: it sets ${name}, so it may connect to another device`);
+    else if (!took.length) note(name);
+    for (const f of took) assign((code ?? out).sets, name, await mapOf(f));
+  };
+  /** A file of variables as data; undefined: it cannot be read. */
+  const mapOf = async (path: string): Promise<unknown> => {
+    try {
+      const text = await read(path);
+      return text === undefined ? undefined : (asAnsible(text).toJS() ?? {});
+    } catch {
+      return undefined;
+    }
+  };
+  /** Reads them, and says which. */
+  const includedFiles = async (
+    item: YAMLMap,
+    vars: Node,
+    file: string,
+    where: string,
+    files: () => Promise<readonly string[]>,
+  ) => {
+    const took: string[] = [];
     const oneLine = isMap(vars) ? undefined : text(vars);
     const args = oneLine !== undefined && /^\w+=/.test(oneLine) ? words(oneLine) : vars;
     const dir = isMap(args) ? text(args.get('dir', true)) : undefined;
@@ -442,20 +880,29 @@ function codeReader(
     const take = async (test: (path: string) => boolean) => {
       const found = all.filter(test);
       for (const f of found) await varFile(f, where);
+      took.push(...found);
       return found.length;
     };
     const at = (d: string, name: string) => posix.normalize(posix.join(d, name));
-    if (named && !TEMPLATED.test(named) && !named.startsWith('/')) {
+    const names =
+      named && TEMPLATED.test(named)
+        ? await filesOf(named, where, 'include_vars', writtenLoop(data(item)))
+        : named && !named.startsWith('/')
+          ? [named]
+          : undefined;
+    if (names) {
       const found =
         dir === undefined
-          ? await take((f) => folders.some((d) => at(d, named) === f))
+          ? await take((f) => folders.some((d) => names.some((n) => at(d, n) === f)))
           : await take(
               (f) =>
                 isVars(f) &&
-                folders.some((d) => f.startsWith(`${at(d, named).replace(/\/$/, '')}/`)),
+                folders.some((d) =>
+                  names.some((n) => f.startsWith(`${at(d, n).replace(/\/$/, '')}/`)),
+                ),
             );
       if (!found) out.refused.push(`${where}: include_vars reads a file that is not known`);
-      return;
+      return took;
     }
     // Named by the host's facts: every file of the role it could be. Its texts name no other folder.
     const own = new Set<string>();
@@ -476,17 +923,20 @@ function codeReader(
     }
     const varsFolder = (s: string) =>
       s.replace(/^\{\{\s*role_path\s*\}\}\//, '').replace(/^(\.\.?\/)?vars(\/|$)/, '');
-    const quoted = texts.flatMap((s) =>
-      [...s.matchAll(/'([^']*)'|"([^"]*)"/g)].map((m) => m[1] ?? m[2] ?? ''),
+    const quoted = texts.flatMap((s) => codes(s).flatMap(({ code }) => quotedIn(code)));
+    const rests = [...texts, ...quoted].map((s) =>
+      piecesOf(varsFolder(s))
+        .map((p) => (p.kind === 'text' ? p.text : '*'))
+        .join(''),
     );
-    const rests = [...texts, ...quoted].map((s) => varsFolder(s).replace(/\{\{.*?\}\}/gs, '*'));
     if (
       dir !== undefined ||
-      rests.some((s) => /\/|\.\./.test(s)) ||
+      // An escape in a text may stand for a slash.
+      rests.some((s) => /[/\\]|\.\./.test(s)) ||
       !texts.every((s) => ofFacts(s, own))
     ) {
       out.refused.push(`${where}: include_vars names its file only when it runs`);
-      return;
+      return took;
     }
     if (role)
       await take(
@@ -507,7 +957,12 @@ function codeReader(
       posix.dirname(f) === posix.normalize(d) &&
       (!could.length || could.some((c) => c.test(posix.basename(f))));
     await take((f) => [play, '.'].some((d) => couldBe(f, `${d}/vars`)));
-    for (const f of all) if ([play, '.'].some((d) => couldBe(f, d))) await looseFile(f, where);
+    for (const f of all)
+      if ([play, '.'].some((d) => couldBe(f, d))) {
+        await looseFile(f, where);
+        took.push(f);
+      }
+    return took;
   };
   /** Where a task, a block or an `apply` is delegated to. */
   const delegation = (item: YAMLMap, where: string) => {
@@ -571,7 +1026,10 @@ function codeReader(
                 (isMap(d) ? (text(d.get('role', true)) ?? text(d.get('name', true))) : undefined);
               if (isMap(d)) {
                 if (files) addresses(d, m.at);
+                keywordWays(d, at);
                 delegation(d, at);
+                await defaults(d, f, at);
+                surround(d);
               }
               if (n) await role(n, at);
             }
@@ -596,26 +1054,19 @@ function codeReader(
       }
       delegation(item, where);
       await changes(item, file, where, at);
+      if (item.has('block')) surround(item);
+      else answers(item);
       for (const name of ['include_tasks', 'include_role', 'args']) {
         const n = key(item, name);
         const apply = isMap(n) ? n.get('apply', true) : undefined;
-        if (isMap(apply)) delegation(merged(apply), where);
-        else if (apply !== undefined) out.refused.push(`${where}: apply that cannot be read`);
+        if (isMap(apply)) {
+          delegation(merged(apply), where);
+          keywordWays(merged(apply), where);
+          await defaults(merged(apply), file, where);
+          surround(merged(apply));
+        } else if (apply !== undefined) out.refused.push(`${where}: apply that cannot be read`);
       }
-      if (code) {
-        const control = item.get('loop_control', true);
-        const keywords = Object.fromEntries(item.items.map((p) => [text(p.key) ?? '', true]));
-        const set = {
-          ...keywords,
-          loop_control: isMap(control)
-            ? {
-                loop_var: text(control.get('loop_var', true)),
-                index_var: text(control.get('index_var', true)),
-              }
-            : undefined,
-        };
-        for (const name of loopVars(set)) code.loops.add(name);
-      }
+      if (code) for (const name of loopsOf(item)) code.loops.add(name);
       if (key(item, 'local_action')) out.controller.push(`${where}: a local_action`);
       if (key(item, 'add_host')) out.refused.push(`${where}: add_host adds hosts while it runs`);
       const meta = text(key(item, 'meta'))
@@ -626,20 +1077,28 @@ function codeReader(
       for (const name of ['include_tasks', 'import_tasks', 'include']) {
         const n = key(item, name);
         if (n === undefined) continue;
-        const f = fileOf(n, where, name);
-        if (!f) continue;
+        const given = fileGiven(n) ?? '';
+        // An import is read before any device is known: it has no values of the inventory.
         const near = posix.dirname(file);
         const { role: own, play } = from;
-        const found = await present(
-          [
-            near,
-            ...from.dirs,
-            ...(own ? [`${own}/tasks`, own] : []),
-            play,
-            `${play}/tasks`,
-            '.',
-          ].map((d) => posix.join(d, f)),
-        );
+        const folders = [
+          near,
+          ...from.dirs,
+          ...(own ? [`${own}/tasks`, own] : []),
+          play,
+          `${play}/tasks`,
+          '.',
+        ];
+        const chosen = name === 'include_tasks' && TEMPLATED.test(given);
+        const names = chosen
+          ? await filesOf(given, where, name, writtenLoop(data(item)))
+          : undefined;
+        const could = chosen && !names ? await byFacts(given, folders, file, where) : undefined;
+        const f = names || could ? given : fileOf(n, where, name);
+        if (!f) continue;
+        const found =
+          could ??
+          (await present(folders.flatMap((d) => (names ?? [f]).map((n) => posix.join(d, n)))));
         if (!found.length) await taskFile(posix.join(near, f), where);
         for (const one of found)
           await inside({ ...from, dirs: [near, ...from.dirs] }, () => taskFile(one, where));
@@ -652,7 +1111,13 @@ function codeReader(
         const own = roleFiles((k) => n.toJSON()?.[k]);
         if (r === undefined) out.refused.push(`${where}: ${name} names no role`);
         else if (!own) out.refused.push(`${where}: ${name} names its tasks only when it runs`);
-        else await role(r, where, own);
+        else {
+          const names =
+            name === 'include_role' && TEMPLATED.test(r)
+              ? await filesOf(r, where, name, writtenLoop(data(item)))
+              : undefined;
+          for (const one of names ?? [r]) await role(one, where, own);
+        }
       }
     }
   };
@@ -676,6 +1141,7 @@ function codeReader(
       return;
     }
     const { root } = f;
+    out.dirs?.add(posix.dirname(file));
     await within(f.of, () =>
       inside({ play: posix.dirname(file), dirs: [] }, () => plays(root.items, file, f.at)),
     );
@@ -687,6 +1153,9 @@ function codeReader(
       const where = at(given as Node);
       const item = merged(given);
       if (files) addresses(item, at);
+      keywordWays(item, where);
+      await defaults(item, file, where);
+      surround(item);
       const imported = key(item, 'import_playbook');
       if (imported !== undefined) {
         const p = fileOf(imported, where, 'import_playbook');
@@ -698,6 +1167,13 @@ function codeReader(
         ? hostsNode.items.map((h) => text(h) ?? '').join(',')
         : (text(hostsNode) ?? '');
       out.plays.push({ hosts, at: where });
+      const asks = item.get('vars_prompt', true);
+      for (const given of isSeq(asks) ? asks.items : [asks]) {
+        const ask = isAlias(given) && doc ? given.resolve(doc) : given;
+        const name = isMap(ask) ? text(ask.get('name', true)) : undefined;
+        if (isMap(ask) && name !== undefined && (ask.get('default') ?? null) === null)
+          out.prompts?.push({ name, at: at(ask as Node) });
+      }
       const names = hosts.split(/[,:]/).map((h) => h.trim());
       if (names.length && names.every((h) => CONTROLLER.has(h)))
         out.controller.push(`${where}: a play on ${hosts.trim()}`);
@@ -706,11 +1182,15 @@ function codeReader(
         const named = isSeq(vars) ? vars.items : vars === undefined ? [] : [vars];
         for (const v of named) {
           const n = text(v);
-          if (n === undefined || TEMPLATED.test(n))
+          const names =
+            n !== undefined && TEMPLATED.test(n) ? await filesOf(n, where, 'vars_files') : [n];
+          if (n === undefined || !names)
             out.refused.push(`${where}: vars_files names its file only when it runs`);
           else {
             const near = posix.dirname(file);
-            const found = await present([posix.join(near, 'vars', n), posix.join(near, n), n]);
+            const found = await present(
+              names.flatMap((v = '') => [posix.join(near, 'vars', v), posix.join(near, v), v]),
+            );
             for (const f of found.length ? found : [posix.join(near, n)]) await varFile(f, where);
           }
         }
@@ -723,13 +1203,18 @@ function codeReader(
           const n =
             text(r) ??
             (isMap(r) ? (text(r.get('role', true)) ?? text(r.get('name', true))) : undefined);
-          if (isMap(r)) delegation(r, at(r as Node));
+          if (isMap(r)) {
+            delegation(r, at(r as Node));
+            keywordWays(r, at(r as Node));
+            await defaults(r, file, at(r as Node));
+            surround(r);
+          }
           if (n) await role(n, at(r as Node));
         }
     }
   };
 
-  return { playbook, role, taskFile };
+  return { playbook, role, taskFile, end };
 }
 
 /** The variables a task's loop sets, by its keywords. */
@@ -809,9 +1294,9 @@ export function wrappedDevices(input: WrappedInput): WrappedDevices {
       .split(/[,\s]+/)
       .map((n) => n.trim())
       .filter(Boolean);
-  const pickNames = input.pick.flatMap(named);
+  const pickNames = input.pick.flatMap((n) => n.split(',').map((p) => p.trim())).filter(Boolean);
   if (!pickNames.length) return refuse('Pick the devices it runs on');
-  const limitNames = input.limit ? named(input.limit) : undefined;
+  const limitNames = input.limit ? patternWords(input.limit) : undefined;
   // A source that finds its hosts when it runs: only names, which the limit file holds as they are.
   const unknownable = !inv || inv.dynamic || inv.cut;
   let picked: string[];
@@ -863,7 +1348,7 @@ export function wrappedDevices(input: WrappedInput): WrappedDevices {
             .map((d) => `${d.name} (${d.why})`)
             .slice(0, 3)
             .join(', ')}`
-        : 'None of the picked devices can run',
+        : `None of the picked devices can run: ${listed(pickNames)} ${pickNames.length === 1 ? 'has' : 'have'} no hosts in ${input.inventoryName ?? 'the inventory'}`,
       'targets',
     );
 
@@ -891,10 +1376,6 @@ export function wrappedDevices(input: WrappedInput): WrappedDevices {
   }
   return { ok: true, devices, limit, dropped };
 }
-
-/** Whether the confirmed devices are exactly the set the launch works out. */
-export const sameDevices = (a: readonly string[], b: readonly string[]) =>
-  a.length === b.length && new Set(a).size === new Set([...a, ...b]).size;
 
 /** The play names the generated code has: every other play is a wrapped playbook's own. */
 export function generatedPlayNames(files: readonly { text: string }[]): Set<string> {
@@ -956,7 +1437,7 @@ export function servedDevices(
 export const NOTHING_RAN = 'Nothing ran for this device';
 
 /** AFS-509: the words for a device whose tasks a check run all skipped: neither good nor bad. */
-export const NOT_CHECKED = 'not checked: its playbook tasks are skipped in a check run';
+export const NOT_CHECKED = 'not checked: a check run skips its tasks';
 
 /**
  * A run's summary with the devices nothing ran for failed at the playbook step: off every port

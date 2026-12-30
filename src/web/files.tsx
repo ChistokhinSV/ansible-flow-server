@@ -1,6 +1,7 @@
 // AFS-78: a project's files. The tree of a branch, a file to read (and to edit, for text), and the
 // changes made here, kept as a change set until Save makes one commit of them on the branch. The
 // change set lives in this browser until then (a reload keeps it); the server checks it all again.
+
 import {
   type ChangeEvent,
   useEffect,
@@ -12,7 +13,16 @@ import {
 } from 'react';
 import { changeWords, defaultMessage, whereAfter } from '../server/projects/changeWords';
 import { atLeast, ProjectYourAccess, useProjectAccess } from './access';
-import { ApiError, api, type FileChange, type FileEntry, type Project, type User } from './api';
+import { stillOnWords, unusedWords } from './afterSave';
+import {
+  ApiError,
+  answerLost,
+  api,
+  type FileChange,
+  type FileEntry,
+  type Project,
+  type User,
+} from './api';
 import { ArchiveRefused, archiveNames } from './archiveNames';
 import type { Editor } from './codeEditor';
 import { ask } from './confirm';
@@ -29,8 +39,10 @@ import { FirstCheckButton, useFirstCheckOffer } from './firstCheck';
 import { MissingProject } from './help';
 import { MakeOperationButton } from './makeOperation';
 import { ProjectStatus } from './pages';
+import { personFetch } from './person';
 import { ROLE_FOLDER, roleEditAddress } from './roleEdit';
 import { Link, navigate, useSearch, useUnsaved } from './router';
+import { useSaveKey } from './saveKey';
 import { kindOf, type ThemeChoice } from './theme';
 import {
   AdminNames,
@@ -71,7 +83,7 @@ interface ReadFile {
 }
 
 async function readFile(project: string, commit: string, path: string): Promise<ReadFile> {
-  const reply = await fetch(
+  const reply = await personFetch(
     `/api/v2/projects/${encodeURIComponent(project)}/files/content?commit=${commit}&path=${encodeURIComponent(path)}`,
     { credentials: 'same-origin' },
   );
@@ -704,7 +716,7 @@ export function FilesPage({
       </>
     ) : (
       // AFS-143, AFS-152: what was looked for, with a way back to a page the person can open.
-      <MissingProject workspace={workspace} project={key} error={found.error} />
+      <MissingProject workspace={workspace} project={key} state={found} />
     );
   // AFS-206: grants on some flows only reach those flows and their runs, not the files.
   if (!me.admin && access?.flowOnly)
@@ -1149,7 +1161,9 @@ function BranchFiles({
               `Saved ${n} change${n === 1 ? '' : 's'} as ${done.commit.slice(0, 12)} on ${done.branch}.`,
               ...followed,
               ...off,
-            ].join(' '),
+            ].join(' ') +
+            stillOnWords(done.stillOn) +
+            unusedWords(done.unusedValues),
       });
       listing.reload();
       reread();
@@ -1166,8 +1180,13 @@ function BranchFiles({
         // AFS-232: and the header's commit and "looked at", as the server read them again.
         reread();
       }
+      // AFS-575: the branch may have the changes: it is read again, and that is said.
+      const lost = answerLost(e);
+      if (lost) listing.reload();
       setSaid({
-        error: messageOf(e),
+        error: lost
+          ? `The server did not answer: it is not known whether the changes were saved to ${branch}. Look at the files above and in History before you save again.`
+          : messageOf(e),
         ...(e instanceof ApiError && e.details.files ? { files: e.details.files } : {}),
         ...(e instanceof ApiError && e.code === 'replaces' ? { replaces: true } : {}),
       });
@@ -1176,6 +1195,18 @@ function BranchFiles({
       setBusy(false);
     }
   };
+
+  // AFS-575: Ctrl+S saves the change set, as the guide says; in a form of this page (a new name) it
+  // is that form's.
+  useSaveKey(
+    canEdit && set.changes.length > 0 && !busy && clashes.length === 0
+      ? () => {
+          const form = document.activeElement?.closest('form');
+          if (form) form.requestSubmit();
+          else void save();
+        }
+      : undefined,
+  );
 
   const editable =
     canEdit &&
@@ -1261,6 +1292,7 @@ function BranchFiles({
         </label>
         {canEdit && (
           <>
+            <p className="muted small">In {here ? <code>{here}/</code> : <code>/</code>}</p>
             <button type="button" onClick={() => setAsking('new')}>
               New file
             </button>{' '}
@@ -1289,7 +1321,6 @@ function BranchFiles({
               onChange={onArchive}
               aria-label="Archive to unpack"
             />
-            <p className="muted small">In {here ? <code>{here}/</code> : <code>/</code>}</p>
             {asking === 'folder' && (
               <PathForm
                 label="New folder"
@@ -1347,7 +1378,10 @@ function BranchFiles({
           />
         </section>
 
-        <section className="panel files-view" aria-labelledby="file">
+        <section
+          className="panel files-view"
+          {...(file || folder ? { 'aria-labelledby': 'file' } : { 'aria-label': 'File' })}
+        >
           {!selected && (
             <p className="empty">
               Pick a file to read it{canEdit ? ' or change it' : ''}.

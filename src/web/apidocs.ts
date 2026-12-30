@@ -21,8 +21,10 @@ import {
   tryFetch,
 } from './apidocsTry';
 import { ask } from './confirm';
+import { PERSON_HEADER, personOfFrame, personShown } from './person';
 
 quietConsole(console);
+personOfFrame();
 // AFS-258: Scalar's request time leaves out the time the question before a send was open.
 const clock = holdableClock(performance);
 const asked = new URLSearchParams(window.location.search).get('theme');
@@ -60,6 +62,7 @@ const config = () =>
       ask: (question) => ask(question, { yes: 'Send', danger: true }),
       origin: window.location.origin,
       hold: () => clock.hold(),
+      person: () => ({ header: PERSON_HEADER, id: personShown() }),
     }),
   }) as const;
 

@@ -12,6 +12,7 @@ import { changeWords } from './draftWords';
 import { guide } from './guide';
 import { LiveStream } from './liveStream';
 import { followPageColours, pageColours } from './palette';
+import { personFetch } from './person';
 import { isRefusal, refusalOf } from './refused';
 import { isSaveKey } from './saveKey';
 import { typingInField } from './typing';
@@ -171,7 +172,7 @@ const nextTask = () =>
   });
 
 const json = (method: string, url: string, body?: unknown) =>
-  fetch(url, {
+  personFetch(url, {
     method,
     credentials: 'same-origin',
     headers: body === undefined ? {} : { 'content-type': 'application/json' },
@@ -217,6 +218,8 @@ export function editDraft(options: {
   let titles = new Map<string, string>();
   /** AFS-149: the designer's commands on their way to the server. */
   const sending = new Set<Promise<unknown>>();
+  /** They arrive in the order they were made: a field renamed, then changed under its new name. */
+  let lastCommand: Promise<unknown> = Promise.resolve();
   /**
    * AFD-505: the fields that hold text the draft does not, as the designer tells them; undefined:
    * it never did (an older one), and only the field in use is known.
@@ -627,7 +630,9 @@ export function editDraft(options: {
           }
           case 'command': {
             const reqId = message.reqId;
-            const going = json('POST', `${base}/commands`, { command: message.command });
+            const post = () => json('POST', `${base}/commands`, { command: message.command });
+            const going = sending.size ? lastCommand.then(post, post) : post();
+            lastCommand = going;
             sending.add(going);
             void going.finally(() => sending.delete(going)).catch(() => undefined);
             void going.then(

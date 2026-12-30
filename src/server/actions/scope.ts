@@ -8,7 +8,7 @@ import type { LaunchConfig } from '../launch/configs';
 import { type LaunchForm, type PrepareDeps, type PreparedLaunch, varsFor } from '../launch/prepare';
 import { stepDevicesWords } from '../launch/stepDevices';
 import { inventoryOf } from './form';
-import { hostsOf, type InventoryNames } from './store';
+import { groupHosts, hostsOf, type InventoryNames, limitedHosts } from './store';
 import { type ActionHosts, type PublicationScope, scopeOfText } from './types';
 
 export type { PublicationScope } from './types';
@@ -20,7 +20,8 @@ const GLOB = /[*?]/;
 /** `*` any run of characters, `?` one; everything else as written (readScope takes no other). */
 const globOf = (pattern: string): RegExp =>
   new RegExp(
-    `^${[...pattern].map((c) => (c === '*' ? '.*' : c === '?' ? '.' : c.replace(/[.-]/g, '\\$&'))).join('')}$`,
+    `^${[...pattern].map((c) => (c === '*' ? '.*' : c === '?' ? '.' : c.replace(/[.+()]/g, '\\$&'))).join('')}$`,
+    'u',
   );
 
 /** The inventory hosts a scope allows, and its patterns to match other names against. */
@@ -28,7 +29,8 @@ function allowedOf(scope: PublicationScope, inventory: InventoryNames) {
   const hosts = new Set<string>();
   const globs: RegExp[] = [];
   for (const a of scope.allow)
-    if (inventory.groups[a]) for (const h of hostsOf(a, inventory).hosts) hosts.add(h);
+    if (Object.hasOwn(inventory.groups, a))
+      for (const h of groupHosts(inventory.groups, a) ?? []) hosts.add(h);
     else if (GLOB.test(a)) globs.push(globOf(a));
     else hosts.add(a);
   return (name: string) => hosts.has(name) || globs.some((g) => g.test(name));
@@ -68,6 +70,10 @@ export function scopeProblem(
 ): ScopeRefusal | undefined {
   if (!inventory)
     return refusal('The inventory cannot be read now, so the scope cannot be checked: try again');
+  if (inventory.unread)
+    return refusal(
+      `The scope cannot be checked: the inventory could not be read here (${inventory.unread})`,
+    );
   const allowed = allowedOf(scope, inventory);
   const lists: { field?: string; names: string[] }[] = [];
   const asList = (v: unknown): string[] =>
@@ -82,6 +88,9 @@ export function scopeProblem(
       lists.push({ field: f.name, names: asList(launch.inputs[f.name]) });
   const typed = new Set(launch.typedHosts?.hosts ?? []);
   const devices = new Set<string>();
+  /** The input that names a device, to say where to change it (AFS-572). */
+  const namedBy = new Map<string, string>();
+  const starts = fields.find((f) => f.targets)?.name;
   for (const list of lists) {
     const text = list.names
       .map((n) => n.trim())
@@ -101,7 +110,12 @@ export function scopeProblem(
         `${shown(unclear)} cannot be checked against the scope: name hosts or groups of the inventory`,
         list.field,
       );
-    for (const h of got.hosts) if (!CONTROLLER.has(h)) devices.add(h);
+    const by = fields.some((f) => f.name === list.field) ? list.field : starts;
+    for (const h of got.hosts)
+      if (!CONTROLLER.has(h)) {
+        devices.add(h);
+        if (by && !namedBy.has(h)) namedBy.set(h, by);
+      }
   }
   for (const h of typed) devices.add(h);
   // AFS-463: a step with a target of its own, or one that delegates, reaches devices the pick
@@ -116,16 +130,10 @@ export function scopeProblem(
   if (!launch.devices)
     for (const u of own) if (u.by === 'target') for (const h of u.hosts) devices.add(h);
   if (launch.limit) {
-    const limit = hostsOf(launch.limit, inventory);
-    // A pattern in the limit narrows by rules only Ansible applies: the devices stay as picked.
-    // Nor does a group whose hosts are found only when it runs: it may keep more than is known.
-    const open =
-      (inventory.dynamic || inventory.cut) &&
-      launch.limit.split(',').some((n) => !inventory.hosts.includes(n.trim()));
-    if (!limit.patterns.length && !open) {
-      const keep = new Set([...limit.hosts, ...limit.unknown]);
-      for (const h of [...devices]) if (!keep.has(h) && !typed.has(h)) devices.delete(h);
-    }
+    // A limit that is not known for sure narrows nothing: the devices stay as picked.
+    const limit = limitedHosts(launch.limit, inventory, [...typed]);
+    const keep = limit && new Set(limit);
+    if (keep) for (const h of [...devices]) if (!keep.has(h) && !typed.has(h)) devices.delete(h);
   }
   // A limit never holds a delegation back.
   for (const u of own) if (u.by === 'delegate') for (const h of u.hosts) devices.add(h);
@@ -133,9 +141,10 @@ export function scopeProblem(
   if (!devices.size)
     return refusal('This launch names no devices: pick the devices it runs on', 'targets');
   const outside = [...devices].filter((h) => !allowed(h)).sort();
+  const change = [...new Set(outside.flatMap((h) => namedBy.get(h) ?? []))];
   if (outside.length)
     return refusal(
-      `${shown(outside)} ${outside.length === 1 ? 'is' : 'are'} outside this operation's scope (${scope.allow.join(', ')})`,
+      `${shown(outside)} ${outside.length === 1 ? 'is' : 'are'} outside this operation's scope (${scope.allow.join(', ')})${change.length ? `. Fill in ${change.join(' and ')} with devices of the scope` : ''}`,
       undefined,
       outside,
     );
@@ -195,7 +204,7 @@ export async function scopedHosts(
   if (!inventory) return said;
   const allowed = allowedOf(scope, inventory);
   const whole = (group: string) => {
-    const hosts = hostsOf(group, inventory).hosts.filter((h) => !CONTROLLER.has(h));
+    const hosts = (groupHosts(inventory.groups, group) ?? []).filter((h) => !CONTROLLER.has(h));
     return hosts.length > 0 && hosts.every(allowed);
   };
   const groups = answer.groups.filter(whole);

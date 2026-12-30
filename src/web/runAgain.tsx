@@ -445,7 +445,10 @@ export function RunAgainMenu({
   const sets = offer?.sets;
   const bad = sets?.notOk.length ?? 0;
   // AFS-438: a server that says why each host is offered: hosts are picked by reason.
-  const reasons = offer?.reasons;
+  // AFS-570: who may run only its failed hosts again is not offered what the flow handled.
+  const reasons = offer?.reasons?.filter(
+    (r) => r.code !== 'handled' || offer.may?.again !== false || !offer.may.failed,
+  );
   const ticked = reasons ? reasonHosts(reasons, preselected(reasons)) : [];
   const pick = async (what: 'again' | 'change' | 'only' | 'debug' | 'failed') => {
     // AFS-305: the item goes with the menu: the question gives the focus back to Run again ▾, not
@@ -490,21 +493,24 @@ export function RunAgainMenu({
   };
   const notOkNames = sets ? namedSets(sets) : '';
   // AFS-253: only what the server would let this person do (all of it before the offer says).
-  const may = offer?.may ?? { again: true, change: true, debug: true };
+  const may: NonNullable<RelaunchOffer['may']> = offer?.may ?? {
+    again: true,
+    change: true,
+    debug: true,
+  };
   const showChange = !!change && may.change;
+  // AFS-570: some may run only its failed hosts again: then those are offered also when all failed.
+  const mayFailed = may.again || !!may.failed;
+  const rest = may.again ? (sets?.total ?? Number.POSITIVE_INFINITY) : Number.POSITIVE_INFINITY;
   // AFS-309: when no host went well, Only the N hosts is Run again: not offered twice.
   const showOnly = reasons
-    ? reasons.length > 0 &&
-      may.again &&
-      (bad < (sets?.total ?? Number.POSITIVE_INFINITY) || reasons.some((r) => !r.preselected))
-    : bad > 0 && bad < (sets?.total ?? Number.POSITIVE_INFINITY) && may.again;
+    ? reasons.length > 0 && mayFailed && (bad < rest || reasons.some((r) => !r.preselected))
+    : bad > 0 && bad < rest && mayFailed;
   // AFS-438: the button beside the menu takes only failures; a rollback or a missing approval
   // needs a new decision, made in the dialog.
-  const showFailed = reasons
-    ? ticked.length > 0 && ticked.length < (sets?.total ?? Number.POSITIVE_INFINITY) && may.again
-    : showOnly;
+  const showFailed = reasons ? ticked.length > 0 && ticked.length < rest && mayFailed : showOnly;
   const showDebug = !!sets && debuggable(sets).length > 0 && mayDebug && may.debug;
-  if (!may.again && !showChange && !showDebug)
+  if (!may.again && !showChange && !showDebug && !showOnly && !showFailed)
     return (
       <p className="muted run-again-who" data-run-again-who>
         {may.why ?? 'You may not run it again'}

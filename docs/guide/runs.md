@@ -21,6 +21,10 @@ for you. Who may not make one goes to the full form of a new operation, or sees 
 playbook or a script on the **Files** tab can become an operation too: see
 [Import playbooks](import-playbooks.md#an-operation-of-a-playbook-or-a-script-without-the-canvas).
 
+The flow's canvas draws a run only when the run had the same steps as the flow shown, and the run
+panel names its branch and commit. A run of another version (on a branch, or before a change) is named
+over the canvas, with **Open the run**: its own page shows it on the flow it ran.
+
 **A flow with no operation yet** offers **Check it…** on its page, to people with `rw` on
 the workspace. It asks for the inventory, credentials and image, makes the operation
 "<flow name> (check)" in Check mode and starts a check run. When the flow asks for inputs, its
@@ -29,18 +33,32 @@ launch form opens first. Change the operation later to run for real.
 | Setting             | What it sets                                                                                                                                                                                     |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **Flow**            | Path to `*.flow.yaml` in the project (flows with validation errors cannot launch)                                                                                                                |
-| **Branch / Commit** | Defaults to the newest commit on the project's branch; optionally pin a branch or commit                                                                                                         |
+| **Branch / Commit** | Defaults to the newest commit on the project's branch; optionally pin a branch or commit. An operation [published at one commit](actions.md) runs that one for who may not change its flow       |
 | **Inventory**       | Inventory path in the repository (defaults to what `ansible.cfg` configures)                                                                                                                     |
 | **Hosts from**      | A [workspace inventory](inventory.md#workspace-inventories) in place of the Inventory path (shown when the workspace has one); each run keeps the version it started with                        |
 | **Environment**     | Workspace [execution environment](environments.md) or image (defaults to the server default)                                                                                                     |
 | **Mode**            | **Check** (default) or **Real**                                                                                                                                                                  |
-| **Limit**           | Optional Ansible `--limit` host pattern                                                                                                                                                          |
+| **Limit**           | Optional Ansible `--limit` host pattern; not a file (`@hosts.txt`), which an operation cannot be saved with either                                                                               |
 | **Inputs**          | Default values for the flow's inputs (secret-looking inputs are typed at launch, never saved)                                                                                                    |
 | **Credentials**     | Workspace [credentials](credentials.md) mounted for the run (SSH, login, become, vault, env, registry)                                                                                           |
 | **Notify**          | Users or groups [notified](notifications.md) when a run fails or whenever it ends                                                                                                                |
 | **Targets**         | Where runs go: a main target and up to four fallbacks (see [Where runs go](#where-runs-go))                                                                                                      |
 | **Scenarios**       | **Real runs need passing scenarios**: a real run waits for the flow's [scenarios](scenarios.md) to pass                                                                                          |
 | **Controller**      | **Its playbooks may work on the controller**: a [wrapped playbook](import-playbooks.md#a-wrapped-playbook-runs-on-the-devices-you-pick-and-on-no-other)'s plays and tasks on `localhost` may run |
+
+An input given as an empty text or an empty list reaches the run empty: neither the inventory's value
+of that name nor the start value takes its place. On a form, a field that had a value and was emptied
+is given empty; one that started empty and stayed so is not given, so the inventory's value holds. A
+number or a yes or no has no empty value: emptied, it runs with its start value or the flow's
+default, which the form then shows; with neither, it is not given. A secret given as an empty text
+reaches the run empty, unless a value is stored for it. Over the API, `[]` is the input given empty
+and `null` is an input not given. Spaces before and after a one-line text typed at launch are
+left out, and the form says so; a text of several lines keeps them. **Run again** at the same commit gives just what the run had.
+
+A host list takes names separated by commas, or a JSON list. A device whose name has a blank in it is
+written `["core 01"]` (in **Limit**: `core 01,`, with a comma after it): Ansible would read `core 01`
+alone as the two names `core` and `01`. Typed without either, it runs on the device of that name when
+the inventory has one, and is refused when it is not clear what was meant.
 
 ### Where runs go
 
@@ -121,8 +139,8 @@ Open an operation's **Launch** tab (or click **Run** directly on a flow's canvas
     `check_mode: false` still execute, so a check run's host can read "change reported") and passes
     [approval gates](approvals.md) automatically. The pages say "shows what would change", never
     "changes nothing": the operations list marks a check operation **Check · shows what would
-    change**, and a check that went well reads "It reports what would change; it did not change
-    the devices, except steps set to run even in a check".
+    change**, and a check that went well reads "It reports what would change, where a
+    step supports it; it did not change the devices, except steps set to run even in a check".
   - **Real** applies changes on target hosts and pauses at approval gates for human sign-off.
 - **The fields**: an operation with a [form](actions.md) that is on shows what the form
   asks first, with the form's labels, help, choices and host picker (hosts and groups searched by
@@ -143,8 +161,8 @@ Open an operation's **Launch** tab (or click **Run** directly on a flow's canvas
     dynamic source, never a guessed number.
   - **Contact**: "It connects to the devices", "It does not connect to any device" (every step
     runs on the server), or that it is not known, when a wrapped playbook names its own hosts.
-  - **Changes**: a real run "may change the devices"; a check "reports what would change" and
-    names the steps set to run even in a check (`check_mode: false`), also when such a task is
+  - **Changes**: a real run "may change the devices"; a check "reports what would change, where a
+    step supports it" and names the steps set to run even in a check (`check_mode: false`), also when such a task is
     inside a role, a playbook or an included file of the repository. A step whose role or file is
     not in the repository or cannot be read is named as not known. Playbook, script, shell,
     command and raw steps are named as steps whose changes cannot be known from the flow. A flow
@@ -165,16 +183,25 @@ Open an operation's **Launch** tab (or click **Run** directly on a flow's canvas
 - Press the launch button (`Ctrl+Enter` / `Cmd+Enter` from any field). It says what it does:
   **Check 4 devices** or **Run on 4 devices** (**Check the devices** while the count is not
   known). It is off, with the reason under it, while a required input is empty or no device would
-  run. The real-run question names the devices.
+  run. The real-run question names the devices, and a branch or commit typed on the form.
   Every question before a real run (here, **Run again ▾**, a published operation's **Run**) starts on **Cancel**,
   so a stray Enter does not start a real change. The launch runs what the page showed when you
   pressed it: the answer of **What would run** when you asked for it, else what the form shows. If
   the commit, the devices, the inventory, the image or the credentials changed since, nothing
   runs: the page says what changed (_commit 9f2c1e7 → 4b81c07_), shows it as it is now, and the
-  next press asks about that. **Run** on the canvas does the same in its dialog. When what would
-  run cannot be read, nothing starts. Use
+  next press asks about that. A launch refused for its inputs or its scenarios reads the form again
+  too, and says which commit it is of now and which inputs left the flow. **Run** on the canvas does the same in its dialog. When what would
+  run cannot be read, nothing starts. When the server's answer to a launch is lost, the page asks
+  for it again for a few seconds; with no answer it says that it does not know whether the run
+  started, and the next press shows a run that did start before it offers another. Leaving the
+  page or signing out meanwhile asks first, and ends the asking: look in **Runs** then. Use
   **Keep as start values** (`rw`) to save non-secret form edits back to the operation. Launching
-  another branch or commit than the operation's requires `rw`.
+  another branch or commit than the operation's requires `rw`. The start values, the hosts offered
+  and the devices named are then read at that branch or commit, once you leave its field.
+- **A value whose input is gone**: when a flow loses or renames an input the operation keeps a value
+  for, nothing starts (a launch, a schedule or the published form), so the flow's own default never
+  takes its place unseen. The refusal names the value; the save of the flow says it, and the
+  **Launch** tab and the form's **Values** offer to remove it or move it to another input.
 - **A secret input** (an API token, a licence key) is typed hidden and is never a start value.
   With `rw`, **Store this value** under it keeps what you typed with the operation:
   encrypted with the server's key, never shown again, masked in the run's output. Launches,
@@ -186,13 +213,18 @@ Open an operation's **Launch** tab (or click **Run** directly on a flow's canvas
 
 ![A run on the workbench: Details on the left, canvas in the middle, Terminal below](images/run.png)
 
+When the server is not heard for a while (the line is down, or silent), a page that follows something
+live says **Not up to date** and when it last heard. It tries again by itself, and the line goes away
+once it is up to date. What the page showed stays meanwhile, and so does what you typed in it.
+
 Queued runs execute up to `AFS_MAX_RUNS` (default `4`) on the server's built-in worker and
 `AFS_MAX_RUNS_PER_PROJECT` (`1`) per project.
 
 **Runs › Queue** (`/runs/queue`) lists the queued runs you may see, oldest first: the run and its
 mode, the flow and operation with who launched it, **Where it may go** (its targets in order,
 the one it reached underlined, those not reached yet greyed), how long it **waits**, and **Why it
-waits** in one line. **Stop** is there for who may stop the run (operator on its flow); who may
+waits** in one line. Runs queued while the server's clock was ahead move back to their place, and to the
+time of now, once the clock is right. **Stop** is there for who may stop the run (operator on its flow); who may
 stop none of them gets no Stop column. A queued run's own page reads why it waits again every 15
 seconds, and its **Started** says **not yet**. Above the
 list, administrators see each worker with its free slots as boxes ("2 free", "full", "offline",
@@ -218,8 +250,12 @@ Once runs have gone to more than one worker, the **Runs** list has a **Worker** 
 a phone) and a **Worker** filter (`?worker=dc-east-1`; `GET /api/v2/runs?worker=` takes a worker's
 name or id). Administrators choose from every worker; others from the workers of the runs they
 were shown. The MCP tool `run_status` says why a queued run waits
-(`waits`) and the worker a run ran on (`worker`). Once a remote worker is registered, a run no target took within the queue wait
-(`AFS_QUEUE_WAIT_MINUTES`, 60 minutes) fails, naming the targets and how each stood.
+(`waits`) and the worker a run ran on (`worker`). Once a remote worker is in use, a run no target took within the queue wait
+(`AFS_QUEUE_WAIT_MINUTES`, 60 minutes) fails, naming the targets and how each stood. The queue wait
+is time spent waiting for a worker: while a worker is there and only the project's limit holds the
+run, it does not count, and begins anew when the project has a free place. Time in which the server was off counts neither for
+the queue wait nor for the minutes before a move. The list shows the 500
+runs that wait longest and says how many more there are; the API says it as `more`.
 
 | State                              | Meaning                                                                                                                              |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
@@ -284,6 +320,10 @@ were shown. The MCP tool `run_status` says why a queued run waits
   started read "scheduled".
 - **The status line** under the workbench uses the header's word: a run whose approval was rejected
   reads "rejected" there too, not "failed".
+- **While a run goes on**, a host that failed a step reads **failed at a step** (or **not reachable
+  at a step**), counts as **with a problem** beside the state, and is in **Problems** with why, also
+  when a fail wire took it on. Whether the flow handled it is known at the end, which says how each
+  host went.
 - **Problems** names the step a host failed at, as its host line does, then the task inside it
   (`At "Push baseline", task "Apply role"`). Its reason is the line the host's card, the report
   and the CSV export say, and **Show fw-01 in the output** opens the Terminal at that host's error
@@ -311,7 +351,8 @@ were shown. The MCP tool `run_status` says why a queued run waits
   at every width; on a phone (860 px wide or less) it is the red square icon in that bar. A real
   run asks first; once pressed, it reads "Stopping" until the run ends. A Stop that ends the run at
   once (a run waiting at an approval, a check or debug run) takes its button away: the keyboard's
-  focus goes to the status line under the canvas, which says how the run ended.
+  focus goes to the status line under the canvas, which says how the run ended. When the answer to Stop
+  is lost, the page reads the run again and says whether it is being stopped.
 
 ### Where the hosts ended
 
@@ -322,6 +363,8 @@ A run that ended counts every host it resolved once, by where it ended:
   hosts to an end labelled so.
 - **rolled back**: a rollback step ran for the host. It counts here once, also when it then reached
   a failed end; that end stays in its line.
+- **recovery failed**: its rollback failed, or it failed the check after the rollback. Look at these
+  hosts first: they may be neither as before nor as wanted.
 - **unreachable**, **stopped**, **not reached**: the host reached no end.
 - **unknown**: the run does not say where the host ended (a run recorded before a designer that
   records it).
@@ -350,6 +393,8 @@ Each host of a run that ended gets one line:
 | `fw-02: not reached`                                                       | The run never got to it (a host of its limit, or of a batch that had not started)                                                                                                                                                        |
 | `sw-edge-06: stopped before Validate`                                      | The run was stopped before the host reached an end, as the run's header says it: `before` the step it had not started, `in` the step it had not finished, `after` the step a failure pause was stopped at, `at` an approval it waited at |
 
+- **A step on the controller failed** (an inventory target `localhost`): the devices it failed for say
+  "It failed on localhost" and why. The controller is not counted and has no line of its own.
 - **A run cut off in the middle** (Ansible was killed, the engine or the server stopped, the time
   was up, someone stopped the run inside a step) did not go well for the hosts that had reached no
   end: they read `stopped in` the step they were in (`stopped before` it in runs of older versions),
@@ -357,7 +402,17 @@ Each host of a run that ended gets one line:
   step may change them, and a recovery verified earlier reads **not verified**. The run's reason
   names the step. A host that had reached its end keeps its own line.
 - **Not checked** (`notChecked` in the API) is a device a check run learned nothing about: every task
-  its playbook has for it is a command, a shell or a script, which Ansible skips in a check.
+  there is for it is a command, a shell, a script or a module that cannot check, which Ansible skips
+  in a check. A ping and the facts tell nothing either. When another task did look at the device, it
+  reads **went well** with the effect **unknown**, never "no change reported".
+- **When Ansible gives up on every host because of one** (`any_errors_fatal`, a `run_once` task that
+  failed, too many failures), the others did not go well: they read `stopped in` that step.
+- **A device a playbook lost under `ignore_unreachable`** counts as reached again once a task on the
+  device itself goes well (a reboot that is waited for). One that never answers again is
+  **unreachable** and fails the run, though Ansible ends with 0.
+- **A failure a playbook rescues or clears itself** is no failure of the host.
+- **A step that runs on hosts of its own** fails on those hosts: they are named at the step, and the
+  devices that waited for it read failed at the same step, with their names.
 - **Went well** alone says that the run cannot tell whether it changed the host: a script ran for
   it (Ansible reports no change for one whatever it did, unless the step's **changed when** says
   so), or a playbook step in a run recorded before its changes were read. Look at the device or the
@@ -413,7 +468,7 @@ Each host of a run that ended gets one line:
   failure: the change did not land. **Choose hosts by reason…** lists it under **Rolled back**
   (or **Rolled back, recovery failed or not verified**), never ticked by itself.
 - **The end it reached** follows the line when it says more than the outcome (`changed ·
-  upgraded`). Flows made with a designer older than 1.4 have no result labels and no verifying
+  upgraded`). Flows made with a designer older than 2.0 have no result labels and no verifying
   steps: every end counts by its title, and every rollback reads "recovery not verified".
 - **Why**, in one line, follows a failed or unreachable host's line: what the failing task
   reported (secrets masked, at most 300 characters). Where Ansible said only that a command
@@ -445,14 +500,19 @@ Once a run has ended, operators can open **Run again ▾** in its header:
   no tick nothing runs. The hosts run through a per-host limit file. A finished run's report has
   **Run failed hosts again** beside the menu: the ticked reasons only, asked first, and absent
   when no host failed or was unreachable. Servers before 2.0 offered **Only the N hosts that did
-  not go well** here, which took all of these at once (warning first that steps on `localhost` / controller groups are
+  not go well** here, which took all of these at once (warning first that steps on other hosts are
   skipped unless included, and `run_once`, failure percentages and rolling batches see only the
   limited hosts).
   A flow that runs a playbook whose plays work on the controller keeps `localhost` in that limit
-  file, so those plays still run; `localhost` is never counted as one of the hosts.
+  file, so those plays still run; `localhost` is never counted as one of the hosts. The same holds
+  for a step of its own on `localhost`: it runs again with whichever hosts are chosen. Unless the
+  inventory or the launch names `localhost`, it is not a device of the run: not counted, not listed
+  and not offered here. When its step fails, the run's error names it.
   So does a real run of a flow with approvals, which passes the hosts on from one part of the run
-  to the next on `localhost`; a limit typed in the form gets `localhost` added too, unless it has
-  `&` or `!` parts. Before Ansible starts, the run asks its inventory whether that `localhost` is
+  to the next on `localhost`; a limit typed in the form gets `localhost` added too, one that leaves
+  devices out (`edge:!sw-edge-01`) as well. A limit with `&` (`edge:&core`) would leave `localhost`
+  out again, and no approval could be asked: the launch is refused and names the limit, or, where
+  only Ansible can tell, the run is **not started**. Before Ansible starts, the run asks its inventory whether that `localhost` is
   only the controller. When the inventory has a host named `localhost`, `127.0.0.1` or `::1`, or a
   group named `localhost`, that a step would then reach outside the limit, the run is **not
   started** and says which host: add it to the limit, or take it out of the group the run takes
@@ -470,8 +530,40 @@ different hosts (chosen by name or by reason) go side by side.
 
 **Rules**: every **Run again** validates against the operation **as it stands now**
 (current credentials and environment). **A run whose operation was deleted cannot run
-again** — launch from an active operation instead. Re-running a run of another branch or commit
-than the operation names, or a dev run, requires `rw` on the flow.
+again** — launch from an active operation instead.
+
+### Who may run what again
+
+Running again never gives more than you could start now. The menu offers what is allowed, and says
+why the rest is not.
+
+| The run's commit                                                                                       | Who may change the flow (`rw`) | Operators of the flow                                                                      | Who was only given the published form                            |
+| ------------------------------------------------------------------------------------------------------ | ------------------------------ | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- |
+| **The one a launch runs now**: the published commit, or the newest of the branch the operation follows | Anything                       | Anything they could launch now; its hosts that did not go well also with the values it had | All of it, or its hosts that did not go well, as the form is now |
+| **An older one of the branch** that the operation follows, with no published commit                    | Anything                       | The same, in the run's own mode or as a check                                              | The same                                                         |
+| **One it runs no more**: published before, or run by a schedule beside the published commit            | Anything                       | Only the hosts that did not go well, in the mode and with the values it had                | Only the hosts that did not go well, as the form is now          |
+| **Any other** branch or commit, or a dev run                                                           | Anything                       | Nothing                                                                                    | Nothing                                                          |
+
+- _As the form is now_: the mode it runs in, what it asks, its choices, its groups and number of
+  devices, and the values the operation has for the rest. The run's values are judged as if they were
+  filled in today, so a run of a form that has become check-only does not run for real again. The mode
+  is always the run's own.
+- For operators, _what they could launch now_ holds the values to a published form in the same way.
+- A check run is never run again for real, except at the commit a launch runs now by someone who may
+  start a real run of it.
+- The operation's **Device scope** holds for everybody here.
+- For who may not change the flow, **Change and run…** keeps the run's commit only when a launch
+  runs that one now.
+
+**The whole inventory, or no run**: Ansible itself only warns when it cannot read an inventory to its
+end, and goes on without the hosts after the mistake. The server does not: such a run ends before its
+first step as "Not started", with the file and Ansible's reason, and no device is touched. A device
+the run was started for (picked, named in the limit, or in a group as the server reads it) that is not
+in the inventory Ansible read did not run: the run ends **failed**, also when all went well on the
+others, and names it wherever its result is shown. A host the run adds itself (`add_host`) counts as
+there. A group with no host in it today is no missing name: the run goes well on its other targets and
+its output says so; with no host at all it fails. On a remote worker this needs a worker of this
+version.
 
 **A credential changed after the launch**: a run that waited in the queue does not start when a
 credential it uses (its workspace inventory's too) was changed or deleted since: it fails as "Not
@@ -482,8 +574,13 @@ run starts.
 
 **The database is away as a run ends** (it restarts, or its disk is full): a run on the built-in
 worker is not lost for that. Its end is kept in the server and recorded when the database takes it
-again; the run reads running until then. Do not restart the server meanwhile: a run whose end was not
+again; the run reads running until then. So it is with an approval that was reached meanwhile: it
+opens, and its people are asked, once the database is back. Do not restart the server meanwhile: a run whose end was not
 recorded is `lost` after that.
+
+**Credential files** of a run on the built-in worker (an SSH key, say) are in `secrets-tmp/` of the
+server's data folder while it runs, and removed at its end. Those of a run that a crash cut off are
+removed when the server starts again and has its container engine, before it takes a run.
 
 ## Out of contact and lost runs
 
@@ -508,7 +605,9 @@ got…** opens a table of each host's last known place (with a late report, wher
 - A run is also lost when the **server itself stopped** while its built-in worker ran it. It has the
   same **How far it got**, and **Run again…** with **Not finished**, **All** or **Choose** (on any
   worker its targets name, the server's own included). Hosts the server heard nothing of before
-  the end are said to be unknown, never "not reached" as a fact: check them first.
+  the end are said to be unknown, never "not reached" as a fact: check them first. When it stopped
+  (or a worker was killed) before the run said a word of any host, every host the run was for is
+  listed that way, by its launch and its inventory.
 - **Run again on another worker…** runs it again, never on the worker it was lost with:
   **Not finished** (every host that was not at an end of the flow, the default), **All**, or
   **Choose**. A real
@@ -564,6 +663,11 @@ runs outside a container needs no such answer.
 
 A run that was about to start as the engine went away, and whose container was never started, fails
 with **Not started**: nothing ran on any device, or nothing after the approval.
+
+Before a run the server asks its image how Ansible reads the repository's `ansible.cfg`, and pulls
+an image that is not there first. When it gets no answer after three tries, a run whose repository
+has `group_vars/`, `roles/`, plugins or the like at its top is **Not started** too, and says why:
+without the answer it would run without them.
 
 ## Step by step
 

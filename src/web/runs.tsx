@@ -5,15 +5,18 @@
 import type { RunView } from '@ansible-flow/core/protocol';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { actionEditAddress } from '../server/actions/types';
+import { devicesOnly } from '../server/runs/controller';
 import type { WorkerInfo } from '../server/workers/types';
 import { atLeast, flowLevel, launchesAny, useMyAccess, useProjectAccess } from './access';
 import { AnsiText } from './ansi';
 import {
   ApiError,
+  answerLost,
   api,
   apiCall,
   type HostAt,
   type HostSets,
+  NO_ANSWER,
   type Project,
   type RelaunchBody,
   type Run,
@@ -22,20 +25,22 @@ import {
   type User,
   type Workspace,
 } from './api';
-import { APPROVALS_CHANGED, RunApprovals } from './approvals';
+import { APPROVALS_CHANGED, RunApprovals, runSaid } from './approvals';
 import { ask } from './confirm';
-import { ContactNotices } from './contact';
+import { ContactNotices, lostShort } from './contact';
 import { DebugKept, useNarrow } from './debugger';
 import { environmentAddress } from './environments';
 import { Missing } from './help';
 import { AfterCheck, countsText, errorLineOf, HostOutcomes, useRunHosts } from './hostOutcomes';
+import { useReadAgain } from './lostAnswer';
 import { decidedOutcomes, hostOutputOnly, quietEndOrigins } from './outputText';
 import { usePageWorkspace } from './pageWorkspace';
 import { useRefused } from './refusedNotice';
 import { Link, navigate, useQueryChoices, useSearch } from './router';
 import { RunAgainMenu, relaunchWords } from './runAgain';
 import { useFrameFeed, useRunFeed } from './runFeed';
-import { DeviceTable, EndBlocks, StatusBlock } from './runReport';
+import { DeviceTable, EndBlocks, HostKeyHelp, StatusBlock } from './runReport';
+import { useHere } from './startHold';
 import { RunStepBar, waitedFor } from './stepBar';
 import { EndSummaries } from './summaryText';
 import { RunsTabs, RunWhereFacts } from './targets';
@@ -725,7 +730,7 @@ export function RunsPage({ me }: { me: User }) {
           access on a workspace's Access tab.
         </p>
       )}
-      <div className="run-filters" hidden={nowhere}>
+      <div className="run-filters filter-grid" hidden={nowhere}>
         <label>
           Find
           <input
@@ -754,17 +759,6 @@ export function RunsPage({ me }: { me: User }) {
             })
           }
         />
-        <StateChoices value={state} onChange={(next) => choose({ state: next })} />
-        <div className="chips">
-          <label className={mine ? 'chip on' : 'chip'}>
-            <input
-              type="checkbox"
-              checked={mine}
-              onChange={(e) => choose({ mine: e.target.checked })}
-            />
-            Mine
-          </label>
-        </div>
         <label>
           Project
           <select
@@ -818,6 +812,19 @@ export function RunsPage({ me }: { me: User }) {
             </select>
           </label>
         )}
+        <div className="filter-chips">
+          <StateChoices value={state} onChange={(next) => choose({ state: next })} />
+          <div className="chips">
+            <label className={mine ? 'chip on' : 'chip'}>
+              <input
+                type="checkbox"
+                checked={mine}
+                onChange={(e) => choose({ mine: e.target.checked })}
+              />
+              Mine
+            </label>
+          </div>
+        </div>
       </div>
       {since && (
         <p className="muted runs-since" data-runs-since>
@@ -1049,10 +1056,27 @@ const stoppedWord = (h: Pick<HostAt, 'after' | 'waiting' | 'inside'>) =>
 
 interface HostLine {
   host: string;
+  /** AFS-575: its approval let it go no further: nothing went wrong there. */
+  notApproved?: 'rejected' | 'timed out';
   words: string;
   tone: string;
   /** What went wrong, when it did. */
   why?: { task: string; msg?: string };
+}
+
+/**
+ * AFS-575: how many hosts did not get to a good end, each in its own words: the ones an approval
+ * stopped are not the ones that failed or were not reached.
+ */
+export function badHostWords(lines: readonly HostLine[]): string {
+  const bad = lines.filter((l) => l.tone === 'bad-text');
+  const count = (n: number, words: string) => (n ? [`${n} ${words}`] : []);
+  const of = (how?: HostLine['notApproved']) => bad.filter((l) => l.notApproved === how).length;
+  return [
+    ...count(of('rejected'), 'not approved'),
+    ...count(of('timed out'), 'not decided in time'),
+    ...count(of(), 'with a problem'),
+  ].join(', ');
 }
 
 /**
@@ -1094,10 +1118,16 @@ export function hostLines(
         tone: 'bad-text',
         why: { task: plainWhy(f.task), ...(f.msg ? { msg: failureWords(f.msg) } : {}) },
       });
-  for (const [host, reason] of Object.entries(summary?.outcome ?? {}))
+  // The host sets say it of each host; before they are read, a host ended by its flow in a run
+  // that was decided against is taken for one of those.
+  const decided = new Map((sets?.failed ?? []).map((h) => [h.host, h.notApproved]));
+  const guessed = against === 'rejected' || against === 'timed out' ? against : undefined;
+  for (const [host, reason] of Object.entries(summary?.outcome ?? {})) {
+    const notApproved = sets ? decided.get(host) : guessed;
     if (!problem.has(host))
       problem.set(host, {
         host,
+        ...(notApproved ? { notApproved } : {}),
         // AFS-146: a host ended by a rejection ended there because of it, not because Ansible
         // failed: "Ended at Not approved (rejected)".
         words: against
@@ -1105,6 +1135,7 @@ export function hostLines(
           : plainWhy(reason),
         tone: 'bad-text',
       });
+  }
   // AFS-304: at a debug run's failure pause the hosts that failed the step, and why (the run's
   // summary has them only once the run goes on, or not at all when it is stopped there).
   for (const f of view.step?.paused?.failed ?? []) {
@@ -1119,16 +1150,37 @@ export function hostLines(
         why: said,
       });
   }
-  // A problem a step rescued into a port: the host went on, but that is where it went wrong.
-  for (const hosts of Object.values(summary?.problems ?? {}))
-    for (const [host, p] of Object.entries(hosts)) {
-      const line = problem.get(host);
-      if (line && !line.why)
-        line.why = { task: plainWhy(p.task), ...(p.msg ? { msg: failureWords(p.msg) } : {}) };
-    }
   // AFS-131: the run's own state says whether it ended: a stopped run's view can still read as
   // running (it was stopped while it waited, or before its last view was written).
   const going = state === 'running' || state === 'queued' || state === 'waiting';
+  const waits = new Set(going ? view.step?.paused?.hosts : []);
+  // A problem a step rescued into a port: the host went on, but that is where it went wrong.
+  for (const hosts of Object.values(summary?.problems ?? {}))
+    for (const [host, p] of Object.entries(hosts)) {
+      const said = { task: plainWhy(p.task), ...(p.msg ? { msg: failureWords(p.msg) } : {}) };
+      const line = problem.get(host);
+      if (line) line.why ??= said;
+      // While the run goes on nobody knows yet whether the flow handles it (its end says so), but
+      // it did fail there: said now, for who decides whether the run may go on.
+      else if (going)
+        problem.set(host, {
+          host,
+          words: `${p.status === 'unreachable' ? 'not reachable' : 'failed'} at a step${
+            waits.has(host) ? ', waiting for Step or Continue' : ''
+          }`,
+          tone: 'bad-text',
+          why: said,
+        });
+    }
+  // AFS-575: a host its role ended (`meta: end_host`) has no failed task: the step it was in, and
+  // what Ansible left, is all there is to say, and it is said.
+  for (const h of against ? [] : (sets?.failed ?? [])) {
+    const line = problem.get(h.host);
+    if (line && !line.why && h.title && h.msg && !h.notApproved)
+      line.why = { task: h.title, msg: plainWhy(h.msg) };
+  }
+  // AFS-569: a device the run was for, and its inventory did not have.
+  const lacking = new Set((view as { notInInventory?: string[] }).notInInventory ?? []);
   const stopped = new Map((sets?.stopped ?? []).map((h) => [h.host, h]));
   const never = new Set((sets?.notReached ?? []).map((h) => h.host));
   const all = [
@@ -1142,28 +1194,30 @@ export function hostLines(
     .filter((h) => !problem.has(h))
     .map(
       (host): HostLine =>
-        never.has(host)
-          ? { host, words: 'not reached', tone: 'muted' }
-          : state === 'cancelled'
-            ? {
-                host,
-                words: stopped.get(host)?.title
-                  ? `stopped ${stoppedWord(stopped.get(host) as HostAt)} ${stopped.get(host)?.title}`
-                  : 'stopped',
-                tone: 'muted',
-              }
-            : // AFS-146: a run held at an approval: its hosts wait for the decision, they are
-              // not in progress.
-              state === 'waiting'
-              ? { host, words: 'waiting for a decision', tone: 'muted' }
-              : // AFS-205: a host waiting at a step-by-step run's pause waits for Step or Continue.
-                going && view.step?.paused?.hosts.includes(host)
-                ? { host, words: 'waiting for Step or Continue', tone: 'muted' }
-                : going && view.state === 'running'
-                  ? { host, words: 'in progress', tone: 'muted' }
-                  : going
-                    ? { host, words: 'waiting', tone: 'muted' }
-                    : { host, words: 'went well', tone: 'ok-text' },
+        lacking.has(host)
+          ? { host, words: 'not in the inventory', tone: 'bad-text' }
+          : never.has(host)
+            ? { host, words: 'not reached', tone: 'muted' }
+            : state === 'cancelled'
+              ? {
+                  host,
+                  words: stopped.get(host)?.title
+                    ? `stopped ${stoppedWord(stopped.get(host) as HostAt)} ${stopped.get(host)?.title}`
+                    : 'stopped',
+                  tone: 'muted',
+                }
+              : // AFS-146: a run held at an approval: its hosts wait for the decision, they are
+                // not in progress.
+                state === 'waiting'
+                ? { host, words: 'waiting for a decision', tone: 'muted' }
+                : // AFS-205: a host waiting at a step-by-step run's pause waits for Step or Continue.
+                  waits.has(host)
+                  ? { host, words: 'waiting for Step or Continue', tone: 'muted' }
+                  : going && view.state === 'running'
+                    ? { host, words: 'in progress', tone: 'muted' }
+                    : going
+                      ? { host, words: 'waiting', tone: 'muted' }
+                      : { host, words: 'went well', tone: 'ok-text' },
     );
   return [...problem.values(), ...rest];
 }
@@ -1202,7 +1256,7 @@ export function WhyList({
       {whys.map((why) => (
         <section key={why.host} className="why" aria-labelledby={`why-${why.host}`}>
           <h2 id={`why-${why.host}`}>
-            Why {why.host} {why.words === 'not reachable' ? 'was not reached' : 'failed'}
+            Why {why.host} {why.words.startsWith('not reachable') ? 'was not reached' : 'failed'}
           </h2>
           <p>
             {/* AFS-309: the step, as the host line says it; its task (an internal one, like
@@ -1230,6 +1284,7 @@ export function WhyList({
           )}
         </section>
       ))}
+      <HostKeyHelp texts={whys.flatMap((w) => [w.why?.msg, reasons?.get(w.host)])} />
     </div>
   );
 }
@@ -1494,9 +1549,12 @@ export function againWords(
   const where = only ? ` on ${only}` : run.limit ? ` limited to ${run.limit}` : '';
   const mode = run.mode === 'real' ? 'A real run' : 'A check run';
   // AFS-191: a run that reached no host would again (same commit, inputs and limit): asked first.
+  // So is one that may have done its work without a record of it.
   const none = run.error?.startsWith('No host ran')
     ? ` ${run.error}. It would likely end the same way.`
-    : '';
+    : /^Ansible (ran|may have run), and what it did/.test(run.error ?? '')
+      ? ` ${run.error}.`
+      : '';
   const real = run.mode === 'real';
   return {
     title: `${mode} again, at the same commit${where}. ${reuses}`,
@@ -1646,7 +1704,11 @@ function keepRunView(view: RunViewChoice): void {
   }
 }
 
+const STOP_UNKNOWN =
+  'The server did not answer: it is not known whether the run is being stopped. It is asked again by itself.';
+
 export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeChoice }) {
+  const onPage = useHere();
   const fed = useRunFeed(id);
   const { output, missing, error, setError, setRun, setView } = fed;
   const run = fed.run?.id === id ? fed.run : undefined;
@@ -1680,6 +1742,13 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
   usePageWorkspace(where?.workspace);
   // AFS-214: once the run has ended, how its hosts went and what Run again offers.
   const over = !!run && !ACTIVE.includes(run.state);
+  // R6T6: a command whose answer was lost is no news once the run has ended: how it ended is.
+  const lostWords = useRef(false);
+  lostWords.current = error === NO_ANSWER || error === STOP_UNKNOWN;
+  useEffect(() => {
+    if (over && lostWords.current) setError(undefined);
+  }, [over, setError]);
+  const readAgain = useReadAgain();
   const offer = useLoad(
     async () => (over ? await api.relaunchOffer(id).catch(() => undefined) : undefined),
     [id, over, run?.state],
@@ -1792,7 +1861,12 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
   const problemsFound = useMemo(
     () =>
       run && view
-        ? hostLines(view, run.state, run.decidedAgainst, offer?.sets).some((l) => l.why)
+        ? hostLines(
+            devicesOnly(view, run.controllerSteps),
+            run.state,
+            run.decidedAgainst,
+            offer?.sets,
+          ).some((l) => l.why)
         : false,
     [run, view, offer?.sets],
   );
@@ -1945,7 +2019,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
   const relaunch = async (body?: RelaunchBody) => {
     setBusy(true);
     try {
-      navigate(`/runs/${(await api.relaunchRun(run.id, body)).id}`);
+      navigate(`/runs/${(await api.relaunchRun(run.id, body, onPage())).id}`);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -1966,8 +2040,21 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
     setBusy(true);
     try {
       setRun(await api.cancelRun(run.id));
+      setError(undefined);
     } catch (e) {
-      setError((e as Error).message);
+      if (!answerLost(e)) {
+        setError((e as Error).message);
+        return;
+      }
+      setError(STOP_UNKNOWN);
+      const now = await readAgain(() => api.run(run.id));
+      if (!now) return;
+      setRun(now);
+      setError(
+        now.cancelRequested || !ACTIVE.includes(now.state)
+          ? undefined
+          : 'The server has no word of your Stop: the run goes on. Press Stop again.',
+      );
     } finally {
       setBusy(false);
     }
@@ -1975,8 +2062,10 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
   const viewer = `/viewer.html?project=${encodeURIComponent(run.project)}&path=${encodeURIComponent(
     run.flow.file,
   )}&commit=${run.commit}&run=${run.id}&feed=1&theme=${theme === 'system' ? 'auto' : theme}`;
-  const lines = view ? hostLines(view, run.state, run.decidedAgainst, offer?.sets) : [];
-  const failed = lines.filter((l) => l.tone === 'bad-text').length;
+  const lines = view
+    ? hostLines(devicesOnly(view, run.controllerSteps), run.state, run.decidedAgainst, offer?.sets)
+    : [];
+  const bad = badHostWords(lines);
   // AFS-258: a run paused before its first step counts the hosts waiting there.
   const hostCount = lines.length || ((step ?? view?.step)?.paused?.hosts.length ?? 0);
   const whys = lines.filter((l) => l.why);
@@ -1987,7 +2076,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
     run.targets.every((t) => listed.has(t));
   const by = personOf(run.requestedBy);
   // AFS-284: why it ended, less what the line of how its hosts went says already.
-  const why = run.error ? endedWhy(offer?.line, run.error) : '';
+  const why = run.error ? (lostShort(run) ?? endedWhy(offer?.line, run.error)) : '';
   // AFS-177: a step-by-step run going: paused where, and Step, Continue, Pause, Stop.
   const stepBar = !!run.step && going && run.state === 'running' && !!run.startedAt;
   // AFS-179: a debug run going has the debug toolbar and views; its launcher and administrators
@@ -2001,14 +2090,23 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
     <div className="run-side" data-run-details>
       <RunApprovals
         run={run.id}
+        named={runSaid(run)}
         changed={`${run.state}|${run.attempts}|${run.endedAt ?? ''}`}
         inputs={run.inputs}
+        // A debug run opens on its debug views, folded for who does not drive it: the decision
+        // asked of this person is what the page is for then.
+        onYours={() => {
+          if (!debugRun) return;
+          wb.setSide('details');
+          wb.setSideOpen(true);
+          wb.setTab('side');
+        }}
       />
       {/* AFS-213: after a check run that went well, what it did not test and what comes next. */}
       {run.mode === 'check' && run.state === 'succeeded' && (
         <AfterCheck
           notChecked={outcomes?.counts?.find((c) => c.key === 'not checked')?.count ?? 0}
-          {...(offer?.may?.again
+          {...(offer?.may?.again && offer.may.real !== false
             ? {
                 onReal: async () => {
                   if (
@@ -2313,16 +2411,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
               <>
                 {' '}
                 · {hostCount} {hostCount === 1 ? 'host' : 'hosts'}
-                {failed > 0 && (
-                  <span className="bad-text">
-                    , {failed}{' '}
-                    {run.decidedAgainst === 'rejected'
-                      ? 'not approved'
-                      : run.decidedAgainst
-                        ? 'not decided in time'
-                        : 'with a problem'}
-                  </span>
-                )}
+                {bad && <span className="bad-text">, {bad}</span>}
               </>
             )}
             {/* AFS-147: targets Ansible dropped are said, also on a run that went well; named on

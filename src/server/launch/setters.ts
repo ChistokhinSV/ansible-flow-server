@@ -1,0 +1,180 @@
+// AFS-573: what gives a device a variable that the code does not name as one. Lists of the ways to
+// set a variable have been too short time and again, so a module nothing is known of counts as one
+// that can: any module may answer with `ansible_facts`, and each of those is a variable then, over
+// the inventory's own. It counts only where a value of the run goes into it: what it makes of
+// anything else is the device's own, as a fact is.
+import posix from 'node:path/posix';
+import { factNames } from './factNames';
+import type { Reader } from './wrapped';
+
+/** A task by its module, with every text it is given; without a name: one that sets no variable. */
+export interface ModuleTask {
+  module: string;
+  texts: string[];
+}
+
+/** What a run can set besides the names its code has. */
+export interface OpenNames {
+  /** A module that can answer with facts of any name: any variable, in words. */
+  any?: string;
+  /** AFS-573: the facts whose names the code of a module of the repository has. */
+  names?: ReadonlyMap<string, string>;
+  /** A module that cannot be read here: only variables the inventory leaves out. */
+  missing?: string;
+  /** Whether the inventory gives every device of the run this variable. */
+  covers: (name: string) => boolean;
+}
+
+/** Collections everybody can read: their modules keep to facts of their own names. */
+const PUBLIC =
+  /^(amazon|ansible|arista|awx|azure|brocade|check_?point|chocolatey|cisco|ciscodevnet|cloud|cloudscale_ch|commscope|community|containers|cyberark|dellemc|dellos\w*|devsec|extreme|f5networks|f5_?devcentral|fortinet|frr|gluster|google|grafana|hashicorp|hetzner|hitachivantage|hpe|ibm|ieisystem|infinidat|infoblox|inspur|junipernetworks|kaytus|kubernetes|kubevirt|lowlydba|mellanox|microsoft|netapp|netapp_eseries|netbox|ngine_io|nokia|nvidia|openstack|openvswitch|ovirt|oxlorg|paloaltonetworks|pfsensible|prometheus|purestorage|redhat|sensu|servicenow|sophos|splunk|t_systems_mms|telekom_mms|theforeman|vmware|vultr|vyos|wti|zabbix)\./;
+
+/** Files of those collections, kept in the repository. */
+const IN_PUBLIC = new RegExp(
+  `(^|/)ansible_collections/${PUBLIC.source.slice(1).replace(/\\\.$/, '')}/`,
+);
+
+/** Keywords of a task: any other key is its module. */
+const KEYWORD =
+  /^(name|action|local_action|any_errors_fatal|args|async|become(_\w+)?|changed_when|check_mode|collections|connection|debugger|delay|delegate_facts|delegate_to|diff|environment|failed_when|ignore_errors|ignore_unreachable|listen|loop|loop_control|module_defaults|no_log|notify|poll|port|register|remote_user|retries|run_once|tags|throttle|timeout|until|vars|when|with_\w+|block|rescue|always)$/;
+
+/** The modules a task names, one as a rule. */
+export function modulesOf(task: Record<string, unknown>): string[] {
+  const out = Object.keys(task).filter((k) => !KEYWORD.test(k));
+  for (const given of [task.action, task.local_action]) {
+    const line =
+      given && typeof given === 'object' ? (given as { module?: unknown }).module : given;
+    if (typeof line === 'string') out.push(line.trim().split(/\s/)[0] ?? '');
+  }
+  return out.filter((m) => m && !m.startsWith('ansible.builtin.'));
+}
+
+/** The names a parameter of a module gives a variable: `set_fact` of `ansible.utils.cli_parse`. */
+export function namedVariables(value: unknown): string[] {
+  if (typeof value === 'string')
+    return [...value.matchAll(/(?:^|\s)set_fact=(['"]?)([^\s'"=]+)\1(?=\s|$)/g)].map(
+      (m) => m[2] ?? '',
+    );
+  if (Array.isArray(value)) return value.flatMap(namedVariables);
+  if (!value || typeof value !== 'object') return [];
+  return Object.entries(value).flatMap(([k, v]) =>
+    k === 'set_fact' && typeof v === 'string' && !/[=\s]/.test(v.replace(/\{\{.*\}\}/s, ''))
+      ? [v]
+      : namedVariables(v),
+  );
+}
+
+/** What is no module or part of one, whatever its name. */
+const NO_CODE = /\.(ya?ml|json|md|rst|txt|j2|jinja2?|html?|css|ini|cfg|conf|toml|csv|pyc)$/i;
+
+/** What the modules of these tasks can set besides what the code names; `by`: the input in one. */
+export async function openNames(
+  tasks: readonly ModuleTask[],
+  by: (texts: string[]) => Promise<string | undefined>,
+  read: Reader,
+  files: readonly string[],
+): Promise<Omit<OpenNames, 'covers'>> {
+  const names = new Map<string, string>();
+  const out: Omit<OpenNames, 'covers'> = { names };
+  const stem = (f: string) => posix.basename(f).replace(/\.\w+$/, '');
+  /** The facts a file can answer with: a name each, undefined: any. */
+  const facts = async (f: string) => {
+    const text = await read(f);
+    if (typeof text !== 'string') return { says: true };
+    return { text, says: /ansible_facts|exit_json\s*\(\s*\*\*/.test(text), names: factNames(text) };
+  };
+  type Own = { names?: string[]; public: boolean };
+  const answers = new Map<string, Promise<Own | undefined>>();
+  /** What the module of the repository can answer with; undefined: it has none of that name. */
+  const own = async (name: string): Promise<Own | undefined> => {
+    const found = files.filter((f) => stem(f) === name && !NO_CODE.test(f));
+    if (!found.length) return undefined;
+    const all = new Set<string>();
+    let published = true;
+    let any = false;
+    const take = async (f: string) => {
+      const { text, says, names: given } = await facts(f);
+      if (says && !given?.length) any ||= !given;
+      for (const n of (says && given) || []) all.add(n);
+      if (says && (!given || given.length)) published &&= IN_PUBLIC.test(f);
+      return text;
+    };
+    for (const f of found) {
+      const text = await take(f);
+      if (!text?.includes('module_utils')) continue;
+      // The code its modules share.
+      for (const shared of files)
+        if (/(^|\/)module_utils\//.test(shared) && !NO_CODE.test(shared))
+          if (text.includes(stem(shared))) await take(shared);
+    }
+    return { ...(any ? {} : { names: [...all] }), public: published };
+  };
+  let anywhere: Promise<string | undefined> | undefined;
+  for (const { module, texts } of tasks) {
+    if (out.any) break;
+    if (!module) continue;
+    const name = module.split('.').at(-1) ?? '';
+    if (!answers.has(name)) answers.set(name, own(name));
+    const code = await answers.get(name);
+    // It gives the variables of a file, by default all of them.
+    const loads = /(^|\.)load_vars$/.test(module);
+    const any = loads || (code && !code.names);
+    const missing = !code && /\..+\./.test(module) && !PUBLIC.test(module);
+    if (!any && !missing && !code?.names?.length) continue;
+    const from = await by(texts);
+    let why = `which the module ${module} can set from ${from}`;
+    if (!from) {
+      // AFS-573: what it reads on the device, a step may have written there with an input.
+      if (!code || code.public || loads) continue;
+      anywhere ??= by(tasks.flatMap((t) => t.texts));
+      const input = await anywhere;
+      if (!input) continue;
+      why = `which the module ${module} can set after a step that gets ${input}`;
+    }
+    if (any) out.any = why;
+    else if (missing) out.missing ??= why;
+    for (const n of code?.names ?? []) if (!names.has(n)) names.set(n, why);
+  }
+  return out;
+}
+
+/** Gathered facts a step writes: files of the device, its environment, its name. */
+const WRITTEN = /^ansible_(local|env|hostname|nodename|fqdn|domain)$/;
+/** Facts of what a device is, which no step writes. */
+const OF_DEVICE =
+  /^ansible_(system|architecture|machine|kernel\w*|pkg_mgr|service_mgr|python\w*|virtualization_\w+|network_os)$/;
+/** Variables of a connection: undefined where nobody sets them, and no facts. */
+const CONNECTING =
+  /^ansible_(connection|become\w*|(\w+_)?(user|pass(word)?|port|host|timeout|private_key_file|executable|transport|scheme|args|path|proxy\w*|control_path\w*|validate_certs|pipelining))$/;
+
+/**
+ * AFS-573: a fact that a step of the run can have written on the device before it was gathered, by
+ * its name. `own`: only what is surely written there (its fact files, environment and name).
+ * `given`: the inventory has a variable of that name, which is no fact unless it is one of those.
+ */
+export function writtenFact(name: string, own: boolean, given: boolean): boolean {
+  if (WRITTEN.test(name)) return true;
+  if (own || given || !/^ansible_\w/.test(name) || name === 'ansible_facts') return false;
+  return !NOT_SET.test(name) && !OF_DEVICE.test(name) && !CONNECTING.test(name);
+}
+/** The same for a name in `ansible_facts`, where all but `ansible_local` lose their prefix. */
+export const inFacts = (name: string) => (name.startsWith('ansible_') ? name : `ansible_${name}`);
+/** Whether a name put together when it runs can be a fact that a step writes. */
+export const canBeFact = (name: RegExp) =>
+  ['ansible_facts', 'ansible_local', 'ansible_env', 'ansible_hostname', 'ansible_fqdn'].some((n) =>
+    name.test(n),
+  );
+
+/** Names Ansible itself gives, over everything a run sets, and the words of a template. */
+const NOT_SET =
+  /^(inventory_(hostname(_short)?|dir|file)|group_names|groups|hostvars|vars|playbook_dir|role_(path|name)|play_hosts|ansible_(version|play_\w+|role_name|(parent_|dependent_)?role_(names|paths)|check_mode|diff_mode|run_tags|skip_tags|forks|limit|loop|verbosity|config_file|search_path|inventory_sources)|omit|loop|lookup|query|range|dict|namespace|now|undef|and|or|not|is|in|if|elif|else|endif|for|endfor|recursive|set|endset|do|with|endwith|[Tt]rue|[Ff]alse|[Nn]one)$/;
+
+/** How a run can set this name, which nothing in its code gives a value to. */
+export function opened(name: string, open: OpenNames | undefined, set: boolean) {
+  if (!open || NOT_SET.test(name)) return undefined;
+  const named = open.any ?? open.names?.get(name);
+  if (named) return named;
+  // What is named as a fact is the device's own.
+  if (!open.missing || set || /^ansible_/.test(name) || open.covers(name)) return undefined;
+  return open.missing;
+}

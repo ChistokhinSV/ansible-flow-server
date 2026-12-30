@@ -2,8 +2,10 @@
 // server's own pages: a syslog receiver (a SIEM) or an OpenTelemetry collector. Each destination
 // says how it goes (what waits, since when, what was dropped, the last error), and can be tested.
 import { useId, useState } from 'react';
+import { sameServer, secretAgain } from '../server/secrets/sameServer';
 import { api, type Sink, type SinkInput, type SinkTest } from './api';
 import { ask } from './confirm';
+import { closeForm } from './router';
 import {
   Field,
   Fold,
@@ -35,7 +37,7 @@ function Check({
   name?: string;
 }) {
   return (
-    <label className="check">
+    <label className="choice">
       <input
         type="checkbox"
         name={name}
@@ -112,6 +114,9 @@ function SinkForm({ sink, onDone }: { sink?: Sink; onDone(saved?: Sink): void })
   const [headers, setHeaders] = useState<Header[]>(
     ot?.headers.map((h, i) => ({ key: i, name: h, value: '', kept: true })) ?? [],
   );
+  // AFS-574: a header's value was given for one collector: another asks for it again.
+  const moved = !!ot && !sameServer(ot.endpoint, endpoint);
+  const again = moved ? headers.find((h) => h.kept && !h.value) : undefined;
   const [maxBacklog, setMaxBacklog] = useState(String(sink?.maxBacklog ?? 100000));
   const [maxAgeDays, setMaxAgeDays] = useState(String(sink?.maxAgeDays ?? 7));
   const typeId = useId();
@@ -255,6 +260,7 @@ function SinkForm({ sink, onDone }: { sink?: Sink; onDone(saved?: Sink): void })
             <small className="muted">
               Sent with each request (e.g. Authorization or api-key); kept encrypted.
             </small>
+            {again && <p className="notice warn">{secretAgain(`value of ${again.name}`)}.</p>}
             {/* AFS-262: each box says what goes in it, not only to a screen reader. */}
             {headers.map((h, i) => (
               <div className="row header-row" key={h.key}>
@@ -277,7 +283,7 @@ function SinkForm({ sink, onDone }: { sink?: Sink; onDone(saved?: Sink): void })
                   type="password"
                   autoComplete="off"
                   value={h.value}
-                  placeholder={h.kept ? 'kept: type to replace' : 'Bearer …'}
+                  placeholder={h.kept && !moved ? 'kept: type to replace' : 'Bearer …'}
                   onChange={(e) =>
                     setHeaders(
                       headers.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)),
@@ -487,13 +493,24 @@ export function StreamsPage() {
   const landing = useOpenerLanding();
   return (
     <>
-      <PageHead help="event-streaming.md" title="Event streaming" />
+      <PageHead help="event-streaming.md" title="Event streaming">
+        {!editing && (
+          <button
+            type="button"
+            className="primary"
+            data-opens="new"
+            onClick={() => setEditing('new')}
+          >
+            Add a destination
+          </button>
+        )}
+      </PageHead>
       {error && (
         <p className="notice error" role="alert">
           {error}
         </p>
       )}
-      {editing ? (
+      {editing && (
         <section className="panel" aria-labelledby="sink-form">
           <h2 id="sink-form">
             {editing === 'new'
@@ -501,6 +518,7 @@ export function StreamsPage() {
               : `${TYPE_LABEL[editing.type]}: ${editing.name}`}
           </h2>
           <SinkForm
+            key={editing === 'new' ? 'new' : editing.id}
             {...(editing === 'new' ? {} : { sink: editing })}
             onDone={(saved) => {
               setEditing(undefined);
@@ -511,17 +529,6 @@ export function StreamsPage() {
             }}
           />
         </section>
-      ) : (
-        <p>
-          <button
-            type="button"
-            className="primary"
-            data-opens="new"
-            onClick={() => setEditing('new')}
-          >
-            Add a destination
-          </button>
-        </p>
       )}
       <Loading state={list} />
       {list.data?.length === 0 && !editing && (
@@ -602,7 +609,10 @@ export function StreamsPage() {
                         type="button"
                         aria-label={`Change ${s.name}`}
                         data-opens={s.id}
-                        onClick={() => setEditing(s)}
+                        onClick={() => {
+                          if (editing === 'new' || editing?.id !== s.id)
+                            closeForm(editing, () => setEditing(s));
+                        }}
                       >
                         Change
                       </button>

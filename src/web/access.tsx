@@ -6,6 +6,7 @@ import { type FormEvent, Fragment, useEffect, useId, useRef, useState } from 're
 import { LEVEL_NAME, LEVELS } from '../server/access/types';
 import { WorkspaceActions } from './actions';
 import {
+  answerLost,
   api,
   type Grant,
   type GrantLevel,
@@ -14,6 +15,8 @@ import {
   type ProjectAccess,
   type WhoCan,
 } from './api';
+import { useReadAgain } from './lostAnswer';
+import { Link, useUnsaved } from './router';
 import {
   InPlace,
   Loading,
@@ -287,8 +290,11 @@ export function WorkspaceAccess({
   selfApprove = false,
   operatorsDebug = false,
   requireScenarios = false,
+  onSwitched,
 }: {
   workspace: string;
+  /** A switch was saved: the page's workspace is read again, for when this opens anew. */
+  onSwitched?: () => void;
   selfApprove?: boolean;
   /** AFS-179: operators may start debug runs. */
   operatorsDebug?: boolean;
@@ -302,18 +308,42 @@ export function WorkspaceAccess({
   // AFS-356 (R1E1-1): a workspace switch saves at once: it says so, and a refusal is said beside
   // the switches (the page's other error shows only inside the Give form).
   const [switched, setSwitched] = useState<{ ok: boolean; text: string }>();
+  // AFS-575: a switch whose answer was lost: which way it is is not known until it is read again.
+  const [unknown, setUnknown] = useState(false);
+  const readAgain = useReadAgain();
   const flip = async (
     on: boolean,
     show: (on: boolean) => void,
     save: (on: boolean) => Promise<unknown>,
     what: string,
+    of: 'selfApprove' | 'operatorsDebug' | 'requireScenarios',
   ) => {
     show(on);
     setSwitched(undefined);
     try {
       await save(on);
       setSwitched({ ok: true, text: `Saved: ${what} ${on ? 'on' : 'off'}.` });
+      onSwitched?.();
     } catch (err) {
+      if (answerLost(err)) {
+        setUnknown(true);
+        setSwitched({
+          ok: false,
+          text: `Not known whether it was saved (${what}): the server did not answer. It is read again as soon as it does.`,
+        });
+        const now = await readAgain(() => api.workspace(workspace));
+        if (!now) return;
+        setUnknown(false);
+        const is = !!now[of];
+        show(is);
+        setSwitched(
+          is === on
+            ? { ok: true, text: `Saved: ${what} ${on ? 'on' : 'off'}.` }
+            : { ok: false, text: `Not saved: ${what} is still ${is ? 'on' : 'off'}.` },
+        );
+        onSwitched?.();
+        return;
+      }
       show(!on);
       setSwitched({ ok: false, text: `Not saved (${what}): ${messageOf(err)}` });
     }
@@ -436,6 +466,8 @@ export function WorkspaceAccess({
   const [level, setLevel] = useState<Level>('ro');
   // AFS-84: giving access is opened when wanted; who can do what is what the page is read for.
   const [giving, setGiving] = useState(false);
+  // AFS-575: a choice made in the open form is asked about before the page is left.
+  useUnsaved(giving && !!(input.principal || input.project));
   const id = useId();
   const reload = () => {
     grants.reload();
@@ -912,6 +944,12 @@ export function WorkspaceAccess({
                   ))}
                 </optgroup>
               </select>
+              {users.data?.every((u) => u.admin) && groups.data?.length === 0 && (
+                <small className="muted">
+                  Nobody to choose yet: administrators may do everything already. Add a person or a
+                  group under <Link to="/admin/people">People</Link>.
+                </small>
+              )}
             </div>
             <fieldset className="choices">
               <legend>Level</legend>
@@ -1019,59 +1057,65 @@ export function WorkspaceAccess({
 
       <WorkspaceActions workspace={workspace} />
 
-      <h3>Approvals</h3>
-      <label className="choice">
-        <input
-          type="checkbox"
-          checked={self}
-          onChange={(e) =>
-            void flip(
-              e.target.checked,
-              setSelf,
-              (on) => api.setSelfApprove(workspace, on),
-              'who launched a run may decide its approvals',
-            )
-          }
-        />
-        Who launched a run may decide its approvals
-      </label>
+      <fieldset className="choices access-rules">
+        <legend>Rules</legend>
+        <label className="choice">
+          <input
+            type="checkbox"
+            checked={self}
+            disabled={unknown}
+            onChange={(e) =>
+              void flip(
+                e.target.checked,
+                setSelf,
+                (on) => api.setSelfApprove(workspace, on),
+                'who launched a run may decide its approvals',
+                'selfApprove',
+              )
+            }
+          />
+          Who launched a run may decide its approvals
+        </label>
 
-      <h3>Debugging</h3>
-      <label className="choice">
-        <input
-          type="checkbox"
-          checked={debugging}
-          data-operators-debug
-          onChange={(e) =>
-            void flip(
-              e.target.checked,
-              setDebugging,
-              (on) => api.setOperatorsDebug(workspace, on),
-              'operators may debug',
-            )
-          }
-        />
-        Operators may debug (inspect host variables at pauses)
-      </label>
+        <label className="choice">
+          <input
+            type="checkbox"
+            checked={debugging}
+            disabled={unknown}
+            data-operators-debug
+            onChange={(e) =>
+              void flip(
+                e.target.checked,
+                setDebugging,
+                (on) => api.setOperatorsDebug(workspace, on),
+                'operators may debug',
+                'operatorsDebug',
+              )
+            }
+          />
+          Operators may debug (inspect host variables at pauses)
+        </label>
 
-      <h3>Scenarios</h3>
-      <label className="choice">
-        <input
-          type="checkbox"
-          checked={requiring}
-          data-require-scenarios
-          onChange={(e) =>
-            void flip(
-              e.target.checked,
-              setRequiring,
-              (on) => api.setRequireScenarios(workspace, on),
-              'new operations need passing scenarios',
-            )
-          }
-        />
-        New operations start with "Real runs need passing scenarios" (the ones there are keep their
-        own choice)
-      </label>
+        <label className="choice">
+          <input
+            type="checkbox"
+            checked={requiring}
+            disabled={unknown}
+            data-require-scenarios
+            onChange={(e) =>
+              void flip(
+                e.target.checked,
+                setRequiring,
+                (on) => api.setRequireScenarios(workspace, on),
+                'new operations need passing scenarios',
+                'requireScenarios',
+              )
+            }
+          />
+          New operations start with "Real runs need passing scenarios" (the ones there are keep
+          their own choice)
+        </label>
+      </fieldset>
       <p
         className={switched ? `notice${switched.ok ? ' ok' : ' error'}` : 'sr-only'}
         role={switched?.ok === false ? 'alert' : 'status'}

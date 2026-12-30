@@ -4,6 +4,7 @@
 // which sends the inventory as it would be and a masked diff. Save makes one commit by the person.
 // No value of a vaulted or secret-looking variable ever reaches this page: such a value is
 // replaced write-only, typed twice.
+
 import {
   groupNameProblem,
   hostNameProblem,
@@ -27,10 +28,13 @@ import {
   useState,
 } from 'react';
 import type { FileDiff, InventoryView } from '../server/inventory/inventory';
+import type { Said } from '../server/inventory/reads';
 import { secretLooking } from '../server/inventory/secretNames';
+import type { StillNamed as Still } from '../server/inventory/stillNamedTypes';
 import type { Credential } from '../server/secrets/credentials';
 import { atLeast, useProjectAccess } from './access';
-import { ApiError, api, apiCall, type User } from './api';
+import { stillOnWords } from './afterSave';
+import { ApiError, answerLost, api, apiCall, type User } from './api';
 import { ask } from './confirm';
 import { MissingProject } from './help';
 import {
@@ -47,6 +51,7 @@ import {
 import { ProjectStatus } from './pages';
 import { Link, navigate, useSearch, useUnsaved } from './router';
 import { useSaveKey } from './saveKey';
+import { StillNamed } from './stillNamed';
 import {
   AdminNames,
   Breadcrumb,
@@ -63,6 +68,30 @@ import {
 
 type Op = InventoryChangeOp;
 
+/** A variable's change in the file of its row: the name can be written in others too. */
+const inFile = (op: Extract<Op, { op: 'set_var' | 'remove_var' }>, file: string): Op =>
+  // `file` is newer than the types of the designer release this may be built with.
+  ({ ...op, ...{ file } });
+
+/** What Remove asks of a group: the hosts it takes out of the inventory are named. */
+export function removeGroupWords(
+  group: ModelGroup,
+  model: Pick<InventoryModel, 'groups' | 'hosts'>,
+): string {
+  const names = (list: string[]) =>
+    list.length > 8
+      ? `${list.slice(0, 8).join(', ')} and ${list.length - 8} more`
+      : list.join(', ');
+  const gone = model.hosts
+    .filter((h) => h.groups.length === 1 && h.groups[0] === group.name)
+    .map((h) => h.name);
+  return [
+    `Remove the group ${group.name}? Its hosts stay in their other groups.`,
+    ...(gone.length ? [`In no other group, so they leave the inventory: ${names(gone)}.`] : []),
+    ...(group.children.length ? [`The groups in it stay: ${names(group.children)}.`] : []),
+  ].join(' ');
+}
+
 export interface InventoryAnswer extends InventoryView {
   branch: string;
   commit: string;
@@ -73,6 +102,7 @@ interface Preview {
   lines: string[];
   files: FileDiff[];
   model: InventoryModel;
+  stillNamed?: Still[];
 }
 interface Saved {
   branch: string;
@@ -80,6 +110,8 @@ interface Saved {
   files: string[];
   lines: string[];
   unchanged?: boolean;
+  /** AFS-575: the published operations that go on with an older commit. */
+  stillOn?: { name: string; commit: string }[];
 }
 
 export const inventoryApi = {
@@ -156,7 +188,7 @@ type Form =
   | { kind: 'move' }
   | { kind: 'add-to-group' }
   | { kind: 'add-var' }
-  | { kind: 'replace'; key: string };
+  | { kind: 'replace'; key: string; file: string };
 
 export function InventoryPage({
   me,
@@ -218,7 +250,7 @@ export function InventoryPage({
         <Loading state={found} />
       </>
     ) : (
-      <MissingProject workspace={workspace} project={key} error={found.error} />
+      <MissingProject workspace={workspace} project={key} state={found} />
     );
 
   const tabs = (
@@ -314,8 +346,9 @@ export function InventoryPage({
                   : [{ path: inventory }, ...data.inventories]
                 ).map((c) => (
                   <option key={c.path} value={c.path}>
-                    {c.path}
-                    {'named' in c && c.named ? ' · named by ansible.cfg' : ''}
+                    {'all' in c && c.all
+                      ? `${c.all.join(' + ')} · together, as ansible.cfg names them`
+                      : `${c.path}${'named' in c && c.named ? ' · named by ansible.cfg' : ''}`}
                     {'usedBy' in c && c.usedBy?.length ? ` · ${usedByWords(c.usedBy)}` : ''}
                   </option>
                 ))}
@@ -336,7 +369,7 @@ export function InventoryPage({
                 ...(base ? { base } : {}),
                 ...(message ? { message } : {}),
               });
-              return `Saved to ${done.branch} as ${done.commit.slice(0, 12)}.`;
+              return `Saved to ${done.branch} as ${done.commit.slice(0, 12)}.${stillOnWords(done.stillOn)}`;
             },
             onSaved: () => {
               found.reload();
@@ -346,7 +379,9 @@ export function InventoryPage({
             restartLabel: 'Begin from the branch now',
             restartWords:
               'Take back the changes to those files, or begin them again from where the branch is now.',
-            ini: iniFile(inventory),
+            ini: (data.inventories.find((c) => c.path === inventory)?.all ?? [inventory]).some(
+              iniFile,
+            ),
             hostOf: async (name) =>
               (await inventoryApi.view(id, inventory, name)).model?.hosts.find(
                 (h) => h.name === name,
@@ -410,6 +445,8 @@ export interface BindableCredential {
   kind: 'ssh_key' | 'login' | 'become';
 }
 
+/** How soon a preview whose answer was lost is asked for again. */
+const PREVIEW_AGAIN_MS = 3_000;
 const CREDENTIAL_VAR = 'afs_credential';
 
 /** AFS-225: the editor of an inventory: a tree, details, and a change set kept in this browser. */
@@ -467,26 +504,42 @@ export function InventoryEditor({
   // The inventory as the change set would leave it, from the server.
   const [preview, setPreview] = useState<Preview>();
   const [refused, setRefused] = useState<string>();
+  // AFS-575: the server did not answer: nothing is refused, so it is asked again by itself.
+  const [unanswered, setUnanswered] = useState(false);
+  const [previewTurn, setPreviewTurn] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: previewTurn asks for the same set again
   useEffect(() => {
     if (!set.ops.length) {
+      setUnanswered(false);
       setPreview(undefined);
       setRefused(undefined);
       return;
     }
     let live = true;
+    let again: ReturnType<typeof setTimeout> | undefined;
     src.current.preview(set.ops, set.base).then(
       (p) => {
         if (!live) return;
         setPreview(p);
         setRefused(undefined);
+        setUnanswered(false);
       },
-      (e) => live && setRefused(refusalWords(messageOf(e))),
+      (e) => {
+        if (!live) return;
+        const lost = answerLost(e);
+        setUnanswered(lost);
+        setRefused(lost ? undefined : refusalWords(messageOf(e)));
+        if (lost) again = setTimeout(() => setPreviewTurn((n) => n + 1), PREVIEW_AGAIN_MS);
+      },
     );
     return () => {
       live = false;
+      clearTimeout(again);
     };
-  }, [set]);
+  }, [set, previewTurn]);
 
+  /** What the server last said is not of the changes as they are now. */
+  const noPreview = !!refused || unanswered;
   const model = preview?.model ?? source.model;
   const touched = useMemo(() => new Set(set.ops.flatMap(opTouches)), [set.ops]);
   const [picked, setPicked] = useState<Picked>();
@@ -497,12 +550,18 @@ export function InventoryEditor({
   }, [picked]);
   const [filter, setFilter] = useState('');
   const [form, setForm] = useState<Form>();
+  /** Another host or group: a form open on the one before is not the next one's. */
+  const pick = (p: Picked) => {
+    setPicked(p);
+    setForm((f) => (f?.kind === 'add-host' || f?.kind === 'add-group' ? f : undefined));
+  };
   const [review, setReview] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<{
     ok?: string;
+    still?: Still[];
     error?: string;
     files?: string[];
     restart?: boolean;
@@ -527,7 +586,7 @@ export function InventoryEditor({
   }, [focusDetails]);
   // AFS-302: Ctrl+S (Cmd+S) opens Save while there are changes; in the open Save box it submits
   // it, as the page's form being typed in.
-  const maySave = mayChange && set.ops.length > 0 && !!preview && !refused;
+  const maySave = mayChange && set.ops.length > 0 && !!preview && !noPreview;
   useSaveKey(
     set.ops.length > 0 && !saving
       ? () => {
@@ -549,6 +608,7 @@ export function InventoryEditor({
   }, [source.base]);
   const save = async () => {
     setBusy(true);
+    const still = preview?.stillNamed;
     try {
       const ok = await src.current.save(set.ops, set.base, message.trim() || undefined);
       // Only what was sent goes: a change made meanwhile stays.
@@ -557,7 +617,7 @@ export function InventoryEditor({
       setSaving(false);
       setReview(false);
       setMessage('');
-      setSaid({ ok });
+      setSaid({ ok, ...(still ? { still } : {}) });
       toBar();
       src.current.onSaved();
     } catch (e) {
@@ -578,6 +638,7 @@ export function InventoryEditor({
           {said.ok}
         </p>
       )}
+      {said?.still && <StillNamed names={said.still} saved />}
       {said?.error && (
         <div className="notice error" role="alert">
           <p>{said.error}</p>
@@ -650,6 +711,15 @@ export function InventoryEditor({
               </p>
             </div>
           )}
+          {unanswered && (
+            <p className="notice warn" role="status" data-preview-lost>
+              The server did not answer, so what Save writes is not known yet. Your changes are
+              kept; it is asked again by itself.{' '}
+              <button type="button" onClick={() => setPreviewTurn((n) => n + 1)}>
+                Ask now
+              </button>
+            </p>
+          )}
           {(form?.kind === 'add-host' || form?.kind === 'add-group') && (
             <AddForm
               kind={form.kind}
@@ -666,21 +736,15 @@ export function InventoryEditor({
               }}
             />
           )}
-          {model.problems.length > 0 && (
-            <div className="notice inv-problems" role="note">
-              <p>Ansible will refuse these lines:</p>
-              <ul>
-                {model.problems.map((p) => (
-                  <li key={`${p.file}:${p.line}`}>
-                    <code>
-                      {p.file}:{p.line + 1}
-                    </code>{' '}
-                    {p.message}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
+          <Problems
+            head="Ansible refuses these lines:"
+            problems={model.problems.filter((p: Said) => !p.goesOn)}
+          />
+          <Problems
+            head="These lines do not stop Ansible, but are not what they look like:"
+            problems={model.problems.filter((p: Said) => p.goesOn)}
+          />
+          {set.ops.length > 0 && !refused && <StillNamed names={preview?.stillNamed} />}
           <div className="inv-main">
             <section className="panel inv-tree" aria-label="Groups and hosts">
               <Tree
@@ -690,12 +754,7 @@ export function InventoryEditor({
                 picked={picked}
                 touched={touched}
                 {...(added ? { added } : {})}
-                onPick={(p) => {
-                  setPicked(p);
-                  setForm((f) =>
-                    f?.kind === 'add-host' || f?.kind === 'add-group' ? f : undefined,
-                  );
-                }}
+                onPick={pick}
               />
               {model.sources
                 .filter((s) => !s.changeable)
@@ -708,6 +767,7 @@ export function InventoryEditor({
             <section className="panel inv-detail" aria-label="Details" tabIndex={-1}>
               {picked ? (
                 <Detail
+                  key={`${picked.kind}:${picked.name}`}
                   hostOf={(name) => src.current.hostOf(name)}
                   ini={source.ini}
                   vaults={source.vaults}
@@ -721,7 +781,7 @@ export function InventoryEditor({
                   form={form}
                   setForm={setForm}
                   touched={touched}
-                  onPick={setPicked}
+                  onPick={pick}
                   onOps={(ops, next) => {
                     add(...ops);
                     setForm(undefined);
@@ -741,12 +801,12 @@ export function InventoryEditor({
           </div>
           {review && set.ops.length > 0 && (
             <section className="panel inv-review" aria-labelledby="inv-review">
-              <h2 id="inv-review">{preview && !refused ? 'What Save writes' : 'The changes'}</h2>
+              <h2 id="inv-review">{preview && !noPreview ? 'What Save writes' : 'The changes'}</h2>
               <ol className="inv-lines">
                 {/* AFS-302: each change can be taken back alone, also one the server refused
                     (its preview then has no lines: the change is said here). */}
                 {set.ops.map((op, i) => {
-                  const line = (!refused && preview?.lines[i]) || `${opWords(op)}.`;
+                  const line = (!noPreview && preview?.lines[i]) || `${opWords(op)}.`;
                   return (
                     // biome-ignore lint/suspicious/noArrayIndexKey: a line is its op's place
                     <li key={i}>
@@ -763,7 +823,7 @@ export function InventoryEditor({
                   );
                 })}
               </ol>
-              {!refused && preview?.files.map((f) => <Diff key={f.path} diff={f} />)}
+              {!noPreview && preview?.files.map((f) => <Diff key={f.path} diff={f} />)}
             </section>
           )}
           {set.ops.length > 0 && (
@@ -773,7 +833,7 @@ export function InventoryEditor({
                   {set.ops.length} change{set.ops.length === 1 ? '' : 's'}
                 </strong>{' '}
                 <span className="muted">
-                  {(refused ? set.ops.map(opWords) : (preview?.lines ?? [])).join(' · ')}
+                  {(noPreview ? set.ops.map(opWords) : (preview?.lines ?? [])).join(' · ')}
                 </span>
                 {inMemory > 0 && (
                   <>
@@ -814,7 +874,7 @@ export function InventoryEditor({
                       onChange={(e) => setMessage(e.target.value)}
                     />
                   </label>
-                  <button type="submit" className="primary" disabled={busy || !!refused}>
+                  <button type="submit" className="primary" disabled={busy || noPreview}>
                     {busy ? 'Saving…' : source.saveLabel}
                   </button>
                   <button
@@ -852,7 +912,7 @@ export function InventoryEditor({
                     type="button"
                     aria-pressed={review}
                     onClick={() => setReview((r) => !r)}
-                    disabled={!preview && !refused}
+                    disabled={!preview && !noPreview}
                   >
                     Review
                   </button>
@@ -877,6 +937,25 @@ export function InventoryEditor({
         </>
       )}
     </>
+  );
+}
+
+function Problems({ head, problems }: { head: string; problems: Said[] }) {
+  if (!problems.length) return null;
+  return (
+    <div className="notice inv-problems" role="note">
+      <p>{head}</p>
+      <ul>
+        {problems.map((p) => (
+          <li key={`${p.file}:${p.line}:${p.message}`}>
+            <code>
+              {p.file}:{p.line + 1}
+            </code>{' '}
+            {p.message}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -1398,7 +1477,7 @@ function Detail({
                   !(await ask(
                     host
                       ? `Remove ${host.name} from the inventory (every group it is in)?`
-                      : `Remove the group ${group?.name}? Its hosts stay in their other groups.`,
+                      : removeGroupWords(group as ModelGroup, model),
                     { yes: 'Remove', danger: true },
                   ))
                 )
@@ -1676,21 +1755,35 @@ function Variables({
     ? baseModel?.hosts.find((h) => h.name === host.name)?.vars
     : baseModel?.groups.find((g) => g.name === group?.name)?.vars;
   const stateOf = (v: ModelVar) => {
-    const was = before?.find((b) => b.key === v.key);
-    return !was ? 'new' : was.text !== v.text || was.file !== v.file ? 'changed' : undefined;
+    const same = before?.find((b) => b.key === v.key && b.file === v.file);
+    if (same) return same.text !== v.text ? 'changed' : undefined;
+    // Moved: its row before is there no more. Else it is one more place for the name.
+    return before?.some(
+      (b) => b.key === v.key && !vars.some((n) => n.key === b.key && n.file === b.file),
+    )
+      ? 'changed'
+      : 'new';
   };
   /**
    * AFS-520: the encrypted value in place of the plain one. No INI line holds one, so there it
    * goes to a variables file; written in another place than now, the plain value is taken out of
    * the old one, or it would stay readable there.
    */
-  const setEncrypted = (key: string, value: string, asked?: 'file' | 'inventory') => {
-    const was = vars.find((v) => v.key === key);
+  const setEncrypted = (
+    key: string,
+    value: string,
+    asked?: 'file' | 'inventory',
+    file?: string,
+  ) => {
+    // Of several, the last is the one a run uses.
+    const was = vars.findLast((v) => v.key === key && (!file || v.file === file));
     const to = asked ?? (ini ? 'file' : undefined);
     const stays = was && (!to || (was.where === 'inventory') === (to === 'inventory'));
     onOps([
-      ...(was && !stays ? [{ op: 'remove_var', ...target, key } as Op] : []),
-      { op: 'set_var', ...target, key, value, ...(to && !stays ? { where: to } : {}) } as Op,
+      ...(was && !stays ? [inFile({ op: 'remove_var', ...target, key }, was.file)] : []),
+      was && stays
+        ? inFile({ op: 'set_var', ...target, key, value }, was.file)
+        : { op: 'set_var', ...target, key, value, ...(to ? { where: to } : {}) },
     ]);
   };
   return (
@@ -1716,11 +1809,13 @@ function Variables({
                 v={v}
                 state={baseModel ? stateOf(v) : undefined}
                 mayChange={mayChange && !v.readOnly}
-                onSet={(value) => onOps([{ op: 'set_var', ...target, key: v.key, value }])}
-                onReplace={() => setForm({ kind: 'replace', key: v.key })}
+                onSet={(value) =>
+                  onOps([inFile({ op: 'set_var', ...target, key: v.key, value }, v.file)])
+                }
+                onReplace={() => setForm({ kind: 'replace', key: v.key, file: v.file })}
                 onRemove={async () => {
                   if (await ask(`Remove ${v.key} from ${v.file}?`, { yes: 'Remove', danger: true }))
-                    onOps([{ op: 'remove_var', ...target, key: v.key }]);
+                    onOps([inFile({ op: 'remove_var', ...target, key: v.key }, v.file)]);
                 }}
               />
             ))}
@@ -1733,10 +1828,12 @@ function Variables({
         <ReplaceSecret
           name={form.key}
           vaults={vaults}
-          onEncrypted={(text) => setEncrypted(form.key, text)}
+          onEncrypted={(text) => setEncrypted(form.key, text, undefined, form.file)}
           onCancel={() => setForm(undefined)}
           onSet={(value) =>
-            onOps([holdInMemory({ op: 'set_var', ...target, key: form.key, value })])
+            onOps([
+              holdInMemory(inFile({ op: 'set_var', ...target, key: form.key, value }, form.file)),
+            ])
           }
         />
       )}
@@ -1750,9 +1847,11 @@ function Variables({
             vaults={vaults}
             onEncrypted={setEncrypted}
             onCancel={() => setForm(undefined)}
-            onAdd={(key, value, where) =>
-              onOps([{ op: 'set_var', ...target, key, value, ...(where ? { where } : {}) }])
-            }
+            onAdd={(key, value, where) => {
+              const was = where ? undefined : vars.findLast((v) => v.key === key && !v.readOnly);
+              const op = { op: 'set_var' as const, ...target, key, value };
+              onOps([was ? inFile(op, was.file) : { ...op, ...(where ? { where } : {}) }]);
+            }}
           />
         ) : (
           <button
@@ -2304,7 +2403,7 @@ function AddVariable({
   );
 }
 
-function Diff({ diff }: { diff: FileDiff }) {
+export function Diff({ diff }: { diff: FileDiff }) {
   return (
     <div className="inv-diff">
       <h3>
