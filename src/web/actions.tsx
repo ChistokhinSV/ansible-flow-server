@@ -1853,7 +1853,14 @@ export function ConfigActionSection({
           <StandingLine standing={state.data.standing} />
         )}
         {action && !editing && manage && action.mode === 'real' && (
-          <PublicationCommit config={config} action={action} onChange={state.reload} />
+          <PublicationCommit
+            config={config}
+            action={action}
+            onChange={() => {
+              state.reload();
+              onChange?.();
+            }}
+          />
         )}
         {!action && !editing && (
           <p className="muted" data-no-launch-form>

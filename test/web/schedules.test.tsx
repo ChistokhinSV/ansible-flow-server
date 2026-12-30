@@ -324,6 +324,15 @@ describe('schedules of an operation', () => {
     expect(await saved('Remove site')).toEqual({ devices: 'fw-edge-01' });
   });
 
+  it('a value its operation keeps for an input the flow lost is said there too', async () => {
+    routes = page(dana, () => [{ ...weekdays, operationUnused: [{ name: 'site', why: 'gone' }] }]);
+    show(dana);
+    const one = await within(await section()).findByRole('article', { name: 'Weekdays at three' });
+    expect(one.querySelector('[data-schedule-unused]')?.textContent).toBe(
+      "Its operation keeps a start value for site, and its flow has no such input.It launches nothing at its next time until this is settled: the operation's Launch tab removes its value or moves it to another input.",
+    );
+  });
+
   it('the Launch tab names the schedules that would launch nothing (R7W-1)', async () => {
     const schedulesUnused = [{ id: 's1', name: 'Weekdays at three', inputs: ['site'] }];
     routes = {

@@ -8,14 +8,23 @@ import { type UnusedValue, unusedValues } from '../launch/unused';
 import type { Git } from '../projects/git';
 import { getProject } from '../projects/store';
 
+/** `own`: kept by the schedule; `operation`: by its operation, and the schedule gives none. */
+export interface ScheduleUnused {
+  own: UnusedValue[];
+  operation: UnusedValue[];
+}
+
 /** For each of these schedules of an operation; none where its flow cannot be read. */
 export async function unusedBySchedules(
   deps: { db: Kysely<Schema>; git: Git },
   config: LaunchConfig,
   schedules: readonly { inputs: Record<string, string>; commit?: string | null }[],
-): Promise<UnusedValue[][]> {
-  const given = schedules.map((s) => Object.keys(s.inputs).length > 0);
-  if (!given.includes(true)) return schedules.map(() => []);
+  /** Names of the secret inputs the operation has stored. */
+  stored: readonly string[] = [],
+): Promise<ScheduleUnused[]> {
+  const kept = Object.keys(config.inputs).length > 0 || stored.length > 0;
+  const given = schedules.map((s) => kept || Object.keys(s.inputs).length > 0);
+  if (!given.includes(true)) return schedules.map(() => ({ own: [], operation: [] }));
   const project = await getProject(deps.db, config.project);
   const newest = async () =>
     config.gitRef && config.gitRef !== project?.gitRef
@@ -37,7 +46,14 @@ export async function unusedBySchedules(
   return Promise.all(
     schedules.map(async (s, i) => {
       const fields = given[i] ? await fieldsAt(s.commit ?? config.commit ?? '') : undefined;
-      return fields ? unusedValues(fields, s.inputs, []) : [];
+      if (!fields) return { own: [], operation: [] };
+      return {
+        own: unusedValues(fields, s.inputs, []),
+        // As a launch judges them (prepare.ts).
+        operation: unusedValues(fields, config.inputs, stored).filter(
+          (u) => u.why === 'gone' || !s.inputs[u.name]?.trim(),
+        ),
+      };
     }),
   );
 }
@@ -60,6 +76,8 @@ export async function schedulesStopped(
     rows.map((r) => ({ inputs: JSON.parse(r.inputs_json), commit: r.commit_id })),
   );
   return rows.flatMap((r, i) =>
-    unused[i]?.length ? [{ id: r.id, name: r.name, inputs: unused[i].map((u) => u.name) }] : [],
+    unused[i]?.own.length
+      ? [{ id: r.id, name: r.name, inputs: unused[i].own.map((u) => u.name) }]
+      : [],
   );
 }

@@ -446,12 +446,16 @@ describe('a pinned publication', () => {
     await waitFor(() => expect(document.activeElement?.hasAttribute('data-update-to')).toBe(true));
     expect(screen.getByText(/Wait longer for sw-edge-01/)).toBeTruthy();
     expect(screen.getByText(/Files it changes: restart\.flow\.yaml \(changed\)/)).toBeTruthy();
+    const forms = () => asked.filter((a) => a.key.startsWith('GET /operations/c1/form')).length;
+    const before = forms();
     fireEvent.click(screen.getByRole('button', { name: 'Update to bbbbbbbbbbbb' }));
     await waitFor(() =>
       expect(asked.find((a) => a.key === 'POST /operations/c1/publication/update')?.body).toEqual({
         to: LATEST,
       }),
     );
+    // What is beside it on the page (the start values and whether they fit) is read again too.
+    await waitFor(() => expect(forms()).toBeGreaterThan(before));
   });
 
   it('R7W-3: the link beside the start values opens what the update brings, and Cancel closes it', async () => {

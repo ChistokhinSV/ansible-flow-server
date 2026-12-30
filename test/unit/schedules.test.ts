@@ -1230,6 +1230,20 @@ for (const [name, config] of databases) {
       expect(on.statusCode, on.body).toBe(200);
       expect(await listed()).not.toHaveProperty('unused');
 
+      // One its operation keeps stops the schedule as well.
+      const lc0 = `/operations/${configId}`;
+      expect(await listed()).not.toHaveProperty('operationUnused');
+      const { inputs } = (await call('rita', 'GET', lc0)).json();
+      const keeps = (more: object) =>
+        db()
+          .updateTable('launch_config')
+          .set({ inputs_json: JSON.stringify({ ...inputs, ...more }) })
+          .where('id', '=', configId)
+          .execute();
+      await keeps({ site: 'lab' });
+      expect(await listed()).toMatchObject({ operationUnused: [{ name: 'site', why: 'gone' }] });
+      await keeps({});
+
       // Nor does the flow keep the operation's own switches on.
       const lc = `/operations/${configId}`;
       expect((await call('rita', 'PATCH', lc, { controllerPlays: true })).statusCode).toBe(200);

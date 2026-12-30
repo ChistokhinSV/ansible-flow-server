@@ -495,23 +495,37 @@ function ScheduleForm({
 const lostWords = (u: { why: string }) =>
   u.why === 'secret'
     ? ', which is a secret input now and takes none'
-    : ', and its flow has no such input';
+    : u.why === 'plain'
+      ? ', which is not a secret input now'
+      : ', and its flow has no such input';
 
 /** R7W-1: said before its next time, which would fail. */
 function KeepsUnused({ schedule: s, mayManage }: { schedule: Schedule; mayManage: boolean }) {
-  if (!s.unused?.length) return null;
+  const own = s.unused ?? [];
+  const operation = s.operationUnused ?? [];
+  if (!own.length && !operation.length) return null;
   return (
     <div className="notice warn" role="status" data-schedule-unused>
-      {s.unused.map((u) => (
+      {own.map((u) => (
         <p key={u.name}>
           It keeps a value for <code>{u.name}</code>
           {lostWords(u)}.
         </p>
       ))}
+      {operation.map((u) => (
+        <p key={`${u.stored ? 'stored' : 'start'} ${u.name}`} data-operation-unused={u.name}>
+          Its operation keeps a {u.stored ? 'stored value' : 'start value'} for{' '}
+          <code>{u.name}</code>
+          {lostWords(u)}.
+        </p>
+      ))}
       <p>
         {s.enabled ? 'It launches nothing at its next time' : 'It cannot be resumed'} until this is
-        settled: {mayManage ? 'Change' : 'someone who may change the flow'} removes the value or
-        moves it to another input.
+        settled:{' '}
+        {own.length > 0 &&
+          `${mayManage ? 'Change' : 'someone who may change the flow'} removes the value or moves it to another input${operation.length ? '; ' : '.'}`}
+        {operation.length > 0 &&
+          `the operation's Launch tab removes ${operation.length === 1 ? 'its value' : 'its values'} or moves ${operation.length === 1 ? 'it' : 'them'} to another input.`}
       </p>
     </div>
   );

@@ -1376,6 +1376,11 @@ export const SCHEMAS = {
         description:
           'Values it keeps that its flow has no input for (in the list of schedules): it launches nothing until each is removed or moved',
       },
+      operationUnused: {
+        ...listOf(obj({ name: str, why: UNUSED_WHY }, { stored: { const: true } })),
+        description:
+          'The same of values its operation keeps (in the list of schedules): it launches nothing until they are settled on the operation',
+      },
       next: time,
       last: obj(
         { at: time, result: of('ok', 'skipped', 'refused', 'failed') },

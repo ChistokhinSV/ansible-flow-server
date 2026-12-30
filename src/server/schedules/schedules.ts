@@ -40,6 +40,7 @@ import {
   withoutSecrets,
 } from '../launch/prepare';
 import { askedToSkip } from '../launch/standing';
+import { storedInputNames } from '../launch/storedInputs';
 import type { Logger } from '../log';
 import type { NotLaunched } from '../notify/notLaunched';
 import { whereAfter } from '../projects/changeWords';
@@ -509,8 +510,13 @@ export class Schedules {
   private async withUnused(configId: string, list: Schedule[]): Promise<Schedule[]> {
     const config = list.length ? await this.configs.get(configId) : undefined;
     if (!config) return list;
-    const unused = await unusedBySchedules(this.deps, config, list);
-    return list.map((s, i) => (unused[i]?.length ? { ...s, unused: unused[i] } : s));
+    const stored = await storedInputNames(this.db, config.id);
+    const unused = await unusedBySchedules(this.deps, config, list, stored);
+    return list.map((s, i) => ({
+      ...s,
+      ...(unused[i]?.own.length ? { unused: unused[i].own } : {}),
+      ...(unused[i]?.operation.length ? { operationUnused: unused[i].operation } : {}),
+    }));
   }
 
   /**

@@ -27,6 +27,8 @@ export interface Schedule {
   inputs: Record<string, string>;
   /** R7W-1: those of them its flow no longer takes: it launches nothing until they are settled. */
   unused?: UnusedValue[];
+  /** The same of values its operation keeps, for which its launches are refused too. */
+  operationUnused?: UnusedValue[];
   /** A pinned commit; absent: the newest on the configuration's branch when it fires. */
   commit?: string;
   missed: MissedPolicy;
