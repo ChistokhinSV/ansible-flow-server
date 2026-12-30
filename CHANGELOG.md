@@ -120,6 +120,9 @@ All notable changes to Ansible Flow Server.
 - Approvals and their messages say which schedule started the run. The audit log has approvals nobody decided in time, and to whom a schedule was handed.
 - `backup` and `restore` check every project's repository and name one that is not whole. `--allow-broken` goes on all the same.
 - Editing a flow in the pages: **Expand into Subflow** on a step that runs a role of the project's repository puts the role's tasks in its place as a subflow, and **Update Expanded Role** reads the role again; `Ctrl+Z` takes either back.
+- When a project's repository no longer has commits it had, the project page, inbox, mail and audit log say which, by whom and what waits on them. The server keeps them for 90 days, and a new branch brings them back.
+- The Inventory tab lists the operations, forms and schedules that still use a group or host you rename or remove. After a rename, the notice says which settings of a published operation must wait for its next update.
+- Saving variables, inventories, roles or templates names the published operations that stay on an older commit.
 
 ### Changed
 
@@ -235,6 +238,12 @@ All notable changes to Ansible Flow Server.
 - Where runs go no longer says the server's last resort twice when it is one of the targets.
 - `AFS_MAX_RUNS` is the server's own worker's slots, and a change on the Settings page reaches them at once.
 - The menu's **Server** item is now **Settings**: the overview of the parts with their own page comes first on it. The old `/admin/server` address opens it.
+- After a repository lost commits, schedules, signed links and service accounts start no real run of the older state until somebody has read the notice. A new repository address that lacks commits of the project asks first; over the API it is refused with `commits_lost` unless `acceptLostCommits` is sent.
+- Who may not change a flow launches the commit its operation is published at, from everywhere, and the Launch tab says which commit runs.
+- Running a run again gives nobody more than they could launch now. People with only a form are held to the form as it is today, and a check does not become a real run at a commit you may not launch. The guide has a table of [who may run what again](docs/guide/runs.md).
+- A run does not start while its operation, schedule or form keeps a value for an input the flow no longer has. One press removes or moves it, the Schedules tab says it before the next time, and the Upgrade report lists such values: look at it before you upgrade.
+- A git token that names no server is tied to the first server a new project's address is checked at.
+- An operation that has a limit with a file (`@hosts.txt`) from an earlier version says so on its page. Its launches and schedules do not start until the limit is changed.
 
 ### Fixed
 
@@ -577,6 +586,32 @@ All notable changes to Ansible Flow Server.
 - The debugger's Hosts list keeps each host's note in one column, so rows wrap alike.
 - A step's run line on the canvas ("ran 1 s, waited 2 min") wraps instead of being cut.
 - The Debug Console says when it left out braces typed on one side only, as Watch does.
+- Runs of a published operation can be run again, all or only failed hosts, by who may run it. Moving a flow or an inventory leaves published forms and links working.
+- A schedule, a published form and an operation's switches can always be turned off, also when the flow is broken, gone or has lost an input.
+- A schedule that starts just as the database goes away is no longer recorded as failed: it runs once the database is back, or is recorded as missed if it is set to skip missed times.
+- A schedule can be made or turned on as soon as the project's source answers again. A daily schedule made while the server's clock was ahead no longer skips a day once the clock is right.
+- A push that was stopped, or a save that took too long, is no longer passed on to the project's repository minutes later.
+- Checking a launch in a repository with a variables file per device takes about a second instead of many. With many projects, sources are looked at as often as set, and sources that do not answer no longer slow down the others.
+- A launch cut off by a restart of the server or its database can be pressed again at once. A launch that started is no longer answered with an error of the database.
+- A launch whose answer was lost is sent again only while you stay on its page. Leaving or signing out asks first and says where to look.
+- A page still open for one person does nothing once somebody else has signed in in the same browser, and says so.
+- The flow's page draws a run only on the steps that run had, and names the run's branch and commit.
+- A refused launch reads its form again: it says when the project moved, and which inputs left the flow. **Run scenarios** checks the newest commit.
+- When an operation's start values fit only its published commit or only the newest one, the Launch tab and Settings say so and offer **Update to latest**.
+- Checking or saving an inventory's text names every value it changes, and first what it undoes of somebody else's change. Moving an inventory group is refused when it would change a host's address or put the group inside itself.
+- Saving something that is stored already is answered as saved, not as changed by somebody else. A switch whose answer was lost is read again instead of being set back.
+- **Stop** says whether it reached the server. An approval comment that was not sent is kept to copy, and a mistyped branch no longer hides the launch form.
+- A limit that leaves devices out (`!sw-edge-02`) works on a flow with an approval. One that cannot work there (`&`) is refused before the first step, with the reason.
+- **Run again** of a run that was started without a value for an input no longer sends that input empty.
+- A flow template, a note or another file beside the inventory no longer stops a run as an inventory that cannot be read.
+- A start that is refused (another or no master key, a port in use, a certificate or a data folder that cannot be used) no longer upgrades the database first: the previous version still starts on it. A server started on a database of a newer version says so, and what to do.
+- Servers started at the same moment on one PostgreSQL database upgrade it one after the other; before, one of them could end with an error.
+- An access token can no longer enable an administrator who was disabled.
+- A key rotation cut off at its last step no longer makes the server write a new master key: it names the file to put in place.
+- A full disk is said in plain words when saving and pushing, and projects can still be cloned.
+- AWX import: a schedule that is a check, runs only some tags or uses another inventory is no longer treated as an ordinary one; what is left out is named. A job gets the limit, tags, job type and variables of its node or workflow only when its template asks for them at launch.
+- The flow page warns about a step's file outside the repository.
+- Approval mails name the operation, and a message no longer names the same person twice. A run that could not be started says why.
 
 ## 1.3.1 — Focus after Stop on a flow's page, unreachable hosts in stopped debug runs, pause points by step key
 
