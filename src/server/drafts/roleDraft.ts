@@ -13,6 +13,7 @@ import {
   type RoleMap,
   roleAsFlow,
 } from '@ansible-flow/core/role/roleFlow';
+import { parseAllDocuments } from 'yaml';
 import { wrappedFlowText } from '../firstCheck/wrap';
 import type { Git } from '../projects/git';
 import { isDamaged, notUtf8, textOf } from '../projects/utf8';
@@ -84,6 +85,26 @@ export async function rereadRole(
   return steps(base) === steps(role.base) ? { dir: role.dir, map: read.map, base } : undefined;
 }
 
+/** How many of each fault a YAML text has (a key given twice, a line that does not fit). */
+function yamlFaults(text: string): Map<string, number> {
+  const faults = new Map<string, number>();
+  for (const doc of parseAllDocuments(text))
+    for (const e of doc.errors) faults.set(e.code, (faults.get(e.code) ?? 0) + 1);
+  return faults;
+}
+
+/**
+ * AFS-585: lines that merge can still make a file neither side wrote: `when` added by each at
+ * another place of the same task is there twice, and Ansible takes the last without an error. A
+ * fault one of the sides has already is not the merge's.
+ */
+function mergeBroke(merged: string, ours: string, theirs: string): boolean {
+  const [a, b] = [yamlFaults(ours), yamlFaults(theirs)];
+  return [...yamlFaults(merged)].some(
+    ([code, n]) => n > Math.max(a.get(code) ?? 0, b.get(code) ?? 0),
+  );
+}
+
 /**
  * The files Save writes for a role draft, onto `head`: each file the draft changes, patched as it
  * was at `base` and merged with the branch's change to it since. Nothing to write: an empty list.
@@ -123,7 +144,7 @@ export async function roleWrites(
         `${path} was removed on the branch since the draft began: put it back there and save again, or discard the draft`,
       );
     const merged = await git.mergeText(before ?? '', f.text, now);
-    if (merged === undefined)
+    if (merged === undefined || mergeBroke(merged, f.text, now))
       throw new RoleRefusal(
         `${path} was changed on the branch in the same places as the draft: discard the draft and open the role again`,
       );

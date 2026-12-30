@@ -4,7 +4,7 @@
 // changed the role merges the two line by line, and refuses where both changed the same lines;
 // what a role cannot hold is refused at Save and nothing is written.
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -219,6 +219,52 @@ describe('a role edited as a flow (AFS-404)', () => {
     expect(refused.json.message).toContain('"Which model" is a decision: a role has tasks only');
     expect((await call('GET', `/projects/${project.id}`)).json.commit).toBe(head);
     await call('DELETE', `/drafts/${next.id}`);
+  });
+
+  it('refuses where both gave the same task the same key, at other lines (AFS-585)', async () => {
+    const { id, ids } = await openRole();
+    // Written after the task's own keys by the draft, before them by the branch: the lines merge.
+    const edit = await call('POST', `/drafts/${id}/commands`, {
+      command: {
+        kind: 'updateNode',
+        id: ids.get('push-the-login-banner'),
+        patch: { keywords: { when: "inventory_hostname in groups['edge']" } },
+      },
+    });
+    expect(edit.status, JSON.stringify(edit.json)).toBe(200);
+    const main = `${ROLE}/tasks/main.yml`;
+    const name = /- name: Push the .*\n/;
+    pushElsewhere(main, (t) => t.replace(name, (l) => `${l}  when: not frozen | bool\n`));
+    const theirs = execFileSync('git', ['rev-parse', 'main'], { cwd: bare, encoding: 'utf8' });
+    const saved = await call('POST', `/drafts/${id}/save`, {});
+    expect(saved.status, JSON.stringify(saved.json)).toBe(422);
+    expect(saved.json.message).toContain(`${main} was changed on the branch in the same places`);
+    expect(execFileSync('git', ['rev-parse', 'main'], { cwd: bare, encoding: 'utf8' })).toBe(
+      theirs,
+    );
+    // The edits are still in the draft.
+    expect((await call('GET', `/drafts/${id}/summary`)).json.changed).toBe(true);
+    await call('DELETE', `/drafts/${id}`);
+    pushElsewhere(main, (t) => t.replace('  when: not frozen | bool\n', ''));
+  });
+
+  it("says why the Git host refused the save, in the host's words (AFS-586)", async () => {
+    const { id, ids } = await openRole();
+    await call('POST', `/drafts/${id}/commands`, retitle(ids.get('accounts'), 'Local users'));
+    const hook = join(bare, 'hooks', 'pre-receive');
+    mkdirSync(join(bare, 'hooks'), { recursive: true });
+    writeFileSync(hook, '#!/bin/sh\necho "main is protected: open a pull request" >&2\nexit 1\n');
+    chmodSync(hook, 0o755);
+    try {
+      const saved = await call('POST', `/drafts/${id}/save`, {});
+      expect(saved.status, JSON.stringify(saved.json)).toBe(400);
+      expect(saved.json.error).toBe('source_refused');
+      expect(saved.json.message).toContain('main is protected: open a pull request');
+    } finally {
+      rmSync(hook);
+    }
+    expect((await call('GET', `/drafts/${id}/summary`)).json.changed).toBe(true);
+    await call('DELETE', `/drafts/${id}`);
   });
 
   it("Check… runs the draft's role through a flow of one step, with an operation's settings", async () => {
