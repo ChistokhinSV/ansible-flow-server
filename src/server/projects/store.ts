@@ -64,6 +64,11 @@ export class ProjectError extends Error {
     super(message);
     this.name = 'ProjectError';
   }
+
+  /** For a route that does not answer it itself: a project deleted while a save waited is no 500. */
+  get statusCode(): number {
+    return this.code === 'not_found' ? 404 : this.code === 'invalid' ? 400 : 409;
+  }
 }
 
 /** The default time between two looks at a project's source. */
