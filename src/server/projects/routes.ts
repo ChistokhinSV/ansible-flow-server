@@ -178,9 +178,15 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
   // --- workspaces
 
   app.get('/api/v1/workspaces', async (request, reply) => {
-    if (!signedIn(request, reply)) return reply;
+    const me = signedIn(request, reply);
+    if (!me) return reply;
     const access = await accessOf(db, request);
-    const seen = (await listWorkspaces(db)).filter((w) => access?.sees(w.id));
+    // AFS-580: a token made for one workspace lists that one, as the lists of runs and approvals
+    // do: VS Code asks for the workspaces to offer their projects, and was refused.
+    const only = me.token?.workspace;
+    const seen = (await listWorkspaces(db)).filter(
+      (w) => access?.sees(w.id) && (!only || w.id === only),
+    );
     return Promise.all(seen.map(async (w) => ({ ...w, projects: await seenCount(access, w) })));
   });
 

@@ -28,6 +28,9 @@ workspace, and every route that spans workspaces or none (all workspaces, all ru
 groups, the audit log). Its own session and tokens (`self`) and what needs no sign-in stay
 open. A token whose workspace is deleted reaches nothing.
 
+_Amended in 2.0:_ the lists of workspaces and of runs do not refuse such a token: each gives what is
+of its workspace only, as approvals, the queue, the inbox and search do.
+
 **The run stream stays server-sent events** (ADR-0017); no WebSocket: a watcher only listens.
 
 ## Alternatives considered
