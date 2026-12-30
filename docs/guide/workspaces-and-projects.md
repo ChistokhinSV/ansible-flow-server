@@ -92,6 +92,8 @@ through the server goes to your Git host.
 - **A repository with other content is refused**, naming the branches. Nothing is ever overwritten
   there. Branches that are already there at the same commit are fine, so a move that was cut short
   can be tried again.
+- **What is saved or pushed through the server during the move** waits for it, and then goes to the
+  new repository.
 - **When something fails**, the project stays on this server and works as before. The reason is shown
   at the form.
 - **A copy of the repository** as it was hosted is kept under `data/repos/deleted`.

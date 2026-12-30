@@ -734,6 +734,39 @@ describe('the devices the steps reach on their own', () => {
       }
     });
 
+    it("a fact of Ansible's own modules without ansible_ in its name (AFS-582)", async () => {
+      const refused = /^\S.*builds ansible_host from/;
+      const cases: [module: string, args: string, reads: string[]][] = [
+        [
+          'getent',
+          '{database: ahosts, key: "{{ where }}"}',
+          ['getent_ahosts | first', "vars['getent_ahosts'] | first", 'ansible_facts.getent_ahosts'],
+        ],
+        ['service_facts', '{}', ['services.alt', "hostvars[inventory_hostname]['services'].alt"]],
+        ['package_facts', '{}', ['packages.alt[0].version']],
+        ['mount_facts', '{}', ['mount_points | first', 'aggregate_mounts[0].mount']],
+      ];
+      for (const [module, args, reads] of cases)
+        for (const read of reads)
+          for (const name of [module, `ansible.builtin.${module}`, `ansible.legacy.${module}`]) {
+            const vars = host(read);
+            const line = `- ${name}: ${args}\n`;
+            expect(await reach(step(name, args), vars), `${name} ${read}`).toMatch(refused);
+            expect(await roleReach(line, vars), `role: ${name} ${read}`).toMatch(refused);
+            expect(await playbook(play(line), vars), `play: ${name} ${read}`).toMatch(refused);
+          }
+      // The module's answer stands over what the inventory says.
+      const given = { ...host('services.mgmt'), services: '{mgmt: 192.0.2.1}' };
+      expect(await reach(step('ansible.builtin.service_facts', '{}'), given)).toMatch(refused);
+      // Without it the variable is the inventory's own, and a group by a service is as before.
+      expect(await reach(HELLO, given)).toBe('');
+      const group = '- service_facts:\n- group_by: {key: "{{ \'nginx\' in services }}"}\n';
+      expect(await roleReach(group, {})).toBe('');
+      expect(
+        await reach(step('ansible.builtin.getent', '{database: passwd}'), host('mgmt_ip')),
+      ).toBe('');
+    });
+
     it('module_defaults count as what the task is given (AFS-573)', async () => {
       const vars = host('alt_ip');
       const chosen = /group chosen by the input where|builds ansible_host from alt/;

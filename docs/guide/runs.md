@@ -486,7 +486,8 @@ Each host of a run that ended gets one line:
 Once a run has ended, operators can open **Run again ▾** in its header:
 
 - **Run again**: repeats the same commit, inputs, mode and limit as a new run (approvals are asked
-  again).
+  again). Groups are read again: it runs on the devices they have now, which its question or plan
+  names. A run of chosen hosts runs again on those hosts.
 - **Change and run…**: opens the **Launch** tab pre-filled from this run (re-enter any secret
   inputs).
 - **Choose hosts by reason…**: each host of the run under one reason, with a box per reason:
@@ -504,7 +505,8 @@ Once a run has ended, operators can open **Run again ▾** in its header:
   skipped unless included, and `run_once`, failure percentages and rolling batches see only the
   limited hosts).
   A flow that runs a playbook whose plays work on the controller keeps `localhost` in that limit
-  file, so those plays still run; `localhost` is never counted as one of the hosts. The same holds
+  file, so those plays still run. A chosen host that such a flow would not run on now, because it left
+  the group, is refused by name. `localhost` is never counted as one of the hosts. The same holds
   for a step of its own on `localhost`: it runs again with whichever hosts are chosen. Unless the
   inventory or the launch names `localhost`, it is not a device of the run: not counted, not listed
   and not offered here. When its step fails, the run's error names it.

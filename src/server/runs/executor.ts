@@ -1608,6 +1608,13 @@ export class Executor implements Stepper {
       if (!doc) return await finish('failed', `${r.flow.file} is not a flow at this commit`);
       steps = doc.nodes;
       flow = doc;
+      // AFS-587: only its limit file holds a playbook to the devices picked. A run queued before 2.0
+      // has none, and would change every device the playbook names.
+      if (playbookSteps(doc).length && !job.limitHosts?.length) {
+        const why =
+          'This run was queued by an earlier version, which did not hold a playbook to the devices picked. Its playbook did not start: run it again to run it on those devices only';
+        return await finish('failed', laterPart ? notBegun(why, true) : why);
+      }
       // AFS-424: its workspace inventory's version is let go once enough newer ones are saved.
       if (r.workspaceInventory && job.inventoryText === undefined)
         return await finish('failed', job.inventoryProblem ?? inventoryGone(r.workspaceInventory));

@@ -496,6 +496,17 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     return was?.narrowed && was.devices?.length ? { devices: was.devices } : {};
   };
 
+  /**
+   * AFS-587: the hosts somebody chose for a run, or for one it runs again: all its hosts are those.
+   * A limit the server read of its targets is none: the launch of now reads them again.
+   */
+  const chosenBefore = async (id: string, was: RunPlan | undefined) => {
+    const held = await queue.limitDevicesOf(id);
+    const theirs =
+      !was || !!was.again?.hosts || !was.devices || was.devices.some((d) => !held.includes(d));
+    return held.length && theirs && !was?.narrowed ? held : undefined;
+  };
+
   /** Who is asking, by the rule of actions/pinned.ts; undefined: nobody who may. */
   const askerOf = async (
     request: FastifyRequest,
@@ -1004,7 +1015,22 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
         hosts: Array.isArray(choice) ? 'chosen' : choice,
         count: names.length,
       };
-    }
+    } else names = await chosenBefore(old.id, was);
+
+    // AFS-587: a playbook runs on every host of its limit file, whatever the flow starts on: a host
+    // that is no longer one of the launch's devices must not get there.
+    const may = [
+      ...(launch.devices ?? []),
+      ...(launch.limitHosts ?? []),
+      ...(launch.needsController ? CONTROLLERS : []),
+    ];
+    const gone = launch.devices && names?.filter((n) => !may.includes(n));
+    if (gone?.length)
+      return refuse(
+        422,
+        `${gone.slice(0, 5).join(', ').slice(0, 300)}${gone.length > 5 ? ` and ${gone.length - 5} more` : ''} ${gone.length === 1 ? 'is' : 'are'} not among the devices this would run on now (${launch.devices?.slice(0, 5).join(', ').slice(0, 300)}${(launch.devices?.length ?? 0) > 5 ? ', …' : ''}). Choose the hosts to run again`,
+        'hosts',
+      );
 
     if (body.avoidWorker && lostWorker)
       relaunchOf = { ...relaunchOf, avoidWorker: { id: lostWorker.id, name: lostWorker.name } };
@@ -1021,12 +1047,18 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     // controller needs localhost in the limit file too, as the launch worked it out at the
     // commit that runs, or those plays would match nothing.
     // AFS-571: as does a step whose own target is the controller.
-    const limitFile = names && [
-      ...names,
-      ...[...(launch.limitHosts ?? []), ...(launch.needsController ? ['localhost'] : [])].filter(
-        (h, i, all) => CONTROLLERS.has(h) && !names?.includes(h) && all.indexOf(h) === i,
-      ),
-    ];
+    // AFS-587: with no hosts chosen it is the launch's own, as the plan says.
+    const limitFile = names
+      ? [
+          ...names,
+          ...[
+            ...(launch.limitHosts ?? []),
+            ...(launch.needsController ? ['localhost'] : []),
+          ].filter(
+            (h, i, all) => CONTROLLERS.has(h) && !names?.includes(h) && all.indexOf(h) === i,
+          ),
+        ]
+      : launch.limitHosts;
 
     // AFS-471: said here to a check too; the queue holds to it when the run is made.
     try {
@@ -1051,7 +1083,8 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       ...(launch.workspaceInventory ? { workspaceInventory: launch.workspaceInventory } : {}),
       ...(launch.typedHosts ? { typedHosts: launch.typedHosts } : {}),
       ...(launch.eeImage ? { eeImage: launch.eeImage } : {}),
-      ...(launch.limit ? { limit: launch.limit } : {}),
+      // The hosts chosen take the place of the limit (ADR-0038 §2).
+      ...(launch.limit && !names ? { limit: launch.limit } : {}),
       // AFS-238: the credentials its configuration gives now, not the ones the old run had.
       credentials: launch.credentials,
       ...(commit === 'newest'
