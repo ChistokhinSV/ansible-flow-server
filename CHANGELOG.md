@@ -531,6 +531,7 @@ All notable changes to Ansible Flow Server.
 - A flow without scenarios now says how to add them (to who may edit it) instead of listing its commits as "not checked" with **Run scenarios**; its line under the title reads **Scenarios** `none yet`.
 - After saving a flow, the line under its title kept saying "Scenarios not checked" while the Scenarios panel and the canvas gave the new commit's verdict: all three now say the same.
 - The flow's Scenarios panel squeezed each scenario to a letter a line beside the menu at 1024 to 1180 px wide, and on a phone it was a box of its own that cut the scenarios off.
+- After **Run scenarios**, a page that kept redrawing could go on saying "being checked" long after the check had ended.
 - **Run scenarios** on a commit already checked ended with no word and the focus on the page; it now says the verdict holds, keeps the focus, and never calls a commit "the same as" itself.
 - Editing a flow, the canvas offered **Add Scenarios** for a flow that has scenarios, then refused it; it now shows them read only, each host's end simulated on the draft.
 - The canvas's **Verify in Ansible** and **Verify All in Ansible** are no longer offered to who may not check the scenarios.

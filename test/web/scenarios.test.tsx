@@ -10,7 +10,15 @@ import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import type { ScenarioHostResult } from '@ansible-flow/core/protocol';
 import { readonlyChip, readonlyRows } from '@ansible-flow/core/scenario/authoring';
 import type { ScenarioCheck } from '@ansible-flow/core/scenario/live';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FlowScenarios } from '../../src/web/api';
 import {
@@ -22,6 +30,8 @@ import {
   LaunchScenarios,
   reusedCheck,
   runCheck,
+  SCENARIO_POLL_MS,
+  usePollWhile,
   verdictLine,
   verdictMark,
 } from '../../src/web/scenarios';
@@ -917,5 +927,27 @@ describe("the flow's page", () => {
     fromCanvas(frame, { type: 'afs-run-scenarios' });
     expect(await screen.findByText('Checking scenarios needs operator on this flow.')).toBeTruthy();
     expect(asked.some((a) => a.startsWith('POST'))).toBe(false);
+  });
+});
+
+describe('AFS-575: a check that goes is read again', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('also on a page that redraws more often than it reads, and stops with the check', () => {
+    vi.useFakeTimers();
+    const read = vi.fn();
+    const page = renderHook(({ going }) => usePollWhile(going, () => read()), {
+      initialProps: { going: true },
+    });
+    const redraw = (going: boolean) => {
+      for (let t = 0; t < SCENARIO_POLL_MS * 2; t += 100) {
+        page.rerender({ going });
+        vi.advanceTimersByTime(100);
+      }
+    };
+    redraw(true);
+    expect(read).toHaveBeenCalledTimes(2);
+    redraw(false);
+    expect(read).toHaveBeenCalledTimes(2);
   });
 });

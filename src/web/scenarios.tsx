@@ -114,11 +114,15 @@ export function VerdictTag({
 
 /** Reads `reload` again while `going`, every few seconds: a check's results come as they end. */
 export function usePollWhile(going: boolean, reload: () => void, ms = SCENARIO_POLL_MS) {
+  // The timer outlives a redraw: started anew at each one, a page that redraws more often than
+  // `ms` never read again, and kept saying "being checked" (AFS-575).
+  const latest = useRef(reload);
+  latest.current = reload;
   useEffect(() => {
     if (!going) return;
-    const timer = setTimeout(reload, ms);
-    return () => clearTimeout(timer);
-  });
+    const timer = setInterval(() => latest.current(), ms);
+    return () => clearInterval(timer);
+  }, [going, ms]);
 }
 
 /** How long a commit that came while the page was open is read again for its check to show. */
