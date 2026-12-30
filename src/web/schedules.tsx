@@ -525,7 +525,7 @@ function KeepsUnused({ schedule: s, mayManage }: { schedule: Schedule; mayManage
         {own.length > 0 &&
           `${mayManage ? 'Change' : 'someone who may change the flow'} removes the value or moves it to another input${operation.length ? '; ' : '.'}`}
         {operation.length > 0 &&
-          `the operation's Launch tab removes ${operation.length === 1 ? 'its value' : 'its values'} or moves ${operation.length === 1 ? 'it' : 'them'} to another input.`}
+          `${mayManage ? "the operation's Launch tab" : 'someone who may change the flow'} removes ${operation.length === 1 ? 'its value' : 'its values'} or moves ${operation.length === 1 ? 'it' : 'them'} to another input.`}
       </p>
     </div>
   );
