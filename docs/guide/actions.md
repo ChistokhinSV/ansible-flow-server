@@ -100,7 +100,9 @@ gone](runs.md#operations), which stop their runs.
   like) set by a step, a role with its variable files or a wrapped playbook, or built in the
   inventory from an input or from something the run sets. So is one built from a fact that a step can
   write on the device: its fact files (`ansible_local`), environment (`ansible_env`), name, addresses
-  and distribution; what it is (`ansible_system`, `ansible_architecture`) is fine. A module of the
+  and distribution, and what `getent`, `service_facts`, `package_facts` and `mount_facts` find there
+  (`getent_hosts`, `services`, `packages`, `mount_points`); what it is (`ansible_system`,
+  `ansible_architecture`) is fine. A module of the
   repository that answers with `ansible_facts` sets the variables whose names are written in its
   code, or any, when its code puts names together: when an input goes into it or into a step of the
   run, an address built from one of those is refused too, and with a module of a collection that is not a public one, an address built from

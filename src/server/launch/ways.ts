@@ -434,7 +434,9 @@ export function turnedBy(
   const pending = [...values];
   let beyond: string | undefined;
   const fact = (name: string) => {
-    if (facts && writtenFact(name, facts === 'own', Object.hasOwn(defs, name)))
+    // AFS-582: a fact that a module of this run gives stands over the inventory's own.
+    const over = facts === 'all' && open?.facts?.has(name.replace(/^ansible_(?!facts)/, ''));
+    if (over || (facts && writtenFact(name, facts === 'own', Object.hasOwn(defs, name))))
       beyond ??= `${name}, a fact that a step can write on the device`;
   };
   const known = (name: string) => {
