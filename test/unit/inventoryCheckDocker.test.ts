@@ -85,6 +85,8 @@ describe.skipIf(!image)('the inventory of a run in the engine (R2T6-1)', () => {
       'half/refresh.tool': '#!/bin/sh\necho done\n',
       'flat/00_vars.yml': 'all: {vars: {ansible_connection: local}}\n',
       'flat/switches': 'sw-01 rack=A1\nsw-02 rack A2\nsw-03 rack=A3\n',
+      'named/hosts': 'sw-01\nsw-02 ; spare\n',
+      'named/hosts.tmpl': 'sw-03 rack A3\n',
       'tool/hosts.yml': hosts('sw-edge-01'),
       'tool/cmdb.py': '#!/bin/sh\n# --list\necho "no answer"\nexit 1\n',
       'half/hosts.yml': hosts('sw-edge-01'),
@@ -287,6 +289,11 @@ describe.skipIf(!image)('the inventory of a run in the engine (R2T6-1)', () => {
       // The way out, as the server's check or the designer's says it.
       expect(r.error).toMatch(/inventory_ignore_patterns|an ending Ansible skips/);
     }
+  }, 600_000);
+
+  it('says why of the file itself, not of one beside it whose name begins the same', async () => {
+    const { run: r } = await run('named', 'all');
+    expect(r.error).toContain('after a host only # starts a comment, not ;');
   }, 600_000);
 
   it('follows what ansible.cfg says of files to pass over', async () => {

@@ -3,8 +3,6 @@
 // worker `server` talks to the queue and the database in process (LocalLink, here); a remote
 // worker talks to the job routes over HTTPS (worker/remoteLink.ts).
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import type { RunApproval, RunView } from '@ansible-flow/core/protocol';
 import type { ScenarioResult } from '@ansible-flow/core/scenario/scenarios';
 import { type Kysely, sql } from 'kysely';

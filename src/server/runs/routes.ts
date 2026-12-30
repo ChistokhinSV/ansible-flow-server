@@ -12,7 +12,6 @@
 import { existsSync } from 'node:fs';
 import { open, readFile, stat } from 'node:fs/promises';
 import type { ServerResponse } from 'node:http';
-import { join } from 'node:path';
 import { stripAnsi } from '@ansible-flow/core/run/ansi';
 import { hostOutput, type OutputEntry } from '@ansible-flow/core/run/events';
 import type { FastifyInstance } from 'fastify';

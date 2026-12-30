@@ -5,18 +5,17 @@
 // makes that POST itself, and says so). And on the action's Settings: Copy link for NetBox and
 // Zabbix, and signed links for systems with no person.
 
-import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useId, useState } from 'react';
 import {
   ActionFormView,
   ActionRefused,
   actionAddress,
   linkWithValues,
   movedForm,
-  progressAddress,
   startAction,
   valueWords,
 } from './actions';
-import { type Action, type ActionLink, type ActionToken, ApiError, api } from './api';
+import { type Action, type ActionLink, type ActionToken, api } from './api';
 import { ask } from './confirm';
 import { OlderState } from './lostCommits';
 import { formChangedWords } from './planWords';

@@ -165,8 +165,8 @@ export async function standingOf(
   } else {
     if (config.commit ? named : run.commit === of.tip) return 'now';
     if (named) return 'branch';
-    // Its publication was pinned then, and follows its branch now.
-    if (of.action?.enabled && publicationIn(of.plan) === 'pinned') return 'once';
+    // Its publication was pinned then, and follows its branch now, is off or gone.
+    if (publicationIn(of.plan) === 'pinned') return 'once';
   }
   return (await madeBySchedule(db, run)) ? 'once' : 'other';
 }

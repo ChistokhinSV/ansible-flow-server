@@ -208,11 +208,13 @@ def _plugin_for(path: str) -> str:
 def reason_of(path: str, said) -> str:
     """Why, out of the warnings Ansible gave as it read the inventory."""
     found: dict[str, str] = {}
+    # The whole name: "hosts" is no part of "hosts.tmpl" beside it.
+    named = re.compile(re.escape(path) + r"(?![\w~-]|\.\w)")
     # 2.19 and later: "Failed to parse inventory with 'yaml' plugin: <reason>", an empty line, the
     # same once more with the path. Before: "* Failed to parse <path> with yaml plugin: <reason>",
     # cut into lines of 79.
     for text in map(str, said):
-        if path not in "".join(text.split("\n")) and path not in " ".join(text.split()):
+        if not (named.search("".join(text.split("\n"))) or named.search(" ".join(text.split()))):
             continue
         first = " ".join(text.strip().split("\n\n")[0].split())
         m = re.search(r"Failed to parse \S+ with '?([\w.]+)'? (?:inventory )?plugin: *(.*)", first)

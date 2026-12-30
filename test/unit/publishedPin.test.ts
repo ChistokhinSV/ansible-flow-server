@@ -78,7 +78,7 @@ for (const [name, dbConfig] of databases) {
     /** dana changes everything, olga is operator, mia sees the project and was given the form. */
     const call = async (
       who: string,
-      method: 'GET' | 'POST' | 'PUT' | 'PATCH',
+      method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
       url: string,
       body?: unknown,
     ) => {
@@ -281,6 +281,15 @@ for (const [name, dbConfig] of databases) {
       const wipNow = (await save([{ op: 'write', path: 'NOTES.md', text: 'wip\n' }])).commit;
       const never = await call('olga', 'POST', `/operations/${id}/launch`, { commit: wipNow });
       expect(never.status).toBe(403);
+      // The same once it is published no more.
+      expect((await call('dana', 'DELETE', `/operations/${id}/publication`)).status).toBeLessThan(
+        300,
+      );
+      expect((await call('olga', 'POST', `/runs/${form}/relaunch`, {})).status).toBe(403);
+      const off = await call('olga', 'POST', `/runs/${form}/relaunch`, { hosts: 'not-ok' });
+      expect(off.status, JSON.stringify(off.body)).toBe(201);
+      expect(await commitOf(off.body.id)).toBe(pin);
+      await end(off.body.id);
     });
 
     it('who may not change the flow launches the published commit, who may takes the newest (R6T7-2)', async () => {
