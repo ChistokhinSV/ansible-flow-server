@@ -204,6 +204,30 @@ describe('signing in', () => {
     expect(log).not.toContain(PASSWORD);
   });
 
+  it('AFS-545: checks no more than five passwords of a login when they come together', async () => {
+    const { cookie } = await signedIn('dana');
+    const together = async (n: number, send: (i: number) => Promise<Reply>) =>
+      (await Promise.all(Array.from({ length: n }, (_, i) => send(i)))).map((r) => r.statusCode);
+    const guess = (password: string) =>
+      call('POST', '/api/v2/session', { body: { login: 'dana', password } });
+    // The right one, sent by several pages at once, is no attack.
+    expect(new Set(await together(4, () => guess(PASSWORD)))).toEqual(new Set([200]));
+    const codes = await together(20, (i) => guess(`wrong password ${i}`));
+    expect(codes.filter((c) => c === 401)).toHaveLength(5);
+    expect(codes.filter((c) => c === 429)).toHaveLength(15);
+    expect((await guess(PASSWORD)).statusCode).toBe(429);
+
+    const { cookie: omar } = await signedIn('omar');
+    const changes = await together(20, (i) =>
+      call('PUT', '/api/v2/session/password', {
+        cookie: omar,
+        body: { current: `wrong password ${i}`, password: `${PASSWORD} new` },
+      }),
+    );
+    expect(changes.filter((c) => c === 403)).toHaveLength(5);
+    expect(cookie).not.toBe(omar);
+  });
+
   it('stops after five wrong passwords for a login, also for the right one, and says how long', async () => {
     await createUser(database.db, { login: 'dana', name: 'Dana', password: PASSWORD });
     for (let i = 0; i < 5; i++) {
