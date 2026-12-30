@@ -313,7 +313,12 @@ export const ROUTES: Record<string, RouteDoc> = {
     list('OperationGrant'),
   ),
 
-  'GET /api/v1/workspaces': S('Workspaces', 'signed in', 'server')('Workspaces', list('Workspace')),
+  // AFS-580: `self`, not `server`: the route itself keeps a token made for one workspace to that one.
+  'GET /api/v1/workspaces': S(
+    'Workspaces',
+    'signed in',
+    'self',
+  )('Workspaces you may see (a token made for one workspace: that one only)', list('Workspace')),
   'POST /api/v1/workspaces': S(
     'Workspaces',
     'administrators',

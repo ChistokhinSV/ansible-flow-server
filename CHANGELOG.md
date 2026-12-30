@@ -621,6 +621,7 @@ All notable changes to Ansible Flow Server.
 - AWX import: a schedule that is a check, runs only some tags or uses another inventory is no longer treated as an ordinary one; what is left out is named. A job gets the limit, tags, job type and variables of its node or workflow only when its template asks for them at launch.
 - The flow page warns about a step's file outside the repository.
 - Approval mails name the operation, and a message no longer names the same person twice. A run that could not be started says why.
+- VS Code connects with a token made for one workspace: it was refused before the project could be picked. The list of workspaces now gives such a token its own workspace only, instead of an error.
 
 ## 1.3.1 — Focus after Stop on a flow's page, unreachable hosts in stopped debug runs, pause points by step key
 

@@ -289,8 +289,15 @@ for (const [name, config] of databases) {
       const runs = await call('GET', '/api/v2/runs', token);
       expect(runs.json().map((r: { project: string }) => r.project)).toEqual([core.id]);
       expect((await call('GET', '/api/v2/runs', admin)).json()).toHaveLength(2);
+      // AFS-580: the list of workspaces too, which VS Code asks for when it connects.
+      const listed = async (as: string) =>
+        (await call('GET', '/api/v2/workspaces', as)).json().map((w: { key: string }) => w.key);
+      expect(await listed(token)).toEqual(['net']);
+      expect(await listed(admin)).toEqual(expect.arrayContaining(['net', 'lab']));
       // What spans workspaces is out of its reach.
-      expect(await status('GET', '/api/v2/workspaces')).toBe(403);
+      expect(
+        (await call('POST', '/api/v2/workspaces', token, { key: 'new', name: 'New' })).statusCode,
+      ).toBe(403);
       expect(await status('GET', '/api/v2/users')).toBe(403);
       expect(await status('GET', '/api/v2/audit')).toBe(403);
       const refused = await call('GET', '/api/v2/workspaces/lab', token);
