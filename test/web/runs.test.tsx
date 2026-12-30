@@ -719,6 +719,47 @@ describe('a run', () => {
     }
   });
 
+  it('a run lost out of contact says so once: short above the notice, a cause of its own in full', async () => {
+    const at = '2026-11-13T12:20:00.000Z';
+    const show = async (lost: object, error: string) => {
+      routes = {
+        ...places,
+        ...mayEdit,
+        'GET /session': () => ({ body: dana }),
+        'GET /runs/r1': () => ({ body: { ...run, state: 'lost', endedAt: at, lost, error } }),
+      };
+      window.history.replaceState(null, '', '/runs/r1');
+      const page = render(<App />);
+      const notice = await waitFor(() => {
+        const found = document.querySelector('[data-lost]');
+        expect(found).toBeTruthy();
+        return found as HTMLElement;
+      });
+      const said = [document.querySelector('[data-run-error]')?.textContent, notice.textContent];
+      page.unmount();
+      return said;
+    };
+    const lost = {
+      reason: 'given-up',
+      at,
+      by: 'Dana Whitfield',
+      lastContact: '2026-11-13T12:05:00.000Z',
+      worker: 'site-b-1',
+    };
+    const [short, notice] = await show(
+      lost,
+      'Dana Whitfield gave up on it: the worker site-b-1 was out of contact since 12:05 UTC, and what it did since is not known',
+    );
+    expect(short).toBe('Worker out of contact since 12:05 UTC');
+    expect(notice).toMatch(
+      /Dana Whitfield gave up on it at 12:20 UTC: site-b-1 was out of contact/,
+    );
+    // The engine did not answer: Ansible may still be running, and the line keeps saying so.
+    const engine =
+      'Dana Whitfield gave up on it: the container engine on site-b-1 did not answer since 12:05 UTC. Ansible may still be changing hosts';
+    expect((await show({ ...lost, engine: true }, engine))[0]).toBe(engine);
+  });
+
   it('AFS-284: why a run ended leaves out what the line of how its hosts went says', () => {
     const line = '2 of 4 hosts did not go well: 2 failed at Push baseline';
     expect(

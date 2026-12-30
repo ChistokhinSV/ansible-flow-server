@@ -27,7 +27,7 @@ import {
 } from './api';
 import { APPROVALS_CHANGED, RunApprovals, runSaid } from './approvals';
 import { ask } from './confirm';
-import { ContactNotices } from './contact';
+import { ContactNotices, lostShort } from './contact';
 import { DebugKept, useNarrow } from './debugger';
 import { environmentAddress } from './environments';
 import { Missing } from './help';
@@ -2076,7 +2076,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
     run.targets.every((t) => listed.has(t));
   const by = personOf(run.requestedBy);
   // AFS-284: why it ended, less what the line of how its hosts went says already.
-  const why = run.error ? endedWhy(offer?.line, run.error) : '';
+  const why = run.error ? (lostShort(run) ?? endedWhy(offer?.line, run.error)) : '';
   // AFS-177: a step-by-step run going: paused where, and Step, Continue, Pause, Stop.
   const stepBar = !!run.step && going && run.state === 'running' && !!run.startedAt;
   // AFS-179: a debug run going has the debug toolbar and views; its launcher and administrators
