@@ -342,8 +342,10 @@ export function ActionsPage({ home }: { home?: boolean }) {
   const inPlace = cards.filter((a) => !chosen || a.workspace.key === chosen);
   const searching = query.trim().length > 0;
   const shown = searching ? inPlace.filter((a) => catalogMatches(a, query)) : inPlace;
-  const favourites = searching ? [] : shown.filter((a) => a.favourite);
-  const recent = searching ? [] : recentOf(shown);
+  // One operation is said once: its card with its star, not three times under three headings.
+  const once = searching || inPlace.length === 1;
+  const favourites = once ? [] : shown.filter((a) => a.favourite);
+  const recent = once ? [] : recentOf(shown);
   const shared = sharedTitles(shown);
   const star = async (card: ActionCard) => {
     const on = !card.favourite;
