@@ -9,7 +9,7 @@
 import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
 import { bindFirst } from '../secrets/gitBinding';
-import { type Git, gitUrlProblem } from './git';
+import { type Git, GitError, gitUrlProblem } from './git';
 import {
   credentialProblem,
   getProject,
@@ -39,6 +39,22 @@ export interface Moved {
 const NAMED = 8;
 const named = (branches: string[]) =>
   `${branches.slice(0, NAMED).join(', ')}${branches.length > NAMED ? ` and ${branches.length - NAMED} more` : ''}`;
+
+/** What the other side said, at the address it is about, and that the project is as it was. */
+const orStays = async <T>(what: string, work: Promise<T>): Promise<T> => {
+  try {
+    return await work;
+  } catch (e) {
+    // One with a code is about this server (a full disk), not about the address.
+    if (!(e instanceof GitError) || e.code) throw e;
+    const why = e.message.replace(/^fatal: /, '').replace(/[.\s]+$/, '');
+    throw new ProjectError(
+      'invalid',
+      `${what}: ${why}. The project stays on this server`,
+      'gitUrl',
+    );
+  }
+};
 
 /**
  * Whether an address is the project's own on this server, by one of the names it is reached at. All
@@ -102,7 +118,7 @@ export async function moveToSource(
       gitUrl,
       ...(gitCredential ? { gitCredential } : {}),
     });
-    const before = await git.remoteHeads(gitUrl, auth);
+    const before = await orStays('The repository cannot be read', git.remoteHeads(gitUrl, auth));
     // Its first repository, as a sync's: the credential is not taken to another server from now on.
     if (gitCredential) await bindFirst(db, gitCredential, gitUrl);
     const other = [...before.keys()].filter((b) => here.get(b) !== before.get(b)).sort();
@@ -114,9 +130,16 @@ export async function moveToSource(
       );
 
     const missing = new Map([...here].filter(([branch]) => !before.has(branch)));
-    if (missing.size) await git.pushNew(project.id, gitUrl, missing, auth);
+    if (missing.size)
+      await orStays(
+        'The repository did not take the branches',
+        git.pushNew(project.id, gitUrl, missing, auth),
+      );
 
-    const after = await git.remoteHeads(gitUrl, auth);
+    const after = await orStays(
+      'The branches were pushed, but the repository cannot be read again',
+      git.remoteHeads(gitUrl, auth),
+    );
     const wrong = [...here.keys()].filter((b) => after.get(b) !== here.get(b)).sort();
     if (wrong.length)
       throw new ProjectError(

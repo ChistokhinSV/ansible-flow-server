@@ -232,6 +232,10 @@ describe('a hosted project moved to an external repository', () => {
 
     const refused = await move(lab, { gitUrl: target });
     expect(refused.statusCode, refused.body).toBe(400);
+    expect(refused.json()).toMatchObject({ field: 'gitUrl' });
+    expect(refused.json().message).toMatch(
+      /^The repository did not take the branches: .*stays on this server$/s,
+    );
     expect(await now(lab)).toMatchObject({ hosted: true, commit: here.main });
     // All or none: the branch nobody refused is not there either.
     expect(await heads()).toEqual([]);
@@ -255,6 +259,7 @@ describe('a hosted project moved to an external repository', () => {
     expect(own.json().message).toMatch(/the project's own address/);
     const nowhere = await move(fresh, { gitUrl: join(root, 'nowhere.git') });
     expect(nowhere.statusCode).toBe(400);
+    expect(nowhere.json().message).toMatch(/^The repository cannot be read: (?!fatal)/);
     expect((await now(fresh)).hosted).toBe(true);
 
     const target = await hosted('fresh-target');
