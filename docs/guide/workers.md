@@ -91,7 +91,7 @@ Its buttons:
 | Edit…         | not revoked                 | Change its name, tags, workspaces and slots                                                                         |
 | New token     | waiting to start            | A new registration token, in the command, shown once; the old one stops                                             |
 | Drain, Resume | started                     | Take no new job and end the ones it has; Resume takes jobs again                                                    |
-| Rotate token  | started                     | A new worker token with its next heartbeat; the old one works 10 minutes                                            |
+| Rotate token  | started                     | A new worker token with its next heartbeat; the old one works until 10 minutes after the new one is first used      |
 | Revoke…       | started                     | Asks first: the runs it started become lost, those it had not started go back to the queue; its token stops at once |
 | Remove        | waiting, drained or revoked | Takes it off the list (asks first); its runs keep its name                                                          |
 
@@ -296,8 +296,9 @@ when they use this worker's data folder; the log names how many others it left a
 - A worker token reaches the worker's own routes and nothing else: no project, run, person or
   setting.
 - **Rotation:** every 30 days the answer to a heartbeat carries a new token. The old one keeps
-  working for 10 minutes, so a worker that misses that answer is not locked out: it gets another
-  new token at its next heartbeat. `POST /api/v2/admin/workers/<id>/rotate` (from a session) asks
+  working until 10 minutes after the new one is first used. So a worker that misses that answer is
+  not locked out, however long it is out of contact: it gets another new token at its next
+  heartbeat. `POST /api/v2/admin/workers/<id>/rotate` (from a session) asks
   for one at the next heartbeat.
 - **Revoke** (`POST /api/v2/admin/workers/<id>/revoke`): the token stops working at once, the one
   before a rotation too. `?preview=true` changes nothing and names the runs a revoke would lose. The

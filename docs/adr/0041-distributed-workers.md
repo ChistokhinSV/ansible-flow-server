@@ -167,7 +167,8 @@ An administrator registers a worker on **Workers › Register a worker** (mock-u
   it may fetch only that job's snapshot and secrets, and only while it holds the job's lease. It
   cannot read projects, runs, people or settings.
 - **Rotation:** every 30 days the heartbeat's answer carries a new worker token. The old one keeps
-  working for 10 minutes, so a worker that misses the answer is not locked out. An administrator
+  working until 10 minutes after the new one is first used, so a worker that misses the answer is
+  not locked out, however long it is away (AFS-531). An administrator
   can also press **Rotate token** on the worker's page.
 - **Revoke** (the worker's page): the token stops working at once, so the worker can send no late
   report either. Its started runs become `lost` at once, and its claimed jobs that had not started

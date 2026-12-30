@@ -3,7 +3,8 @@
 // pages and /metrics show. Tokens are kept only as SHA-256 hashes and never logged: a
 // registration token (`afsr_`) is shown once and works once, for an hour; a worker token
 // (`afsw_`) is given to the worker when it spends its registration, and a new one comes in a
-// heartbeat's answer every 30 days (the old one keeps working for 10 minutes).
+// heartbeat's answer every 30 days (the old one keeps working until 10 minutes after the new one is
+// first used).
 //
 // Jobs go to workers through the queue (runs/queue.ts) and the job protocol (workers/jobs.ts,
 // AFS-331): a heartbeat keeps every lease the worker holds, in one call.
@@ -38,7 +39,7 @@ export const REGISTRATION_MS = 60 * 60 * 1000;
 export const HEARTBEAT_SEC = 15;
 /** A worker offline this long is told to the administrators, once per outage. */
 export const OFFLINE_ALERT_MS = 10 * 60 * 1000;
-/** A new worker token every 30 days; the one before keeps working 10 minutes. */
+/** A new worker token every 30 days; the one before works 10 minutes more from its first use. */
 export const ROTATE_MS = 30 * 24 * 60 * 60 * 1000;
 export const OVERLAP_MS = 10 * 60 * 1000;
 export const MIN_SLOTS = 1;
@@ -821,6 +822,10 @@ export class WorkerRegistry {
   /**
    * The worker a token is: its current token, or the one before a rotation while that still
    * works. Undefined for anything else (revoked, removed, unknown).
+   *
+   * AFS-531: the token before works for as long as the new one was never used: the answer that
+   * carried it may have been lost, and the worker cut off for hours after. The first use of the
+   * new one starts the 10 minutes.
    */
   async authenticate(
     token: string,
@@ -835,8 +840,18 @@ export class WorkerRegistry {
       .executeTakeFirst();
     if (!row || row.built_in || row.state === 'revoked' || row.state === 'waiting')
       return undefined;
-    if (row.token_hash === hash) return { row, previous: false };
-    if (row.prev_until && row.prev_until > now.toISOString()) return { row, previous: true };
+    if (row.token_hash === hash) {
+      if (row.prev_token_hash && !row.prev_until)
+        await this.db
+          .updateTable('worker')
+          .set({ prev_until: new Date(now.getTime() + OVERLAP_MS).toISOString() })
+          .where('id', '=', row.id)
+          .where('token_hash', '=', hash)
+          .where('prev_until', 'is', null)
+          .execute();
+      return { row, previous: false };
+    }
+    if (!row.prev_until || row.prev_until > now.toISOString()) return { row, previous: true };
     return undefined;
   }
 
@@ -896,9 +911,10 @@ export class WorkerRegistry {
       token = newToken(WORKER_TOKEN_PREFIX);
       set.token_hash = hashOf(token);
       set.rotate_due = 0;
+      // No end yet: `authenticate` sets it when the new one is first used.
+      set.prev_until = null;
       if (rotated !== 'again') {
         set.prev_token_hash = row.token_hash;
-        set.prev_until = new Date(now.getTime() + OVERLAP_MS).toISOString();
         set.rotated_at = at;
       }
     }

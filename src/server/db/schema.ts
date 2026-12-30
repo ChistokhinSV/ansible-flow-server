@@ -996,7 +996,7 @@ export interface WorkerTable {
   state: string;
   /** SHA-256 of the worker token; null until registered, and once revoked. */
   token_hash: string | null;
-  /** The token before the last rotation, good until `prev_until`. */
+  /** The token before the last rotation, good until `prev_until` (null: the new one is unused). */
   prev_token_hash: string | null;
   prev_until: IsoTime | null;
   rotated_at: IsoTime | null;
