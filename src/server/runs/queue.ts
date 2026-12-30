@@ -1982,14 +1982,19 @@ export class RunQueue {
 
   /**
    * AFS-331 (ADR-0041 §1.3): a worker was revoked: its started runs are lost at once (it can send
-   * nothing more), and the jobs it claimed but had not started go back to the queue.
+   * nothing more), and the jobs it claimed but had not started go back to the queue. AFS-528: one
+   * of those somebody had asked to stop is stopped instead: it did nothing yet.
    */
   async releaseWorker(
     workerId: string,
     workerName: string,
     now = new Date(),
-  ): Promise<{ lost: string[]; requeued: string[] }> {
-    const out = { lost: [] as string[], requeued: [] as string[] };
+  ): Promise<{ lost: string[]; requeued: string[]; cancelled: string[] }> {
+    const out = {
+      lost: [] as string[],
+      requeued: [] as string[],
+      cancelled: [] as string[],
+    };
     if (workerId === BUILT_IN) return out;
     await this.locked(async (trx) => {
       const rows = await trx
@@ -2032,6 +2037,13 @@ export class RunQueue {
             .where('id', '=', row.id)
             .execute();
           out.lost.push(row.id);
+        } else if (row.cancel_requested === 1) {
+          await trx
+            .updateTable('run')
+            .set({ ...released, state: 'cancelled', ended_at: iso(now) })
+            .where('id', '=', row.id)
+            .execute();
+          out.cancelled.push(row.id);
         } else {
           await trx
             .updateTable('run')
@@ -2048,7 +2060,7 @@ export class RunQueue {
       if (run) await this.auditLost(run, workerName, 'revoked', now);
       this.onLost?.(id, 'revoked');
     }
-    this.ended(out.lost);
+    this.ended([...out.lost, ...out.cancelled]);
     return out;
   }
 
@@ -3524,27 +3536,31 @@ export class RunQueue {
         // AFS-45 (ADR-0041 §0): a scenario check touches no device: whatever its worker did, it
         // is given again (3 attempts in all), and fails only after the last.
         if (row.kind === 'scenarios') {
-          const last = row.attempts >= MAX_ATTEMPTS;
+          // AFS-528: unless somebody asked it to stop.
+          const stopped = row.cancel_requested === 1;
+          const last = !stopped && row.attempts >= MAX_ATTEMPTS;
           await trx
             .updateTable('run')
             .set({
               ...released,
               events_seq: null,
               contact_lost_at: null,
-              ...(last
-                ? {
-                    state: 'failed',
-                    ended_at: iso(now),
-                    error: `Its worker stopped answering ${row.attempts} times: the check was given up`,
-                  }
-                : { state: 'queued', queued_at: iso(now), worker_wait_from: null }),
+              ...(stopped
+                ? { state: 'cancelled', ended_at: iso(now) }
+                : last
+                  ? {
+                      state: 'failed',
+                      ended_at: iso(now),
+                      error: `Its worker stopped answering ${row.attempts} times: the check was given up`,
+                    }
+                  : { state: 'queued', queued_at: iso(now), worker_wait_from: null }),
             })
             .where('id', '=', row.id)
             .execute();
-          if (last) {
-            counts.lost++;
-            gone.push(row.id);
-          } else counts.requeued++;
+          if (stopped) counts.cancelled++;
+          else if (last) counts.lost++;
+          else counts.requeued++;
+          if (stopped || last) gone.push(row.id);
           continue;
         }
         // AFS-331 (ADR-0041 §3): a remote worker's started attempt is out of contact, not lost:

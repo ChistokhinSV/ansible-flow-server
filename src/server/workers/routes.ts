@@ -308,7 +308,13 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
       const released = await deps.queue?.releaseWorker(id, worker.name);
       await audit(request, 'worker.revoke', worker, {
         runs: runs.map((r) => r.id),
-        ...(released ? { lost: released.lost, requeued: released.requeued } : {}),
+        ...(released
+          ? {
+              lost: released.lost,
+              requeued: released.requeued,
+              ...(released.cancelled.length ? { cancelled: released.cancelled } : {}),
+            }
+          : {}),
       });
       return { worker, runs };
     }),
