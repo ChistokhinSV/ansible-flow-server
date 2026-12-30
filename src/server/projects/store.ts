@@ -282,7 +282,7 @@ export async function getProject(db: Db, id: string): Promise<Project | undefine
   return row ? projectOf(row, row.workspace_key) : undefined;
 }
 
-function pollProblem(seconds: number): string | undefined {
+export function pollProblem(seconds: number): string | undefined {
   return Number.isInteger(seconds) &&
     (seconds === 0 || (seconds >= POLL_MIN_SECONDS && seconds <= 86_400))
     ? undefined
@@ -437,7 +437,10 @@ export async function updateProject(
   if (!current) throw new ProjectError('not_found', 'No such project');
   // The hosted repository is the only copy: pointing the project elsewhere would orphan it.
   if (current.hosted && change.gitUrl !== undefined)
-    throw new ProjectError('invalid', 'The server hosts this project: it has no source to change');
+    throw new ProjectError(
+      'invalid',
+      'The server hosts this project: it has no source to change. Move it to an external repository instead: that pushes its branches there first',
+    );
   if (current.hosted && change.pollSeconds)
     throw new ProjectError('invalid', 'The server hosts this project: there is no source to ask');
   if (change.gitCredential) {
@@ -503,6 +506,40 @@ export async function updateProject(
   const after = done.numUpdatedRows ? await getProject(db, id) : undefined;
   if (!after) throw new ProjectError('not_found', 'No such project');
   return after;
+}
+
+/**
+ * AFS-526: gives a hosted project its source, for moveSource.ts alone: the caller holds the project
+ * and has read every branch of it there. The commit stays, as the source has it.
+ */
+export async function recordSource(
+  db: Db,
+  id: string,
+  source: {
+    gitUrl: string;
+    gitCredential?: string;
+    pollSeconds?: number;
+    /** The source has the project's branches; false: both are empty. */
+    read: boolean;
+  },
+): Promise<void> {
+  const at = now();
+  const done = await db
+    .updateTable('project')
+    .set({
+      git_url: source.gitUrl,
+      git_credential_id: source.gitCredential ?? null,
+      poll_seconds: source.pollSeconds ?? POLL_SECONDS,
+      sync_error: null,
+      ...(source.read
+        ? { sync_state: 'ok' as const, synced_at: at }
+        : { sync_state: 'never' as const, synced_at: null }),
+      updated_at: at,
+    })
+    .where('id', '=', id)
+    .where('git_url', '=', '')
+    .executeTakeFirst();
+  if (!done.numUpdatedRows) throw new ProjectError('not_found', 'No such project on this server');
 }
 
 export async function deleteProject(db: Db, id: string): Promise<void> {

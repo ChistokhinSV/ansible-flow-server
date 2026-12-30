@@ -786,7 +786,7 @@ function DeleteSection({
 const https = (url?: string) => /^https:\/\//i.test(url?.trim() ?? '');
 /** AFS-60: an ssh address (ssh:// or user@host:path). */
 const sshUrl = (url?: string) =>
-  /^ssh:\/\//i.test(url?.trim() ?? '') || /^[\w.-]+@[\w.-]+:[^/\\]/.test(url?.trim() ?? '');
+  /^ssh:\/\//i.test(url?.trim() ?? '') || /^[\w.-]+@[\w.-]+:[^\\]/.test(url?.trim() ?? '');
 /** A source that signs in: https with a token or login, ssh with a key. */
 const signsIn = (url?: string) => https(url) || sshUrl(url);
 
@@ -1100,6 +1100,72 @@ function SourceAddress({
         </>
       )}
     </Form>
+  );
+}
+
+/**
+ * AFS-526: a project this server hosts, moved to an external repository: it stays the same project,
+ * its branches are pushed there and it follows that repository from then on.
+ */
+function MoveToSource({
+  project,
+  workspace,
+  onMoved,
+}: {
+  project: Project;
+  workspace: string;
+  onMoved(): void;
+}) {
+  const [url, setUrl] = useState('');
+  const [credential, setCredential] = useState('');
+  const asks = signsIn(url);
+  return (
+    <section className="panel" aria-labelledby="move">
+      <h2 id="move">Move to an external repository</h2>
+      <p>
+        This server keeps the project's only repository. You can move it to a Git host: every branch
+        is pushed there, and the project follows that repository from then on. Its operations,
+        schedules, runs and Git address on this server stay.
+      </p>
+      <Form
+        quiet
+        submit="Push and move…"
+        onSubmit={async () => {
+          const gitUrl = url.trim();
+          if (
+            !(await ask(
+              `Push every branch of ${project.name} to ${gitUrl} and follow that repository from now on? Everyone who can read it there can read the project's files and history. The project cannot be moved back to this server.`,
+              { yes: 'Push and move' },
+            ))
+          )
+            return;
+          await api.moveToSource(project.id, {
+            gitUrl,
+            ...(asks && credential ? { gitCredential: credential } : {}),
+          });
+          onMoved();
+        }}
+      >
+        <Field
+          label="Repository address"
+          name="gitUrl"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          required
+          spellCheck={false}
+          placeholder="https://git.example.net/network/edge-flows.git"
+          hint="A new, empty repository you made there. https://, ssh:// or git@host:path; no password in the address."
+        />
+        {asks && (
+          <GitCredentialChoice
+            ssh={sshUrl(url)}
+            workspace={workspace}
+            value={credential}
+            onChange={setCredential}
+          />
+        )}
+      </Form>
+    </section>
   );
 }
 
@@ -1664,6 +1730,10 @@ export function ProjectPage({
   // read is asked once the access is known, so it is not asked for such a person at all.
   const flowOnly = !me.admin && !!access?.flowOnly;
   const repository = !!id && (access ? !flowOnly : !!accessState.error);
+  // AFS-526: the project just moved to an external repository, said once under Source.
+  const [moved, setMoved] = useState<string>();
+  const movedNote = useRef<HTMLParagraphElement>(null);
+  const land = useFocusLanding();
   // AFS-139: read again when the project's commit moves (a start from a sample or an archive, a
   // push, a branch made elsewhere): the Branches tab and its count follow without a reload.
   const branchList = useLoad(
@@ -1804,6 +1874,11 @@ export function ProjectPage({
     <section className="panel" aria-labelledby="source">
       <h2 id="source">Source</h2>
       <SourceRefusal />
+      {moved === project.id && (
+        <p ref={movedNote} className="notice ok" role="status" tabIndex={-1}>
+          Moved. The project follows this repository now.
+        </p>
+      )}
       <dl className="facts">
         <dt>Repository</dt>
         <dd>
@@ -2141,6 +2216,20 @@ export function ProjectPage({
           )}
 
           {!sourceFirst && source}
+
+          {manages && project.hosted && (
+            <MoveToSource
+              key={`m-${project.id}`}
+              project={project}
+              workspace={workspace}
+              onMoved={() => {
+                setMoved(project.id);
+                land(() => movedNote.current);
+                found.reload();
+                branchList.reload();
+              }}
+            />
+          )}
 
           {manages && !project.hosted && <PushHook project={project} onChanged={found.reload} />}
 

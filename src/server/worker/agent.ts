@@ -507,7 +507,7 @@ export class WorkerAgent {
     this.restarted = false;
     let changed = false;
     if (answer.token && answer.token !== this.state.token) {
-      // Rotation: from now on the new one. The old one works 10 minutes more on the server.
+      // Rotation: from now on the new one. The server lets the old one go once this is used.
       this.state = { ...this.state, token: answer.token };
       changed = true;
       this.log.info('The server gave the worker a new token');

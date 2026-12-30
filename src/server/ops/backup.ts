@@ -21,7 +21,7 @@ import {
   readdirSync,
   readFileSync,
 } from 'node:fs';
-import { mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { link, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pipeline } from 'node:stream/promises';
@@ -456,16 +456,24 @@ export async function backup(
     };
     if (key?.text) await writeFile(join(meta, KEY_FILE), key.text, { mode: 0o600 });
     await writeFile(join(meta, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
-    await tar.create({ gzip: true, file: part, cwd: dir, portable: true, mode: 0o600 } as never, [
+    await tar.create({ gzip: true, file: part, cwd: dir, portable: true, mode: 0o600 }, [
       META,
       ...folders,
     ]);
     // On the disk before it is called written.
     const written = await open(part, 'r+');
     await written.sync().finally(() => written.close());
-    // Another backup to the same file may have been quicker.
-    taken();
-    await rename(part, file);
+    // Another backup to the same file may have been quicker: a link is refused when the name is
+    // taken, where a rename would put this one in its place.
+    await link(part, file).then(
+      () => rm(part as string, { force: true }).catch(() => undefined),
+      async (e: NodeJS.ErrnoException) => {
+        taken();
+        // The file system there knows no links (a share, a USB disk).
+        if (e.code === 'EEXIST') throw e;
+        await rename(part as string, file);
+      },
+    );
     return { file, manifest };
   } catch (e) {
     // AFS-499: what was written of it is no backup, and would be in the way of the next one.
@@ -489,14 +497,10 @@ export async function readManifest(file: string): Promise<Manifest> {
     file,
     maxReadSize: READ_BYTES,
     filter: (path: string) => path === `${META}/manifest.json`,
-    onReadEntry: (entry: { on(e: 'data', f: (b: Buffer) => void): void }) => {
-      const parts: Buffer[] = [];
-      entry.on('data', (b) => parts.push(b));
-      (entry as unknown as { on(e: 'end', f: () => void): void }).on('end', () => {
-        text = Buffer.concat(parts).toString('utf8');
-      });
+    onEntry: async (entry) => {
+      text = await entry.text();
     },
-  } as never);
+  });
   if (!text) throw new BackupError(`${file} is not a backup of Ansible Flow Server`);
   const manifest = JSON.parse(text) as Manifest;
   if (manifest.format !== 1)
@@ -637,7 +641,7 @@ async function unpackRepos(
       preservePaths: false,
       maxReadSize: READ_BYTES,
       filter: checkedFirst,
-    } as never);
+    });
     const repos = join(staging, 'repos');
     for (const folder of [repos, join(repos, 'deleted')])
       for (const e of (await entries(folder)) ?? [])
@@ -786,7 +790,7 @@ export async function restore(
       preservePaths: false,
       maxReadSize: READ_BYTES,
       filter: (path: string) => !checkedFirst(path),
-    } as never);
+    });
 
     // The schema of the rows, the rows, then this server's changes.
     const last = manifest.migrations.at(-1);

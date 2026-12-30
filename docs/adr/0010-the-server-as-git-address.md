@@ -52,6 +52,23 @@ that reads the project right after its push sees it.
 **A deleted hosted project's repository is put aside** (`repos/deleted/<id>-<time>.git`), not
 removed: it was the only copy. A mirror is removed: its source has everything.
 
+**A hosted project can become an external one** (amendment 2026-12-30, AFS-526), by an action of its
+own (`POST /projects/:id/move-to-source`, `src/server/projects/moveSource.ts`), never by a change of
+the address: from its first look at a source on, the mirror's branches are made exactly the source's
+(pruned and forced), so an address recorded before the source has everything would delete the only
+copy. With the project held, the server:
+
+1. reads the source's branches and goes on only when each of them is here at the same commit (an empty
+   repository, or a move that was cut short);
+2. pushes the missing ones in one atomic push, each on the condition that the source has no such
+   branch;
+3. reads the source again and compares every branch;
+4. puts a copy of the repository aside, in the same place as a deleted project's;
+5. records the address, the credential and the timer in one update.
+
+A failure before the last step leaves the project hosted. The project's own address on this server is
+refused as its source. The way back, external to hosted, is not built (AFS-578).
+
 ## Not in this decision
 
 - **A credential for the source** (AFS-17). Until then a push to an external project works only

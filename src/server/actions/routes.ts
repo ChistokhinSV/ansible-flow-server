@@ -1941,10 +1941,11 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
     '/api/v1/operations/:id/publication',
     { schema: ID },
     async (request, reply) => {
-      if (!signedIn(request, reply)) return reply;
+      const me = signedIn(request, reply);
+      if (!me) return reply;
       const place = await configPlace(reply, request.params.id);
       if (!place) return reply;
-      if (!(await removeAction(db, place.config))) return reply.code(404).send(NO_ACTION);
+      if (!(await removeAction(db, place.config, me))) return reply.code(404).send(NO_ACTION);
       return reply.code(204).send();
     },
   );

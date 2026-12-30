@@ -39,8 +39,8 @@ a run also ends there when the name of a waiting device holds the text of a secr
   it last. So the run's approvals are not decided by:
   - whoever made the schedule, or last changed its devices, inputs, mode, commit or rule, even when
     somebody else owns it;
-  - whoever changed the operation it runs (its flow, inventory, devices, inputs, mode,
-    credentials, environment or its published form) after the schedule or the link was made.
+  - whoever changed the operation it runs (its flow, inventory, devices, inputs and stored secret
+    inputs, mode, credentials, environment or its published form, also by removing the form) after the schedule or the link was made.
 
   They are not asked for the decision. Those who may decide read which schedule started the run, who
   set it, who changed the operation, or which signed link was used, beside who launched the run. **Run again** keeps this. A new name, a new

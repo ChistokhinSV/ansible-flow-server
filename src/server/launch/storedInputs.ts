@@ -4,6 +4,7 @@
 // never read back by anyone: only a launch opens it, and a run masks it like any secret input. So
 // a schedule or an action runs such a flow without asking.
 import type { Kysely } from 'kysely';
+import { noteChanges } from '../approvals/shapers';
 import type { Schema } from '../db/schema';
 import { open, seal } from '../secrets/crypto';
 import type { MasterKey } from '../secrets/masterKey';
@@ -53,21 +54,34 @@ export async function resealStoredInputs(
   return rows.length;
 }
 
-/** Stores each value given; null or an empty text forgets the one stored. */
+/**
+ * Stores each value given; null or an empty text forgets the one stored. AFS-533: who did it is
+ * noted as for a start value: they chose what the operation's schedules and links run with.
+ */
 export async function keepStoredInputs(
   db: Kysely<Schema>,
   key: MasterKey,
   config: string,
   changes: Record<string, string | null>,
+  by: { id: string; login: string },
   now = new Date(),
 ): Promise<void> {
   for (const [name, value] of Object.entries(changes)) {
-    await db
+    const had = await db
       .deleteFrom('launch_config_input')
       .where('config_id', '=', config)
       .where('name', '=', name)
-      .execute();
-    if (value === null || value === '') continue;
+      .executeTakeFirst();
+    const forgets = value === null || value === '';
+    if (!forgets || Number(had.numDeletedRows) > 0)
+      await noteChanges(
+        db,
+        { kind: 'operation', id: config },
+        [`inputs.${name}`],
+        by,
+        now.toISOString(),
+      );
+    if (forgets) continue;
     await db
       .insertInto('launch_config_input')
       .values({

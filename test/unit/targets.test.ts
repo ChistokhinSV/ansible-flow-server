@@ -551,6 +551,35 @@ for (const [name, config] of databases) {
       expect(await q.advance(min(225))).toEqual({ moved: 0, failed: 1 });
     });
 
+    it('AFS-528: a run asked to stop is not given out again when its worker goes', async () => {
+      for (const id of ['dc-east-1', 'dc-east-2']) await addWorker(id, ['site-a'], { seen: T0 });
+      await addConfig('main', [{ tags: ['site-a'] }], 'none');
+      const q = queue(60);
+      const ended: string[] = [];
+      q.onEnded = (id) => ended.push(id);
+      const taken = async () => {
+        const run = await q.enqueue(launchOf('main'), {}, DANA, undefined, T0);
+        expect((await q.claim('afs-worker', T0, 'dc-east-1'))?.run.id).toBe(run.id);
+        await q.cancel(run.id, 'dana', T0);
+        return run.id;
+      };
+      const revoked = await taken();
+      expect(await q.releaseWorker('dc-east-1', 'dc-east-1', T0)).toEqual({
+        lost: [],
+        requeued: [],
+        cancelled: [revoked],
+      });
+      // A scenario check is given again when its worker went silent; not one that was stopped.
+      const silent = await taken();
+      await db().updateTable('run').set({ kind: 'scenarios' }).where('id', '=', silent).execute();
+      expect(await q.expire(min(5))).toMatchObject({ cancelled: 1, requeued: 0, lost: 0 });
+      for (const id of [revoked, silent])
+        expect(await q.get(id)).toMatchObject({ state: 'cancelled', cancelledBy: 'dana' });
+      expect(ended).toEqual([revoked, silent]);
+      await seen('dc-east-2', min(5));
+      expect(await q.claim('afs-worker', min(5), 'dc-east-2')).toBeUndefined();
+    });
+
     it('AFS-571: a run approved half-way waits for its place too, and says what ran when it ends', async () => {
       limits.perProject = 1;
       await addWorker('dc-east-1', ['site-a'], { seen: T0 });

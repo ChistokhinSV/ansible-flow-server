@@ -320,7 +320,7 @@ for (const [name, config] of databases) {
       });
     });
 
-    it('rotates the token every 30 days; the old one works 10 minutes, a missed answer is sent again', async () => {
+    it('rotates the token every 30 days; the old one works until the new one is used, and 10 minutes more', async () => {
       const { id, token } = await started('dc-rot-1');
       const auth = await registry.authenticate(token);
       if (!auth) throw new Error('the new token is not good');
@@ -330,8 +330,9 @@ for (const [name, config] of databases) {
       expect(first.rotated).toBe('schedule');
       const second = first.answer.token as string;
       expect(second).toMatch(/^afsw_/);
-      // The worker missed that answer and sends the old token: it still works, and gets another.
-      const old = await registry.authenticate(token, new Date(at.getTime() + 60_000));
+      // The worker missed that answer and sends the old token, back after three hours (AFS-531): it
+      // still works, and gets another.
+      const old = await registry.authenticate(token, new Date(at.getTime() + 3 * 3_600_000));
       if (!old) throw new Error('the old token stopped at once');
       expect(old.previous).toBe(true);
       const again = await registry.heartbeat(old, { free: 2 }, '192.0.2.20', at);
@@ -339,7 +340,10 @@ for (const [name, config] of databases) {
       const third = again.answer.token as string;
       expect(await registry.authenticate(second, at)).toBeUndefined();
       expect((await registry.authenticate(third, at))?.previous).toBe(false);
-      // After the overlap the old one stops.
+      // The new one was used: the old one works 10 minutes more, however often the new one is used.
+      const soon = new Date(at.getTime() + OVERLAP_MS - 1000);
+      expect((await registry.authenticate(token, soon))?.previous).toBe(true);
+      expect((await registry.authenticate(third, soon))?.previous).toBe(false);
       expect(
         await registry.authenticate(token, new Date(at.getTime() + OVERLAP_MS + 1000)),
       ).toBeUndefined();

@@ -379,6 +379,22 @@ for (const [name, config] of databases) {
       expect((await approve('sam', second)).statusCode).toBe(200);
       await end(second);
     });
+
+    it('AFS-533: who removed the published form does not approve what its schedules run', async () => {
+      const id = await nightly('dana', 'After the form');
+      const before = await fire(id);
+      expect((await approve('sam', before)).statusCode).toBe(200);
+      await end(before);
+      // The device scope went with the form.
+      const gone = await call('sam', 'DELETE', `/operations/${operation}/publication`);
+      expect(gone.statusCode, gone.body).toBe(204);
+      const run = await fire(id);
+      const no = await approve('sam', run);
+      expect(no.statusCode).toBe(403);
+      expect(no.json().message).toMatch(/^You changed the operation this run is of/);
+      expect((await approve('pat', run)).statusCode).toBe(200);
+      await end(run);
+    });
   });
 }
 

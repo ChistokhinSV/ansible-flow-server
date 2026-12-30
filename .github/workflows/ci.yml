@@ -1,5 +1,6 @@
 # Checks every push to main and every pull request: the type check, Biome and the unit tests, as
-# `just check` and `just test` run them.
+# `just check` and `just test` run them. image.yml and release.yml call it for a tag: nothing is
+# published that does not pass (AFS-537).
 #
 # The designer's packages (@ansible-flow/*) are installed from npm (ADR-0002). The job runs while
 # the repository variable AFD_PACKAGES_ON_NPM is "true": set it to "false" for a time when
@@ -10,12 +11,14 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # With the caller's name: a tag's image and its release each wait for a run of their own.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -52,6 +55,10 @@ jobs:
 
       - name: Type check
         run: npx --no-install tsc -p tsconfig.json && npx --no-install tsc -p tsconfig.web.json
+
+      # AFS-535: what the server ships with, not the tools it is built with.
+      - name: Known vulnerabilities
+        run: npm audit --omit=dev --audit-level=high
 
       - name: Lint and format
         run: npx --no-install biome ci .

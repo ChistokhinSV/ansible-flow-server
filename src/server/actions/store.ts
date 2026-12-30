@@ -454,18 +454,30 @@ export async function setAction(
 }
 
 /** Removes an action and who may run it; the configuration stays. False: it was none. */
-export async function removeAction(db: Db, config: string): Promise<boolean> {
+export async function removeAction(
+  db: Db,
+  config: string,
+  by: { id: string; login: string },
+): Promise<boolean> {
   return db.transaction().execute(async (trx) => {
     await trx.deleteFrom('launch_grant').where('config_id', '=', config).execute();
     // AFS-176: its signed links stop with it.
     await trx.deleteFrom('launch_token').where('config_id', '=', config).execute();
     const had = await trx
       .selectFrom('launch_config')
-      .select('form_title')
+      .selectAll()
       .where('id', '=', config)
       .executeTakeFirst();
     await trx.updateTable('launch_config').set(NO_FORM).where('id', '=', config).execute();
-    return had?.form_title != null;
+    if (had?.form_title == null) return false;
+    // AFS-533: the operation's schedules lose its device scope and its pinned commit with it.
+    await noteChanges(
+      trx,
+      { kind: 'operation', id: config },
+      formChanges(had, { ...had, ...NO_FORM }),
+      by,
+    );
+    return true;
   });
 }
 

@@ -57,7 +57,7 @@ export class Snapshots {
       await mkdir(dir, { recursive: true, mode: 0o755 });
       await chmod(dir, 0o755);
       // Paths are kept inside the folder (no absolute paths, no `..`), as for a backup.
-      await tar.extract({ file: archive, cwd: dir, strict: true, preservePaths: false } as never);
+      await tar.extract({ file: archive, cwd: dir, strict: true, preservePaths: false });
     } catch (e) {
       await rm(dir, { recursive: true, force: true });
       throw e;

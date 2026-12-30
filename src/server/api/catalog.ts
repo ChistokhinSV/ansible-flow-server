@@ -368,6 +368,14 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrators',
     P,
   )('Delete a project (refused while runs go)', EMPTY),
+  'POST /api/v1/projects/:id/move-to-source': S(
+    'Projects',
+    'administrators',
+    P,
+  )(
+    'Move a project the server hosts to an external repository: its branches are pushed there, and it is the source from then on. Refused when that repository has other content',
+    one('Project'),
+  ),
   'POST /api/v1/projects/:id/sync': S(
     'Projects',
     'administrators',
@@ -1960,7 +1968,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrator session',
     'server',
   )(
-    "A new token for a worker, carried by its next heartbeat's answer; the old one works 10 minutes more (tokens also rotate every 30 days by themselves)",
+    "A new token for a worker, carried by its next heartbeat's answer; the old one works until 10 minutes after the new one is first used (tokens also rotate every 30 days by themselves)",
     one('Worker'),
   ),
   'POST /api/v1/workers/register': S(
@@ -2286,6 +2294,7 @@ const NEEDS: Record<string, Who> = {
   'POST /api/v1/workspaces/:id/projects/check': 'manage on the workspace',
   'PATCH /api/v1/projects/:id': 'manage on the workspace',
   'DELETE /api/v1/projects/:id': 'manage on the workspace',
+  'POST /api/v1/projects/:id/move-to-source': 'manage on the workspace',
   'POST /api/v1/projects/:id/host-key/forget': 'manage on the workspace',
   'POST /api/v1/projects/:id/hook': 'manage on the workspace',
   'DELETE /api/v1/projects/:id/hook': 'manage on the workspace',
