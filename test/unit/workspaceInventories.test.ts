@@ -329,18 +329,15 @@ describe('workspace inventories', () => {
       `all:\n  hosts:\n${Array.from({ length: n }, (_, i) => `    sw-${i}:\n      site: a\n`).join('')}`;
     const store = new WorkspaceInventories(db());
     const made = await store.create(workspace, { name: 'Large', text: text(3000) }, 'dana');
-    const time = async () => {
-      const from = performance.now();
-      const read = await store.read(made.id);
-      return { ms: performance.now() - from, hosts: read.model.hosts.length, of: read.inventory };
-    };
-    const reads = [await time(), await time(), await time()];
-    expect(reads.map((r) => [r.hosts, r.of.hosts])).toEqual(Array(3).fill([3000, 3000]));
-    const from = performance.now();
-    await modelOfText(text(3000));
-    expect(Math.min(...reads.map((r) => r.ms))).toBeLessThan((performance.now() - from) / 2);
+    const reads = [await store.read(made.id), await store.read(made.id)];
+    expect(reads.map((r) => [r.model.hosts.length, r.inventory.hosts])).toEqual([
+      [3000, 3000],
+      [3000, 3000],
+    ]);
+    // The very list of the first request: nothing was parsed again.
+    expect(reads[1]?.model.hosts).toBe(reads[0]?.model.hosts);
     await store.save(made.id, { base: 1, text: text(5) }, 'dana');
-    expect((await time()).hosts).toBe(5);
+    expect((await store.read(made.id)).model.hosts).toHaveLength(5);
     await store.delete(made.id);
   });
 

@@ -205,7 +205,9 @@ describe('the first start after a restore (AFS-474)', () => {
     await restore(configOf(to), file);
     // AFS-478: two more, taken to fire just as the backup was made.
     const night = new Date();
-    night.setUTCHours(27, 0, 0, 0);
+    night.setUTCHours(3, 0, 0, 0);
+    // Before three o'clock UTC the next night is today.
+    if (night.getTime() <= Date.now()) night.setUTCDate(night.getUTCDate() + 1);
     const nextNight = night.toISOString();
     await read(to, async (db) => {
       const row = await db
