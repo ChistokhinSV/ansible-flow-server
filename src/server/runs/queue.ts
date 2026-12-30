@@ -827,8 +827,12 @@ export class RunQueue {
   }
 
   /** AFS-400: stores (or, with null, forgets) secret inputs of a configuration. */
-  keepStoredInputs(config: string, changes: Record<string, string | null>): Promise<void> {
-    return keepStoredInputs(this.db, this.key, config, changes);
+  keepStoredInputs(
+    config: string,
+    changes: Record<string, string | null>,
+    by: { id: string; login: string },
+  ): Promise<void> {
+    return keepStoredInputs(this.db, this.key, config, changes, by);
   }
 
   /** AFS-515: the flow a run ran, at its commit (the app sets it; the queue has no git). */

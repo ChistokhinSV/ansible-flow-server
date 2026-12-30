@@ -198,6 +198,18 @@ describe('stored secret inputs of an operation (AFS-400)', () => {
     const gone = await call(omar, 'PATCH', at(), { storedInputs: { api_token: null } });
     expect(gone.statusCode, gone.body).toBe(200);
     expect((await field('api_token')).stored).toBeUndefined();
+    // AFS-533: noted as a start value is, so omar does not approve what schedules run with it.
+    const noted = () =>
+      database.db
+        .selectFrom('setting_change')
+        .select(['login', 'setting'])
+        .where('object_id', '=', config)
+        .where('setting', 'like', 'inputs.%')
+        .execute();
+    expect(await noted()).toEqual([{ login: 'omar', setting: 'inputs.api_token' }]);
+    // Forgetting what was not stored changes nothing.
+    await call(omar, 'PATCH', at(), { storedInputs: { other: null } });
+    expect(await noted()).toHaveLength(1);
     expect((await call(lina, 'POST', `${at()}/check`, {})).statusCode).toBe(422);
 
     await call(omar, 'PATCH', at(), { storedInputs: { api_token: VALUE } });

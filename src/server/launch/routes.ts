@@ -607,7 +607,7 @@ export function registerLaunch(
             changed.inputs,
           ).sort()
         : [];
-      if (stores.length) await deps.queue?.keepStoredInputs(changed.id, storedInputs ?? {});
+      if (stores.length) await deps.queue?.keepStoredInputs(changed.id, storedInputs ?? {}, me);
       request.auditDetail = {
         changed: changedKeys(request.body, before, changed),
         ...(inputs.length ? { inputs } : {}),
