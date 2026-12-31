@@ -125,7 +125,8 @@ real run of the older state; check runs, and runs a person starts, go on. The **
 published form that follows the branch say that they run the older state. A rebase or a squash that
 brings the same changes, and a side branch that nothing here uses, are not told. A new address whose
 repository lacks commits the project has asks first. The address changes when the saves, pushes and new
-branches on their way are through, so what they bring is asked about too.
+branches on their way are through, so what they bring is asked about too. A yes is for the
+commits the question named: when others came since, it asks again.
 
 ## Git: clone, fetch and push through the server
 

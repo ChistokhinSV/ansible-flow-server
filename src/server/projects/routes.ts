@@ -452,7 +452,7 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
     gitRef?: string;
     pollSeconds?: number;
     library?: boolean;
-    acceptLostCommits?: boolean;
+    acceptLostCommits?: boolean | string[];
   };
   app.patch<WithId & { Body: ProjectChangeBody }>(
     '/api/v1/projects/:id',
@@ -468,7 +468,18 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
           pollSeconds: { type: 'integer', minimum: 0 },
           library: { type: 'boolean' },
           // AFS-568: the caller knows that the new address has not all the commits.
-          acceptLostCommits: { type: 'boolean' },
+          // AFS-592: of each branch the refusal named, the commit it was `from`; `true`: whatever
+          // it has not, and then nobody is said to have read of it.
+          acceptLostCommits: {
+            anyOf: [
+              { type: 'boolean' },
+              {
+                type: 'array',
+                maxItems: 1000,
+                items: { type: 'string', pattern: '^[0-9a-f]{7,64}$' },
+              },
+            ],
+          },
         }),
       },
     },
@@ -507,7 +518,11 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
                 if (!(e instanceof GitError)) throw e;
                 return [];
               });
-            if (accepted.length && !acceptLostCommits) throw new WouldLose(accepted);
+            const known = Array.isArray(acceptLostCommits) ? acceptLostCommits : undefined;
+            // A save may have come since it was asked: that one was not in the question.
+            if (known ? accepted.some((l) => !known.includes(l.from)) : accepted.length)
+              if (acceptLostCommits !== true) throw new WouldLose(accepted);
+            if (!known) accepted = [];
             return undefined;
           },
         );
