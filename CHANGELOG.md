@@ -627,6 +627,8 @@ All notable changes to Ansible Flow Server.
 - The flow page warns about a step's file outside the repository.
 - Approval mails name the operation, and a message no longer names the same person twice. A run that could not be started says why.
 - VS Code connects with a token made for one workspace: it was refused before the project could be picked. The list of workspaces now gives such a token its own workspace only, instead of an error.
+- The Debug Console, Watch, pause conditions and log messages no longer read the environment or the files of the machine that runs Ansible: a filter such as `expandvars` could show a credential of the run. They say why they refuse it; the run itself uses these filters as before.
+- Saving a flow's draft keeps the changes of both sides when only one of them has the flow in the newer format. Before, every other change of the side not picked was lost.
 
 ## 1.3.1 — Focus after Stop on a flow's page, unreachable hosts in stopped debug runs, pause points by step key
 
