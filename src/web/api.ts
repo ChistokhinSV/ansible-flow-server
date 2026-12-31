@@ -235,7 +235,7 @@ export class ApiError extends Error {
       /** AFS-575: what somebody else changed since (`changed_since`), as it is now. */
       now?: Record<string, unknown>;
       /** AFS-568: what a new address has not (`commits_lost`). */
-      lost?: Pick<CommitsLost, 'branch' | 'count' | 'commits'>[];
+      lost?: Pick<CommitsLost, 'branch' | 'count' | 'commits' | 'from'>[];
     } = {},
   ) {
     super(message);
@@ -627,8 +627,8 @@ export const api = {
       gitUrl?: string;
       name?: string;
       description?: string | null;
-      /** AFS-568: the new address has not all the commits, and that is known. */
-      acceptLostCommits?: boolean;
+      /** AFS-568: the new address has not these (their `from`), and that is known. */
+      acceptLostCommits?: string[];
     },
   ) => call<Project>('PATCH', `/projects/${id}`, input),
   /** AFS-526: pushes a hosted project's branches to an external repository, its source from then on. */

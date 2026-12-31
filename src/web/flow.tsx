@@ -751,19 +751,26 @@ export function FlowPage({
     () => inPlace && terminalInSight(wb, phone),
   );
   /** Restart: the debug run again (its commit, inputs and pause points), followed here. */
+  const restarting = useRef(false);
   const restart =
     shownRun && !runGoing && mayStopShown
       ? () => {
+          if (restarting.current) return;
+          restarting.current = true;
           // AFS-595: for real only after a question that names the devices of now.
-          void startAgain(shownRun, undefined, onPage, againQuestion(shownRun)).then(
-            (next) => {
-              if (!next) return;
-              setStartedHere((had) => new Set([...had, next.id]));
-              tellFrame(frame(), { type: 'afs-show-run', id: next.id });
-              reloadRuns.current();
-            },
-            (e: unknown) => fed.setError(messageOf(e)),
-          );
+          void startAgain(shownRun, undefined, onPage, againQuestion(shownRun))
+            .then(
+              (next) => {
+                if (!next) return;
+                setStartedHere((had) => new Set([...had, next.id]));
+                tellFrame(frame(), { type: 'afs-show-run', id: next.id });
+                reloadRuns.current();
+              },
+              (e: unknown) => fed.setError(messageOf(e)),
+            )
+            .finally(() => {
+              restarting.current = false;
+            });
         }
       : undefined;
   // AFS-152: a project not there (or not shared) is the same page as on the project's address.

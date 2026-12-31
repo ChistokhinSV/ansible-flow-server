@@ -26,7 +26,7 @@ import {
   standingOf,
 } from '../actions/pinned';
 import { scopeRefusal } from '../actions/scope';
-import { getAction, grantedActions, hostsOf, limitedHosts } from '../actions/store';
+import { getAction, grantedActions, patternHosts } from '../actions/store';
 import type { Action, AtMost } from '../actions/types';
 import { versionOf } from '../api/versions';
 import { signedIn } from '../auth/guards';
@@ -529,13 +529,22 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     );
     if (!inventory || inventory.unread || inventory.dynamic || inventory.cut) return undefined;
     const typed = launch.typedHosts?.hosts ?? [];
-    const got = hostsOf(launch.targets.filter((t) => !typed.includes(t)).join(','), inventory);
-    if (got.patterns.length) return undefined;
-    const all = [...new Set([...got.hosts, ...typed])];
-    if (!launch.limit) return all;
-    const limit = limitedHosts(launch.limit, inventory, typed);
-    return limit && all.filter((h) => limit.includes(h));
+    const all = new Set(typed);
+    for (const target of launch.targets.filter((t) => !typed.includes(t))) {
+      const hosts = patternHosts(target, inventory, typed);
+      if (!hosts) return undefined;
+      for (const h of hosts) all.add(h);
+    }
+    if (!launch.limit) return [...all];
+    const limit = patternHosts(launch.limit, inventory, typed);
+    return limit && [...all].filter((h) => limit.includes(h));
   };
+
+  /** The launch without its limit: chosen hosts stand in its place. */
+  const unlimited = <T extends { launch: PreparedLaunch }>(prepared: T): T => ({
+    ...prepared,
+    launch: { ...prepared.launch, limit: undefined },
+  });
 
   /** The devices a run was for, by all that is known of it: which ones a run again adds. */
   const devicesOfOld = async (
@@ -1174,11 +1183,15 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       runPlan,
       ...(names ? { names } : {}),
       devices: async () => {
-        const hosts =
-          names ??
-          (launch.devices
-            ? (launch.limitHosts ?? launch.devices).filter((h) => !CONTROLLERS.has(h))
-            : await startsOn(config, prepared));
+        const starts = launch.devices
+          ? undefined
+          : await startsOn(config, names ? unlimited(prepared) : prepared);
+        const hosts = launch.devices
+          ? (names ?? (launch.limitHosts ?? launch.devices).filter((h) => !CONTROLLERS.has(h)))
+          : // A chosen host may have left the groups the flow runs on: Ansible skips it then.
+            names && starts
+            ? names.filter((h) => starts.includes(h))
+            : (names ?? starts);
         if (!hosts) return {};
         const had = await devicesOfOld(old, was, nodes);
         const added = had.size ? hosts.filter((h) => !had.has(h)) : [];

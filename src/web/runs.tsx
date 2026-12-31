@@ -1731,6 +1731,7 @@ const STOP_UNKNOWN =
 export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeChoice }) {
   const onPage = useHere();
   const asking = useRef(false);
+  const [reading, setReading] = useState(false);
   const fed = useRunFeed(id);
   const { output, missing, error, setError, setRun, setView } = fed;
   const run = fed.run?.id === id ? fed.run : undefined;
@@ -2051,6 +2052,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
       const next = await startAgain(run, body, onPage, question, {
         ...(named ? { named } : {}),
         starting: () => setBusy(true),
+        reading: setReading,
       });
       if (next) navigate(`/runs/${next.id}`);
     } catch (e) {
@@ -2540,6 +2542,11 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
                     : plainWhy(why)}
                 </span>
               )}
+            </p>
+          )}
+          {reading && (
+            <p className="notice" role="status">
+              Reading which devices it would run on now…
             </p>
           )}
           {error && (

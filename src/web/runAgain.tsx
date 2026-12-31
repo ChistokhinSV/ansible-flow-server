@@ -29,7 +29,7 @@ export type AgainQuestion = (now: RelaunchCheck) => { text: string } & AskOption
 
 /** " on 3 devices (h1, h2 and h3)": where it starts now; what it adds to the run is said after. */
 export const onDevices = (now: RelaunchCheck): string =>
-  now.devices
+  now.devices?.length
     ? ` on ${now.devices.length === 1 ? '1 device' : `${now.devices.length} devices`} (${list(now.devices, 10)})`
     : '';
 
@@ -38,11 +38,13 @@ export function newDevices(run: Pick<Run, 'number'>, now: RelaunchCheck): string
   const added = now.added ?? [];
   const other = (now.plan.stepDevices ?? []).map((s) => ` Also: ${stepDevicesWords(s)}.`);
   return `${
-    added.length
-      ? ` Not in run #${run.number}: ${list(added, 10)}.`
-      : now.devices
-        ? ''
-        : ' On which devices is known only when it runs.'
+    now.devices && !now.devices.length
+      ? ' None of its devices is among those the flow runs on now, so it would likely end without having run on any.'
+      : added.length
+        ? ` Not in run #${run.number}: ${list(added, 10)}.`
+        : now.devices
+          ? ''
+          : ' On which devices is known only when it runs.'
   }${other.join('')}`;
 }
 
@@ -56,14 +58,24 @@ export async function startAgain(
   body: RelaunchBody | undefined,
   signal: () => AbortSignal,
   question: AgainQuestion,
-  { named, starting }: { named?: readonly string[]; starting?(): void } = {},
+  {
+    named,
+    starting,
+    reading,
+  }: {
+    named?: readonly string[];
+    starting?(): void;
+    /** While it is asked what it would run on: the page says so. */
+    reading?(on: boolean): void;
+  } = {},
 ): Promise<Run | undefined> {
   if ((body?.mode ?? run.mode) !== 'real') {
     starting?.();
     return api.relaunchRun(run.id, body, signal());
   }
   const here = signal();
-  const now = await api.checkRelaunch(run.id, body);
+  reading?.(true);
+  const now = await api.checkRelaunch(run.id, body).finally(() => reading?.(false));
   if (here.aborted) return undefined;
   const same =
     named &&

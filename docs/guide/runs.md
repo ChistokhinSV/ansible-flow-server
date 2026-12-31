@@ -489,7 +489,8 @@ Once a run has ended, operators can open **Run again ▾** in its header:
   again). Groups are read again: it runs on the devices they have now. A real run asks first: the
   question names those devices, and apart from them the ones this run did not have ("Not in run #41:
   fw-03"). When they change before you answer, nothing starts and the page says so. A run of chosen
-  hosts runs again on those hosts, whatever their group has now.
+  hosts runs again on those hosts and on no other, whatever their group has now; one that has left
+  the groups the flow runs on is not run on, and the question says when none is left.
 - **Change and run…**: opens the **Launch** tab pre-filled from this run (re-enter any secret
   inputs).
 - **Choose hosts by reason…**: each host of the run under one reason, with a box per reason:
