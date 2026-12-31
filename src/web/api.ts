@@ -198,6 +198,15 @@ export interface LaunchCheck {
   expect: string;
 }
 
+/** AFS-595: what a check of a run again answers: its plan, and the devices it starts on now. */
+export interface RelaunchCheck {
+  plan: { stepDevices?: StepDevices[] };
+  expect: string;
+  devices?: string[];
+  /** Those of them the run was not for. */
+  added?: string[];
+}
+
 /** AFS-575: the settings a change was made on, as they were read (null: not set). */
 export type OnWas = { was?: Record<string, unknown> };
 
@@ -916,6 +925,9 @@ export const api = {
   run: (id: string) => call<Run>('GET', `/runs/${encodeURIComponent(id)}`),
   cancelRun: (id: string) => call<Run>('POST', `/runs/${encodeURIComponent(id)}/cancel`),
   /** AFS-240: the run again; no body is 1.1's Run again (all hosts, as it was). */
+  /** AFS-595: what a run again would run now, on which devices; `expect` goes with its start. */
+  checkRelaunch: (id: string, body: RelaunchBody = {}) =>
+    call<RelaunchCheck>('POST', `/runs/${encodeURIComponent(id)}/relaunch/check`, body),
   relaunchRun: (id: string, body: RelaunchBody | undefined, signal: AbortSignal) =>
     start<Run>(`/runs/${encodeURIComponent(id)}/relaunch`, signal, body),
   /** AFS-332: Give up on a run out of contact: it is lost now, and may be run again elsewhere. */

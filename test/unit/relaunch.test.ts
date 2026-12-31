@@ -688,6 +688,29 @@ describe('run again', () => {
       expect(kept).toMatchObject({ plan: ['fw-b'], limit: ['fw-b'] });
     }
 
+    // AFS-594: also of a run whose launch had named its devices.
+    const named = await start(plain, { devices: two });
+    expect(await end(named, two)).toEqual(two);
+    let one = await again(named, { hosts: ['fw-b'] }, ['fw-b']);
+    for (const body of [{}, newest]) {
+      one = await again(one.id, body, ['fw-b']);
+      expect(one).toMatchObject({ plan: ['fw-b'], limit: ['fw-b'] });
+    }
+
+    // AFS-595: a check names the devices of now, and those the run did not have.
+    const devices = async (id: string, body: object = newest) => {
+      const { json } = await ask(`runs/${id}/relaunch/check`, body);
+      return [json.devices, json.added];
+    };
+    await commit(wrap, all, ['sw-core-01']);
+    expect(await devices(next.id)).toEqual([all, ['fw-c']]);
+    expect(await devices(next.id, {})).toEqual([two, undefined]);
+    expect(await devices(one.id)).toEqual([['fw-b'], undefined]);
+    // A flow that wraps no playbook too: its plan names only the group.
+    await commit(FLOW, all, ['sw-core-01']);
+    expect(await devices(next.id)).toEqual([all, ['fw-c']]);
+    await commit(wrap, ['fw-a', 'fw-b'], ['fw-c', 'sw-core-01']);
+
     // So does the operation's limit.
     const limited = await start(await op('fw-a'), { devices: ['fw-a'] });
     expect(await end(limited, ['fw-a'])).toEqual(['fw-a']);

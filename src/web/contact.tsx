@@ -68,7 +68,8 @@ export function ContactNotices({
   busy: boolean;
   onRun(run: Run): void;
   onError(message: string): void;
-  onAgain(body: RelaunchBody): void;
+  /** `named`: the hosts the dialog named. */
+  onAgain(body: RelaunchBody, named: string[]): void;
 }) {
   const [elsewhere, setElsewhere] = useState(false);
   const [giving, setGiving] = useState(false);
@@ -182,9 +183,9 @@ export function ContactNotices({
         <ElsewhereDialog
           run={run}
           onClose={() => setElsewhere(false)}
-          onStart={(body) => {
+          onStart={(body, named) => {
             setElsewhere(false);
-            onAgain(body);
+            onAgain(body, named);
           }}
         />
       )}
@@ -313,7 +314,7 @@ function ElsewhereDialog({
   onClose,
 }: {
   run: Run;
-  onStart(body: RelaunchBody): void;
+  onStart(body: RelaunchBody, named: string[]): void;
   onClose(): void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -342,7 +343,7 @@ function ElsewhereDialog({
       setSure(true);
       return;
     }
-    onStart(body(real ? 'real' : 'check'));
+    onStart(body(real ? 'real' : 'check'), hosts);
   };
   const worker = run.lost?.worker ?? run.ranOn?.name ?? 'the worker it was lost with';
   return (
@@ -366,10 +367,10 @@ function ElsewhereDialog({
             half changed, and {worker} may still be running it. A real run changes them again.
           </p>
           <div className="actions confirm-actions">
-            <button type="button" className="danger" onClick={() => onStart(body('real'))}>
+            <button type="button" className="danger" onClick={() => onStart(body('real'), hosts)}>
               Run for real
             </button>
-            <button type="button" className="primary" onClick={() => onStart(body('check'))}>
+            <button type="button" className="primary" onClick={() => onStart(body('check'), hosts)}>
               Check run instead
             </button>
             <button type="button" onClick={onClose}>

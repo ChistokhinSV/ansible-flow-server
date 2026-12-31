@@ -96,7 +96,8 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
   it is now, and nothing runs. A secret input shows only as `given` or `stored`. A real run started
   with a token at `/api/v2` must send `expect` (else 428 `plan_expected`); the run keeps its plan.
   **Run again** works the same with `POST /api/v2/runs/<id>/relaunch/check` (its plan also names the
-  run and the hosts it is limited to), and a published operation with
+  run and the hosts it is limited to; `devices` are those it would run on now and `added` those of
+  them the run did not have, both absent where only Ansible can tell), and a published operation with
   `POST /api/v2/operations/published/<id>/check` (its runner sees the plan without the credentials;
   a signed link runs what its publication allows and need not send `expect`). Scheduled runs keep
   their plan too. Over MCP, `run_check` answers the `plan` and `expect` too, and `run_relaunch`

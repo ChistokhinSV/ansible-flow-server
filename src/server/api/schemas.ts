@@ -2286,6 +2286,11 @@ export const ANSWERS = {
   ),
   // AFS-436: a plan (launch/plan.ts) and its fingerprint.
   planCheck: obj({ plan: values, expect: str }, {}, 'What it would run; nothing runs'),
+  relaunchCheck: obj(
+    { plan: values, expect: str },
+    { devices: strings, added: strings },
+    'What it would run, on which devices; nothing runs',
+  ),
   publicationUpdate: obj(
     {
       commits: listOf(obj({ commit: str, subject: str, author: str, date: str })),

@@ -33,8 +33,18 @@ import { decidedOutcomes, quietEndOrigins } from './outputText';
 import { isRefusal, refusedNow } from './refused';
 import { roleEditAddress } from './roleEdit';
 import { Link, navigate, useSearch } from './router';
+import { startAgain } from './runAgain';
 import { tellFrame, useFrameAsked, useFrameForward, useRunFeed } from './runFeed';
-import { ACTIVE, hostLines, personOf, RunStatusWords, RunWords, shownState, WhyList } from './runs';
+import {
+  ACTIVE,
+  againQuestion,
+  hostLines,
+  personOf,
+  RunStatusWords,
+  RunWords,
+  shownState,
+  WhyList,
+} from './runs';
 import { useSaveKey } from './saveKey';
 import { SaveToLibrary } from './saveToLibrary';
 import {
@@ -744,8 +754,10 @@ export function FlowPage({
   const restart =
     shownRun && !runGoing && mayStopShown
       ? () => {
-          void api.relaunchRun(shownRun.id, undefined, onPage()).then(
+          // AFS-595: for real only after a question that names the devices of now.
+          void startAgain(shownRun, undefined, onPage, againQuestion(shownRun)).then(
             (next) => {
+              if (!next) return;
               setStartedHere((had) => new Set([...had, next.id]));
               tellFrame(frame(), { type: 'afs-show-run', id: next.id });
               reloadRuns.current();
