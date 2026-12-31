@@ -140,7 +140,10 @@ describe.skipIf(!image)('the inventory of a run in the engine (AFS-569)', () => 
         'all: {children: {plain: {hosts: {sw-edge-01: {ansible_host: 127.0.0.1, conn: ssh}, sw-edge-02: {ansible_host: 127.0.0.2}}}}}\n',
       'group_vars/plain.yml': 'ansible_connection: "{{ conn | default(\'ssh\') }}"\n',
       'group_vars/joined.yml': 'ansible_ssh_extra_args: "-o ConnectTimeout=4"\n',
-      'group_vars/elsewhere.yml': 'ansible_ssh_extra_args: "-o HostName=127.0.0.3"\n',
+      'group_vars/elsewhere.yml': `ansible_ssh_extra_args: "-o Host''Name=127.0.0.3"\n`,
+      'jumped.yml': 'all: {children: {jumped: {hosts: {sw-edge-01: {ansible_host: 127.0.0.1}}}}}\n',
+      'group_vars/jumped.yml': 'ansible_ssh_extra_args: "-J sw-core-01"\n',
+      'group_vars/zone.yml': 'ansible_ssh_extra_args: "-o ConnectTimeout=4"\n',
       'group_vars/zone_here.yml': 'ansible_connection: local\n',
       'group_vars/beside.yml': `ansible_host: "{{ mgmt_ip }}"
 ansible_port: 1
@@ -161,6 +164,7 @@ ansible_ssh_extra_args: "-o UserKnownHostsFile={{ playbook_dir }}/known -o Serve
         local: '- {address_book: {facts: {conn: local}}, delegate_to: localhost}\n- raw: "true"',
         joined: '- {group_by: {key: joined}, changed_when: false}\n- raw: "true"',
         elsewhere: '- {group_by: {key: elsewhere}, changed_when: false}\n- raw: "true"',
+        zone: '- {group_by: {key: zone}, changed_when: false}\n- raw: "true"',
         here: '- {group_by: {key: zone_here}, changed_when: false}\n- raw: "true"',
         port: '- {set_fact: {ansible_port: 2}}\n- raw: "true"',
         // What a run does otherwise goes on, on the device and beside it.
@@ -330,6 +334,8 @@ ansible_ssh_extra_args: "-o UserKnownHostsFile={{ playbook_dir }}/known -o Serve
       ['near', ['plain'], 'port 22: Connection refused', 'plain.yml'],
       ['joined', ['plain'], 'port 22: Connection refused', 'plain.yml'],
       ['elsewhere', ['plain'], 'ansible_ssh_extra_args of sw-edge-01 is not what', 'plain.yml'],
+      ['zone', ['plain'], 'port 22: Connection refused', 'plain.yml'],
+      ['zone', ['jumped'], 'ansible_ssh_extra_args of sw-edge-01 is not what', 'jumped.yml'],
       ['here', ['plain'], 'ansible_connection of sw-edge-01 is not what', 'plain.yml'],
       [
         'local',

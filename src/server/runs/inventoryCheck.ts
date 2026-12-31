@@ -250,7 +250,7 @@ ADDRESSES = ("ansible_host", "ansible_ssh_host", "ansible_winrm_host", "ansible_
 WAY = re.compile(
     r"^ansible_(port|connection|control_path\w*"
     r"|(ssh|scp|sftp|paramiko|libssh|persistent|httpapi|netconf|winrm|psrp)_"
-    r"(\w*args|\w*executable|proxy\w*|port|config_file|control_path\w*|transport))$"
+    r"(\w*args|\w*executable|proxy\w*|port|config_file|ssh_config|kinit_cmd|control_path\w*|transport))$"
 )
 # What Ansible itself says of the play a task is in: no run can set one of these.
 OF_PLAY = ("ansible_play_hosts", "ansible_play_hosts_all", "ansible_play_batch", "play_hosts")
@@ -261,7 +261,7 @@ TEMPLATE = re.compile(r"\{\{.*?\}\}|\{%.*?%\}", re.DOTALL)
 # What a group that the run picked may say: how to talk to the device, never where it is.
 TO_DEVICES = {"ssh", "smart", "paramiko", "paramiko_ssh", "libssh", "network_cli", "netconf"}
 TO_DEVICES |= {"httpapi", "winrm", "psrp"}
-ELSEWHERE = re.compile(r"(?i:hostname|hostkeyalias|proxy|include)|(^|[\s'\"])-(?!o)\w*[JWF]")
+ELSEWHERE = re.compile(r"(?i:hostname|hostkeyalias|proxy|include)|(^|\s)-(?!o)\w*[JWF]")
 # With one of these a template can read a variable it does not name.
 ANY_NAME = {"vars", "hostvars", "groups", "lookup", "query", "q"}
 
@@ -275,7 +275,8 @@ def _leads(way, text) -> bool:
     if way == "ansible_connection":
         return str(text).strip().rsplit(".", 1)[-1] not in TO_DEVICES
     if way.endswith("args"):
-        return bool(ELSEWHERE.search(str(text)))
+        # ssh reads Host''Name as HostName.
+        return bool(ELSEWHERE.search(re.sub(r"['\"\\]", "", str(text))))
     return way not in ("ansible_port", "ansible_ssh_port")
 
 
@@ -364,7 +365,10 @@ class Scope:
                 turned = {
                     w: t
                     for w, t in turned.items()
-                    if _leads(w, t) or self._turned(w, t, real, joined, loader)
+                    if _leads(w, t)
+                    # A jump host that the group's options replace is gone.
+                    or (w.endswith("args") and _leads(w, self.text(clean.get(w, ""), clean, loader)))
+                    or self._turned(w, t, real, joined, loader)
                 }
         finally:
             v._fact_cache, v._nonpersistent_fact_cache, v._extra_vars = facts, set_facts, given
