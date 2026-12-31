@@ -876,6 +876,47 @@ describe('saving a draft open in several tabs (AFS-149)', () => {
     await call('omar', 'DELETE', `/drafts/${id}`);
   });
 
+  it("undo takes a flow's new format back, or says that it does not (AFS-596)", async () => {
+    const id = (await call('omar', 'POST', `/projects/${project.id}/drafts?path=${FILE}`)).json
+      .id as string;
+    const text = async () =>
+      (
+        await database.db
+          .selectFrom('flow_draft')
+          .select('text')
+          .where('id', '=', id)
+          .executeTakeFirstOrThrow()
+      ).text;
+    const format = async () => parseFlow(await text()).doc?.schema_version;
+    const upgrade = { command: { kind: 'upgradeFormat' } };
+    // The flow as an earlier designer wrote it.
+    const before = (await text()).replace(/^schema_version: 2$/m, 'schema_version: 1');
+    await database.db
+      .updateTable('flow_draft')
+      .set({ text: before })
+      .where('id', '=', id)
+      .execute();
+    expect(await format()).toBe(1);
+    expect((await call('omar', 'POST', `/drafts/${id}/commands`, upgrade)).status).toBe(200);
+    expect(await format()).toBe(2);
+    expect((await call('omar', 'POST', `/drafts/${id}/undo`)).status).toBe(200);
+    expect(await text()).toBe(before);
+    expect((await call('omar', 'POST', `/drafts/${id}/redo`)).status).toBe(200);
+    expect(await format()).toBe(2);
+    // Somebody went on in the new format: it stays, and the undo is not said to be done.
+    await call('mia', 'POST', `/drafts/${id}/commands`, retitle(PING, 'Mia ping'));
+    const held = await text();
+    const refused = await call('omar', 'POST', `/drafts/${id}/undo`);
+    expect(refused.status).toBe(422);
+    expect(refused.json.message).toMatch(/changed the flow's format/);
+    expect(await text()).toBe(held);
+    // Theirs goes back alone, then the format can.
+    expect((await call('mia', 'POST', `/drafts/${id}/undo`)).json.steps).toHaveLength(1);
+    expect((await call('omar', 'POST', `/drafts/${id}/undo`)).status).toBe(200);
+    expect(await text()).toBe(before);
+    await call('omar', 'DELETE', `/drafts/${id}`);
+  });
+
   it('shows both sides of a clash and keeps the side picked at each place; saves are listed as such', async () => {
     const opened = (await call('mia', 'POST', `/projects/${project.id}/drafts?path=${FILE}`)).json
       .id as string;
