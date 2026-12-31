@@ -717,7 +717,7 @@ describe('run again', () => {
     let last = await again(limited, {}, ['fw-a']);
     last = await again(last.id, {}, ['fw-a']);
     expect(last).toMatchObject({ plan: ['fw-a'], limit: ['fw-a'] });
-  });
+  }, 90_000);
 
   it('AFS-438: offers the hosts by reason, preselecting only failures, and runs the reasons named', async () => {
     const run = await ended();

@@ -72,7 +72,13 @@ export async function startAgain(
     !now.plan.stepDevices?.length;
   if (!same) {
     const { text, ...options } = question(now);
-    if (!(await ask(text, { signal: here, ...options }))) return undefined;
+    const sure = await ask(text, {
+      ...options,
+      signal: here,
+      yes: options.yes ?? 'Run for real',
+      cancelFirst: true,
+    });
+    if (!sure) return undefined;
   }
   starting?.();
   try {
