@@ -43,6 +43,8 @@ export interface RunPlan {
   stepDevices?: StepDevices[];
   /** AFS-573: the counts of its form that the run checks on its inventory before its first step. */
   atMost?: AtMost[];
+  /** AFS-591: what its device scope allows, which the run holds every connection to. */
+  scope?: string[];
   /** Some steps run on the controller, which is none of its devices (runs/controller.ts). */
   controllerSteps?: true;
   limit?: string;
@@ -111,6 +113,7 @@ export function planOf(launch: PreparedLaunch, form: LaunchForm): RunPlan {
     ...(launch.controllerSteps ? { controllerSteps: true as const } : {}),
     ...(stepDevices.length ? { stepDevices } : {}),
     ...(launch.atMost?.length ? { atMost: launch.atMost } : {}),
+    ...(launch.scope ? { scope: [...launch.scope] } : {}),
     ...(launch.limit ? { limit: launch.limit } : {}),
     ...(launch.typedHosts ? { typedHosts: launch.typedHosts } : {}),
     ...(own

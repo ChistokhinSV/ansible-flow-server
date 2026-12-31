@@ -48,6 +48,32 @@ const PAPERS: Record<string, string> = {
 };
 const HELLO = readFileSync(join(__dirname, '../fixtures/hello.flow.yaml'), 'utf8');
 
+const delegated = (key: string, to: string) =>
+  HELLO.replace('key: hello', `key: ${key}`)
+    .replace(
+      'id: 01M6GPM95NZM7QW2BDFB073CNN',
+      `id: 01M6GPM95NZM7QW2BDFB073C${key === 'far' ? 'FR' : 'NR'}`,
+    )
+    .replace(
+      'ref: ansible.builtin.ping',
+      `ref: ansible.builtin.ping\n    keywords: {delegate_to: ${to}}`,
+    );
+/** AFS-591: a playbook of these tasks each, and the flow that wraps it. */
+const scoped = async (books: Record<string, string>) =>
+  Object.fromEntries(
+    (
+      await Promise.all(
+        Object.entries(books).map(async ([key, tasks]) => [
+          [
+            `${key}.yml`,
+            `- hosts: sw-edge-01\n  gather_facts: false\n  tasks:\n${tasks.replace(/^/gm, '    ')}\n`,
+          ],
+          [`flows/${key}.flow.yaml`, await wrappedFlowText({ playbook: `${key}.yml` }, key, key)],
+        ]),
+      )
+    ).flat(),
+  ) as Record<string, string>;
+
 describe.skipIf(!image)('the inventory of a run in the engine (AFS-569)', () => {
   const root = mkdtempSync(join(tmpdir(), 'afs-inventory-docker-'));
   let database: Database;
@@ -100,6 +126,35 @@ describe.skipIf(!image)('the inventory of a run in the engine (AFS-569)', () => 
       'grown/more.yml':
         'plugin: ansible.builtin.constructed\ngroups:\n  found: "true"\n  lone: inventory_hostname == "sw-edge-02"\n',
       'ign/broken.yml': 'all: [unclosed\n',
+      // AFS-591: nothing listens on the port: a step that is let through is refused there.
+      'scoped.yml': `all:
+  children:
+    edge: {hosts: {sw-edge-01: {mgmt_ip: 127.0.0.1}, sw-edge-02: {mgmt_ip: 127.0.0.2}}}
+    core: {hosts: {sw-core-01: {mgmt_ip: 127.0.0.3}}}
+  vars: {ansible_host: "{{ mgmt_ip }}", ansible_port: 1, ansible_ssh_common_args: "-o ConnectTimeout={{ wait | default(3) }}"}
+`,
+      'library/address_book.py':
+        'from ansible.module_utils.basic import AnsibleModule\nm = AnsibleModule({"facts": {"type": "dict"}})\nm.exit_json(ansible_facts=m.params["facts"])\n',
+      // A step of a flow: a playbook that delegates is not held to picked devices at all.
+      'flows/near.flow.yaml': delegated('near', 'sw-edge-02'),
+      'flows/far.flow.yaml': delegated('far', 'sw-core-01'),
+      ...(await scoped({
+        own: '- raw: "true"',
+        turned: '- {address_book: {facts: {mgmt_ip: 127.0.0.3}}, connection: local}\n- raw: "true"',
+        // One of the scope too, but not the device the step is for.
+        other: '- {address_book: {facts: {mgmt_ip: 127.0.0.2}}, connection: local}\n- raw: "true"',
+        way: '- {address_book: {facts: {wait: "3 -J sw-core-01"}}, connection: local}\n- raw: "true"',
+        // What a run does otherwise goes on, on the device and beside it.
+        calm: `- {setup: {gather_subset: min}, connection: local}
+- {address_book: {facts: {site: oslo}}, connection: local}
+- {command: "echo {{ item }} {{ site }}", loop: [a, b], connection: local, register: said}
+- {command: "echo {{ ansible_host }} {{ said.results | length }}", delegate_to: localhost}
+- {command: sleep 1, async: 20, poll: 1, connection: local}
+- {command: "true", delegate_to: localhost, run_once: true}`,
+        // On the controller it may still take the address as a parameter.
+        controller:
+          '- {address_book: {facts: {mgmt_ip: 127.0.0.3}}, connection: local}\n- {command: "echo {{ ansible_host }}", delegate_to: localhost, changed_when: false}',
+      })),
     });
     for (const program of ['tool/cmdb.py', 'half/refresh.tool'])
       chmodSync(join(source.dir, program), 0o755);
@@ -147,17 +202,21 @@ describe.skipIf(!image)('the inventory of a run in the engine (AFS-569)', () => 
     limit?: string,
     flowFile = 'flows/hello.flow.yaml',
     max?: number,
+    scope?: string[],
+    mode: 'check' | 'real' = 'check',
   ) => {
     const c = await new LaunchConfigs(database.db, git).create(project.id, {
       name: `${inventory} ${devices} ${limit ?? ''} ${flowFile} ${++count}`,
       flowFile,
       inventory,
       inputs: { devices },
+      ...(mode === 'real' ? { controllerPlays: true } : {}),
       ...(limit ? { limit } : {}),
     });
-    const prepared = await prepareLaunch({ db: database.db, git, sync }, c, { mode: 'check' });
+    const prepared = await prepareLaunch({ db: database.db, git, sync }, c, { mode });
     if (!prepared.ok) throw new Error(JSON.stringify(prepared.problems));
     if (max) prepared.launch.atMost = [{ label: 'Switch', names: devices.split(/, */), max }];
+    if (scope) prepared.launch.scope = scope;
     const queued = await queue.enqueue(
       prepared.launch,
       withoutSecrets(prepared.launch, prepared.form.fields).inputs,
@@ -173,7 +232,8 @@ describe.skipIf(!image)('the inventory of a run in the engine (AFS-569)', () => 
       const r = await queue.get(queued.id);
       if (r && r.state !== 'queued' && r.state !== 'running') {
         const view = (await queue.view(queued.id)) as RunView | undefined;
-        return { run: r, summary: view?.summary };
+        const said = readFileSync(ex.outputFile(queued.id), 'utf8');
+        return { run: r, summary: view?.summary, said };
       }
       await new Promise((r) => setTimeout(r, 300));
     }
@@ -233,6 +293,50 @@ describe.skipIf(!image)('the inventory of a run in the engine (AFS-569)', () => 
       expect(summary?.hosts).toHaveLength(hosts);
     }
   }, 300_000);
+
+  it('connects to the devices of its scope only, where they were at its start (AFS-591)', async () => {
+    const TURNED = 'Not run: the address of sw-edge-01 changed while the run went on';
+    for (const [book, scope, why] of [
+      ['own', ['edge'], 'port 1: Connection refused'],
+      ['own', ['sw-edge-*'], 'port 1: Connection refused'],
+      ['near', ['edge'], 'port 1: Connection refused'],
+      ['near', ['sw-edge-01'], 'Not run: sw-edge-02 is outside the device scope'],
+      ['far', ['edge'], 'Not run: sw-core-01 is outside the device scope'],
+      ['turned', ['edge'], `${TURNED} (to 127.0.0.3)`],
+      ['other', ['edge'], `${TURNED} (to 127.0.0.2)`],
+      ['controller', ['edge'], `${TURNED} (to 127.0.0.3)`],
+      ['way', ['edge'], 'Not run: ansible_ssh_common_args of sw-edge-01 changed'],
+    ] as const) {
+      const { run: r, said } = await run(
+        'scoped.yml',
+        'sw-edge-01',
+        undefined,
+        `flows/${book}.flow.yaml`,
+        undefined,
+        [...scope],
+        // In a check Ansible leaves `raw` out.
+        'real',
+      );
+      expect(r.state, book).toBe('failed');
+      expect(said.replace(/\s+/g, ' '), `${book} ${scope}: ${said}`).toContain(why);
+    }
+    // Without a scope a run may turn the address of a device, as before.
+    for (const [book, scope] of [
+      ['controller', undefined],
+      ['calm', ['edge']],
+    ] as const) {
+      const { run: r, said } = await run(
+        'scoped.yml',
+        'sw-edge-01',
+        undefined,
+        `flows/${book}.flow.yaml`,
+        undefined,
+        scope && [...scope],
+        'real',
+      );
+      expect(r.state, said).toBe('succeeded');
+    }
+  }, 900_000);
 
   it('is no success when a device it was for is not there, and names it', async () => {
     const { run: r, summary } = await run('lab', 'sw-01, sw-07');

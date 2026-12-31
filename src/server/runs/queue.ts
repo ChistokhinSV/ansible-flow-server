@@ -388,6 +388,8 @@ export interface Job {
   alsoRead?: string[];
   /** AFS-573: the counts it holds its inputs to, on the inventory Ansible has read. */
   atMost?: AtMost[];
+  /** AFS-591: what its device scope allows: it connects to nothing else. */
+  scope?: string[];
   /** AFS-424: the text of its workspace inventory, at the version it was launched with. */
   inventoryText?: string;
   /** AFS-489: why it has none though it names an inventory, and what to do. */
@@ -1871,7 +1873,7 @@ export class RunQueue {
               read: row.inventory_read,
             })
           : undefined;
-      const atMost = row.plan_json ? (JSON.parse(row.plan_json) as RunPlan).atMost : undefined;
+      const { atMost, scope }: Partial<RunPlan> = row.plan_json ? JSON.parse(row.plan_json) : {};
       return {
         run: this.of(row),
         token,
@@ -1884,6 +1886,7 @@ export class RunQueue {
           ? { limitHosts: JSON.parse(row.limit_hosts_json) as string[] }
           : {}),
         ...(atMost?.length ? { atMost } : {}),
+        ...(scope?.length ? { scope } : {}),
         ...(inventoryText !== undefined ? { inventoryText } : {}),
         ...(why ? { inventoryProblem: why } : {}),
       };
@@ -2673,6 +2676,8 @@ export class RunQueue {
     now = new Date(),
     /** AFS-467: as in `enqueue`. */
     key?: string,
+    /** And what it runs with, from the start too: a worker reads its device scope there. */
+    facts?: RunPlan,
   ): Promise<Run | undefined> {
     return this.locked(async (trx) => {
       const old = await trx.selectFrom('run').selectAll().where('id', '=', id).executeTakeFirst();
@@ -2730,6 +2735,7 @@ export class RunQueue {
               limit_hosts_json: plan.limitHosts?.length ? JSON.stringify(plan.limitHosts) : null,
             }
           : {}),
+        ...(facts ? { plan_json: JSON.stringify(facts) } : {}),
         inputs_enc: seal(this.key, inputs, context(fresh)),
         // A run again is launched by the person who asked for it, never by the old run's
         // schedule: copying schedule_id made it read "scheduled" (AFS-309).

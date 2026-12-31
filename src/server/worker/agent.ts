@@ -874,6 +874,7 @@ export class WorkerAgent {
       ...(job.wanted ? { wanted: job.wanted } : {}),
       ...(job.alsoRead ? { alsoRead: job.alsoRead } : {}),
       ...(job.atMost ? { atMost: job.atMost } : {}),
+      ...(job.scope ? { scope: job.scope } : {}),
       ...(job.inventoryText !== undefined ? { inventoryText: job.inventoryText } : {}),
       ...(job.inventoryProblem ? { inventoryProblem: job.inventoryProblem } : {}),
     };

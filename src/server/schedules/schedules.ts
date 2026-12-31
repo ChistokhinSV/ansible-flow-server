@@ -32,7 +32,7 @@ import { isOutage } from '../db/outage';
 import type { ScheduleTable, Schema } from '../db/schema';
 import type { FlowError } from '../flowErrors';
 import { type LaunchConfig, LaunchConfigs } from '../launch/configs';
-import { keepPlan, planOf } from '../launch/plan';
+import { planOf } from '../launch/plan';
 import {
   type LaunchRequest,
   type PrepareDeps,
@@ -1380,9 +1380,10 @@ export class Schedules {
       config.name,
       // When it is really made, not when it was due.
       clock(),
+      undefined,
+      // AFS-436: a scheduled run keeps the plan it ran with, as a launched one does.
+      planOf(prepared.launch, prepared.form),
     );
-    // AFS-436: a scheduled run keeps the plan it ran with, as a launched one does.
-    await keepPlan(this.db, run.id, planOf(prepared.launch, prepared.form));
     this.deps.log.info(
       {
         schedule: row.name,

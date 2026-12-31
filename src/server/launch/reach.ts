@@ -14,7 +14,7 @@ import { filesNamed, fixedFor, givenTo, type NamedFile } from './fixedNames';
 import { hostNames, patternWords } from './hostNames';
 import { fixedParts, textsIn } from './jinja';
 import type { InventoryReading } from './reading';
-import { harmless, type ModuleTask, namedVariables, openNames, ranBy } from './setters';
+import { type ModuleTask, namedVariables, openNames, setsNothing } from './setters';
 import type { StepDevices } from './stepDevices';
 import {
   type Assigned,
@@ -629,14 +629,8 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
       ...resultTexts({ ...keywords, params: impl.params, inputs: node.inputs }),
       ...(ref === 'template' ? resultTexts({ template: impl.params }) : []),
     ];
-    const called = impl.kind === 'module' ? (impl.ref ?? '') : '';
-    const ran = called ? ranBy(called, [impl.params, keywords.args]) : [];
-    for (const module of ran.length ? ran : [''])
-      modules.push({
-        module,
-        texts: answers,
-        ...(called && harmless(called) ? { harmless: true } : {}),
-      });
+    const module = impl.kind === 'module' && !setsNothing(impl.ref ?? '') ? impl.ref : '';
+    modules.push({ module: module ?? '', texts: answers });
     for (const name of [
       ...named,
       ...Object.keys(node.outputs ?? {}),
@@ -865,37 +859,12 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
     ];
     for (const module of `setup ${[gather, ...named].join(' ')}`.match(/[\w.]+/g) ?? [])
       modules.push({ module, texts: [] });
-    // AFS-591: the module `package` runs, where a variable names it.
-    const uses = [
-      ...(turns.defs.ansible_package_use ?? []).map((d) => d.template ?? d.value ?? ''),
-      ...(assigned.get('ansible_package_use') ?? []).map((v) => v ?? ''),
-    ].filter((u) => u && u !== 'auto');
-    if (uses.length || Object.hasOwn(inputs, 'ansible_package_use')) {
-      const texts = modules.flatMap((m) => (m.module.endsWith('.apk') ? m.texts : []));
-      for (const u of uses.length ? uses : ['{{'])
-        modules.push({ module: u.includes('{') ? '{{' : u, texts });
-    }
-    /** AFS-591: a name only a step's result has, also by a loop over one. */
-    const kept = (name: string): boolean => {
-      if (!name || Object.hasOwn(inputs, name)) return false;
-      // What a `register` gives has no text of its own here.
-      if (assigned.get(name)?.some((v) => v !== undefined)) return false;
-      // A loop over fixed values has no job of its own in it.
-      const over = loopTexts.get(name)?.filter((t) => t === undefined || t.includes('{{'));
-      return over?.length
-        ? over.every((t) => {
-            const of = /^\s*\{\{\s*([A-Za-z_]\w*)\.results\s*\}\}\s*$/.exec(t ?? '')?.[1];
-            return !!of && of !== name && !loopTexts.has(of) && kept(of);
-          })
-        : results.has(name);
-    };
     const by = async (texts: string[]) => {
       await read();
       return turnedBy(texts, { ...turns, sets: from }, { onlyInputs: true, results });
     };
     turns.open = {
-      ...(await openNames(modules, by, opts.read, files, kept)),
-      has: (name) => Object.hasOwn(turns.defs, name) && !!turns.defs[name]?.length,
+      ...(await openNames(modules, by, opts.read, files)),
       covers: (name) => {
         const own = Object.hasOwn(turns.defs, name) ? (turns.defs[name] ?? []) : [];
         if (on.some((hosts) => !hosts)) return own.length > 0;

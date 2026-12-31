@@ -106,12 +106,7 @@ gone](runs.md#operations), which stop their runs.
   repository that answers with `ansible_facts` sets the variables whose names are written in its
   code, or any, when its code puts names together: when an input goes into it or into a step of the
   run, an address built from one of those is refused too, and with a module of a collection that is not a public one, an address built from
-  a variable some of the devices do not have; with one of a public collection, from a variable none of
-  them has. The same holds for the module that `package` or `service` runs by `use` (or
-  `ansible_package_use`), and for one of the repository that stands in for a module Ansible runs on the
-  device (`copy`, `command`, `apt`). `ansible.utils.update_fact` sets the variables its paths begin
-  with, `deploy_helper` sets `deploy_helper`, and `async_status` can set any: polling a job the run
-  itself began, by the `ansible_job_id` of its result, is fine. An address read outside the inventory
+  a variable some of the devices do not have. An address read outside the inventory
   (`lookup('file', ...)`, `pipe`, `url` and other lookups, or a file that is there or not) is
   refused as well; a password may come from one. `lookup('env', ...)` is fine: a run's environment
   comes from the server and its credentials. The same holds for what chooses the way to
@@ -144,8 +139,13 @@ gone](runs.md#operations), which stop their runs.
   `host_vars`, a role or a task file that is over the size limit or not text) is refused
   too, and named. A link is followed inside the repository; one that leads out of it, nowhere or in
   a circle is refused. A `group_vars` or `host_vars` file encrypted as a whole with Ansible Vault is not
-  read and not refused: do not set addresses in one. The controller (`localhost`) is not a device: a scope of it alone cannot be saved. What a script or a shell command
-  connects to by itself cannot be seen. No confirmation gets past it. A schedule outside it cannot be saved, and a fire outside
+  read and not refused: do not set addresses in one. The controller (`localhost`) is not a device: a scope of it alone cannot be saved. The run
+  keeps to the scope too: it works out the address of each device before its first step, and a step that
+  would connect to a device outside the scope, or to another address than its device had then, fails
+  before it connects (`Not run: the address of sw-edge-01 changed while the run went on`). That holds
+  whatever changed the address: a fact, a module of the repository or of a collection, a file read late.
+  An address that only the run finds (from a fact it gathers, say) is therefore refused: write it in the
+  inventory. What a script or a shell command connects to by itself cannot be seen. No confirmation gets past it. A schedule outside it cannot be saved, and a fire outside
   it (after the scope changed) is refused and says why. Someone who may change the operation can
   still run outside it on purpose from the API (`engineering: true` on a launch); the audit log
   marks that run. The form offers its runners only the devices and groups inside the scope (a

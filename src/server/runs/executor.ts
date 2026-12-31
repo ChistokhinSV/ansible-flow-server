@@ -98,6 +98,7 @@ import {
   missingSaid,
   missingWords,
   onlyReadWords,
+  SCOPE_FILE,
   WANTED_FILE,
   type Wanted,
   wantedNames,
@@ -1751,6 +1752,7 @@ export class Executor implements Stepper {
       const asksFor = [...wanted.names, ...wanted.read];
       if (asksFor.length) serverEnv.AFS_WANTED = `${CONTAINER.run}/${WANTED_FILE}`;
       if (job.atMost?.length) serverEnv.AFS_AT_MOST = `${CONTAINER.run}/${AT_MOST_FILE}`;
+      if (job.scope?.length) serverEnv.AFS_SCOPE = `${CONTAINER.run}/${SCOPE_FILE}`;
 
       const engine = this.engine as Engine;
       const env: Environment = {
@@ -1987,6 +1989,10 @@ export class Executor implements Stepper {
               if (job.atMost?.length) {
                 await mkdir(folder(runId), { recursive: true });
                 await writeFile(join(folder(runId), AT_MOST_FILE), JSON.stringify(job.atMost));
+              }
+              if (job.scope?.length) {
+                await mkdir(folder(runId), { recursive: true });
+                await writeFile(join(folder(runId), SCOPE_FILE), JSON.stringify(job.scope));
               }
               const inventoryFile = ownInventory ? join(folder(runId), INVENTORY_FILE) : undefined;
               if (inventoryFile) {

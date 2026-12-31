@@ -33,7 +33,7 @@ import { signedIn } from '../auth/guards';
 import { flowAt, type LaunchConfig, LaunchConfigs } from '../launch/configs';
 import { getDevBundle } from '../launch/dev';
 import { flowPathAt } from '../launch/moved';
-import { fingerprintOf, keepPlan, planOf, planRefusal, type RunPlan } from '../launch/plan';
+import { fingerprintOf, planOf, planRefusal, type RunPlan } from '../launch/plan';
 import {
   branchTip,
   type LaunchForm,
@@ -1101,11 +1101,10 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
 
     // AFS-437: what runs again stays inside the publication's scope, as at launch: the hosts
     // chosen, on the inventory it runs with now.
-    const outside = await scopeRefusal(deps, config, {
-      launch: names ? { ...launch, limit: names.join(',') } : launch,
-      form: prepared.form,
-    });
+    const within = names ? { ...launch, limit: names.join(',') } : launch;
+    const outside = await scopeRefusal(deps, config, { launch: within, form: prepared.form });
     if (outside) return { status: outside.status, ...outside.body };
+    if (within.scope) launch.scope = within.scope;
 
     // AFS-432: the hosts chosen are devices; a wrapped playbook whose plays work on the
     // controller needs localhost in the limit file too, as the launch worked it out at the
@@ -1282,7 +1281,14 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       };
       let run: Run | undefined;
       try {
-        run = await queue.relaunch(request.params.id, me, plan, new Date(), request.idempotency);
+        run = await queue.relaunch(
+          request.params.id,
+          me,
+          plan,
+          new Date(),
+          request.idempotency,
+          runPlan,
+        );
       } catch (e) {
         // Another one started since the check above (several sent at once).
         if (!(e instanceof RerunGoing)) throw e;
@@ -1290,7 +1296,6 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
         return reply.code(status).send(refusal);
       }
       if (!run) return reply.code(404).send(NONE);
-      await keepPlan(deps.db, run.id, runPlan);
       request.log.info(
         {
           by: me.login,

@@ -250,7 +250,7 @@ All notable changes to Ansible Flow Server.
 
 - **Run again** of a real run asks with the devices it would run on now and names those the run did not have ("Not in run #41: fw-03"). When they change before you answer, nothing starts and the page says so. Before, a group that had grown since took its new devices along unasked.
 - **Run again** of a run whose hosts were chosen keeps to those hosts, also when the group they were chosen from has others now.
-- A device scope is held against more ways to change a device's address: `ansible.utils.update_fact`, the module that `package` or `service` runs by `use`, results read back with `async_status`, and `deploy_helper`. A step that could send a run to another device by one of these is refused before the run.
+- A device scope is held while a run goes on, too: each device's address is worked out before the first step, and a step that would connect to another one, or to a device outside the scope, fails before it connects, whatever changed the address. Before, an answer of some modules could send a run to a device outside the scope.
 - A project's Git address, branch or credential changes only when a save, a push or a new branch on its way is through, and what the new address lacks is asked about then. Before, a save answered as done could be gone from the project.
 - Undo of a flow's upgrade to the newer format brings the earlier format back. When somebody changed the flow since, it is refused with the reason; before, it said it was undone and nothing changed.
 - The guide says how runs trust the SSH keys of network devices reached through `ansible-pylibssh`: from the execution environment image. The setting it named works only for hosts reached with `ssh`.
