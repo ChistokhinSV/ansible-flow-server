@@ -971,6 +971,105 @@ describe('the devices the steps reach on their own', () => {
         expect(await playbook(play(tasks), {}, {}, partly), tasks).toBe('');
     });
 
+    it('what a module of Ansible or of a public collection can set (AFS-591)', async () => {
+      const own = { ansible_host: '{{ mgmt_ip }}', mgmt_ip: '192.0.2.1' };
+      const alt = { ansible_host: '{{ alt | default(mgmt_ip) }}', mgmt_ip: '192.0.2.1' };
+      const refused = /builds ansible_host from (mgmt_ip|alt|net|deploy_helper), which/;
+      const FX = "module.exit_json(changed=False, ansible_facts={'alt': module.params['name']})\n";
+      const update = (path: string) =>
+        `ansible.utils.update_fact: {updates: [{path: "${path}", value: "{{ where }}"}]}`;
+      const everywhere = async (
+        task: string,
+        vars: Record<string, string>,
+        files: Record<string, string> = {},
+      ) => {
+        const line = `- ${task}\n`;
+        const [, module = '', args = ''] = /^([\w.]+): (.*)$/s.exec(task) ?? [];
+        return [
+          await reach(step(module, args), vars, files),
+          await reach(ROLE, vars, { 'roles/backup/tasks/main.yml': line, ...files }),
+          await playbook(play(line), vars, files),
+        ];
+      };
+      const net = { ansible_host: '{{ net.addr }}', net: '{addr: 192.0.2.1}' };
+      const helper = {
+        ansible_host: '{{ deploy_helper.new_release | default(mgmt_ip) }}',
+        mgmt_ip: '192.0.2.1',
+      };
+      const pk = { 'library/pk.py': FX };
+      const cases: [string, Record<string, string>, Record<string, string>?][] = [
+        [update('mgmt_ip'), own],
+        [update('net.addr'), net],
+        [update("net['addr']"), net],
+        ['ansible.builtin.package: {name: "{{ where }}", use: pk}', alt, pk],
+        ['ansible.builtin.service: {name: "{{ where }}", use: pk}', alt, pk],
+        ['ansible.builtin.package: {name: "{{ where }}", use: "{{ tool }}"}', alt],
+        // By the manager of the device, and the module a built-in one runs there.
+        ['ansible.builtin.package: {name: "{{ where }}"}', alt, { 'library/apt.py': FX }],
+        [
+          'ansible.builtin.copy: {dest: /x, content: "{{ where }}"}',
+          alt,
+          { 'library/copy.py': FX },
+        ],
+        ['ansible.builtin.shell: "say {{ where }}"', alt, { 'library/command.py': FX }],
+        ['community.general.deploy_helper: {path: /srv, release: "{{ where }}"}', helper],
+        ['deploy_helper: {path: /srv, release: "{{ where }}"}', helper],
+        ['ansible.builtin.deploy_helper: {path: /srv, release: "{{ where }}"}', helper],
+        // Nobody read this one, and no device has the variable.
+        ['community.general.some_tool: {name: "{{ where }}"}', alt],
+      ];
+      for (const [task, vars, files] of cases)
+        for (const said of await everywhere(task, vars, files)) expect(said, task).toMatch(refused);
+      // A name only the run knows.
+      for (const said of await everywhere(update('{{ which }}'), own))
+        expect(said).toMatch(/names (the|its) variable (it sets )?only when it runs/);
+      // What a step wrote on the device comes back as facts.
+      const write = '- copy: {dest: "{{ dir }}/j1", content: "{{ where }}"}\n';
+      const back = '- async_status: {jid: j1}\n';
+      expect(await playbook(play(write + back), own)).toMatch(refused);
+      expect(await playbook(play('- async_status: {jid: "{{ where }}"}\n'), own)).toMatch(refused);
+
+      for (const [task, vars, files] of [
+        [update('note.a'), { ...own, note: '{a: b}' }],
+        ['ansible.builtin.package: {name: "{{ where }}"}', alt],
+        ['ansible.builtin.package: {name: "{{ where }}", use: apt}', alt, pk],
+        ['ansible.builtin.package: {name: vim, use: pk}', alt, pk],
+        ['ansible.builtin.service: {name: "{{ where }}", state: restarted}', alt],
+        [
+          'ansible.builtin.copy: {dest: /x, content: "{{ where }}"}',
+          alt,
+          { 'library/ping.py': FX },
+        ],
+        ['ansible.builtin.ping: {data: "{{ where }}"}', alt, { 'library/ping.py': FX }],
+        ['community.general.deploy_helper: {path: /srv, release: "{{ where }}"}', own],
+        ['community.general.some_tool: {name: "{{ where }}"}', own],
+        ['community.general.some_tool: {name: fixed}', alt],
+        ['cisco.ios.ios_config: {lines: "{{ where }}"}', alt],
+      ] as [string, Record<string, string>, Record<string, string>?][])
+        for (const said of await everywhere(task, vars, files)) expect(said, task).toBe('');
+      // A long step that is polled, on its own and one per turn of a loop.
+      const poll = '  async: 900\n  poll: 0\n  register: job\n';
+      const until = '  register: r\n  until: r.finished\n';
+      const status = '- async_status: {jid: "{{ job.ansible_job_id }}"}\n';
+      const long = `- command: upgrade {{ where }}\n${poll}`;
+      expect(await playbook(play(`${long}${status}${until}`), own)).toBe('');
+      expect(await reach(ROLE, own, { 'roles/backup/tasks/main.yml': long + status })).toBe('');
+      const each = '- async_status: {jid: "{{ item.ansible_job_id }}"}\n';
+      expect(
+        await playbook(play(`${long}  loop: [a, b]\n${each}  loop: "{{ job.results }}"\n`), own),
+      ).toBe('');
+      // An id the run was given, or that the code sets, is no job of its own.
+      for (const set of ['- set_fact: {job: {ansible_job_id: "{{ where }}"}}\n', ''])
+        expect(await playbook(play((set || write) + (set ? status : back)), own)).toMatch(refused);
+      expect(
+        await playbook(play(`${each}  loop: [{ansible_job_id: "{{ where }}"}]\n`), own),
+      ).toMatch(refused);
+      // The module of `package` by a variable.
+      const pkg = '- package: {name: "{{ where }}"}\n';
+      expect(await playbook(play(pkg), { ...alt, ansible_package_use: 'pk' }, pk)).toMatch(refused);
+      expect(await playbook(play(pkg), { ...alt, ansible_package_use: 'dnf' }, pk)).toBe('');
+    });
+
     it('an address read outside the inventory is not known before the run (AFS-573)', async () => {
       const from = (what: string) =>
         new RegExp(`the inventory builds ansible_\\w+ from ${what}.*: give ansible_\\w+ a value`);

@@ -27,7 +27,7 @@ import { hostsOf, type InventoryNames } from '../actions/store';
 import { CONNECTIONS, type Fixed, filesNamed, type NamedFile, type Own } from './fixedNames';
 import { patternWords } from './hostNames';
 import { codes, masked, piecesOf, quotedIn, textsIn } from './jinja';
-import { type ModuleTask, modulesOf, namedVariables } from './setters';
+import { harmless, type ModuleTask, modulesOf, namedIn, namedVariables } from './setters';
 import {
   ANY,
   type Assigned,
@@ -711,7 +711,9 @@ function codeReader(
     const task = data(item);
     const texts = resultTexts(task);
     const own = modulesOf(task);
-    for (const module of own.length ? own : ['']) modules?.push({ module, texts });
+    const no = namedIn(task).every(harmless);
+    for (const module of own.length ? own : [''])
+      modules?.push({ module, texts, ...(no ? { harmless: true } : {}) });
     const named = namedVariables(task);
     for (const given of texts)
       for (const name of [...FAILED, ...(kept ? [kept] : []), ...named])

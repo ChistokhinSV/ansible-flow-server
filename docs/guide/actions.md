@@ -106,7 +106,12 @@ gone](runs.md#operations), which stop their runs.
   repository that answers with `ansible_facts` sets the variables whose names are written in its
   code, or any, when its code puts names together: when an input goes into it or into a step of the
   run, an address built from one of those is refused too, and with a module of a collection that is not a public one, an address built from
-  a variable some of the devices do not have. An address read outside the inventory
+  a variable some of the devices do not have; with one of a public collection, from a variable none of
+  them has. The same holds for the module that `package` or `service` runs by `use` (or
+  `ansible_package_use`), and for one of the repository that stands in for a module Ansible runs on the
+  device (`copy`, `command`, `apt`). `ansible.utils.update_fact` sets the variables its paths begin
+  with, `deploy_helper` sets `deploy_helper`, and `async_status` can set any: polling a job the run
+  itself began, by the `ansible_job_id` of its result, is fine. An address read outside the inventory
   (`lookup('file', ...)`, `pipe`, `url` and other lookups, or a file that is there or not) is
   refused as well; a password may come from one. `lookup('env', ...)` is fine: a run's environment
   comes from the server and its credentials. The same holds for what chooses the way to
