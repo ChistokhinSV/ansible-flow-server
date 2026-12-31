@@ -50,6 +50,7 @@ export function StartFrom({
   };
   const match = (text: string) => text.toLowerCase().includes(filter.trim().toLowerCase());
   const data = offered.data;
+  const closed = what !== 'sample' && data?.closed?.includes(what);
   // AFS-137: the picker takes the focus when it opens (it stays in the designer's frame
   // otherwise), and Escape closes it wherever the focus is: in the page or in the frame.
   const box = useRef<HTMLElement>(null);
@@ -89,7 +90,7 @@ export function StartFrom({
           <h2 id="start-from">{TITLE[what]}</h2>
           <button type="button" className="link" onClick={() => onDone()}>
             {/* AFS-194: where there is nothing to pick, the box only informs: Close. */}
-            {data && what === 'awx' && !data.awx.length ? 'Close' : 'Cancel'}
+            {data && (closed || (what === 'awx' && !data.awx.length)) ? 'Close' : 'Cancel'}
           </button>
         </div>
         {error && (
@@ -115,7 +116,15 @@ export function StartFrom({
             ))}
           </ul>
         )}
-        {data && what === 'playbooks' && (
+        {closed && (
+          <p className="muted small">
+            {what === 'awx'
+              ? 'Reading AWX uses a credential of the workspace, which needs rw on the workspace.'
+              : 'Your access is to flows, not to the repository: importing one of its playbooks needs ro on the workspace.'}{' '}
+            Someone who manages the workspace can give it. A sample flow works without.
+          </p>
+        )}
+        {data && !closed && what === 'playbooks' && (
           <>
             {data.playbooks.length > 6 && (
               <input
@@ -149,7 +158,7 @@ export function StartFrom({
             )}
           </>
         )}
-        {data && what === 'awx' && (
+        {data && !closed && what === 'awx' && (
           <>
             {data.awx.length ? (
               <div className="field">

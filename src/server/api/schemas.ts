@@ -2932,8 +2932,8 @@ export const ANSWERS = {
       playbooks: strings,
       awx: listOf(obj({ id: str, name: str, url: str })),
     },
-    {},
-    'What a new flow may start from',
+    { closed: strings },
+    'What a new flow may start from; `closed`: what the caller may not see (`playbooks` needs ro on the workspace, `awx` rw)',
   ),
   startAwx: obj({ templates: listOf(AWX_TEMPLATE) }, {}, 'The templates of an AWX'),
   started: obj(

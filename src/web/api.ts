@@ -871,6 +871,7 @@ export const api = {
       samples: { key: string; name: string; description: string }[];
       playbooks: string[];
       awx: { id: string; name: string; url: string }[];
+      closed?: ('playbooks' | 'awx')[];
     }>('GET', `/drafts/${id}/start-from`),
   /** AFS-126: the workflow and job templates of an AWX credential's AWX. */
   draftAwxTemplates: (id: string, credential: string) =>
