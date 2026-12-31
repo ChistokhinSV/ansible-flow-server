@@ -1442,6 +1442,73 @@ describe("the module catalog of the flow's image", () => {
       // No operation names an image: the server's default.
       expect(asked.every((a) => a === undefined)).toBe(true);
       await post(`/drafts/${draft}/save`, {});
+      // AFS-600: the same rule as the scenario checks. A new flow reads the workspace's only
+      // environment; with operations, the newest one's is read, whatever order the rows are in.
+      const { db } = database;
+      const { workspace_id } = await db
+        .selectFrom('project')
+        .select('workspace_id')
+        .where('id', '=', project.id)
+        .executeTakeFirstOrThrow();
+      const at = (minute: number) => `2026-01-05T10:0${minute}:00.000Z`;
+      const environment = (name: string) => ({
+        id: `env-${name}`,
+        workspace_id,
+        name,
+        description: null,
+        kind: 'image' as const,
+        image: `registry.example.com/ee/${name}:3`,
+        spec_json: null,
+        keep: 3,
+        registry: null,
+        registry_credential_id: null,
+        created_by: 'dana',
+        created_at: at(0),
+        updated_at: at(0),
+      });
+      const operation = (name: string, minute: number, environment_id: string | null) => ({
+        id: `op-${name}`,
+        project_id: project.id,
+        name,
+        description: null,
+        flow_file: FILE,
+        git_ref: null,
+        commit_id: null,
+        inventory: null,
+        ee_image: null,
+        environment_id,
+        mode: 'check' as const,
+        run_limit: null,
+        inputs_json: '{}',
+        notify_json: null,
+        created_at: at(minute),
+        updated_at: at(minute),
+      });
+      const read = async () =>
+        (await post(shown, { request: { op: 'status' } })).json.status.environment;
+      try {
+        await db.insertInto('environment').values(environment('network')).execute();
+        expect(await read()).toBe('registry.example.com/ee/network:3');
+        // Two environments and no operation: nothing says which, so the server's default.
+        await db.insertInto('environment').values(environment('linux')).execute();
+        expect(await read()).toBe('afd-ee:2.19');
+        for (const row of [
+          operation('a-older', 1, 'env-linux'),
+          operation('b-newest', 3, 'env-network'),
+          operation('c-between', 2, 'env-linux'),
+        ])
+          await db.insertInto('launch_config').values(row).execute();
+        expect(await read()).toBe('registry.example.com/ee/network:3');
+        // The newest one names none: the default its runs get, not an older operation's.
+        await db
+          .insertInto('launch_config')
+          .values(operation('d-plain', 4, null))
+          .execute();
+        expect(await read()).toBe('afd-ee:2.19');
+      } finally {
+        await db.deleteFrom('launch_config').where('id', 'like', 'op-%').execute();
+        await db.deleteFrom('environment').where('id', 'like', 'env-%').execute();
+      }
     } finally {
       index.close();
       await app2.close();

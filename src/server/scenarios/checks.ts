@@ -19,7 +19,7 @@ import {
 import { simulateScenario } from '@ansible-flow/core/scenario/simulate';
 import type { Kysely, Selectable } from 'kysely';
 import type { Schema } from '../db/schema';
-import { environmentImage } from '../environments/image';
+import { flowImage } from '../environments/image';
 import { flowAt } from '../launch/configs';
 import type { Logger } from '../log';
 import type { Git } from '../projects/git';
@@ -298,40 +298,7 @@ export class ScenarioChecks {
    * operation uses, else the workspace's only environment, else the server's default.
    */
   async imageFor(project: string, flow: string): Promise<string> {
-    const { db } = this.deps;
-    const config = await db
-      .selectFrom('launch_config')
-      .select(['ee_image', 'environment_id'])
-      .where('project_id', '=', project)
-      .where('flow_file', '=', flow)
-      .orderBy('created_at', 'desc')
-      .orderBy('id', 'desc')
-      .executeTakeFirst();
-    if (config?.environment_id) {
-      const env = await environmentImage(db, config.environment_id);
-      if (env.image) return env.image;
-    }
-    if (config?.ee_image) return config.ee_image;
-    // AFS-357 (R1E2-3): a configuration that names no image falls through as having none does,
-    // so the first check (before any configuration) and later ones run in the same image.
-    const space = await db
-      .selectFrom('project')
-      .select('workspace_id')
-      .where('id', '=', project)
-      .executeTakeFirst();
-    const envs = space
-      ? await db
-          .selectFrom('environment')
-          .select('id')
-          .where('workspace_id', '=', space.workspace_id)
-          .limit(2)
-          .execute()
-      : [];
-    if (envs.length === 1 && envs[0]) {
-      const env = await environmentImage(db, envs[0].id);
-      if (env.image) return env.image;
-    }
-    return this.deps.defaultImage();
+    return (await flowImage(this.deps.db, project, flow)) ?? this.deps.defaultImage();
   }
 
   /**
