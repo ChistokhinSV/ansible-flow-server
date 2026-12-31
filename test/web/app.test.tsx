@@ -533,6 +533,47 @@ describe('signed in', () => {
     ]);
   });
 
+  it("AFS-601: Settings names the project's inventory", async () => {
+    const sent: unknown[] = [];
+    let named = false;
+    routes = {
+      ...signedInAs(dana),
+      'GET /projects/p1/inventory': () => ({
+        body: {
+          commit: 'c1',
+          branch: 'main',
+          mayChange: true,
+          inventories: [
+            ...(named ? [{ path: 'inventories/lab.yml', named: true }] : []),
+            { path: 'inventories/hosts.yml' },
+            ...(named ? [] : [{ path: 'inventories/lab.yml' }]),
+          ],
+        },
+      }),
+      'POST /projects/p1/inventory/changes': (body) => {
+        sent.push(body);
+        named = true;
+        return { status: 201, body: { commit: 'c2', branch: 'main', files: [], lines: [] } };
+      },
+    };
+    window.history.replaceState(null, '', '/w/network/edge/settings');
+    render(<App />);
+    const select = (await screen.findByLabelText('Inventory of the project')) as HTMLSelectElement;
+    expect(select.selectedOptions[0]?.textContent).toBe('None: each operation names its own');
+    const section = select.closest('section') as HTMLElement;
+    fireEvent.change(select, { target: { value: 'inventories/lab.yml' } });
+    fireEvent.click(within(section).getByRole('button', { name: 'Save' }));
+    expect(await within(section).findByText('Saved: runs use inventories/lab.yml.')).toBeTruthy();
+    expect(sent).toEqual([
+      { inventory: 'inventories/lab.yml', base: 'c1', ops: [], makeDefault: true },
+    ]);
+    await waitFor(() =>
+      expect(
+        (within(section).getByLabelText('Inventory of the project') as HTMLSelectElement).value,
+      ).toBe('inventories/lab.yml'),
+    );
+  });
+
   it('AFS-150: a source that cannot be read is said once on Settings, under Source', async () => {
     const why = 'fatal: unable to access the repository: Could not resolve host';
     const broken = { ...edge, commit: undefined, sync: { state: 'error', error: why } };

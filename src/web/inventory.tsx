@@ -823,6 +823,13 @@ export function InventoryEditor({
                   );
                 })}
               </ol>
+              {/* AFS-601: what the save does besides the changes: ansible.cfg names the inventory. */}
+              {!noPreview &&
+                preview?.lines.slice(set.ops.length).map((line) => (
+                  <p key={line} className="muted">
+                    {line}
+                  </p>
+                ))}
               {!noPreview && preview?.files.map((f) => <Diff key={f.path} diff={f} />)}
             </section>
           )}
@@ -972,7 +979,8 @@ function NewInventory({
     <section className="panel inv-new" aria-labelledby="inv-new">
       <h2 id="inv-new">No inventory yet</h2>
       <p className="muted">
-        No ansible.cfg names one, and no file looks like one (hosts, inventory, inventories/…).
+        No ansible.cfg names one, and no file looks like one (hosts, inventory, inventories/…). The
+        one made here is named in ansible.cfg, so runs use it unless their operation names another.
       </p>
       {mayChange ? (
         <form

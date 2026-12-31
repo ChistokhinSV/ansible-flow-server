@@ -25,6 +25,7 @@ import { inventoryCandidates } from '@ansible-flow/core/view/inventorySources';
 import type { Git, TreeEntry } from '../projects/git';
 import { treeReader } from '../projects/treeReader';
 import { asShown, readNamed, stopsAt } from './ansibleNames';
+import { CFG, cfgNaming } from './cfg';
 import { rootInventories } from './found';
 import { brokenLine, type HiddenAt, hasSecretWord, hiddenByAnchor, maskText } from './mask';
 import { rangeProblems } from './ranges';
@@ -195,6 +196,8 @@ export interface InventoryView {
   /** The inventory shown, or none (the project has none). */
   inventory?: string;
   inventories: InventoryChoice[];
+  /** AFS-601: what ansible.cfg names when none of it is in the repository (/etc/ansible/hosts). */
+  namedOutside?: string[];
   model?: InventoryModel;
   /** Hosts' variables were left out (a large inventory): ask with `host` for one host's. */
   hostVarsLeftOut?: boolean;
@@ -448,11 +451,15 @@ export class Inventories {
       const overlay = await this.overlay(project, commit);
       const inventories = await inventoryChoices(overlay, used);
       const inventory = asked ? cleanPath(asked) : firstChoice(inventories);
-      if (!inventory) return { inventories };
+      const names = defaultInventory(cfgText((await overlay.text(CFG)) ?? ''));
+      const outside =
+        names.length && !inventories.some((c) => c.named) ? { namedOutside: names } : {};
+      if (!inventory) return { inventories, ...outside };
       const { model, hostVarsLeftOut } = await modelOf(overlay, inventory, host);
       return {
         inventory,
         inventories,
+        ...outside,
         model,
         ...(hostVarsLeftOut ? { hostVarsLeftOut: true } : {}),
       };
@@ -644,7 +651,8 @@ export interface PlannedChanges {
 
 /**
  * The ops applied at `commit` to `inventory` (a new one first when `create`), or why not. The
- * overlay holds the files as they would be after.
+ * overlay holds the files as they would be after. AFS-601: an ansible.cfg that names no inventory
+ * names this one after, in the same commit; with `makeDefault` it does whatever it named before.
  */
 export async function planAt(
   inventories: Inventories,
@@ -653,6 +661,7 @@ export async function planAt(
   inventory: string,
   ops: InventoryChangeOp[],
   create = false,
+  makeDefault = false,
 ): Promise<PlannedChanges> {
   const overlay = await inventories.overlay(project, commit);
   let created: string | undefined;
@@ -663,7 +672,8 @@ export async function planAt(
       throw new InventoryRefused('refused', `${created} is there already: choose it instead`);
     before.writes.push({ path: created, text: newInventoryText() });
     before.lines.push(`Made a new inventory, ${created}.`);
-  } else if (!ops.length) throw new InventoryRefused('invalid', 'There is nothing to save');
+  } else if (!ops.length && !makeDefault)
+    throw new InventoryRefused('invalid', 'There is nothing to save');
   // The ops work on the inventory as it is with the new file in it.
   const work = await inventories.overlay(project, commit);
   work.apply(before);
@@ -706,7 +716,41 @@ export async function planAt(
     renames: planned.renames,
     lines: [...before.lines, ...planned.lines],
   };
+  work.apply(planned);
+  const named = await namedAfter(work, created ?? cleanPath(inventory), makeDefault);
+  if (named) {
+    plan.writes.push(named);
+    plan.lines.push(
+      `Named ${created ?? cleanPath(inventory)} in ansible.cfg, for runs that name none.`,
+    );
+  }
   return { overlay, plan, ...(created ? { created } : {}) };
+}
+
+/**
+ * AFS-601: the ansible.cfg that names `inventory`, or undefined when it stays as it is. Asked for
+ * (`must`), a file that cannot be changed is a refusal; on its own accord it is left alone.
+ */
+async function namedAfter(
+  work: Overlay,
+  inventory: string,
+  must: boolean,
+): Promise<{ path: string; text: string } | undefined> {
+  const refuse = (why: string) => {
+    if (must) throw new InventoryRefused('refused', `${why}. Nothing was changed.`);
+    return undefined;
+  };
+  if (must && (inventory === CFG || !inRepo(inventory) || !(await work.fs().kind(inventory))))
+    return refuse(`There is no inventory ${inventory} in the project`);
+  const there = work.has(CFG);
+  const text = there ? await work.text(CFG) : '';
+  if (text === undefined || work.notUtf8({ writes: [{ path: CFG, text: '' }], renames: [] }).length)
+    return refuse('ansible.cfg is a link, too large or not UTF-8 text: change it on the Files tab');
+  if (!must && defaultInventory(cfgText(text)).length) return undefined;
+  const next = cfgNaming(text, inventory);
+  if (next === undefined)
+    return refuse(`${inventory} cannot be written to ansible.cfg here: change it on the Files tab`);
+  return { path: CFG, text: next };
 }
 
 /**

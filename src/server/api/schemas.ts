@@ -2749,6 +2749,7 @@ export const ANSWERS = {
     },
     {
       inventory: str,
+      namedOutside: strings,
       model: open(obj({}, {}, 'The inventory: groups, hosts and their variables')),
       hostVarsLeftOut: bool,
     },
