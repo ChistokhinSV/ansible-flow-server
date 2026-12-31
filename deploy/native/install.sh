@@ -85,6 +85,11 @@ case "$ARCH" in x86_64) ARCH=x64 ;; aarch64 | arm64) ARCH=arm64 ;; esac
 command -v git >/dev/null || die "git is needed (apt install git / dnf install git)"
 command -v ssh >/dev/null && command -v ssh-keygen >/dev/null ||
   say "Note: projects with an ssh:// or git@ source need ssh and ssh-keygen (apt install openssh-client / dnf install openssh-clients)"
+# AFS-588: an upgrade keeps the engine the settings name: the service user goes with it.
+if [ "$ENGINE_SET" = 0 ] && [ -f "$CONF/afs.env" ]; then
+  KEPT=$(sed -n "s/^AFS_CONTAINER_ENGINE=[\"']\{0,1\}\([a-z]*\)[\"']\{0,1\}[[:space:]]*$/\1/p" "$CONF/afs.env" | tail -n 1)
+  case "$KEPT" in podman | docker) ENGINE=$KEPT ;; esac
+fi
 case "$ENGINE" in
 podman)
   command -v podman >/dev/null ||

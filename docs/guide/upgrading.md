@@ -37,7 +37,7 @@ in [Security faults of 1.3](#security-faults-of-13), with what to check and rene
    docker compose cp server:/var/lib/afs/master.key .
 
    # Linux service
-   sudo -u afs /usr/local/bin/ansible-flow-server backup /var/lib/ansible-flow-server/before-2.0.tar.gz
+   sudo /usr/local/bin/ansible-flow-server backup /var/lib/ansible-flow-server/before-2.0.tar.gz
    sudo cp /var/lib/ansible-flow-server/before-2.0.tar.gz /var/lib/ansible-flow-server/master.key /root/
    ```
 
@@ -89,7 +89,7 @@ docker compose up -d
 # Linux service (the release before is still there)
 sudo systemctl stop ansible-flow-server
 sudo ln -sfn /opt/ansible-flow-server/releases/1.3.1 /opt/ansible-flow-server/current
-sudo -u afs /usr/local/bin/ansible-flow-server restore /var/lib/ansible-flow-server/before-2.0.tar.gz --force
+sudo /usr/local/bin/ansible-flow-server restore /var/lib/ansible-flow-server/before-2.0.tar.gz --force
 sudo systemctl start ansible-flow-server
 ```
 
@@ -129,7 +129,7 @@ the secrets.
 With collection 1.3.1 against a 2.0 server only `run` and `run_info` still work. These end with
 `410 gone` and change nothing: `approval` and `run_cancel` (unless there is nothing left to decide or
 cancel), `run_relaunch`, `workspace`, `project`, `credential`, `launch_config`, `schedule`, `grant` and the
-lookup `runs`.
+lookup `runs` (it still answers when it is given nothing but `workspace`).
 
 Install collection 2.0. Playbooks with the old names go on:
 

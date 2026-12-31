@@ -118,6 +118,13 @@ describe('the web application', () => {
       );
   });
 
+  it('AFS-588: the pages 1.3 wrote into other systems open as they are named now', async () => {
+    const to = async (url: string) => (await app.inject({ method: 'GET', url })).headers.location;
+    expect(await to('/actions')).toBe('/operations');
+    expect(await to('/actions/runs/r1?tab=hosts')).toBe('/operations/runs/r1?tab=hosts');
+    expect(await to('/actionsx')).toBeUndefined();
+  });
+
   it('AFS-419, AFS-420: trusted summaries open style attributes and https pictures, on the pages and the canvas', async () => {
     const page = await trusted.inject({ method: 'GET', url: '/runs/r1' });
     const policy = String(page.headers['content-security-policy']).split('; ');

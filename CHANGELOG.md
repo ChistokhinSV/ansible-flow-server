@@ -249,6 +249,10 @@ All notable changes to Ansible Flow Server.
 
 ### Fixed
 
+- Links to operations and their runs that 1.3 wrote into NetBox's journal or a mail (`/actions/...`) open the page as it is named now.
+- `install.sh` without `--engine` keeps the engine a Linux service was installed with. Before, an upgrade of a service installed with Docker could switch its user to the one for podman when podman was there too. The guide's backup and restore commands now work for both.
+- The Upgrade report no longer lists callers of the `/api/v1` addresses that stay, such as a repository's push hook.
+- An empty flow's **Start from**: who may change only that flow no longer sees the repository's other playbooks or the workspace's AWX. Importing a playbook needs `ro` on the workspace, reading AWX `rw`.
 - **Run again** of a real run asks with the devices it would run on now and names those the run did not have ("Not in run #41: fw-03"). When they change before you answer, nothing starts and the page says so. Before, a group that had grown since took its new devices along unasked.
 - **Run again** of a run whose hosts were chosen keeps to those hosts, also when the group they were chosen from has others now.
 - A device scope is held while a run goes on, too: a step that would connect to a device outside the scope, or whose address, port or SSH options the run itself changed, fails before it connects. Before, an answer of some modules could send a run to a device outside the scope.
