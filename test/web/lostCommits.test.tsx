@@ -57,7 +57,7 @@ beforeEach(() => {
         : answer(409, {
             error: 'commits_lost',
             message: 'Not all the commits',
-            lost: [{ branch: 'main', count: 1, commits: [fix], from: FIX }],
+            lost: [{ branch: 'main', count: 1, commits: [fix], from: FIX, accept: 'that one' }],
           });
     return answer(404, { error: 'not_found', message: key });
   });
@@ -119,6 +119,6 @@ it('a new address without them is asked about, and taken only when that is wante
   await waitFor(() => expect(sent).toHaveLength(3));
   expect(sent[2]?.body).toEqual({
     gitUrl: 'https://git.example.net/network/new.git',
-    acceptLostCommits: [FIX],
+    acceptLostCommits: ['that one'],
   });
 });

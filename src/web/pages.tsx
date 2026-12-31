@@ -1078,7 +1078,7 @@ function SourceAddress({
               }))
             )
               return;
-            known = e.details.lost.map((l) => l.from);
+            known = e.details.lost.map((l) => l.accept);
           }
         onSaved();
       }}

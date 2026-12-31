@@ -235,7 +235,10 @@ export class ApiError extends Error {
       /** AFS-575: what somebody else changed since (`changed_since`), as it is now. */
       now?: Record<string, unknown>;
       /** AFS-568: what a new address has not (`commits_lost`). */
-      lost?: Pick<CommitsLost, 'branch' | 'count' | 'commits' | 'from'>[];
+      lost?: (Pick<CommitsLost, 'branch' | 'count' | 'commits' | 'from'> & {
+        /** AFS-606: what a yes to this one is sent back as. */
+        accept: string;
+      })[];
     } = {},
   ) {
     super(message);
