@@ -558,11 +558,15 @@ describe('Run again ▾ of real runs', () => {
     routes['GET /runs/r1/relaunch'] = () => ({ body: { ...offer, sets: none } });
     window.history.replaceState(null, '', '/runs/r1');
     render(<App />);
-    expect(
-      within(await openMenu())
-        .getAllByRole('menuitem')
-        .map((b) => b.querySelector('span')?.textContent),
-    ).toEqual(['Run again', 'Debug this failure…']);
+    const menu = await openMenu();
+    // "Debug this failure…" comes with the person's access to the flow, read on its own.
+    await waitFor(() =>
+      expect(
+        within(menu)
+          .getAllByRole('menuitem')
+          .map((b) => b.querySelector('span')?.textContent),
+      ).toEqual(['Run again', 'Debug this failure…']),
+    );
   });
 
   it('a stopped run lists its hosts and where they stopped, also before its first step', async () => {

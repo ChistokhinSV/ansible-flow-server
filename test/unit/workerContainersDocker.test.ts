@@ -154,8 +154,8 @@ const dockerQuiet = (...args: string[]) =>
 
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until(check: () => Promise<boolean> | boolean, ms = WAIT_MS): Promise<boolean> {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
+  const end = performance.now() + ms;
+  while (performance.now() < end) {
     if (await check()) return true;
     await pause(1_000);
   }
