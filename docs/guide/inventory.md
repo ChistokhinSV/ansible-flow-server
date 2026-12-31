@@ -29,6 +29,23 @@ a launch.
 A project with no inventory offers **New inventory**: an empty YAML inventory at
 `inventories/hosts.yml`, or at a path you type. It is a commit of its own.
 
+### The project's inventory
+
+Runs use the inventory `ansible.cfg` names unless their operation names another. You do not have to
+write that file yourself:
+
+- **The first inventory you save here is named in `ansible.cfg`**, in the same commit: when
+  `ansible.cfg` names none, or there is no such file, the save adds `inventory = <path>` under
+  `[defaults]`. **Review** shows it before you save. An inventory that is named already is kept, also
+  one outside the repository.
+- **Settings › Inventory** of the project shows the one runs use and lets people with `rw` on the
+  workspace pick another. **Save** commits the change to `ansible.cfg` on the project's branch; the
+  rest of the file stays as it is.
+
+Ansible reads one `ansible.cfg`: with one in the repository, it no longer reads the one an execution
+environment image may have in `/etc/ansible`. If your image sets something there, write it in the
+repository's file too. An `ansible.cfg` that is a link or is not UTF-8 text is not changed here.
+
 ## The tree and the details
 
 - `all` holds every group, and `ungrouped` the hosts written in no group, as Ansible has them. Each

@@ -39,7 +39,7 @@ import { KEEP_ALIVE_MS, sayAlive } from '../api/streams';
 import { signedIn } from '../auth/guards';
 import type { SessionUser } from '../auth/sessions';
 import type { Schema } from '../db/schema';
-import { environmentImage } from '../environments/image';
+import { flowImage } from '../environments/image';
 import { FlowError, snapshotOf } from '../projects/flows';
 import { type Git, GitError } from '../projects/git';
 import type { RepoRoles } from '../projects/roles';
@@ -699,26 +699,7 @@ export function registerDrafts(
     },
   );
 
-  /**
-   * The image a flow's runs use: an operation of the flow names its environment or
-   * image; without one, the server's default.
-   */
-  const imageOf = async (project: string, file: string): Promise<string | undefined> => {
-    const configs = await deps.db
-      .selectFrom('launch_config')
-      .select(['environment_id', 'ee_image'])
-      .where('project_id', '=', project)
-      .where('flow_file', '=', file)
-      .execute();
-    for (const c of configs) {
-      if (c.environment_id) {
-        const found = await environmentImage(deps.db, c.environment_id);
-        if (found.image) return found.image;
-      }
-      if (c.ee_image) return c.ee_image;
-    }
-    return undefined;
-  };
+  const imageOf = (project: string, file: string) => flowImage(deps.db, project, file);
   const statusOf = (state: CatalogState): CatalogStatus =>
     state.state === 'ready'
       ? { state: 'ready', environment: state.image, ...state.index.stats() }

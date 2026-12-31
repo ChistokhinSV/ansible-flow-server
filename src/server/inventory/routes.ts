@@ -124,6 +124,7 @@ export function registerInventory(app: FastifyInstance, deps: InventoryRouteDeps
         message?: string;
         preview?: boolean;
         create?: boolean;
+        makeDefault?: boolean;
       };
     }
   >(
@@ -142,6 +143,8 @@ export function registerInventory(app: FastifyInstance, deps: InventoryRouteDeps
             preview: { type: 'boolean' },
             // A new inventory (newInventoryText) at `inventory`, before the ops.
             create: { type: 'boolean' },
+            // AFS-601: ansible.cfg names `inventory` after, in place of what it names now.
+            makeDefault: { type: 'boolean' },
             ops: { type: 'array', maxItems: INVENTORY_MAX_OPS, items: { type: 'object' } },
           },
         },
@@ -173,6 +176,7 @@ export function registerInventory(app: FastifyInstance, deps: InventoryRouteDeps
           body.inventory,
           ops,
           body.create === true,
+          body.makeDefault === true,
         );
         const inventory = planned.created ?? body.inventory.replace(/\\/g, '/');
         const modelAfter = async () => {
@@ -243,6 +247,7 @@ export function registerInventory(app: FastifyInstance, deps: InventoryRouteDeps
             inventory,
             commit: saved.commit,
             ...(planned.created ? { created: planned.created } : {}),
+            ...(planned.plan.writes.some((w) => w.path === CFG_CHOICE) ? { default: true } : {}),
             ops: ops.map(opNames),
           },
           status: saved.unchanged ? 200 : 201,

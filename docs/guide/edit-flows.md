@@ -37,7 +37,10 @@ You need **Edit** (`rw`) access on the workspace or on the flow (administrators 
    existing work instead, see [Import playbooks](import-playbooks.md).
 3. **Bind Ansible modules**: select a step and open **Details** on the right to bind a module from
    the flow's execution environment catalog and fill its parameters. The server indexes the image's
-   plugin docs on first use. To bind a role, pick **Role**: the list has the repository's
+   plugin docs on first use. The catalog is the one of the flow's newest operation, else of the
+   workspace's only [environment](environments.md) (also when that operation names no image), else
+   of the server's default image; the module list names the image. In a workspace with several
+   environments, make the flow's operation first to pick one. To bind a role, pick **Role**: the list has the repository's
    `roles/<name>` folders, the `roles/` folder beside the flow, the roles of collections kept in
    the repository (`collections/ansible_collections/<namespace>/<collection>/roles/`) and the roles
    of the collections installed in the flow's execution environment. Collection roles are listed by

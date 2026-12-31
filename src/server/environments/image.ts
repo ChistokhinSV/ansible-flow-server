@@ -44,3 +44,44 @@ export async function environmentImage(
     ? { ...known, image: good.pushed_image ?? good.image }
     : { ...known, why: `The environment ${env.name} has no successful build yet: build it first` };
 }
+
+/**
+ * The image a flow is edited and checked against: the one its newest operation names, else the
+ * workspace's only environment, else none (the server's default). One rule for the editor's
+ * module catalog and the scenario checks, so a module offered there is one the checks have
+ * (AFS-600). A run uses its own operation's.
+ */
+export async function flowImage(
+  db: Kysely<Schema>,
+  project: string,
+  flow: string,
+): Promise<string | undefined> {
+  const config = await db
+    .selectFrom('launch_config')
+    .select(['ee_image', 'environment_id'])
+    .where('project_id', '=', project)
+    .where('flow_file', '=', flow)
+    .orderBy('created_at', 'desc')
+    .orderBy('id', 'desc')
+    .executeTakeFirst();
+  if (config?.environment_id) {
+    const env = await environmentImage(db, config.environment_id);
+    if (env.image) return env.image;
+  }
+  if (config?.ee_image) return config.ee_image;
+  // AFS-357 (R1E2-3): a configuration that names no image falls through as having none does,
+  // so the first check (before any configuration) and later ones run in the same image.
+  const space = await db
+    .selectFrom('project')
+    .select('workspace_id')
+    .where('id', '=', project)
+    .executeTakeFirst();
+  if (!space) return undefined;
+  const [only, second] = await db
+    .selectFrom('environment')
+    .select('id')
+    .where('workspace_id', '=', space.workspace_id)
+    .limit(2)
+    .execute();
+  return only && !second ? (await environmentImage(db, only.id)).image : undefined;
+}

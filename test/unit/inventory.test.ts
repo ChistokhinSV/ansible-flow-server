@@ -357,6 +357,97 @@ describe("a project's inventory", () => {
   });
 });
 
+describe("the project's default inventory (AFS-601)", () => {
+  let id: string;
+  const cfg = async (commit: string) => String((await git.read(id, commit, 'ansible.cfg')) ?? '');
+  const post = (who: string, body: Record<string, unknown>) =>
+    call(who, 'POST', `/api/v2/projects/${id}/inventory/changes`, { ops: [], ...body });
+  const view = async () => (await call(lina, 'GET', `/api/v2/projects/${id}/inventory`)).json();
+
+  beforeAll(async () => {
+    const made = (
+      await call(dana, 'POST', '/api/v2/workspaces/net/projects', {
+        key: 'bare',
+        name: 'Bare',
+        sample: 'hello',
+      })
+    ).json();
+    id = made.id;
+    // Whatever the sample brings: this project begins without an inventory named.
+    await call(dana, 'POST', `/api/v2/projects/${id}/files`, {
+      base: made.commit,
+      message: 'Start',
+      changes: [{ op: 'write', path: 'ansible.cfg', text: '[defaults]\nforks = 20\n' }],
+    });
+  });
+
+  it('the first inventory saved in the editor is named in the same commit, a later one is not', async () => {
+    const first = await post(omar, { inventory: 'inventories/hosts.yml', create: true });
+    expect(first.statusCode, first.body).toBe(201);
+    expect(first.json().files.sort()).toEqual(['ansible.cfg', 'inventories/hosts.yml']);
+    expect(await cfg(first.json().commit)).toBe(
+      '[defaults]\ninventory = inventories/hosts.yml\nforks = 20\n',
+    );
+    expect(await view()).toMatchObject({ inventory: 'inventories/hosts.yml' });
+    const second = await post(omar, { inventory: 'inventories/lab.yml', create: true });
+    expect(second.json().files).toEqual(['inventories/lab.yml']);
+  });
+
+  it('Settings names another: for who may write, and only one that is there', async () => {
+    const body = { inventory: 'inventories/lab.yml', makeDefault: true };
+    expect((await post(lina, body)).statusCode).toBe(403);
+    const gone = await post(omar, { ...body, inventory: 'inventories/gone.yml' });
+    expect(gone.statusCode).toBe(422);
+    expect(gone.json().message).toContain('There is no inventory inventories/gone.yml');
+    const saved = await post(omar, body);
+    expect(saved.statusCode, saved.body).toBe(201);
+    expect(await cfg(saved.json().commit)).toBe(
+      '[defaults]\ninventory = inventories/lab.yml\nforks = 20\n',
+    );
+    // Asked again, there is nothing to write.
+    expect((await post(omar, body)).json()).toMatchObject({ unchanged: true });
+  });
+
+  it('a change to an inventory that was there names it too, and the preview says so', async () => {
+    const now = (await view()).commit;
+    const base = (
+      await call(dana, 'POST', `/api/v2/projects/${id}/files`, {
+        base: now,
+        message: 'No ansible.cfg',
+        changes: [{ op: 'delete', path: 'ansible.cfg' }],
+      })
+    ).json().commit;
+    const change = {
+      base,
+      inventory: 'inventories/lab.yml',
+      ops: [{ op: 'add_group', group: 'core' }],
+    };
+    const preview = (await post(omar, { ...change, preview: true })).json();
+    expect(preview.message, JSON.stringify([base, preview])).toBeUndefined();
+    expect(preview.lines.at(-1)).toBe(
+      'Named inventories/lab.yml in ansible.cfg, for runs that name none.',
+    );
+    expect(preview.files.map((f: { path: string }) => f.path)).toContain('ansible.cfg');
+    const saved = await post(omar, change);
+    expect(await cfg(saved.json().commit)).toBe('[defaults]\ninventory = inventories/lab.yml\n');
+  });
+
+  it('one outside the repository is kept and told', async () => {
+    const text = '[defaults]\ninventory = /etc/ansible/hosts\n';
+    await call(dana, 'POST', `/api/v2/projects/${id}/files`, {
+      base: (await view()).commit,
+      message: 'The machine inventory',
+      changes: [{ op: 'write', path: 'ansible.cfg', text }],
+    });
+    expect(await view()).toMatchObject({ namedOutside: ['/etc/ansible/hosts'] });
+    const saved = await post(omar, {
+      inventory: 'inventories/lab.yml',
+      ops: [{ op: 'add_group', group: 'access' }],
+    });
+    expect(await cfg(saved.json().commit)).toBe(text);
+  });
+});
+
 describe('masking a diff', () => {
   const maskLine = (line: string) => maskText(line)[0];
   it('hides values of secret-looking names and vaulted lines', () => {

@@ -24,6 +24,7 @@ import {
 } from './api';
 import { ask } from './confirm';
 import { GitCredentialChoice, needsSignIn, WorkspaceCredentials } from './credentials';
+import { DefaultInventory } from './defaultInventory';
 import { WorkspaceEnvironments } from './environments';
 import { FirstCheckPlaybooks } from './firstCheck';
 import { followKey, NewFlowForm } from './flowFiles';
@@ -2200,6 +2201,14 @@ export function ProjectPage({
                 }}
               />
             </section>
+          )}
+          {(me.admin || access?.workspace) && project.commit && (
+            <DefaultInventory
+              key={`i-${project.id}`}
+              project={project}
+              inventoryTab={`/w/${encodeURIComponent(workspace)}/${encodeURIComponent(project.key)}/inventory`}
+              onSaved={found.reload}
+            />
           )}
           {/* The repository holds every flow: it is for who has a level on the workspace. */}
           {/* AFS-192: a mirror with no commit has nothing to clone yet. */}
