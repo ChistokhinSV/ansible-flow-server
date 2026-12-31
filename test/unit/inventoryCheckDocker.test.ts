@@ -136,6 +136,10 @@ describe.skipIf(!image)('the inventory of a run in the engine (AFS-569)', () => 
       // The same said beside the playbook, with a way that is another text at every task.
       'beside.yml':
         'all: {children: {beside: {hosts: {sw-edge-01: {mgmt_ip: 127.0.0.1, jump: ""}}}}}\n',
+      'plain.yml':
+        'all: {children: {plain: {hosts: {sw-edge-01: {ansible_host: 127.0.0.1, conn: ssh}, sw-edge-02: {ansible_host: 127.0.0.2}}}}}\n',
+      'group_vars/plain.yml': 'ansible_connection: "{{ conn | default(\'ssh\') }}"\n',
+      'group_vars/joined.yml': 'ansible_ssh_extra_args: "-o ConnectTimeout=4"\n',
       'group_vars/beside.yml': `ansible_host: "{{ mgmt_ip }}"
 ansible_port: 1
 ansible_ssh_extra_args: "-o UserKnownHostsFile={{ playbook_dir }}/known -o ServerAliveInterval={{ 9999 | random(start=2) }} {{ jump }}"
@@ -152,6 +156,8 @@ ansible_ssh_extra_args: "-o UserKnownHostsFile={{ playbook_dir }}/known -o Serve
         other: '- {address_book: {facts: {mgmt_ip: 127.0.0.2}}, connection: local}\n- raw: "true"',
         way: '- {address_book: {facts: {wait: "3 -J sw-core-01"}}, connection: local}\n- raw: "true"',
         jump: '- {address_book: {facts: {jump: "-J sw-core-01"}}, connection: local}\n- raw: "true"',
+        local: '- {address_book: {facts: {conn: local}}, delegate_to: localhost}\n- raw: "true"',
+        joined: '- {group_by: {key: joined}, changed_when: false}\n- raw: "true"',
         port: '- {set_fact: {ansible_port: 2}}\n- raw: "true"',
         // What a run does otherwise goes on, on the device and beside it.
         calm: `- {setup: {gather_subset: min}, connection: local}
@@ -317,6 +323,9 @@ ansible_ssh_extra_args: "-o UserKnownHostsFile={{ playbook_dir }}/known -o Serve
       ['controller', ['edge'], `${TURNED} (to 127.0.0.3)`],
       ['way', ['edge'], 'Not run: the run changed ansible_ssh_common_args of sw-edge-01'],
       ['port', ['edge'], 'port 2: Connection refused'],
+      ['near', ['plain'], 'port 22: Connection refused', 'plain.yml'],
+      ['joined', ['plain'], 'port 22: Connection refused', 'plain.yml'],
+      ['local', ['plain'], 'the run changed ansible_connection of sw-edge-01', 'plain.yml'],
       ['own', ['beside'], 'port 1: Connection refused', 'beside.yml'],
       ['turned', ['beside'], `${TURNED} (to 127.0.0.3)`, 'beside.yml'],
       ['jump', ['beside'], 'the run changed ansible_ssh_extra_args of sw-edge-01', 'beside.yml'],

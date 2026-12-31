@@ -255,6 +255,8 @@ WAY = re.compile(
 # What Ansible itself says of the play a task is in: no run can set one of these.
 OF_PLAY = ("ansible_play_hosts", "ansible_play_hosts_all", "ansible_play_batch", "play_hosts")
 WORD = re.compile(r"[A-Za-z_]\w*")
+# These give another text each time they are asked.
+CHANGING = {"now", "strftime", "random", "random_mac", "shuffle"}
 # With one of these a template can read a variable it does not name.
 ANY_NAME = {"vars", "hostvars", "groups", "lookup", "query", "q"}
 
@@ -340,6 +342,12 @@ class Scope:
                 known = {**known, **{a: t for a, t in addresses(read()).items() if t}}
                 v._extra_vars = given
             turned = {w: t for w, t in ways.items() if self._turned(w, t, real, clean, loader)}
+            if turned:
+                # A platform's settings come with the group that group_by puts a device in.
+                for h, _, groups in live:
+                    h.groups = groups
+                joined = read()
+                turned = {w: t for w, t in turned.items() if self._turned(w, t, real, joined, loader)}
         finally:
             v._fact_cache, v._nonpersistent_fact_cache, v._extra_vars = facts, set_facts, given
             for h, own, groups in live:
@@ -352,11 +360,14 @@ class Scope:
         if str(real[way]) in self.written.get(way, ()):
             return False
         if way not in clean:
-            return True
+            # Ansible itself writes the default port for a device that a task is delegated to.
+            from ansible import constants as C
+
+            return way != "ansible_port" or text not in (str(C.DEFAULT_REMOTE_PORT), "5986")
         if self.text(clean[way], clean, loader) == text:
             return False
         # Another text of the same variables is a clock's or a dice's.
-        todo, seen = [way], set()
+        todo, seen, words = [way], set(), set()
         while todo:
             name = todo.pop()
             if name in ANY_NAME or (name in real) != (name in clean):
@@ -368,8 +379,10 @@ class Scope:
             if raw != str(clean[name]):
                 return True
             if "{{" in raw or "{%" in raw:
-                todo += WORD.findall(raw)
-        return False
+                more = WORD.findall(raw)
+                words.update(more)
+                todo += more
+        return not words & CHANGING
 
     def problem(self, name: str, addresses, ways, task, real, loader) -> str:
         """Why a connection to this device at these addresses is none this run may make."""
@@ -410,7 +423,9 @@ class Scope:
         host = executor._host.name
         to = task.delegate_to or host
         connection = executor._connection
-        found, ways = [], {}
+        found = []
+        # One turned to local would run on the controller.
+        ways = {w: self.text(variables[w], variables, loader) for w in variables if WAY.match(w)}
         if getattr(connection, "transport", "") != "local":
             for option in ("host", "remote_addr"):
                 try:
@@ -419,7 +434,8 @@ class Scope:
                     pass
             if not any(found):
                 found.append(getattr(connection._play_context, "remote_addr", None))
-            ways = {w: self.text(variables[w], variables, loader) for w in variables if WAY.match(w)}
+        else:
+            ways = {w: t for w, t in ways.items() if w == "ansible_connection"}
         # Modules that run on the controller take the address of the device from here.
         mine = self.own(executor, variables)
         if host not in CONTROLLER:
@@ -430,7 +446,7 @@ class Scope:
                     return why
             else:
                 found = named + found
-        if not found:
+        if not found and not ways:
             return ""
         return self.problem(to, found, ways, task, variables, loader)
 

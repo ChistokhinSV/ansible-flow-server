@@ -147,7 +147,7 @@ gone](runs.md#operations), which stop their runs.
   whatever changed it: a fact, a module of the repository or of a collection, a result. An address or an
   SSH option made of what the run finds (a fact it gathers, say) is therefore refused: write it in the
   inventory or in variable files. What a script or a shell command connects to by itself cannot be seen,
-  nor an SSH configuration that a step writes on the controller (`~/.ssh/config`). No confirmation gets past it. A schedule outside it cannot be saved, and a fire outside
+  nor an SSH configuration that the run writes on the controller (`~/.ssh/config`). No confirmation gets past it. A schedule outside it cannot be saved, and a fire outside
   it (after the scope changed) is refused and says why. Someone who may change the operation can
   still run outside it on purpose from the API (`engineering: true` on a launch); the audit log
   marks that run. The form offers its runners only the devices and groups inside the scope (a
