@@ -257,12 +257,26 @@ OF_PLAY = ("ansible_play_hosts", "ansible_play_hosts_all", "ansible_play_batch",
 WORD = re.compile(r"[A-Za-z_]\w*")
 # These give another text each time they are asked.
 CHANGING = {"now", "strftime", "random", "random_mac", "shuffle"}
+TEMPLATE = re.compile(r"\{\{.*?\}\}|\{%.*?%\}", re.DOTALL)
+# What a group that the run picked may say: how to talk to the device, never where it is.
+TO_DEVICES = {"ssh", "smart", "paramiko", "paramiko_ssh", "libssh", "network_cli", "netconf"}
+TO_DEVICES |= {"httpapi", "winrm", "psrp"}
+ELSEWHERE = re.compile(r"(?i:hostname|hostkeyalias|proxy|include)|(^|[\s'\"])-(?!o)\w*[JWF]")
 # With one of these a template can read a variable it does not name.
 ANY_NAME = {"vars", "hostvars", "groups", "lookup", "query", "q"}
 
 
 def _same(value) -> str:
     return str(value).strip().lower()
+
+
+def _leads(way, text) -> bool:
+    """Can this say where a connection goes, and not only how?"""
+    if way == "ansible_connection":
+        return str(text).strip().rsplit(".", 1)[-1] not in TO_DEVICES
+    if way.endswith("args"):
+        return bool(ELSEWHERE.search(str(text)))
+    return way not in ("ansible_port", "ansible_ssh_port")
 
 
 class _Nothing(dict):
@@ -347,7 +361,11 @@ class Scope:
                 for h, _, groups in live:
                     h.groups = groups
                 joined = read()
-                turned = {w: t for w, t in turned.items() if self._turned(w, t, real, joined, loader)}
+                turned = {
+                    w: t
+                    for w, t in turned.items()
+                    if _leads(w, t) or self._turned(w, t, real, joined, loader)
+                }
         finally:
             v._fact_cache, v._nonpersistent_fact_cache, v._extra_vars = facts, set_facts, given
             for h, own, groups in live:
@@ -379,9 +397,8 @@ class Scope:
             if raw != str(clean[name]):
                 return True
             if "{{" in raw or "{%" in raw:
-                more = WORD.findall(raw)
-                words.update(more)
-                todo += more
+                todo += WORD.findall(raw)
+                words.update(WORD.findall(" ".join(TEMPLATE.findall(raw))))
         return not words & CHANGING
 
     def problem(self, name: str, addresses, ways, task, real, loader) -> str:
@@ -403,7 +420,10 @@ class Scope:
                     f"the run changed it (to {at}), and this operation has a device scope"
                 )
         for way in sorted(turned):
-            return f"the run changed {way} of {name}, and this operation has a device scope"
+            return (
+                f"{way} of {name} is not what its inventory and the code give for it, "
+                "and this operation has a device scope"
+            )
         return ""
 
     @staticmethod

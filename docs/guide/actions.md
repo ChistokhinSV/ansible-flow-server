@@ -146,7 +146,11 @@ gone](runs.md#operations), which stop their runs.
   address of sw-edge-01 is not the one its inventory and the code give, the run changed it`). That holds
   whatever changed it: a fact, a module of the repository or of a collection, a result. An address or an
   SSH option made of what the run finds (a fact it gathers, say) is therefore refused: write it in the
-  inventory or in variable files. What a script or a shell command connects to by itself cannot be seen,
+  inventory or in variable files. A group that a step puts the device in
+  while it runs (`group_by`) may set how to talk to it (the kind of connection, the port, SSH options), but
+  not a jump host, a proxy or another host name: write those in the inventory. For a step delegated to
+  another device, write `ansible_host` in SSH options, not `inventory_hostname`, which stays the first
+  device's. What a script or a shell command connects to by itself cannot be seen,
   nor an SSH configuration that the run writes on the controller (`~/.ssh/config`). No confirmation gets past it. A schedule outside it cannot be saved, and a fire outside
   it (after the scope changed) is refused and says why. Someone who may change the operation can
   still run outside it on purpose from the API (`engineering: true` on a launch); the audit log
