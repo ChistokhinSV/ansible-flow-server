@@ -8,6 +8,7 @@
 
 import { isUtf8 } from 'node:buffer';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { CommandError, type FlowCommand, planCommand } from '@ansible-flow/core/flow/commands';
 import { parseFlow } from '@ansible-flow/core/flow/document';
 import { createIdFactory } from '@ansible-flow/core/flow/ids';
@@ -117,6 +118,30 @@ const breaks = (errors: string[]) =>
   );
 
 /** An undo or redo that would lose a wire someone made or moved since, or a name read since: refused, not done in part. */
+/** The draft without an edit, whose text was `after` it and `before` it; refuses what it cannot. */
+const takenBack = (edit: { before_text: string; after_text: string }, current: string): string => {
+  const { before_text: before, after_text: after } = edit;
+  // AFD-508: nothing else changed since: the text goes back as it was written, its format too.
+  if (current === after) return before;
+  const doc = (t: string) => parseFlow(t).doc as FlowDocument;
+  const merged = mergeFlows(doc(after), doc(current), doc(before));
+  if (merged.conflicts.length)
+    throw new DraftError(
+      'refused',
+      `Someone changed the same place since: ${merged.conflicts.map((c) => fieldWords(c.label)).join('; ')}`,
+    );
+  const text = testedAsMerged([current, before], writeMergedFlow(current, merged.doc, [before]));
+  refuseLost(after, current, before, text);
+  // AFS-596: a merge is in the newer format of the two. Where the format is all there is to take
+  // back, nothing would be, and it would be said to be.
+  const format = (t: string) => doc(t).schema_version;
+  if (format(before) !== format(after) && isDeepStrictEqual(doc(text), doc(current)))
+    throw new DraftError(
+      'refused',
+      "This changed the flow's format, and the flow was changed since: a format is taken back only right away",
+    );
+  return text;
+};
 const refuseLost = (after: string, current: string, before: string, text: string) => {
   const lost = wiresLeftOut(after, current, before, text);
   if (lost.length)
@@ -913,19 +938,7 @@ export class Drafts {
           nothing: true,
           message: 'Nothing of yours to undo in this draft',
         };
-      const doc = (t: string) => parseFlow(t).doc as FlowDocument;
-      const merged = mergeFlows(doc(last.after_text), doc(current.text), doc(last.before_text));
-      if (merged.conflicts.length)
-        throw new DraftError(
-          'refused',
-          `Someone changed the same place since: ${merged.conflicts.map((c) => fieldWords(c.label)).join('; ')}`,
-        );
-      // AFD-508: nothing else changed since: the text goes back as it was written.
-      const text = testedAsMerged(
-        [current.text, last.before_text],
-        writeMergedFlow(current.text, merged.doc, [last.before_text]),
-      );
-      refuseLost(last.after_text, current.text, last.before_text, text);
+      const text = takenBack(last, current.text);
       // AFS-172: an undo of a start says so, for its redo.
       const kind = last.kind === 'start' ? 'undo-start' : 'undo';
       const revision = await this.write(id, by, kind, current, text);
@@ -982,19 +995,7 @@ export class Drafts {
           nothing: true,
           message: 'Nothing of yours to redo in this draft',
         };
-      const doc = (t: string) => parseFlow(t).doc as FlowDocument;
-      const merged = mergeFlows(doc(last.after_text), doc(current.text), doc(last.before_text));
-      if (merged.conflicts.length)
-        throw new DraftError(
-          'refused',
-          `Someone changed the same place since: ${merged.conflicts.map((c) => fieldWords(c.label)).join('; ')}`,
-        );
-      // AFD-508: nothing else changed since: the text goes back as it was written.
-      const text = testedAsMerged(
-        [current.text, last.before_text],
-        writeMergedFlow(current.text, merged.doc, [last.before_text]),
-      );
-      refuseLost(last.after_text, current.text, last.before_text, text);
+      const text = takenBack(last, current.text);
       const started = last.kind === 'undo-start';
       // AFS-173: a start brought back brings back the sample's files of the start its undo took.
       const files = started ? await this.startFiles(id, by, last.revision) : undefined;

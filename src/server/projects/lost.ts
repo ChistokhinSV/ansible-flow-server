@@ -49,7 +49,9 @@ export class WouldLose extends Error {
           (l) =>
             `${l.branch} would lose ${l.count}${l.commits.length ? ` (${newestWords(l)})` : ''}`,
         )
-        .join('; ')}. Nothing was changed. Push them there first, or send acceptLostCommits: true`,
+        .join(
+          '; ',
+        )}. Nothing was changed. Push them there first, or send acceptLostCommits with the "from" of each`,
     );
     this.name = 'WouldLose';
   }

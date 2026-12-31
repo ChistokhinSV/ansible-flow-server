@@ -1380,8 +1380,8 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrators',
     R,
   )(
-    'AFS-436: what Run again with this body would run (the same body as Run again): `plan`, the facts it would run with and `again` (the run, and the hosts it is limited to, in order), and `expect`, their fingerprint, to send with it. Nothing runs',
-    json(ANSWERS.planCheck),
+    'AFS-436: what Run again with this body would run (the same body as Run again): `plan`, the facts it would run with and `again` (the run, and the hosts it is limited to, in order), and `expect`, their fingerprint, to send with it. `devices`: the hosts it starts on now, by name (absent when only the run finds out), and `added`: those of them the run was not for, such as a host that joined its group since. Nothing runs',
+    json(ANSWERS.relaunchCheck),
   ),
   'POST /api/v1/runs/:id/relaunch': S(
     'Runs',

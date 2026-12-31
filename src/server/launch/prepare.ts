@@ -223,6 +223,8 @@ export interface PreparedLaunch {
   limitedTo?: string[];
   /** AFS-573: the counts of its form that only the run can check. */
   atMost?: AtMost[];
+  /** AFS-591: what the device scope it was found inside of allows. */
+  scope?: string[];
 }
 
 /** AFS-177: what a launch asks for: `{every: true}` pauses before each step, `points` at those. */

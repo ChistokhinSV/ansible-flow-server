@@ -400,12 +400,14 @@ export function registerLaunch(
     engineering: boolean | undefined,
   ): Promise<boolean> => {
     const refused = await scopeRefusal(deps, config, prepared);
-    if (!refused) return false;
-    if (!engineering) {
+    // Inside the scope: the run is held to it, unless it was asked not to be (AFS-591).
+    if (!refused && !(engineering && prepared.launch.scope)) return false;
+    if (refused && !engineering) {
       reply.code(refused.status).send(refused.body);
       return true;
     }
     if (!(await mayManage(request, reply, config.project, config.flowFile))) return true;
+    prepared.launch.scope = undefined;
     request.auditDetail = { ...request.auditDetail, engineering: true };
     return false;
   };

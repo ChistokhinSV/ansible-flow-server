@@ -250,6 +250,15 @@ Carries Ansible Flow Designer 2.0.0-rc.13.
 
 ### Fixed
 
+- **Run again** of a real run asks with the devices it would run on now and names those the run did not have ("Not in run #41: fw-03"). When they change before you answer, nothing starts and the page says so. Before, a group that had grown since took its new devices along unasked.
+- **Run again** of a run whose hosts were chosen keeps to those hosts, also when the group they were chosen from has others now.
+- A device scope is held while a run goes on, too: a step that would connect to a device outside the scope, or whose address, port or SSH options the run itself changed, fails before it connects. Before, an answer of some modules could send a run to a device outside the scope.
+- A project's Git address, branch or credential changes only when a save, a push or a new branch on its way is through, and what the new address lacks is asked about then. Before, a save answered as done could be gone from the project.
+- Undo of a flow's upgrade to the newer format brings the earlier format back. When somebody changed the flow since, it is refused with the reason; before, it said it was undone and nothing changed.
+- **Rollback:** an "Undo" step runs with the Become setting and user of the step it reverses. It ran without them, so an undo that needs root failed. Check the Rollbacks you already have: their steps are not changed.
+- The summary of an end, and the summary and message of an approval, keep an input you picked when only `afd_each` reads it (`has.os_version`). Problems now names what such a text reads that is not an input, with **Add as input**; the run left out a summary like that without a word.
+- On the canvas: **Extract into Subflow** on steps with nothing wired after them lets the hosts leave by `ok_hosts`; a wire let go anywhere on a step connects to it; a box drawn with Shift around wired steps selects the steps; a value a `set_fact` step sets inside an earlier subflow is offered in the **@** list.
+- The guide says how runs trust the SSH keys of network devices reached through `ansible-pylibssh`: from the execution environment image. The setting it named works only for hosts reached with `ssh`.
 - A project with a repository address such as `git@host:/srv/git/flows.git` (a path from the host's root) can be given its SSH key on the pages.
 - **Security, 1.3 is affected:** someone holding a leaked access token of an administrator could make an account with a password, or a new administrator, that stayed after the token was revoked. Look through the list of people for accounts nobody knows.
 - **Security, 1.3 is affected:** whoever could add an SSH key credential (an administrator, or a token of one) could run commands on the server through its user name when a project used it for git. Look at the user names of such credentials.

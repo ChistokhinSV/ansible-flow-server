@@ -2063,6 +2063,11 @@ export const ANSWERS = {
         description:
           'How many hosts these names of an input may come to on the inventory Ansible reads: more of them, and nothing runs',
       },
+      scope: {
+        ...listOf(str),
+        description:
+          'The groups, hosts and patterns of its device scope: a step that would connect elsewhere fails before it does',
+      },
       inventoryText: { ...str, description: "AFS-424: the run's workspace inventory (YAML)" },
       inventoryProblem: { ...str, description: 'AFS-489: why the run cannot have its inventory' },
       gate: open(obj({})),
@@ -2286,6 +2291,11 @@ export const ANSWERS = {
   ),
   // AFS-436: a plan (launch/plan.ts) and its fingerprint.
   planCheck: obj({ plan: values, expect: str }, {}, 'What it would run; nothing runs'),
+  relaunchCheck: obj(
+    { plan: values, expect: str },
+    { devices: strings, added: strings },
+    'What it would run, on which devices; nothing runs',
+  ),
   publicationUpdate: obj(
     {
       commits: listOf(obj({ commit: str, subject: str, author: str, date: str })),

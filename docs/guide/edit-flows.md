@@ -66,7 +66,8 @@ Pressing **Edit** on a flow's page opens a live draft shared by everyone editing
 - **Real-time collaboration**: every edit applies immediately on everyone's canvas. Initials in the
   header show who is present and what changed last; **N earlier** lists prior edits.
 - **Personal undo**: `Ctrl+Z` undoes only _your_ last edit without reverting teammates' work (if
-  someone edited the same field after you, undo tells you why it kept theirs). `Ctrl+Y` or
+  someone edited the same field after you, undo tells you why it kept theirs). An upgrade of the
+  flow's format goes back only while nobody has changed the flow since. `Ctrl+Y` or
   `Ctrl+Shift+Z` redoes it.
 - **Saving**: **Save** (`Ctrl+S`) commits the draft to the project's branch with you as author and
   every other contributor as `Co-authored-by`, bumping `flow.version` when logic changed. If the

@@ -170,7 +170,8 @@ export async function scopeOf(
 
 /**
  * AFS-437: a prepared launch against its operation's scope, on the inventory the run takes.
- * Undefined: no scope, or inside it. Who may run outside it on purpose is the caller's to say.
+ * Undefined: no scope, or inside it; the launch then takes the scope along, for the run to keep
+ * to (AFS-591). Who may run outside it on purpose is the caller's to say: it takes the scope off again.
  */
 export async function scopeRefusal(
   deps: Pick<PrepareDeps, 'db' | 'git' | 'vars'>,
@@ -180,7 +181,9 @@ export async function scopeRefusal(
   const scope = await scopeOf(deps.db, config.id);
   if (!scope) return undefined;
   const inventory = await inventoryOf({ db: deps.db, vars: varsFor(deps) }, config, prepared.form);
-  return scopeProblem(scope, prepared.launch, prepared.form.fields, inventory);
+  const problem = scopeProblem(scope, prepared.launch, prepared.form.fields, inventory);
+  if (!problem) prepared.launch.scope = [...scope.allow];
+  return problem;
 }
 
 /**

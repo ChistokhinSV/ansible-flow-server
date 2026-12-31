@@ -1110,6 +1110,51 @@ export function limitedHosts(
   return [...out].sort();
 }
 
+/**
+ * AFS-595: the hosts a pattern comes to, as Ansible takes one: names and wildcards together, then
+ * `&` leaves what is in both, then `!` takes away. For what a page says; a scope is held by
+ * `limitedHosts`. Undefined: only the run knows (`~regex`, `[0:3]`, `@file`, an open inventory).
+ */
+export function patternHosts(
+  pattern: string,
+  inventory: InventoryNames,
+  more: readonly string[] = [],
+): string[] | undefined {
+  if (inventory.dynamic || inventory.cut) return undefined;
+  const hosts = [...new Set([...inventory.hosts, ...more])];
+  const known = new Set([...hosts, ...IMPLICIT]);
+  const of = (word: string): string[] | undefined => {
+    if (known.has(word)) return [word];
+    if (word === 'all' || word === '*') return hosts;
+    if (Object.hasOwn(inventory.groups, word)) return groupHosts(inventory.groups, word) ?? [];
+    if (/^[~@]|[[\]]/.test(word)) return undefined;
+    // A name the inventory does not have picks nobody.
+    if (!/[*?]/.test(word)) return [];
+    const like = new RegExp(
+      `^${word
+        .replace(/[.+^${}()|\\]/g, '\\$&')
+        .replaceAll('*', '.*')
+        .replaceAll('?', '.')}$`,
+    );
+    return [
+      ...Object.keys(inventory.groups)
+        .filter((g) => like.test(g))
+        .flatMap((g) => groupHosts(inventory.groups, g) ?? []),
+      ...hosts.filter((h) => like.test(h)),
+    ];
+  };
+  const words = known.has(pattern.trim()) ? [pattern.trim()] : patternWords(pattern);
+  const read = (sign: string) =>
+    words.filter((w) => w.startsWith(sign)).map((w) => of(w.slice(sign.length)));
+  const plain = words.filter((w) => !/^[&!]/.test(w)).map(of);
+  const [both, without] = [read('&'), read('!')];
+  if ([...plain, ...both, ...without].some((s) => !s)) return undefined;
+  let out = new Set(plain.length ? plain.flatMap((s) => s ?? []) : hosts);
+  for (const s of both) out = new Set([...out].filter((h) => s?.includes(h)));
+  for (const s of without) for (const h of s ?? []) out.delete(h);
+  return [...out].sort();
+}
+
 const hostWords = (n: number) => (n === 1 ? 'one host' : `${n} hosts`);
 
 /**

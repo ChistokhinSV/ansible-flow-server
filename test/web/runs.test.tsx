@@ -833,6 +833,9 @@ describe('a run', () => {
         status: 202,
         body: { ...run, cancelRequested: true, cancelledBy: 'dana' },
       }),
+      'POST /runs/r1/relaunch/check': () => ({
+        body: { plan: {}, expect: 'sha256:1', devices: ['fw-01'] },
+      }),
       'POST /runs/r1/relaunch': () => ({
         status: 201,
         body: { ...run, id: 'r2', number: 8, state: 'queued', startedAt: undefined },
@@ -884,7 +887,7 @@ describe('a run', () => {
     fireEvent.click(again);
     await waitFor(() => expect(asked).toHaveLength(1));
     expect(asked[0]).toMatch(
-      /^Run Hello, Ansible for real again\? It changes the hosts it reaches\./,
+      /^Run Hello, Ansible for real again on 1 device \(fw-01\)\? It changes the hosts it reaches\./,
     );
     expect(window.location.pathname).toBe('/runs/r1');
     answer = true;
@@ -1619,6 +1622,9 @@ describe('AFS-398: a run as a report', () => {
     let asked: unknown;
     routes = {
       ...failedRun('operator'),
+      'POST /runs/r1/relaunch/check': () => ({
+        body: { plan: {}, expect: 'sha256:1', devices: ['fw-01'] },
+      }),
       'POST /runs/r1/relaunch': () => ({ body: { ...run, id: 'r2', number: 8 } }),
     };
     const sent = vi.fn();
@@ -1639,7 +1645,7 @@ describe('AFS-398: a run as a report', () => {
     await open();
     fireEvent.click(await screen.findByRole('button', { name: 'Run failed hosts again' }));
     await waitFor(() => expect(sent).toHaveBeenCalled());
-    expect(asked).toEqual({ hosts: 'not-ok' });
+    expect(asked).toEqual({ hosts: 'not-ok', expect: 'sha256:1' });
     expect(questions[0]).toContain('fw-01');
   });
 
