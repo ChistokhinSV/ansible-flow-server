@@ -747,6 +747,8 @@ async function namedAfter(
   };
   if (must && (inventory === CFG || !inRepo(inventory) || !(await work.fs().kind(inventory))))
     return refuse(`There is no inventory ${inventory} in the project`);
+  if (must && /\.(md|rst|flow\.ya?ml|scenarios\.ya?ml)$/i.test(inventory))
+    return refuse(`${inventory} is not an inventory`);
   const there = work.has(CFG);
   const text = there ? await work.text(CFG) : '';
   if (text === undefined || work.notUtf8({ writes: [{ path: CFG, text: '' }], renames: [] }).length)

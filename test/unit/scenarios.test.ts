@@ -678,7 +678,7 @@ for (const [name, config] of databases) {
       onPush = true;
     });
 
-    it("a configuration that names no image runs the checks in the workspace's only environment (AFS-357)", async () => {
+    it("without an operation the checks run in the workspace's only environment, with one in its image (AFS-357, AFS-604)", async () => {
       const at = await getProject(db(), project);
       const env = randomUUID();
       await db()
@@ -700,7 +700,11 @@ for (const [name, config] of databases) {
         })
         .execute();
       try {
-        expect(await scenarios.imageFor(project, FLOW)).toBe('registry.example.com/ee/network:3');
+        expect(await scenarios.imageFor(project, 'flows/none.flow.yaml')).toBe(
+          'registry.example.com/ee/network:3',
+        );
+        // Its operation names no image: its runs get the server's default, and so do its checks.
+        expect(await scenarios.imageFor(project, FLOW)).toBe(IMAGE);
       } finally {
         await db().deleteFrom('environment').where('id', '=', env).execute();
       }

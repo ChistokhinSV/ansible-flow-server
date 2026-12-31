@@ -2858,6 +2858,7 @@ export const ANSWERS = {
       started: obj({ what: str, steps: int }),
       changes: listOf(obj(EDIT_CHANGE.always, EDIT_CHANGE.maybe)),
       wires: int,
+      formatStays: { const: true },
     },
     'What was taken back (or done again)',
   ),

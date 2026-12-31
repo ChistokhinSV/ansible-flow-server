@@ -178,8 +178,8 @@ function stepNamed(nodes: readonly Node[], step: { key: string; title: string })
 
 /**
  * ADR-0038 §2: what a host limit changes in this flow, said in the form before a run again of some
- * hosts: steps that run on other hosts (localhost, a controller group) are skipped unless those
- * hosts are in the limit; run_once, failure percentages and rolling batches see only the hosts in
+ * hosts: a step on hosts of its own finds none of them unless they are in the limit, and the hosts
+ * that come to it fail (AFS-604); run_once, failure percentages and rolling batches see only the hosts in
  * the limit.
  */
 export function limitRisks(nodes: readonly Node[]): string[] {
@@ -204,7 +204,7 @@ export function limitRisks(nodes: readonly Node[]): string[] {
     risks.push(
       CONTROLLERS.has(target)
         ? `${listed(steps)} ${steps.length === 1 ? 'runs' : 'run'} on the controller (${target}): ${steps.length === 1 ? 'it runs' : 'they run'} again whichever hosts are chosen`
-        : `${listed(steps)} ${steps.length === 1 ? 'runs' : 'run'} on ${target}: the host limit skips ${steps.length === 1 ? 'it' : 'them'} unless ${target} is one of the hosts`,
+        : `${listed(steps)} ${steps.length === 1 ? 'runs' : 'run'} on ${target}: with none of its hosts chosen, the chosen hosts fail there`,
     );
   if (once.length)
     risks.push(
@@ -530,8 +530,9 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     if (!inventory || inventory.unread || inventory.dynamic || inventory.cut) return undefined;
     const typed = launch.typedHosts?.hosts ?? [];
     const all = new Set(typed);
-    for (const target of launch.targets.filter((t) => !typed.includes(t))) {
-      const hosts = patternHosts(target, inventory, typed);
+    // Together, as Ansible takes them: `!fw-02` alone would be every host but that one.
+    if (launch.targets.some((t) => !typed.includes(t))) {
+      const hosts = patternHosts(launch.targets, inventory, typed);
       if (!hosts) return undefined;
       for (const h of hosts) all.add(h);
     }

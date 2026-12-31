@@ -263,7 +263,9 @@ All notable changes to Ansible Flow Server.
 - The summary of an end, and the summary and message of an approval, keep an input you picked when only `afd_each` reads it (`has.os_version`). Problems now names what such a text reads that is not an input, with **Add as input**; the run left out a summary like that without a word.
 - On the canvas: **Extract into Subflow** on steps with nothing wired after them lets the hosts leave by `ok_hosts`; a wire let go anywhere on a step connects to it; a box drawn with Shift around wired steps selects the steps; a value a `set_fact` step sets inside an earlier subflow is offered in the **@** list.
 - **Binding › About** on the canvas: each parameter is a title line with its description as a paragraph below. In a narrow panel the descriptions were squeezed to about one word per line.
-- The flow editor offers the modules and roles of the environment the flow's newest operation uses, else of the workspace's only environment. Before, a new flow always got the server's default image, and with several operations any one of their environments could be read.
+- Undo passes over a format upgrade that cannot be taken back any more and takes back what you did before it.
+- Run again names only the devices the run will touch when the targets have an exclusion or an intersection (`edge` with `!fw-01`).
+- The flow editor offers the modules and roles of the image the flow's newest operation runs in; for a flow without an operation, of the workspace's only environment. Before, a new flow always got the server's default image, and with several operations any one of their environments could be read.
 - The guide says how runs trust the SSH keys of network devices reached through `ansible-pylibssh`: from the execution environment image. The setting it named works only for hosts reached with `ssh`.
 - A project with a repository address such as `git@host:/srv/git/flows.git` (a path from the host's root) can be given its SSH key on the pages.
 - **Security, 1.3 is affected:** someone holding a leaked access token of an administrator could make an account with a password, or a new administrator, that stayed after the token was revoked. Look through the list of people for accounts nobody knows.
@@ -553,7 +555,7 @@ All notable changes to Ansible Flow Server.
 - A scenario check no longer takes a run number: a project's first run is #1, a check is not shown as a flow's last run, and a worker's recent jobs mark checks as scenario checks.
 - A run lost with its worker no longer reads as gone well, nor a host stopped part-way through a step as unchanged or finished: those hosts read stopped at the step they were in, also after a late report, and Run again on another worker offers them as not finished.
 - A scenario verdict is reused only from a commit in the checked commit's own history, and not when the scenarios changed in between.
-- A flow's scenario checks run in the workspace's only environment when its operation names no image, as the guide says, not in the server's default image.
+- A flow's scenario checks run in the image its newest operation runs in; for a flow without an operation, in the workspace's only environment.
 - A registry credential's Used by names the environments that push with it.
 - A registry with a port outside 1 to 65535 is refused when an environment is saved.
 - Server backups and restores have words in the audit log.

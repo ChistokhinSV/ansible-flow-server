@@ -377,7 +377,10 @@ describe("the project's default inventory (AFS-601)", () => {
     await call(dana, 'POST', `/api/v2/projects/${id}/files`, {
       base: made.commit,
       message: 'Start',
-      changes: [{ op: 'write', path: 'ansible.cfg', text: '[defaults]\nforks = 20\n' }],
+      changes: [
+        { op: 'write', path: 'ansible.cfg', text: '[defaults]\nforks = 20\n' },
+        { op: 'write', path: 'NOTES.md', text: 'fw-01\n' },
+      ],
     });
   });
 
@@ -395,6 +398,9 @@ describe("the project's default inventory (AFS-601)", () => {
 
   it('Settings names another: for who may write, and only one that is there', async () => {
     const body = { inventory: 'inventories/lab.yml', makeDefault: true };
+    const flow = await post(omar, { ...body, inventory: 'NOTES.md' });
+    expect(flow.statusCode).toBe(422);
+    expect(flow.json().message).toMatch(/is not an inventory/);
     expect((await post(lina, body)).statusCode).toBe(403);
     const gone = await post(omar, { ...body, inventory: 'inventories/gone.yml' });
     expect(gone.statusCode).toBe(422);
