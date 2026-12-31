@@ -21,9 +21,53 @@ export interface OpenNames {
   names?: ReadonlyMap<string, string>;
   /** A module that cannot be read here: only variables the inventory leaves out. */
   missing?: string;
+  /** AFS-582: the facts modules of Ansible itself give in this run, over the inventory's own. */
+  facts?: ReadonlySet<string>;
   /** Whether the inventory gives every device of the run this variable. */
   covers: (name: string) => boolean;
 }
+
+/**
+ * AFS-582: the modules of Ansible itself that answer with facts of names without `ansible_`: those
+ * are variables of that very name, over the inventory's own.
+ */
+const FACTS_OF: Record<string, readonly string[]> = {
+  getent: [
+    'ahosts',
+    'ahostsv4',
+    'ahostsv6',
+    'aliases',
+    'ethers',
+    'group',
+    'gshadow',
+    'hosts',
+    'initgroups',
+    'netgroup',
+    'networks',
+    'passwd',
+    'protocols',
+    'rpc',
+    'services',
+    'shadow',
+    'subgid',
+    'subuid',
+  ].map((database) => `getent_${database}`),
+  service_facts: ['services'],
+  package_facts: ['packages'],
+  mount_facts: ['mount_points', 'aggregate_mounts'],
+};
+/** Their names, and those of the fact tools that `setup` asks on a device. */
+const BARE_FACT =
+  /^(getent_\w+|services|packages|mount_points|aggregate_mounts|(facter|ohai)_\w+)$/;
+const OWN_PREFIX = /^ansible\.(builtin|legacy)\./;
+/** What a module of Ansible itself gives besides `ansible_` facts, by any way to write its name. */
+const factsOf = (module: string): readonly string[] => {
+  const name = module.replace(OWN_PREFIX, '');
+  return Object.hasOwn(FACTS_OF, name) ? (FACTS_OF[name] ?? []) : [];
+};
+/** Whether a module can set no variable: Ansible's own, whatever the repository has. */
+export const setsNothing = (module: string) =>
+  module.startsWith('ansible.builtin.') && !factsOf(module).length;
 
 /** Collections everybody can read: their modules keep to facts of their own names. */
 const PUBLIC =
@@ -46,7 +90,7 @@ export function modulesOf(task: Record<string, unknown>): string[] {
       given && typeof given === 'object' ? (given as { module?: unknown }).module : given;
     if (typeof line === 'string') out.push(line.trim().split(/\s/)[0] ?? '');
   }
-  return out.filter((m) => m && !m.startsWith('ansible.builtin.'));
+  return out.filter((m) => m && !setsNothing(m));
 }
 
 /** The names a parameter of a module gives a variable: `set_fact` of `ansible.utils.cli_parse`. */
@@ -75,7 +119,8 @@ export async function openNames(
   files: readonly string[],
 ): Promise<Omit<OpenNames, 'covers'>> {
   const names = new Map<string, string>();
-  const out: Omit<OpenNames, 'covers'> = { names };
+  const built = new Set<string>();
+  const out: Omit<OpenNames, 'covers'> = { names, facts: built };
   const stem = (f: string) => posix.basename(f).replace(/\.\w+$/, '');
   /** The facts a file can answer with: a name each, undefined: any. */
   const facts = async (f: string) => {
@@ -110,12 +155,17 @@ export async function openNames(
     return { ...(any ? {} : { names: [...all] }), public: published };
   };
   let anywhere: Promise<string | undefined> | undefined;
+  for (const { module } of tasks) for (const n of factsOf(module)) built.add(n);
   for (const { module, texts } of tasks) {
     if (out.any) break;
     if (!module) continue;
     const name = module.split('.').at(-1) ?? '';
+    const mine = factsOf(module);
+    // A module of the repository stands in for Ansible's own, but for one named in full.
     if (!answers.has(name)) answers.set(name, own(name));
-    const code = await answers.get(name);
+    const found = module.startsWith('ansible.builtin.') ? undefined : await answers.get(name);
+    const code: Own | undefined =
+      found ?? (mine.length ? { names: [...mine], public: false } : undefined);
     // It gives the variables of a file, by default all of them.
     const loads = /(^|\.)load_vars$/.test(module);
     const any = loads || (code && !code.names);
@@ -154,16 +204,24 @@ const CONNECTING =
  */
 export function writtenFact(name: string, own: boolean, given: boolean): boolean {
   if (WRITTEN.test(name)) return true;
-  if (own || given || !/^ansible_\w/.test(name) || name === 'ansible_facts') return false;
+  if (own || given || name === 'ansible_facts') return false;
+  if (BARE_FACT.test(name)) return true;
+  if (!/^ansible_\w/.test(name)) return false;
   return !NOT_SET.test(name) && !OF_DEVICE.test(name) && !CONNECTING.test(name);
 }
 /** The same for a name in `ansible_facts`, where all but `ansible_local` lose their prefix. */
 export const inFacts = (name: string) => (name.startsWith('ansible_') ? name : `ansible_${name}`);
 /** Whether a name put together when it runs can be a fact that a step writes. */
 export const canBeFact = (name: RegExp) =>
-  ['ansible_facts', 'ansible_local', 'ansible_env', 'ansible_hostname', 'ansible_fqdn'].some((n) =>
-    name.test(n),
-  );
+  [
+    'ansible_facts',
+    'ansible_local',
+    'ansible_env',
+    'ansible_hostname',
+    'ansible_fqdn',
+    'getent_ahosts',
+    'getent_hosts',
+  ].some((n) => name.test(n));
 
 /** Names Ansible itself gives, over everything a run sets, and the words of a template. */
 const NOT_SET =

@@ -320,7 +320,7 @@ function touchedBy(change: FileChange, touched: readonly string[]): string[] {
 /** Save: one commit on the branch with the change set, by `by`. */
 export async function saveFiles(
   deps: FilesDeps,
-  project: Project,
+  { id }: Pick<Project, 'id'>,
   input: { branch?: string; base?: string; message?: string; changes: FileChange[] },
   by: { id: string; login: string; name: string },
   limits: { archiveMaxBytes: number },
@@ -329,7 +329,7 @@ export async function saveFiles(
   if (!changes.length) throw new FilesRefused('invalid', 'There is nothing to save');
   if (changes.length > MAX_CHANGES)
     throw new FilesRefused('invalid', `More than ${MAX_CHANGES} changes in one save`);
-  return deps.sync.changing(project.id, async () => {
+  return deps.sync.changingNow(id, async (project) => {
     // A project with a source: where its branch is now, so nothing is pushed over.
     // AFS-568: a hosted one: runs follow its branch before "unchanged" is said of it.
     if (project.gitUrl) await deps.sync.refresh(project.id);

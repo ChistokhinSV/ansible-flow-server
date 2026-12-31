@@ -23,7 +23,8 @@ in [Security faults of 1.3](#security-faults-of-13), with what to check and rene
 3. **Do not run `secrets rotate` on 1.3**: it can leave the stored secrets sealed with a key nobody was
    shown.
 4. **Finish the work**: let going runs end, decide or cancel the runs that wait for an approval, cancel
-   queued ones, and stop paused debug runs (a restart cancels them). Pause the schedules, above all
+   queued ones, and stop paused debug runs (a restart cancels them). One left over whose flow runs a
+   playbook does not start the playbook on 2.0: it ends and says to run it again. Pause the schedules, above all
    one-time ones, and write down which.
 5. **Copy the master key** out of the server, unless you set `AFS_MASTER_KEY` yourself. Without it the
    credentials in a backup cannot be read.

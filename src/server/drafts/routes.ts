@@ -193,6 +193,9 @@ export function registerDrafts(
         ...(e.conflicts ? { conflicts: e.conflicts } : {}),
       });
     if (e instanceof FlowError) return reply.code(422).send({ error: e.code, message: e.message });
+    // AFS-586: a Git host that refused the commit: its reason. One with a code is about this server.
+    if (e instanceof GitError && !e.code)
+      return reply.code(400).send({ error: 'source_refused', message: e.message });
     throw e;
   };
 

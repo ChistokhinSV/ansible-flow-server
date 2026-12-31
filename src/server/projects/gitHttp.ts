@@ -26,7 +26,7 @@ import {
   scrub,
 } from './git';
 import type { ProjectDeps } from './routes';
-import { getWorkspace, listProjects, type Project, type PushedRef } from './store';
+import { getProject, getWorkspace, listProjects, type Project, type PushedRef } from './store';
 
 /** A clone or fetch asks the source first when the last look is older than this. */
 export const FRESH_MS = 10_000;
@@ -163,7 +163,8 @@ export function registerGit(app: FastifyInstance, deps: ProjectDeps): void {
       const push = service === 'git-receive-pack';
       const found = await allowed(request, reply, push);
       if (!found) return reply;
-      const { user, project } = found;
+      const { user } = found;
+      const { id } = found.project;
 
       // AFS-568: a client may go away while its push waits for its turn: git would then wait for
       // the rest of the request, and everybody else for git.
@@ -176,6 +177,12 @@ export function registerGit(app: FastifyInstance, deps: ProjectDeps): void {
 
       const serve = async () => {
         if (gone) return;
+        // AFS-583: it may have been moved to an external repository while the push waited.
+        const project = push ? await getProject(db, id) : found.project;
+        if (!project) {
+          refuse(reply, 404, 'No such project');
+          return;
+        }
         const before = push ? await git.refs(project.id) : undefined;
         let auth: GitAuth | undefined;
         let target: Awaited<ReturnType<typeof git.pushTarget>> = { upstream: project.gitUrl };
@@ -310,7 +317,7 @@ export function registerGit(app: FastifyInstance, deps: ProjectDeps): void {
         }
       };
       // A push has the repository to itself; fetches read it while others read too.
-      await (push ? sync.exclusive(project.id, serve) : serve());
+      await (push ? sync.exclusive(id, serve) : serve());
       return reply;
     };
 

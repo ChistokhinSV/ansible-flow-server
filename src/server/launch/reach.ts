@@ -14,7 +14,7 @@ import { filesNamed, fixedFor, givenTo, type NamedFile } from './fixedNames';
 import { hostNames, patternWords } from './hostNames';
 import { fixedParts, textsIn } from './jinja';
 import type { InventoryReading } from './reading';
-import { type ModuleTask, namedVariables, openNames } from './setters';
+import { type ModuleTask, namedVariables, openNames, setsNothing } from './setters';
 import type { StepDevices } from './stepDevices';
 import {
   type Assigned,
@@ -361,9 +361,6 @@ const FIX = (name: string) => `give ${name} a value of its own per host or group
 const moduleOf = (ref: string | undefined) =>
   (ref ?? '').trim().replace(/^ansible\.(builtin|legacy)\./, '');
 
-/** Modules of Ansible itself, whatever the repository has. */
-const OWN_MODULE = /^ansible\.builtin\./;
-
 /** What the generated code gives every play itself: no value of a step or of an input is in it. */
 const OWN_NAMES = new Set(['flow_node_id', 'afd_repo_root']);
 
@@ -632,7 +629,7 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
       ...resultTexts({ ...keywords, params: impl.params, inputs: node.inputs }),
       ...(ref === 'template' ? resultTexts({ template: impl.params }) : []),
     ];
-    const module = impl.kind === 'module' && !OWN_MODULE.test(impl.ref ?? '') ? impl.ref : '';
+    const module = impl.kind === 'module' && !setsNothing(impl.ref ?? '') ? impl.ref : '';
     modules.push({ module: module ?? '', texts: answers });
     for (const name of [
       ...named,

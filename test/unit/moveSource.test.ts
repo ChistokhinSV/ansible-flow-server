@@ -193,6 +193,76 @@ describe('a hosted project moved to an external repository', () => {
     expect((await move(edge, { gitUrl: url(target) })).statusCode).toBe(400);
   });
 
+  it('takes what waited for its turn while it moved to the new repository (AFS-583)', async () => {
+    const edge = await hosted('waits');
+    await push(edge, 'main', 'site.yml');
+    const target = await hosted('waits-target');
+    const dir = mkdtempSync(join(root, 'work-'));
+    await must(root, 'clone', '--quiet', signedUrl(edge), dir);
+    await must(dir, 'checkout', '--quiet', '-B', 'try/pushed');
+    writeFileSync(join(dir, 'pushed.yml'), 'a: 1\n');
+    await must(dir, 'add', '--all');
+    await must(dir, 'commit', '--quiet', '-m', 'Pushed');
+
+    // The move holds the project from its first look at the target until everybody else has asked.
+    let go = () => {};
+    const others = new Promise<void>((resolve) => {
+      go = resolve;
+    });
+    let holds = () => {};
+    const held = new Promise<void>((resolve) => {
+      holds = resolve;
+    });
+    const looks = vi.spyOn(git, 'remoteHeads');
+    looks.mockImplementationOnce(async (...args) => {
+      holds();
+      await others;
+      return git.remoteHeads(...args);
+    });
+    const asked = vi.spyOn(sync, 'exclusive');
+    const waiting = (n: number) =>
+      vi.waitFor(() => {
+        const mine = asked.mock.calls.filter(([id]) => id === edge.id).length;
+        if (mine < n) throw new Error(`${mine} of ${n} wait`);
+      }, 60_000);
+    const post = (path: string, payload: object) =>
+      app.inject({
+        method: 'POST',
+        url: `/api/v2/projects/${edge.id}/${path}`,
+        headers: { cookie: cookies.dana ?? '', host: base },
+        payload,
+      });
+    try {
+      const moving = move(edge, { gitUrl: url(target), gitCredential: credential });
+      await held;
+      const saving = post('files', {
+        changes: [{ op: 'write', path: 'saved.yml', text: 'a: 1\n' }],
+      });
+      await waiting(2);
+      const branching = post('branches', { name: 'try/made', from: 'main' });
+      await waiting(3);
+      // It was told the branches before the move; what waits is its commit.
+      asked.mockImplementationOnce((_id, work) => work());
+      const pushing = must(dir, 'push', '--quiet', 'origin', 'try/pushed');
+      await waiting(5);
+      go();
+      expect((await moving).statusCode).toBe(200);
+      for (const done of [await saving, await branching])
+        expect([200, 201], done.body).toContain(done.statusCode);
+      await pushing;
+    } finally {
+      go();
+      looks.mockRestore();
+      asked.mockRestore();
+    }
+    const there = await branches(target);
+    expect(Object.keys(there).sort()).toEqual(['main', 'try/made', 'try/pushed']);
+    expect(await must(bare(target), 'show', 'main:saved.yml')).toContain('a: 1');
+    // The next look at the source takes nothing away.
+    await sync.sync(edge.id);
+    expect(await branches(edge)).toEqual(there);
+  });
+
   it('is refused by a repository with other content, and nothing changes on either side', async () => {
     const core = await hosted('core');
     await push(core, 'main', 'core.yml');

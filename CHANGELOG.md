@@ -306,7 +306,12 @@ Carries Ansible Flow Designer 2.0.0-rc.12.
 - The inbox left out the newest failed runs when there were more than 20. It lists the newest now, and says how many of what it does not list.
 - Saving a draft keeps comments that were pushed meanwhile, and names any that found no place. It is refused, and the draft kept, when the merge with the branch would break the flow or a step would read a value that was renamed or taken away.
 - Saving, undoing or bringing back a draft no longer loses a wire when someone else regrouped the steps, and no longer keeps "tested" on a step the other side changed. Edits of a draft are applied in the order they were made.
-- When Git refuses a save or a new branch, the page shows the host's own reason. A push that the source redirects, and a source that redirects to a sign-in page, are explained in plain words.
+- **Run again** of a flow that runs a playbook runs on the devices its question and its plan name. When the flow or the inventory had changed, or the run was one of 1.3, the playbook could also change devices that were not picked. A chosen device that the flow would not run on now is refused by name.
+- A run of a flow with a playbook that 1.3 had queued, or that waited for an approval, does not start its playbook after the upgrade, as 1.3 kept no list of its devices: it ends and says to run it again.
+- A published operation's device scope also refuses an address built from what `getent`, `service_facts`, `package_facts` or `mount_facts` found on a device.
+- A file save, a new branch or a push that waited while its project moved to an external repository goes to that repository. It was answered as done and then lost.
+- Saving a role edited as a flow is refused when you and the branch each added the same setting, such as `when`, to one task. Both were written, and Ansible used only the last.
+- When Git refuses a save, a draft's too, or a new branch, the page shows the host's own reason. A push that the source redirects, and a source that redirects to a sign-in page, are explained in plain words.
 - When the database stops answering while a flow is saved or pushed, runs no longer stay on the version before. The save says that it is not finished, and the server brings the runs up to date by itself.
 - A cancelled `git push` no longer locks its project for ten minutes.
 - Git sources honour `NO_PROXY` and `HTTPS_PROXY`.
@@ -624,6 +629,8 @@ Carries Ansible Flow Designer 2.0.0-rc.12.
 - The flow page warns about a step's file outside the repository.
 - Approval mails name the operation, and a message no longer names the same person twice. A run that could not be started says why.
 - VS Code connects with a token made for one workspace: it was refused before the project could be picked. The list of workspaces now gives such a token its own workspace only, instead of an error.
+- The Debug Console, Watch, pause conditions and log messages no longer read the environment or the files of the machine that runs Ansible: a filter such as `expandvars` could show a credential of the run. They say why they refuse it; the run itself uses these filters as before.
+- Saving a flow's draft keeps the changes of both sides when only one of them has the flow in the newer format. Before, every other change of the side not picked was lost.
 
 ## 1.3.1 — Focus after Stop on a flow's page, unreachable hosts in stopped debug runs, pause points by step key
 

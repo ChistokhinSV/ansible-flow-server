@@ -572,6 +572,130 @@ describe('run again', () => {
     }
   });
 
+  it('AFS-587: runs on the devices of its own plan, never on those of the old run', async () => {
+    const inventory = (edge: string[], core: string[]) =>
+      `all:\n  children:\n${[
+        ['edge', edge],
+        ['core', core],
+      ]
+        .map(
+          ([g, hosts]) =>
+            `    ${g}:\n      hosts:\n${(hosts as string[]).map((h) => `        ${h}: {}\n`).join('')}`,
+        )
+        .join('')}`;
+    const wrap = FLOW.replace(/kind: module\n {4}ref: ansible\.builtin\.setup\n/, () =>
+      ['kind: playbook', '    ref: playbooks/site.yml', ''].join('\n'),
+    );
+    expect(wrap).not.toBe(FLOW);
+    const commit = async (flow: string, edge: string[], core: string[]) => {
+      source.commit({
+        'flows/wrap.flow.yaml': flow,
+        'playbooks/site.yml': '- hosts: all\n  tasks:\n    - ansible.builtin.ping:\n',
+        'inventory/wrap.yaml': inventory(edge, core),
+      });
+      await sync.sync(project.id);
+    };
+    const all = ['fw-a', 'fw-b', 'fw-c'];
+    await commit(FLOW, all, ['sw-core-01']);
+    const op = async (limit?: string) =>
+      (
+        await configs.create(project.id, {
+          name: `Wrapped ${limit ?? 'without a limit'}`,
+          flowFile: 'flows/wrap.flow.yaml',
+          inventory: 'inventory/wrap.yaml',
+          mode: 'real',
+          inputs: { devices: ['edge'] },
+          ...(limit ? { limit } : {}),
+        })
+      ).id;
+    const headers = { authorization: `Bearer ${tokens.dana}`, 'content-type': 'application/json' };
+    const ask = async (path: string, body: object) => {
+      const reply = await fetch(`${url}/api/v2/${path}`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+      });
+      return { status: reply.status, json: (await reply.json()) as ReturnType<typeof JSON.parse> };
+    };
+    const end = async (id: string, hosts: string[], failed: string[] = []) => {
+      let job = await queue.claim('w');
+      while (job && job.run.id !== id) {
+        await queue.finish(job.run.id, job.token, 'failed');
+        job = await queue.claim('w');
+      }
+      const view = {
+        ...VIEW,
+        summary: {
+          ...VIEW.summary,
+          hosts,
+          nodes: {},
+          outcome: Object.fromEntries(failed.map((h) => [h, 'Ended at Stopped (outcome: failed)'])),
+          unreachable: [],
+          problems: {},
+        },
+      };
+      await queue.finish(id, job?.token as string, 'failed', 'x', new Date(), view);
+      return job?.limitHosts;
+    };
+    const start = async (operation: string, body: object = {}) => {
+      const check = await ask(`operations/${operation}/check`, body);
+      const made = await ask(`operations/${operation}/launch`, {
+        ...body,
+        expect: check.json.expect,
+      });
+      expect([made.status, made.json]).toEqual([201, expect.anything()]);
+      return made.json.id as string;
+    };
+    /** Run again: the devices of its plan, and those its limit file gets. */
+    const again = async (id: string, body: object, hosts: string[], failed?: string[]) => {
+      const check = await ask(`runs/${id}/relaunch/check`, body);
+      expect([check.status, check.json]).toEqual([200, expect.anything()]);
+      const plan = check.json.plan as { devices?: string[]; again: { hosts?: string[] } };
+      const made = await ask(`runs/${id}/relaunch`, { ...body, expect: check.json.expect });
+      expect([made.status, made.json]).toEqual([201, expect.anything()]);
+      return {
+        id: made.json.id as string,
+        plan: plan.again.hosts ?? plan.devices,
+        limit: await end(made.json.id, hosts, failed),
+      };
+    };
+    const newest = { commit: 'newest' };
+
+    // The flow gets its playbook after the first run, which had no limit file.
+    const plain = await op();
+    const before = await start(plain);
+    expect(await end(before, all)).toBeUndefined();
+    await commit(wrap, all, ['sw-core-01']);
+    expect(await again(before, newest, all)).toMatchObject({ plan: all, limit: all });
+
+    // A device leaves the group: the old run's file still has it.
+    const old = await start(plain);
+    expect(await end(old, all, ['fw-c'])).toEqual(all);
+    await commit(wrap, ['fw-a', 'fw-b'], ['fw-c', 'sw-core-01']);
+    const two = ['fw-a', 'fw-b'];
+    const next = await again(old, newest, two, ['fw-b']);
+    expect(next).toMatchObject({ plan: two, limit: two });
+    // Nor is it run again by its name.
+    const failed = await ask(`runs/${old}/relaunch/check`, { ...newest, hosts: 'failed' });
+    expect(failed.status).toBe(422);
+    expect(failed.json.message).toContain('fw-c is not among the devices this would run on now');
+
+    // The hosts somebody chose stay chosen, however often it runs again.
+    let kept = await again(next.id, { ...newest, hosts: 'failed' }, ['fw-b']);
+    expect(kept).toMatchObject({ plan: ['fw-b'], limit: ['fw-b'] });
+    for (const body of [{}, newest]) {
+      kept = await again(kept.id, body, ['fw-b']);
+      expect(kept).toMatchObject({ plan: ['fw-b'], limit: ['fw-b'] });
+    }
+
+    // So does the operation's limit.
+    const limited = await start(await op('fw-a'), { devices: ['fw-a'] });
+    expect(await end(limited, ['fw-a'])).toEqual(['fw-a']);
+    let last = await again(limited, {}, ['fw-a']);
+    last = await again(last.id, {}, ['fw-a']);
+    expect(last).toMatchObject({ plan: ['fw-a'], limit: ['fw-a'] });
+  });
+
   it('AFS-438: offers the hosts by reason, preselecting only failures, and runs the reasons named', async () => {
     const run = await ended();
     const offer = (await (

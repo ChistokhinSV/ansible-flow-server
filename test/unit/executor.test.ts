@@ -1158,6 +1158,28 @@ describe('a run', () => {
     });
   });
 
+  it('AFS-587: a playbook of a run queued before it was held to its devices does not start', async () => {
+    let started = 0;
+    const { ex } = executor(async () => {
+      started++;
+      return { rc: 0 };
+    });
+    const run = await launch({}, wrapped);
+    await database.db
+      .updateTable('run')
+      .set({ limit_hosts_json: null })
+      .where('id', '=', run.id)
+      .execute();
+    await ex.start();
+    await ended(run.id);
+    await ex.stop();
+    expect(started).toBe(0);
+    expect(await queue.get(run.id)).toMatchObject({
+      state: 'failed',
+      error: expect.stringContaining('Its playbook did not start: run it again'),
+    });
+  });
+
   it('AFS-507: a host that a wrapped playbook changed is recorded as changed', async () => {
     const doc = parseYaml(WRAP) as FlowDocument;
     const step = doc.nodes.find((n) => n.impl?.kind === 'playbook')?.id as string;

@@ -13,6 +13,7 @@ import {
   getProject,
   listProjects,
   type Project,
+  ProjectError,
   type PushedRef,
   type PushKind,
   recordCommit,
@@ -127,6 +128,19 @@ export class ProjectSync {
         this.doubted.add(projectId);
         throw e;
       }
+    });
+  }
+
+  /**
+   * AFS-583: `changing` with the project as it is when its turn has come. Read before, it may have
+   * been moved to an external repository meanwhile: work done as for a hosted one stays here, and
+   * the next look at the source throws it away.
+   */
+  changingNow<T>(projectId: string, work: (project: Project) => Promise<T>): Promise<T> {
+    return this.changing(projectId, async () => {
+      const project = await getProject(this.db, projectId);
+      if (!project) throw new ProjectError('not_found', 'No such project');
+      return work(project);
     });
   }
 

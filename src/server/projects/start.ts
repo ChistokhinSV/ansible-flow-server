@@ -343,17 +343,17 @@ function withoutTopFolder(files: StartFiles): StartFiles {
  */
 export async function startProject(
   deps: { db: Kysely<Schema>; git: Git; sync: ProjectSync },
-  project: Project,
+  given: Project,
   files: StartFiles,
   by: { id: string; login: string; name: string },
   what: string,
 ): Promise<{ project: Project; commit: string; files: number }> {
-  if (!project.hosted)
-    throw new ProjectError(
-      'invalid',
-      'Only a project the server hosts starts from files; this one has a source of its own',
-    );
-  const commit = await deps.sync.changing(project.id, async () => {
+  const commit = await deps.sync.changingNow(given.id, async (project) => {
+    if (!project.hosted)
+      throw new ProjectError(
+        'invalid',
+        'Only a project the server hosts starts from files; this one has a source of its own',
+      );
     await deps.git.ensure(project.id, project.gitRef);
     if ((await deps.git.branches(project.id)).length)
       throw new ProjectError('not_empty', 'The project has commits already: push to it instead');
@@ -369,5 +369,5 @@ export async function startProject(
     await deps.sync.landed(project, { ref: project.gitRef, to: made }, by, 'start');
     return made;
   });
-  return { project: (await getProject(deps.db, project.id)) ?? project, commit, files: files.size };
+  return { project: (await getProject(deps.db, given.id)) ?? given, commit, files: files.size };
 }

@@ -79,14 +79,14 @@ const upstreamOf = async (deps: BranchDeps, project: Project) =>
 /** Makes `name` from a branch or a commit of the project. */
 export async function createBranch(
   deps: BranchDeps,
-  project: Project,
+  { id }: Pick<Project, 'id'>,
   input: { name: string; from: string },
   by: { id: string; login: string },
 ): Promise<{ name: string; commit: string }> {
   const name = input.name.trim();
   const problem = refProblem(name);
   if (problem) throw new ProjectError('invalid', problem);
-  return deps.sync.changing(project.id, async () => {
+  return deps.sync.changingNow(id, async (project) => {
     // A project with a source: look at it first, so the branch is made from what it has now.
     if (project.gitUrl) await deps.sync.refresh(project.id);
     const refs = await deps.git.refs(project.id);
@@ -112,17 +112,17 @@ export async function createBranch(
 /** Deletes `name`; refused for the project's branch, a branch in use, or unmerged work. */
 export async function deleteBranch(
   deps: BranchDeps,
-  project: Project,
+  { id }: Pick<Project, 'id'>,
   name: string,
   options: { force?: boolean },
   by: { id: string; login: string },
 ): Promise<{ name: string; commit: string }> {
-  if (name === project.gitRef)
-    throw new BranchRefused(
-      'project_branch',
-      `${name} is the project's branch: make another branch the project's first`,
-    );
-  return deps.sync.changing(project.id, async () => {
+  return deps.sync.changingNow(id, async (project) => {
+    if (name === project.gitRef)
+      throw new BranchRefused(
+        'project_branch',
+        `${name} is the project's branch: make another branch the project's first`,
+      );
     if (project.gitUrl) await deps.sync.refresh(project.id);
     const branch = (await deps.git.branchDetails(project.id, project.gitRef)).find(
       (b) => b.name === name,

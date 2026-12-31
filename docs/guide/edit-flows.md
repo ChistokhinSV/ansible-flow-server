@@ -155,8 +155,8 @@ a note says which.
 
 - **Save** writes only what changed into the role's files, in one commit. Comments, quotes and
   key order stay as written. If someone changed the role's files on the branch since the draft
-  began, both changes are merged line by line; when both changed the same lines, Save refuses and
-  names the file: discard the draft and open the role again.
+  began, both changes are merged line by line; when both changed the same lines, or both gave one
+  task the same setting (a `when` each, for example), Save refuses and names the file: discard the draft and open the role again.
 - **A file that is not UTF-8 text** is named in a note when the role opens. Changes to it are
   refused at Save, since other characters in it would be lost; changes to the role's other files
   are saved. Save the file as UTF-8 first.
