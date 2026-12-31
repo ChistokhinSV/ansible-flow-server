@@ -133,6 +133,13 @@ describe.skipIf(!image)('the inventory of a run in the engine (AFS-569)', () => 
     core: {hosts: {sw-core-01: {mgmt_ip: 127.0.0.3}}}
   vars: {ansible_host: "{{ mgmt_ip }}", ansible_port: 1, ansible_ssh_common_args: "-o ConnectTimeout={{ wait | default(3) }}"}
 `,
+      // The same said beside the playbook, with a way that is another text at every task.
+      'beside.yml':
+        'all: {children: {beside: {hosts: {sw-edge-01: {mgmt_ip: 127.0.0.1, jump: ""}}}}}\n',
+      'group_vars/beside.yml': `ansible_host: "{{ mgmt_ip }}"
+ansible_port: 1
+ansible_ssh_extra_args: "-o UserKnownHostsFile={{ playbook_dir }}/known -o ServerAliveInterval={{ 9999 | random(start=2) }} {{ jump }}"
+`,
       'library/address_book.py':
         'from ansible.module_utils.basic import AnsibleModule\nm = AnsibleModule({"facts": {"type": "dict"}})\nm.exit_json(ansible_facts=m.params["facts"])\n',
       // A step of a flow: a playbook that delegates is not held to picked devices at all.
@@ -144,6 +151,8 @@ describe.skipIf(!image)('the inventory of a run in the engine (AFS-569)', () => 
         // One of the scope too, but not the device the step is for.
         other: '- {address_book: {facts: {mgmt_ip: 127.0.0.2}}, connection: local}\n- raw: "true"',
         way: '- {address_book: {facts: {wait: "3 -J sw-core-01"}}, connection: local}\n- raw: "true"',
+        jump: '- {address_book: {facts: {jump: "-J sw-core-01"}}, connection: local}\n- raw: "true"',
+        port: '- {set_fact: {ansible_port: 2}}\n- raw: "true"',
         // What a run does otherwise goes on, on the device and beside it.
         calm: `- {setup: {gather_subset: min}, connection: local}
 - {address_book: {facts: {site: oslo}}, connection: local}
@@ -295,8 +304,9 @@ describe.skipIf(!image)('the inventory of a run in the engine (AFS-569)', () => 
   }, 300_000);
 
   it('connects to the devices of its scope only, where they were at its start (AFS-591)', async () => {
-    const TURNED = 'Not run: the address of sw-edge-01 changed while the run went on';
-    for (const [book, scope, why] of [
+    const TURNED =
+      'Not run: the address of sw-edge-01 is not the one its inventory and the code give, the run changed it';
+    for (const [book, scope, why, inventory] of [
       ['own', ['edge'], 'port 1: Connection refused'],
       ['own', ['sw-edge-*'], 'port 1: Connection refused'],
       ['near', ['edge'], 'port 1: Connection refused'],
@@ -305,10 +315,14 @@ describe.skipIf(!image)('the inventory of a run in the engine (AFS-569)', () => 
       ['turned', ['edge'], `${TURNED} (to 127.0.0.3)`],
       ['other', ['edge'], `${TURNED} (to 127.0.0.2)`],
       ['controller', ['edge'], `${TURNED} (to 127.0.0.3)`],
-      ['way', ['edge'], 'Not run: ansible_ssh_common_args of sw-edge-01 changed'],
+      ['way', ['edge'], 'Not run: the run changed ansible_ssh_common_args of sw-edge-01'],
+      ['port', ['edge'], 'port 2: Connection refused'],
+      ['own', ['beside'], 'port 1: Connection refused', 'beside.yml'],
+      ['turned', ['beside'], `${TURNED} (to 127.0.0.3)`, 'beside.yml'],
+      ['jump', ['beside'], 'the run changed ansible_ssh_extra_args of sw-edge-01', 'beside.yml'],
     ] as const) {
       const { run: r, said } = await run(
-        'scoped.yml',
+        inventory ?? 'scoped.yml',
         'sw-edge-01',
         undefined,
         `flows/${book}.flow.yaml`,

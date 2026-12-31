@@ -247,25 +247,38 @@ def reason_of(path: str, said) -> str:
 # The variables connection plugins read an address from, beside the name of the host.
 ADDRESSES = ("ansible_host", "ansible_ssh_host", "ansible_winrm_host", "ansible_psrp_host")
 # And those that choose the way there.
-WAYS = (
-    "ansible_port",
-    "ansible_ssh_port",
-    "ansible_ssh_args",
-    "ansible_ssh_common_args",
-    "ansible_ssh_extra_args",
-    "ansible_ssh_proxy_command",
-    "ansible_paramiko_proxy_command",
+WAY = re.compile(
+    r"^ansible_(port|connection|control_path\w*"
+    r"|(ssh|scp|sftp|paramiko|libssh|persistent|httpapi|netconf|winrm|psrp)_"
+    r"(\w*args|\w*executable|proxy\w*|port|config_file|control_path\w*|transport))$"
 )
+# What Ansible itself says of the play a task is in: no run can set one of these.
+OF_PLAY = ("ansible_play_hosts", "ansible_play_hosts_all", "ansible_play_batch", "play_hosts")
+WORD = re.compile(r"[A-Za-z_]\w*")
+# With one of these a template can read a variable it does not name.
+ANY_NAME = {"vars", "hostvars", "groups", "lookup", "query", "q"}
 
 
 def _same(value) -> str:
     return str(value).strip().lower()
 
 
-class Scope:
-    """The devices a run may connect to, and where each of them was before anything ran."""
+class _Nothing(dict):
+    """A cache of facts without any."""
 
-    def __init__(self, allow, manager, variables, plays, loader) -> None:
+    def get(self, key, default=None):
+        return {}
+
+    def __missing__(self, key):
+        return {}
+
+
+class Scope:
+    """The devices a run may connect to. Where each of them is follows from the inventory and the
+    code: at every task its address and the way there are worked out once more without what the run
+    itself set (facts, set_fact, results, add_host), and have to be the same."""
+
+    def __init__(self, allow, manager, variables) -> None:
         from ansible.template import Templar
 
         self._templar = Templar
@@ -274,62 +287,110 @@ class Scope:
         for group in (a for a in allow if a in manager.groups):
             names.update(h.name for h in manager.groups[group].get_hosts())
         self.names = {n for n in names if n not in CONTROLLER}
-        self.at: dict[str, set[str]] = {}
-        self.ways: dict[str, dict[str, tuple[str, str]]] = {}
-        given = variables._extra_vars
-        for host in list(manager.hosts.values()):
-            if not self.has(host.name):
-                continue
-            at = {_same(host.name)}
-            try:
-                # Without the inputs first: what the inventory itself says of the device.
-                variables._extra_vars = {}
-                found = self._addresses(variables, host, plays, loader)
-            finally:
-                variables._extra_vars = given
-            self.at[host.name] = at | (found or self._addresses(variables, host, plays, loader))
-            own = variables.get_vars(host=host)
-            self.ways[host.name] = {
-                w: (str(own[w]), self.text(own[w], own, loader)) for w in WAYS if w in own
-            }
+        self._variables = variables
+        # As the inventory has them before anything runs: add_host and group_by write into these.
+        self._hosts = {n: (h, dict(h.vars), list(h.groups)) for n, h in manager.hosts.items()}
+        self._groups = [(g, dict(g.vars)) for g in manager.groups.values()]
+        # A port or the like that the code sets as it is written there, by set_fact.
+        self.written: dict[str, set[str]] = {}
 
-    def _addresses(self, variables, host, plays, loader) -> set[str]:
-        out: set[str] = set()
-        own = variables.get_vars(host=host)
-        # A play may have variables of its own that an address is made of.
-        written = any("{{" in str(own[a]) or "{%" in str(own[a]) for a in ADDRESSES if a in own)
-        for every in [own, *(variables.get_vars(play=p, host=host) for p in plays if written)]:
-            for name in ADDRESSES:
-                if name in every:
-                    text = self.text(every[name], every, loader)
-                    if text:
-                        out.add(_same(text))
-        return out
+    def saw(self, task) -> None:
+        if str(task.action).rsplit(".", 1)[-1] != "set_fact":
+            return
+        for name, value in (task.args or {}).items():
+            if WAY.match(str(name)) and "{{" not in str(value) and "{%" not in str(value):
+                self.written.setdefault(str(name), set()).add(str(value))
 
     def text(self, value, variables, loader) -> str:
         try:
             return str(self._templar(loader=loader, variables=variables).template(value))
-        except Exception:  # noqa: BLE001 - made of what is not there (yet)
+        except Exception:  # noqa: BLE001 - made of what is not there
             return ""
 
     def has(self, name: str) -> bool:
         return name in self.names or any(fnmatch.fnmatchcase(name, g) for g in self.globs)
 
-    def problem(self, name: str, addresses) -> str:
+    def _without_the_run(self, name, task, real, loader, ways) -> tuple[set[str], dict[str, str]]:
+        """The addresses of a device and the ways in ways that the run turned, by name."""
+        v = self._variables
+        live = [(h, h.vars, h.groups) for h, _, _ in self._hosts.values()]
+        live_groups = [(g, g.vars) for g, _ in self._groups]
+        facts, set_facts, given = v._fact_cache, v._nonpersistent_fact_cache, v._extra_vars
+        host = self._hosts[name][0]
+
+        def read():
+            out = v.get_vars(play=task.get_play(), host=host, task=task)
+            out.update({k: real[k] for k in OF_PLAY if k in real})
+            return out
+
+        def addresses(of) -> dict[str, str]:
+            return {a: _same(self.text(of[a], of, loader)) for a in ADDRESSES if a in of}
+
+        try:
+            for h, own, groups in self._hosts.values():
+                h.vars, h.groups = own, groups
+            for g, own in self._groups:
+                g.vars = own
+            v._fact_cache, v._nonpersistent_fact_cache = _Nothing(), {}
+            clean = read()
+            known = addresses(clean)
+            if given:
+                # Without the inputs first: an input completes an address, it does not replace one.
+                v._extra_vars = {}
+                known = {**known, **{a: t for a, t in addresses(read()).items() if t}}
+                v._extra_vars = given
+            turned = {w: t for w, t in ways.items() if self._turned(w, t, real, clean, loader)}
+        finally:
+            v._fact_cache, v._nonpersistent_fact_cache, v._extra_vars = facts, set_facts, given
+            for h, own, groups in live:
+                h.vars, h.groups = own, groups
+            for g, own in live_groups:
+                g.vars = own
+        return {t for t in known.values() if t}, turned
+
+    def _turned(self, way, text, real, clean, loader) -> bool:
+        if str(real[way]) in self.written.get(way, ()):
+            return False
+        if way not in clean:
+            return True
+        if self.text(clean[way], clean, loader) == text:
+            return False
+        # Another text of the same variables is a clock's or a dice's.
+        todo, seen = [way], set()
+        while todo:
+            name = todo.pop()
+            if name in ANY_NAME or (name in real) != (name in clean):
+                return True
+            if name in seen or name not in real:
+                continue
+            seen.add(name)
+            raw = str(real[name])
+            if raw != str(clean[name]):
+                return True
+            if "{{" in raw or "{%" in raw:
+                todo += WORD.findall(raw)
+        return False
+
+    def problem(self, name: str, addresses, ways, task, real, loader) -> str:
         """Why a connection to this device at these addresses is none this run may make."""
+        turned: dict[str, str] = {}
         if name in CONTROLLER:
             known = set(CONTROLLER)
         elif not self.has(name):
             return f"{name} is outside the device scope of this operation"
-        else:
+        elif name not in self._hosts:
             # One the run added itself is known by its name alone.
-            known = self.at.get(name, {_same(name)})
+            known, turned = set(), ways
+        else:
+            known, turned = self._without_the_run(name, task, real, loader, ways)
         for at in addresses:
-            if at and _same(at) not in known:
+            if at and _same(at) not in known | {_same(name)}:
                 return (
-                    f"the address of {name} changed while the run went on (to {at}), "
-                    "and this operation has a device scope"
+                    f"the address of {name} is not the one its inventory and the code give, "
+                    f"the run changed it (to {at}), and this operation has a device scope"
                 )
+        for way in sorted(turned):
+            return f"the run changed {way} of {name}, and this operation has a device scope"
         return ""
 
     @staticmethod
@@ -345,39 +406,33 @@ class Scope:
         return TaskContext.current().task_vars
 
     def check(self, executor, variables) -> str:
-        loader = executor._loader
+        loader, task = executor._loader, executor._task
         host = executor._host.name
-        mine = self.own(executor, variables)
-        # Modules that run on the controller take the address of the device from here.
-        if host not in CONTROLLER:
-            why = self.problem(
-                host, [self.text(mine[a], mine, loader) for a in ADDRESSES if a in mine]
-            )
-            if why:
-                return why
+        to = task.delegate_to or host
         connection = executor._connection
-        if getattr(connection, "transport", "") == "local":
+        found, ways = [], {}
+        if getattr(connection, "transport", "") != "local":
+            for option in ("host", "remote_addr"):
+                try:
+                    found.append(connection.get_option(option))
+                except Exception:  # noqa: BLE001 - this kind of connection has none
+                    pass
+            if not any(found):
+                found.append(getattr(connection._play_context, "remote_addr", None))
+            ways = {w: self.text(variables[w], variables, loader) for w in variables if WAY.match(w)}
+        # Modules that run on the controller take the address of the device from here.
+        mine = self.own(executor, variables)
+        if host not in CONTROLLER:
+            named = [self.text(mine[a], mine, loader) for a in ADDRESSES if a in mine]
+            if to != host:
+                why = self.problem(host, named, {}, task, mine, loader)
+                if why:
+                    return why
+            else:
+                found = named + found
+        if not found:
             return ""
-        to = executor._task.delegate_to or host
-        found = []
-        for option in ("host", "remote_addr"):
-            try:
-                found.append(connection.get_option(option))
-            except Exception:  # noqa: BLE001 - this kind of connection has none
-                pass
-        if not any(found):
-            found.append(getattr(connection._play_context, "remote_addr", None))
-        why = self.problem(to, found)
-        for name, (raw, before) in self.ways.get(to, {}).items():
-            # Another text is the code's own, which the server has read. The same one with another
-            # value was turned by the run.
-            if not why and str(variables.get(name)) == raw:
-                if self.text(variables[name], variables, loader) != before:
-                    why = (
-                        f"{name} of {to} changed while the run went on, "
-                        "and this operation has a device scope"
-                    )
-        return why
+        return self.problem(to, found, ways, task, variables, loader)
 
 
 def keep_to(scope: Scope) -> None:
@@ -406,6 +461,11 @@ class CallbackModule(CallbackBase):
     CALLBACK_NAME = "afs_inventory"
     CALLBACK_NEEDS_ENABLED = False
     _manager = None
+    _scope = None
+
+    def v2_playbook_on_task_start(self, task, is_conditional) -> None:
+        if self._scope:
+            self._scope.saw(task)
 
     def _say(self, **event: object) -> None:
         """One line in the run's events, through the masks of the callback that writes them."""
@@ -490,7 +550,8 @@ class CallbackModule(CallbackBase):
         try:
             with open(path, encoding="utf-8") as f:
                 allow = [str(a) for a in json.load(f)]
-            keep_to(Scope(allow, manager, plays[0].get_variable_manager(), plays, loader))
+            self._scope = Scope(allow, manager, plays[0].get_variable_manager())
+            keep_to(self._scope)
         except Exception as e:  # noqa: BLE001 - a scope nobody could check is not kept
             return f"the device scope could not be checked with this Ansible ({type(e).__name__})"
         return ""

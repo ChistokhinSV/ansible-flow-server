@@ -171,7 +171,7 @@ export async function scopeOf(
 /**
  * AFS-437: a prepared launch against its operation's scope, on the inventory the run takes.
  * Undefined: no scope, or inside it; the launch then takes the scope along, for the run to keep
- * to (AFS-591). Who may run outside it on purpose is the caller's to say: such a run has none.
+ * to (AFS-591). Who may run outside it on purpose is the caller's to say: it takes the scope off again.
  */
 export async function scopeRefusal(
   deps: Pick<PrepareDeps, 'db' | 'git' | 'vars'>,

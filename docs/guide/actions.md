@@ -140,12 +140,14 @@ gone](runs.md#operations), which stop their runs.
   too, and named. A link is followed inside the repository; one that leads out of it, nowhere or in
   a circle is refused. A `group_vars` or `host_vars` file encrypted as a whole with Ansible Vault is not
   read and not refused: do not set addresses in one. The controller (`localhost`) is not a device: a scope of it alone cannot be saved. The run
-  keeps to the scope too: it works out the address of each device before its first step, and a step that
-  would connect to a device outside the scope, or to another address than its device had then, fails
-  before it connects (`Not run: the address of sw-edge-01 changed while the run went on`). That holds
-  whatever changed the address: a fact, a module of the repository or of a collection, a file read late.
-  An address that only the run finds (from a fact it gathers, say) is therefore refused: write it in the
-  inventory. What a script or a shell command connects to by itself cannot be seen. No confirmation gets past it. A schedule outside it cannot be saved, and a fire outside
+  keeps to the scope too: before each step it works out the address of the device, and the port and SSH
+  options, once more from the inventory and the code alone. A step that would connect to a device outside
+  the scope, or that the run itself sent to another address, fails before it connects (`Not run: the
+  address of sw-edge-01 is not the one its inventory and the code give, the run changed it`). That holds
+  whatever changed it: a fact, a module of the repository or of a collection, a result. An address or an
+  SSH option made of what the run finds (a fact it gathers, say) is therefore refused: write it in the
+  inventory or in variable files. What a script or a shell command connects to by itself cannot be seen,
+  nor an SSH configuration that a step writes on the controller (`~/.ssh/config`). No confirmation gets past it. A schedule outside it cannot be saved, and a fire outside
   it (after the scope changed) is refused and says why. Someone who may change the operation can
   still run outside it on purpose from the API (`engineering: true` on a launch); the audit log
   marks that run. The form offers its runners only the devices and groups inside the scope (a
