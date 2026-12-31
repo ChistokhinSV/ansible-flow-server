@@ -484,36 +484,42 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
         });
       const { acceptLostCommits, ...change } = request.body;
       let accepted: WouldLose['lost'] = [];
-      const changed = await updateProject(
-        db,
-        request.params.id,
-        change,
-        deps.allowLocal,
-        async (next) => {
-          const missing = change.gitRef !== undefined ? await missingBranch(next) : undefined;
-          if (missing) return missing;
-          const now = await getProject(db, next.id);
-          if (!next.gitUrl || !now || now.gitUrl === next.gitUrl) return undefined;
-          accepted = await deps.sync
-            .auth(next)
-            .then((auth) => deps.sync.lost.wouldLose(now, next.gitUrl as string, auth))
-            .catch((e) => {
-              // One that does not answer: the project says why, as before.
-              if (!(e instanceof GitError)) throw e;
-              return [];
-            });
-          if (accepted.length && !acceptLostCommits) throw new WouldLose(accepted);
-          return undefined;
-        },
-      );
-      if (change.gitUrl !== undefined || change.gitCredential !== undefined)
-        deps.sync.lost.changedBy(changed.id, me.login, accepted);
+      const moved =
+        change.gitUrl !== undefined ||
+        change.gitRef !== undefined ||
+        change.gitCredential !== undefined;
+      const make = async () => {
+        const changed = await updateProject(
+          db,
+          request.params.id,
+          change,
+          deps.allowLocal,
+          async (next) => {
+            const missing = change.gitRef !== undefined ? await missingBranch(next) : undefined;
+            if (missing) return missing;
+            const now = await getProject(db, next.id);
+            if (!next.gitUrl || !now || now.gitUrl === next.gitUrl) return undefined;
+            accepted = await deps.sync
+              .auth(next)
+              .then((auth) => deps.sync.lost.wouldLose(now, next.gitUrl as string, auth))
+              .catch((e) => {
+                // One that does not answer: the project says why, as before.
+                if (!(e instanceof GitError)) throw e;
+                return [];
+              });
+            if (accepted.length && !acceptLostCommits) throw new WouldLose(accepted);
+            return undefined;
+          },
+        );
+        if (change.gitUrl !== undefined || change.gitCredential !== undefined)
+          deps.sync.lost.changedBy(changed.id, me.login, accepted);
+        return changed;
+      };
+      // AFS-592: a save or a push on its way goes to the address it began with, and only then is
+      // it asked what the new one has. In between, the next look would throw it away unasked.
+      const changed = await (moved ? deps.sync.exclusive(request.params.id, make) : make());
       request.log.info({ by: me.login, project: changed.key }, 'Project changed');
       // A new source or branch is looked at right away.
-      const moved =
-        request.body.gitUrl !== undefined ||
-        request.body.gitRef !== undefined ||
-        request.body.gitCredential !== undefined;
       return moved ? ((await deps.sync.sync(changed.id)) ?? changed) : changed;
     }),
   );
