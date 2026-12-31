@@ -22,6 +22,8 @@ export const WANTED_FILE = 'afs-wanted.json';
 const NAMES_EVENT = 'afs_inventory';
 /** AFS-573: and the one with the counts its inputs are held to (AtMost). */
 export const AT_MOST_FILE = 'at-most.json';
+/** AFS-591: and the one with what its device scope allows (PublicationScope.allow). */
+export const SCOPE_FILE = 'scope.json';
 
 /** Python of the image's Ansible. It needs no enabling: it works beside the project's callbacks. */
 const PLUGIN = String.raw`"""Ansible Flow Server: stops a run whose inventory Ansible could not read to its end, before its first play, and says
@@ -40,10 +42,16 @@ longer missing.
 
 It also counts the hosts of the inputs that take a number of them (AFS_AT_MOST, a JSON list in a
 file), where the server could not: a name may be a group only this inventory has.
+
+And it keeps a run to its device scope (AFS_SCOPE, a JSON list in a file). What turns a connection
+elsewhere while a run goes on (a fact, a module's answer, a variable read late) cannot all be known
+before it. So the address of each device is worked out before the first play, and a step that would
+connect to another one fails before it does.
 """
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import re
@@ -236,12 +244,268 @@ def reason_of(path: str, said) -> str:
     return why or "Ansible could not parse it"
 
 
+# The variables connection plugins read an address from, beside the name of the host.
+ADDRESSES = ("ansible_host", "ansible_ssh_host", "ansible_winrm_host", "ansible_psrp_host")
+# And those that choose the way there.
+WAY = re.compile(
+    r"^ansible_(port|connection|control_path\w*"
+    r"|(ssh|scp|sftp|paramiko|libssh|persistent|httpapi|netconf|winrm|psrp)_"
+    r"(\w*args|\w*executable|proxy\w*|port|config_file|ssh_config|kinit_cmd|control_path\w*|transport))$"
+)
+# What Ansible itself says of the play a task is in: no run can set one of these.
+OF_PLAY = ("ansible_play_hosts", "ansible_play_hosts_all", "ansible_play_batch", "play_hosts")
+WORD = re.compile(r"[A-Za-z_]\w*")
+# These give another text each time they are asked.
+CHANGING = {"now", "strftime", "random", "random_mac", "shuffle"}
+TEMPLATE = re.compile(r"\{\{.*?\}\}|\{%.*?%\}", re.DOTALL)
+# What a group that the run picked may say: how to talk to the device, never where it is.
+TO_DEVICES = {"ssh", "smart", "paramiko", "paramiko_ssh", "libssh", "network_cli", "netconf"}
+TO_DEVICES |= {"httpapi", "winrm", "psrp"}
+ELSEWHERE = re.compile(r"(?i:hostname|hostkeyalias|proxy|include)|(^|\s)-(?!o)\w*[JWF]")
+# With one of these a template can read a variable it does not name.
+ANY_NAME = {"vars", "hostvars", "groups", "lookup", "query", "q"}
+
+
+def _same(value) -> str:
+    return str(value).strip().lower()
+
+
+def _leads(way, text) -> bool:
+    """Can this say where a connection goes, and not only how?"""
+    if way == "ansible_connection":
+        return str(text).strip().rsplit(".", 1)[-1] not in TO_DEVICES
+    if way.endswith("args"):
+        # ssh reads Host''Name as HostName.
+        return bool(ELSEWHERE.search(re.sub(r"['\"\\]", "", str(text))))
+    return way not in ("ansible_port", "ansible_ssh_port")
+
+
+class _Nothing(dict):
+    """A cache of facts without any."""
+
+    def get(self, key, default=None):
+        return {}
+
+    def __missing__(self, key):
+        return {}
+
+
+class Scope:
+    """The devices a run may connect to. Where each of them is follows from the inventory and the
+    code: at every task its address and the way there are worked out once more without what the run
+    itself set (facts, set_fact, results, add_host), and have to be the same."""
+
+    def __init__(self, allow, manager, variables) -> None:
+        from ansible.template import Templar
+
+        self._templar = Templar
+        self.globs = [a for a in allow if a not in manager.groups and ("*" in a or "?" in a)]
+        names = {a for a in allow if a not in self.globs and a not in manager.groups}
+        for group in (a for a in allow if a in manager.groups):
+            names.update(h.name for h in manager.groups[group].get_hosts())
+        self.names = {n for n in names if n not in CONTROLLER}
+        self._variables = variables
+        # As the inventory has them before anything runs: add_host and group_by write into these.
+        self._hosts = {n: (h, dict(h.vars), list(h.groups)) for n, h in manager.hosts.items()}
+        self._groups = [(g, dict(g.vars)) for g in manager.groups.values()]
+        # A port or the like that the code sets as it is written there, by set_fact.
+        self.written: dict[str, set[str]] = {}
+
+    def saw(self, task) -> None:
+        if str(task.action).rsplit(".", 1)[-1] != "set_fact":
+            return
+        for name, value in (task.args or {}).items():
+            if WAY.match(str(name)) and "{{" not in str(value) and "{%" not in str(value):
+                self.written.setdefault(str(name), set()).add(str(value))
+
+    def text(self, value, variables, loader) -> str:
+        try:
+            return str(self._templar(loader=loader, variables=variables).template(value))
+        except Exception:  # noqa: BLE001 - made of what is not there
+            return ""
+
+    def has(self, name: str) -> bool:
+        return name in self.names or any(fnmatch.fnmatchcase(name, g) for g in self.globs)
+
+    def _without_the_run(self, name, task, real, loader, ways) -> tuple[set[str], dict[str, str]]:
+        """The addresses of a device and the ways in ways that the run turned, by name."""
+        v = self._variables
+        live = [(h, h.vars, h.groups) for h, _, _ in self._hosts.values()]
+        live_groups = [(g, g.vars) for g, _ in self._groups]
+        facts, set_facts, given = v._fact_cache, v._nonpersistent_fact_cache, v._extra_vars
+        host = self._hosts[name][0]
+
+        def read():
+            out = v.get_vars(play=task.get_play(), host=host, task=task)
+            out.update({k: real[k] for k in OF_PLAY if k in real})
+            return out
+
+        def addresses(of) -> dict[str, str]:
+            return {a: _same(self.text(of[a], of, loader)) for a in ADDRESSES if a in of}
+
+        try:
+            for h, own, groups in self._hosts.values():
+                h.vars, h.groups = own, groups
+            for g, own in self._groups:
+                g.vars = own
+            v._fact_cache, v._nonpersistent_fact_cache = _Nothing(), {}
+            clean = read()
+            known = addresses(clean)
+            if given:
+                # Without the inputs first: an input completes an address, it does not replace one.
+                v._extra_vars = {}
+                known = {**known, **{a: t for a, t in addresses(read()).items() if t}}
+                v._extra_vars = given
+            turned = {w: t for w, t in ways.items() if self._turned(w, t, real, clean, loader)}
+            if turned:
+                # A platform's settings come with the group that group_by puts a device in.
+                for h, _, groups in live:
+                    h.groups = groups
+                joined = read()
+                turned = {
+                    w: t
+                    for w, t in turned.items()
+                    if _leads(w, t)
+                    # A jump host that the group's options replace is gone.
+                    or (w.endswith("args") and _leads(w, self.text(clean.get(w, ""), clean, loader)))
+                    or self._turned(w, t, real, joined, loader)
+                }
+        finally:
+            v._fact_cache, v._nonpersistent_fact_cache, v._extra_vars = facts, set_facts, given
+            for h, own, groups in live:
+                h.vars, h.groups = own, groups
+            for g, own in live_groups:
+                g.vars = own
+        return {t for t in known.values() if t}, turned
+
+    def _turned(self, way, text, real, clean, loader) -> bool:
+        if str(real[way]) in self.written.get(way, ()):
+            return False
+        if way not in clean:
+            # Ansible itself writes the default port for a device that a task is delegated to.
+            from ansible import constants as C
+
+            return way != "ansible_port" or text not in (str(C.DEFAULT_REMOTE_PORT), "5986")
+        if self.text(clean[way], clean, loader) == text:
+            return False
+        # Another text of the same variables is a clock's or a dice's.
+        todo, seen, words = [way], set(), set()
+        while todo:
+            name = todo.pop()
+            if name in ANY_NAME or (name in real) != (name in clean):
+                return True
+            if name in seen or name not in real:
+                continue
+            seen.add(name)
+            raw = str(real[name])
+            if raw != str(clean[name]):
+                return True
+            if "{{" in raw or "{%" in raw:
+                todo += WORD.findall(raw)
+                words.update(WORD.findall(" ".join(TEMPLATE.findall(raw))))
+        return not words & CHANGING
+
+    def problem(self, name: str, addresses, ways, task, real, loader) -> str:
+        """Why a connection to this device at these addresses is none this run may make."""
+        turned: dict[str, str] = {}
+        if name in CONTROLLER:
+            known = set(CONTROLLER)
+        elif not self.has(name):
+            return f"{name} is outside the device scope of this operation"
+        elif name not in self._hosts:
+            # One the run added itself is known by its name alone.
+            known, turned = set(), ways
+        else:
+            known, turned = self._without_the_run(name, task, real, loader, ways)
+        for at in addresses:
+            if at and _same(at) not in known | {_same(name)}:
+                return (
+                    f"the address of {name} is not the one its inventory and the code give, "
+                    f"the run changed it (to {at}), and this operation has a device scope"
+                )
+        for way in sorted(turned):
+            return (
+                f"{way} of {name} is not what its inventory and the code give for it, "
+                "and this operation has a device scope"
+            )
+        return ""
+
+    @staticmethod
+    def own(executor, variables):
+        """The variables of the task's own host: of a delegated task, variables are the other's."""
+        if not executor._task.delegate_to:
+            return variables
+        if hasattr(executor, "_job_vars"):
+            return executor._job_vars
+        # From 2.21 on.
+        from ansible._internal._task import TaskContext
+
+        return TaskContext.current().task_vars
+
+    def check(self, executor, variables) -> str:
+        loader, task = executor._loader, executor._task
+        host = executor._host.name
+        to = task.delegate_to or host
+        connection = executor._connection
+        found = []
+        # One turned to local would run on the controller.
+        ways = {w: self.text(variables[w], variables, loader) for w in variables if WAY.match(w)}
+        if getattr(connection, "transport", "") != "local":
+            for option in ("host", "remote_addr"):
+                try:
+                    found.append(connection.get_option(option))
+                except Exception:  # noqa: BLE001 - this kind of connection has none
+                    pass
+            if not any(found):
+                found.append(getattr(connection._play_context, "remote_addr", None))
+        else:
+            ways = {w: t for w, t in ways.items() if w == "ansible_connection"}
+        # Modules that run on the controller take the address of the device from here.
+        mine = self.own(executor, variables)
+        if host not in CONTROLLER:
+            named = [self.text(mine[a], mine, loader) for a in ADDRESSES if a in mine]
+            if to != host:
+                why = self.problem(host, named, {}, task, mine, loader)
+                if why:
+                    return why
+            else:
+                found = named + found
+        if not found and not ways:
+            return ""
+        return self.problem(to, found, ways, task, variables, loader)
+
+
+def keep_to(scope: Scope) -> None:
+    """Every task works out its connection here, in processes that begin as copies of this one."""
+    from ansible.errors import AnsibleError
+    from ansible.executor.task_executor import TaskExecutor
+
+    real = TaskExecutor._set_connection_options
+
+    def checked(self, variables, templar):
+        out = real(self, variables, templar)
+        try:
+            why = scope.check(self, variables)
+        except Exception as e:  # noqa: BLE001 - an Ansible with other names inside
+            why = f"the device scope could not be checked with this Ansible ({type(e).__name__})"
+        if why:
+            raise AnsibleError(f"Not run: {why}")
+        return out
+
+    TaskExecutor._set_connection_options = checked
+
+
 class CallbackModule(CallbackBase):
     CALLBACK_VERSION = 2.0
     CALLBACK_TYPE = "aggregate"
     CALLBACK_NAME = "afs_inventory"
     CALLBACK_NEEDS_ENABLED = False
     _manager = None
+    _scope = None
+
+    def v2_playbook_on_task_start(self, task, is_conditional) -> None:
+        if self._scope:
+            self._scope.saw(task)
 
     def _say(self, **event: object) -> None:
         """One line in the run's events, through the masks of the callback that writes them."""
@@ -318,6 +582,20 @@ class CallbackModule(CallbackBase):
             return "how many hosts the inputs name could not be counted on this inventory"
         return ""
 
+    def _scoped(self, manager, plays, loader) -> str:
+        """Holds the run to its device scope; else why it cannot be held."""
+        path = os.environ.get("AFS_SCOPE")
+        if not path:
+            return ""
+        try:
+            with open(path, encoding="utf-8") as f:
+                allow = [str(a) for a in json.load(f)]
+            self._scope = Scope(allow, manager, plays[0].get_variable_manager())
+            keep_to(self._scope)
+        except Exception as e:  # noqa: BLE001 - a scope nobody could check is not kept
+            return f"the device scope could not be checked with this Ansible ({type(e).__name__})"
+        return ""
+
     def _refuse(self, why: str) -> None:
         sys.stdout.flush()
         self._display.display(f"{REFUSED}{why}")
@@ -345,9 +623,11 @@ class CallbackModule(CallbackBase):
             # Another Ansible than these names are of: it goes on as it would without this check.
             if os.environ.get("AFS_AT_MOST"):
                 self._refuse("how many hosts the inputs name could not be counted")
+            if os.environ.get("AFS_SCOPE"):
+                self._refuse("the device scope could not be checked with this Ansible")
             return
         if not unread:
-            many = self._too_many(manager)
+            many = self._too_many(manager) or self._scoped(manager, plays, playbook._loader)
             if many:
                 self._refuse(many)
             names = self._names(manager)

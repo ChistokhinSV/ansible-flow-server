@@ -489,7 +489,12 @@ for (const [name, config] of databases) {
         lost: [{ branch: 'main', count: 1, from: fix, to: first }],
       });
       expect(await branch()).toBe(fix);
-      const moved = await move({ gitUrl: behind, acceptLostCommits: true });
+      // AFS-592: a yes is for the commits it was asked about, not for what came since.
+      const other = await move({ gitUrl: behind, acceptLostCommits: [first] });
+      expect(other.statusCode).toBe(409);
+      expect(other.json()).toMatchObject({ lost: [{ from: fix }] });
+      expect(await branch()).toBe(fix);
+      const moved = await move({ gitUrl: behind, acceptLostCommits: [fix] });
       expect(moved.json()).toMatchObject({ commit: first });
       // Who changed it was told before: runs go on. The others hear of it.
       expect((await lost())[0]).toMatchObject({
@@ -502,6 +507,9 @@ for (const [name, config] of databases) {
       // One that has everything is not asked about.
       expect((await move({ gitUrl: source.dir })).statusCode).toBe(200);
       expect(await lost()).toEqual([]);
+      // Taken unseen, it is a notice nobody has read.
+      expect((await move({ gitUrl: behind, acceptLostCommits: true })).statusCode).toBe(200);
+      expect((await lost())[0]?.seen).toBeUndefined();
     });
 
     it('a look cut off before it was written down is told of by the next one', async () => {

@@ -354,6 +354,16 @@ describe('a publication with a scope (AFS-437)', () => {
       .orderBy('at', 'desc')
       .executeTakeFirstOrThrow();
     expect(JSON.parse(entry.detail_json ?? '{}')).toMatchObject({ engineering: true });
+    // AFS-591: a run inside the scope is held to it, and one meant not to be is not.
+    const inside = { inputs: { devices: 'fw-01' } };
+    const scopes = async (more: object) => {
+      const made = await call('dana', 'POST', `${op()}/launch`, { ...inside, ...more });
+      expect(made.statusCode, made.body).toBe(201);
+      const rows = await database.db.selectFrom('run').select(['id', 'plan_json']).execute();
+      return JSON.parse(rows.find((r) => made.body.includes(r.id))?.plan_json ?? '{}').scope;
+    };
+    expect(await scopes({})).toBeInstanceOf(Array);
+    expect(await scopes({ engineering: true })).toBeUndefined();
   });
 
   it('a limit does not hide the devices of a launch that starts nothing (AFS-573)', async () => {

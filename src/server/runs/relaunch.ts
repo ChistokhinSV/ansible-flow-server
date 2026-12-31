@@ -14,7 +14,7 @@
 import { REDACTED } from '@ansible-flow/core/run/redact';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { type Access, accessOf, atLeast } from '../access/grants';
-import { heldToForm } from '../actions/form';
+import { heldToForm, inventoryOf } from '../actions/form';
 import {
   type AgainAsked,
   type Asker,
@@ -26,18 +26,20 @@ import {
   standingOf,
 } from '../actions/pinned';
 import { scopeRefusal } from '../actions/scope';
-import { getAction, grantedActions } from '../actions/store';
+import { getAction, grantedActions, patternHosts } from '../actions/store';
 import type { Action, AtMost } from '../actions/types';
 import { versionOf } from '../api/versions';
 import { signedIn } from '../auth/guards';
 import { flowAt, type LaunchConfig, LaunchConfigs } from '../launch/configs';
 import { getDevBundle } from '../launch/dev';
 import { flowPathAt } from '../launch/moved';
-import { fingerprintOf, keepPlan, planOf, planRefusal, type RunPlan } from '../launch/plan';
+import { fingerprintOf, planOf, planRefusal, type RunPlan } from '../launch/plan';
 import {
   branchTip,
+  type LaunchForm,
   type LaunchRequest,
   type PrepareDeps,
+  type PreparedLaunch,
   prepareLaunch,
   refusedError,
   refusedStatus,
@@ -118,6 +120,12 @@ export const RELAUNCH_BODY = {
     expect: { type: 'string', pattern: '^sha256:[0-9a-f]{64}$' },
   },
 };
+
+/** AFS-595: the devices a run again starts on, and those of them the run was not for. */
+export interface DevicesNow {
+  devices?: string[];
+  added?: string[];
+}
 
 type Refusal = { status: number; error: string; message: string; field?: string };
 /** AFS-469: a run that was cut off before it said a word of its hosts. */
@@ -502,9 +510,61 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
    */
   const chosenBefore = async (id: string, was: RunPlan | undefined) => {
     const held = await queue.limitDevicesOf(id);
-    const theirs =
-      !was || !!was.again?.hosts || !was.devices || was.devices.some((d) => !held.includes(d));
+    // AFS-594: also where its launch had named devices: these are fewer still.
+    if (was?.again?.hosts) return held.length ? held : was.again.hosts;
+    const theirs = !was?.devices || was.devices.some((d) => !held.includes(d));
     return held.length && theirs && !was?.narrowed ? held : undefined;
+  };
+
+  /** The hosts a flow starts on, as its inventory has them now; undefined: only the run finds out. */
+  const startsOn = async (
+    config: LaunchConfig,
+    { launch, form }: { launch: PreparedLaunch; form: LaunchForm },
+  ): Promise<string[] | undefined> => {
+    const inventory = await inventoryOf(
+      { db: deps.db, vars: varsFor(deps) },
+      // What the run takes, never the file its operation has now.
+      { ...config, inventory: undefined },
+      form,
+    );
+    if (!inventory || inventory.unread || inventory.dynamic || inventory.cut) return undefined;
+    const typed = launch.typedHosts?.hosts ?? [];
+    const all = new Set(typed);
+    for (const target of launch.targets.filter((t) => !typed.includes(t))) {
+      const hosts = patternHosts(target, inventory, typed);
+      if (!hosts) return undefined;
+      for (const h of hosts) all.add(h);
+    }
+    if (!launch.limit) return [...all];
+    const limit = patternHosts(launch.limit, inventory, typed);
+    return limit && [...all].filter((h) => limit.includes(h));
+  };
+
+  /** The launch without its limit: chosen hosts stand in its place. */
+  const unlimited = <T extends { launch: PreparedLaunch }>(prepared: T): T => ({
+    ...prepared,
+    launch: { ...prepared.launch, limit: undefined },
+  });
+
+  /** The devices a run was for, by all that is known of it: which ones a run again adds. */
+  const devicesOfOld = async (
+    old: Run,
+    was: RunPlan | undefined,
+    nodes: Awaited<ReturnType<typeof nodesAt>>,
+  ): Promise<Set<string>> => {
+    const view = (await queue.view(old.id)) as ViewOfHosts | undefined;
+    const { sets } = await setsOf(old, view, nodes ?? []);
+    const heard = [
+      ...(view?.summary?.hosts ?? []),
+      ...(view?.step?.stopped?.hosts ?? []),
+      ...sets.notOk,
+      ...(await queue.limitDevicesOf(old.id)),
+      ...(was?.again?.hosts ?? was?.devices ?? []),
+    ];
+    const meant = was?.again?.hosts
+      ? []
+      : ((await queue.devicesOf?.(old).catch(() => undefined)) ?? []);
+    return new Set([...heard, ...meant]);
   };
 
   /** Who is asking, by the rule of actions/pinned.ts; undefined: nobody who may. */
@@ -691,7 +751,11 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     request: FastifyRequest,
     id: string,
     body: RelaunchBody,
-  ): Promise<{ plan: RelaunchPlan; runPlan: RunPlan; names?: string[] } | Refusal | undefined> => {
+  ): Promise<
+    | { plan: RelaunchPlan; runPlan: RunPlan; names?: string[]; devices(): Promise<DevicesNow> }
+    | Refusal
+    | undefined
+  > => {
     const old = await queue.get(id);
     if (!old) return undefined;
     if (ACTIVE.includes(old.state))
@@ -1037,11 +1101,10 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
 
     // AFS-437: what runs again stays inside the publication's scope, as at launch: the hosts
     // chosen, on the inventory it runs with now.
-    const outside = await scopeRefusal(deps, config, {
-      launch: names ? { ...launch, limit: names.join(',') } : launch,
-      form: prepared.form,
-    });
+    const within = names ? { ...launch, limit: names.join(',') } : launch;
+    const outside = await scopeRefusal(deps, config, { launch: within, form: prepared.form });
     if (outside) return { status: outside.status, ...outside.body };
+    if (within.scope) launch.scope = within.scope;
 
     // AFS-432: the hosts chosen are devices; a wrapped playbook whose plays work on the
     // controller needs localhost in the limit file too, as the launch worked it out at the
@@ -1114,7 +1177,26 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       ...(atMost ? { atMost } : {}),
       again: { run: old.id, ...(names ? { hosts: names } : {}) },
     };
-    return { plan, runPlan, ...(names ? { names } : {}) };
+    return {
+      plan,
+      runPlan,
+      ...(names ? { names } : {}),
+      devices: async () => {
+        const starts = launch.devices
+          ? undefined
+          : await startsOn(config, names ? unlimited(prepared) : prepared);
+        const hosts = launch.devices
+          ? (names ?? (launch.limitHosts ?? launch.devices).filter((h) => !CONTROLLERS.has(h)))
+          : // A chosen host may have left the groups the flow runs on: Ansible skips it then.
+            names && starts
+            ? names.filter((h) => starts.includes(h))
+            : (names ?? starts);
+        if (!hosts) return {};
+        const had = await devicesOfOld(old, was, nodes);
+        const added = had.size ? hosts.filter((h) => !had.has(h)) : [];
+        return { devices: hosts, ...(added.length ? { added } : {}) };
+      },
+    };
   };
 
   /**
@@ -1137,7 +1219,13 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
         const { status, ...refusal } = settled;
         return reply.code(status).send(refusal);
       }
-      return { plan: settled.runPlan, expect: fingerprintOf(settled.runPlan) };
+      // AFS-595: and the devices by name, which of them the run did not have: a group may have
+      // others than it had then.
+      return {
+        plan: settled.runPlan,
+        expect: fingerprintOf(settled.runPlan),
+        ...(await settled.devices()),
+      };
     },
   );
 
@@ -1193,7 +1281,14 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       };
       let run: Run | undefined;
       try {
-        run = await queue.relaunch(request.params.id, me, plan, new Date(), request.idempotency);
+        run = await queue.relaunch(
+          request.params.id,
+          me,
+          plan,
+          new Date(),
+          request.idempotency,
+          runPlan,
+        );
       } catch (e) {
         // Another one started since the check above (several sent at once).
         if (!(e instanceof RerunGoing)) throw e;
@@ -1201,7 +1296,6 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
         return reply.code(status).send(refusal);
       }
       if (!run) return reply.code(404).send(NONE);
-      await keepPlan(deps.db, run.id, runPlan);
       request.log.info(
         {
           by: me.login,

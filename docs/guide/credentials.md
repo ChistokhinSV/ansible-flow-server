@@ -93,7 +93,9 @@ own SSH, which **checks host keys** (Ansible's default, `host_key_checking = Tru
 - So a host whose key is not known fails with `Host key verification failed` (the run says it is
   unreachable), however many times you run it.
 
-Give the run the keys it should trust. Any of these works:
+Give the run the keys it should trust. Any of these works for hosts reached with `ssh`. **Network
+devices** reached through `ansible-pylibssh` (`ansible_connection: ansible.netcommon.network_cli`)
+read none of the `ssh` arguments, so for them only the second one does:
 
 - **A known hosts file in the repository**, named in the inventory (or in `group_vars/all.yml`):
 
@@ -106,7 +108,8 @@ Give the run the keys it should trust. Any of these works:
   sw-edge-01.example.com >> known_hosts`, and check the fingerprints against the devices' own.
   `yes` refuses a host that is not in the file instead of asking: the file is read-only in the run.
 - **The keys in the execution environment image**: add them to `/etc/ssh/ssh_known_hosts` when
-  you build it. Every run with that image trusts them.
+  you build it, for example with `COPY known_hosts /etc/ssh/ssh_known_hosts`. Every run with that
+  image trusts them, on both ways to connect, and a device that answers with another key is refused.
 - **The project's `ansible.cfg`**: the run reads the `ansible.cfg` at the repository's root, so
   `ssh_args` under `[ssh_connection]` can name the file for every inventory of the project.
 

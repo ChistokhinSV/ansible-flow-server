@@ -19,6 +19,7 @@ import {
   NO_ANSWER,
   type Project,
   type RelaunchBody,
+  type RelaunchCheck,
   type Run,
   type RunsFilter,
   runCursor,
@@ -37,7 +38,16 @@ import { decidedOutcomes, hostOutputOnly, quietEndOrigins } from './outputText';
 import { usePageWorkspace } from './pageWorkspace';
 import { useRefused } from './refusedNotice';
 import { Link, navigate, useQueryChoices, useSearch } from './router';
-import { RunAgainMenu, relaunchWords } from './runAgain';
+import {
+  type AgainQuestion,
+  newDevices,
+  onDevices,
+  otherDevices,
+  RunAgainMenu,
+  relaunchWords,
+  startAgain,
+  steppedWords,
+} from './runAgain';
 import { useFrameFeed, useRunFeed } from './runFeed';
 import { DeviceTable, EndBlocks, HostKeyHelp, StatusBlock } from './runReport';
 import { useHere } from './startHold';
@@ -1543,10 +1553,13 @@ const inputText = (value: unknown) => (typeof value === 'string' ? value : JSON.
 export function againWords(
   run: Run,
   approvals: readonly string[] = [],
+  /** AFS-595: what it would run now: its devices take the place of the run's. */
+  now?: RelaunchCheck,
 ): { title: string; confirm?: string; yes: string } {
   const reuses = reusesWords(run);
   const only = limitWords(run);
-  const where = only ? ` on ${only}` : run.limit ? ` limited to ${run.limit}` : '';
+  const then = only ? ` on ${only}` : run.limit ? ` limited to ${run.limit}` : '';
+  const where = now?.devices ? onDevices(now) : then;
   const mode = run.mode === 'real' ? 'A real run' : 'A check run';
   // AFS-191: a run that reached no host would again (same commit, inputs and limit): asked first.
   // So is one that may have done its work without a record of it.
@@ -1560,7 +1573,7 @@ export function againWords(
     title: `${mode} again, at the same commit${where}. ${reuses}`,
     ...(real
       ? {
-          confirm: `Run ${run.flow.name} for real again${where}? It changes the hosts it reaches. ${reuses}${approvals.length ? ` Approvals are asked again (${approvals.slice(0, 3).join(', ')}${approvals.length > 3 ? ` and ${approvals.length - 3} more` : ''}).` : ''}${none}`,
+          confirm: `Run ${run.flow.name} for real again${where}? It changes the hosts it reaches.${now ? newDevices(run, now) : ''} ${reuses}${approvals.length ? ` Approvals are asked again (${approvals.slice(0, 3).join(', ')}${approvals.length > 3 ? ` and ${approvals.length - 3} more` : ''}).` : ''}${none}`,
         }
       : none
         ? { confirm: `Run ${run.flow.name} again as a check run?${none}` }
@@ -1568,6 +1581,14 @@ export function againWords(
     yes: real ? 'Run for real' : 'Run again anyway',
   };
 }
+
+/** AFS-595: the question before a run runs for real again, with the devices it would run on now. */
+export const againQuestion =
+  (run: Run, approvals: readonly string[] = []): AgainQuestion =>
+  (now) => {
+    const words = againWords({ ...run, mode: 'real' }, approvals, now);
+    return { text: `${words.confirm}${steppedWords(run)}`, yes: words.yes, cancelFirst: true };
+  };
 
 /** AFS-147: the inputs a run again reuses, in a sentence. */
 export function reusesWords(run: Pick<Run, 'inputs'>): string {
@@ -1709,6 +1730,8 @@ const STOP_UNKNOWN =
 
 export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeChoice }) {
   const onPage = useHere();
+  const asking = useRef(false);
+  const [reading, setReading] = useState(false);
   const fed = useRunFeed(id);
   const { output, missing, error, setError, setRun, setView } = fed;
   const run = fed.run?.id === id ? fed.run : undefined;
@@ -2016,13 +2039,26 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
   const again = againWords(run, offer?.approvals);
   // AFS-214: Debug this failure looks into the run's variables: rw on the flow.
   const mayDebug = me.admin || atLeast(flowLevel(access, run.flow.file), 'rw');
-  const relaunch = async (body?: RelaunchBody) => {
-    setBusy(true);
+  const relaunch = async (
+    body?: RelaunchBody,
+    named?: string[],
+    question: AgainQuestion = named ? otherDevices(run) : againQuestion(run, offer?.approvals),
+  ) => {
+    // One at a time; the buttons stay on until it starts, so a question gives the focus back.
+    if (asking.current) return;
+    asking.current = true;
+    setError(undefined);
     try {
-      navigate(`/runs/${(await api.relaunchRun(run.id, body, onPage())).id}`);
+      const next = await startAgain(run, body, onPage, question, {
+        ...(named ? { named } : {}),
+        starting: () => setBusy(true),
+        reading: setReading,
+      });
+      if (next) navigate(`/runs/${next.id}`);
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      asking.current = false;
       setBusy(false);
     }
   };
@@ -2108,15 +2144,12 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
           notChecked={outcomes?.counts?.find((c) => c.key === 'not checked')?.count ?? 0}
           {...(offer?.may?.again && offer.may.real !== false
             ? {
-                onReal: async () => {
-                  if (
-                    await ask(
-                      `Launch ${run.flow.name} for real on the same hosts? It changes them.${offer?.approvals.length ? ' Approvals are asked again.' : ''}`,
-                      { yes: 'Launch for real', danger: true },
-                    )
-                  )
-                    void relaunch({ mode: 'real' });
-                },
+                onReal: () =>
+                  void relaunch({ mode: 'real' }, undefined, (now) => ({
+                    text: `Launch ${run.flow.name} for real${onDevices(now)}? It changes the devices it reaches.${newDevices(run, now)}${offer?.approvals.length ? ' Approvals are asked again.' : ''}`,
+                    yes: 'Launch for real',
+                    danger: true,
+                  })),
               }
             : {})}
           {...(where?.config && rwFlow ? { schedule: `${where.config}/schedules` } : {})}
@@ -2511,6 +2544,11 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
               )}
             </p>
           )}
+          {reading && (
+            <p className="notice" role="status">
+              Reading which devices it would run on now…
+            </p>
+          )}
           {error && (
             <p className="notice error run-alert" role="alert">
               {error}
@@ -2523,7 +2561,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
             busy={busy}
             onRun={setRun}
             onError={setError}
-            onAgain={(b) => void relaunch(b)}
+            onAgain={(b, named) => void relaunch(b, named)}
           />
         </div>
         <div className="actions">
@@ -2541,7 +2579,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
               busy={busy}
               openAtStart={againAsked}
               upFront={report}
-              onAgain={(b) => void relaunch(b)}
+              onAgain={(b, named) => void relaunch(b, named)}
               onChange={navigate}
             />
           )}

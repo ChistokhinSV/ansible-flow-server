@@ -77,9 +77,14 @@ class FakeStream {
 
 let routes: Record<string, () => { status?: number; body?: unknown }>;
 let posted: unknown[];
+/** What a check of the run again answers: its devices now, and those the run did not have. */
+let now: string[] = [];
+let added: string[] = [];
 beforeEach(() => {
   posted = [];
   window.scrollTo = () => undefined;
+  now = [...sets.notOk];
+  added = [];
   vi.stubGlobal('EventSource', FakeStream);
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
     const key = `${init.method ?? 'GET'} ${url.replace('/api/v2', '')}`;
@@ -96,6 +101,9 @@ beforeEach(() => {
     'GET /session': () => ({ body: dana }),
     'GET /runs/r1': () => ({ body: run }),
     'GET /runs/r1/relaunch': () => ({ body: offer }),
+    'POST /runs/r1/relaunch/check': () => ({
+      body: { plan: {}, expect: 'sha256:1', devices: now, ...(added.length ? { added } : {}) },
+    }),
     'POST /runs/r1/relaunch': () => ({
       status: 201,
       body: { ...run, id: 'r2', number: 42, state: 'queued', startedAt: undefined },
@@ -144,7 +152,9 @@ describe('Run again ▾', () => {
       'edge-02.lab.example (failed), edge-07.lab.example (failed), lb-02.lab.example (unreachable)',
     );
     fireEvent.click(within(menu).getByRole('menuitem', { name: /Only the 3 hosts/ }));
-    await waitFor(() => expect(posted).toEqual([{ hosts: 'not-ok' }]));
+    // AFS-595: only as the server said it would run now; the same hosts are not asked about again.
+    await waitFor(() => expect(posted).toEqual([{ hosts: 'not-ok', expect: 'sha256:1' }]));
+    expect(asked).toHaveLength(1);
     expect(asked[0]).toMatch(
       /^Run #41 again for real on 3 hosts: edge-02\.lab\.example, edge-07\.lab\.example, lb-02\.lab\.example \(commit 3f9c2a1d0b4e, .*\)\? It changes the hosts it reaches\. Approvals are asked again\. Collect report runs on localhost/,
     );
@@ -154,6 +164,60 @@ describe('Run again ▾', () => {
         await screen.findByText('Run again of #41 on the 3 hosts that did not go well')
       ).getAttribute('href'),
     ).toBe('/runs/r1');
+  });
+
+  it('AFS-595: asks with the devices of now, and which the run did not have', async () => {
+    const asked: string[] = [];
+    let yes = false;
+    vi.spyOn(window, 'confirm').mockImplementation((text) => {
+      asked.push(String(text));
+      return yes;
+    });
+    now = ['edge-01', 'edge-02', 'edge-09'];
+    added = ['edge-09'];
+    window.history.replaceState(null, '', '/runs/r1');
+    render(<App />);
+    await screen.findByText(offer.line as string);
+    fireEvent.click(within(await openMenu()).getByRole('menuitem', { name: 'Run again' }));
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0]).toMatch(
+      /^Run Edge change for real again on 3 devices \(edge-01, edge-02, edge-09\)\? It changes the hosts it reaches\. Not in run #41: edge-09\./,
+    );
+    expect(posted).toEqual([]);
+    // It changed while the question stood: nothing starts, and the page says so.
+    yes = true;
+    routes['POST /runs/r1/relaunch'] = () => ({
+      status: 409,
+      body: { error: 'plan_changed', message: 'x', plan: {}, expect: 'sha256:2' },
+    });
+    fireEvent.click(within(await openMenu()).getByRole('menuitem', { name: 'Run again' }));
+    await screen.findByText(/changed while you were asked, so nothing was started/);
+    expect(posted).toEqual([{ expect: 'sha256:1' }]);
+    expect(window.location.pathname).toBe('/runs/r1');
+  });
+
+  it('AFS-595: hosts a dialog named are asked about again where others would run', async () => {
+    const asked: string[] = [];
+    vi.spyOn(window, 'confirm').mockImplementation((text) => {
+      asked.push(String(text));
+      return asked.length < 2;
+    });
+    routes['POST /runs/r1/relaunch/check'] = () => ({
+      body: {
+        plan: {
+          stepDevices: [{ steps: ['Drain'], by: 'delegate', to: 'lb-01', hosts: ['lb-01'] }],
+        },
+        expect: 'sha256:1',
+        devices: now,
+      },
+    });
+    window.history.replaceState(null, '', '/runs/r1');
+    render(<App />);
+    await screen.findByText(offer.line as string);
+    fireEvent.click(within(await openMenu()).getByRole('menuitem', { name: /Only the 3 hosts/ }));
+    await waitFor(() => expect(asked).toHaveLength(2));
+    expect(asked[1]).toContain('Also: Drain: delegates to lb-01.');
+    expect(posted).toEqual([]);
   });
 
   it('AFS-212: opens by itself when Home sends a Run again here, with its choices', async () => {
@@ -260,6 +324,7 @@ describe('Run again ▾', () => {
   });
 
   it('who may run only the failed hosts again is offered those, also when all failed (AFS-570)', async () => {
+    now = ['sw-01', 'sw-02'];
     const at = (host: string) => ({ host, node: APPLY, title: 'Apply config' });
     routes['GET /runs/r1/relaunch'] = () => ({
       body: {
@@ -281,7 +346,7 @@ describe('Run again ▾', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Run again by reason' });
     expect(within(dialog).queryAllByRole('checkbox')).toHaveLength(1);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Run for real' }));
-    await waitFor(() => expect(posted).toEqual([{ reasons: ['failed'] }]));
+    await waitFor(() => expect(posted).toEqual([{ reasons: ['failed'], expect: 'sha256:1' }]));
   });
 
   it('words: the debug body, the question, what a run is again of', () => {
@@ -567,6 +632,7 @@ describe('Run again by reason', () => {
 
   it('case 5: ticks only the failed host; rolled-back hosts need a tick of their own', async () => {
     routes['GET /runs/r1/relaunch'] = () => ({ body: reasoned });
+    now = ['sw-01', 'sw-02', 'sw-03'];
     const dialog = await open();
     expect(dialog.querySelector('[data-reason-preview]')?.textContent).toMatch(
       /^Runs 1 host for real: sw-01 · commit 3f9c2a1d0b4e/,
@@ -580,7 +646,9 @@ describe('Run again by reason', () => {
       'applies it again',
     );
     fireEvent.click(within(dialog).getByRole('button', { name: 'Run for real' }));
-    await waitFor(() => expect(posted).toEqual([{ reasons: ['failed', 'rolled-back'] }]));
+    await waitFor(() =>
+      expect(posted).toEqual([{ reasons: ['failed', 'rolled-back'], expect: 'sha256:1' }]),
+    );
   });
 
   it('case 2: nothing to retry by itself: no tick, no run, no button beside the menu', async () => {

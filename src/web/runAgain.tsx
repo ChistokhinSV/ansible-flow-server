@@ -4,22 +4,114 @@
 // when a host fails). The run's offer (GET /runs/:id/relaunch) says the host sets, the risks of a
 // host limit and the flow's approvals.
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { stepDevicesWords } from '../server/launch/stepDevices';
 import type {
   HostAt,
   HostReason,
   HostSets,
   ReasonCode,
   RelaunchBody,
+  RelaunchCheck,
   RelaunchOffer,
   Run,
 } from './api';
-import { ask } from './confirm';
+import { ApiError, api } from './api';
+import { type AskOptions, ask } from './confirm';
 
 const list = (names: readonly string[], max = 5) =>
   names.length > max
     ? `${names.slice(0, max).join(', ')} and ${names.length - max} more`
     : names.join(', ');
 const hostsWord = (n: number) => (n === 1 ? '1 host' : `${n} hosts`);
+
+/** AFS-595: a question before a real run, with the devices it would run on now. */
+export type AgainQuestion = (now: RelaunchCheck) => { text: string } & AskOptions;
+
+/** " on 3 devices (h1, h2 and h3)": where it starts now; what it adds to the run is said after. */
+export const onDevices = (now: RelaunchCheck): string =>
+  now.devices?.length
+    ? ` on ${now.devices.length === 1 ? '1 device' : `${now.devices.length} devices`} (${list(now.devices, 10)})`
+    : '';
+
+/** AFS-595: what the run it runs again was not for, and what the question cannot say. */
+export function newDevices(run: Pick<Run, 'number'>, now: RelaunchCheck): string {
+  const added = now.added ?? [];
+  const other = (now.plan.stepDevices ?? []).map((s) => ` Also: ${stepDevicesWords(s)}.`);
+  return `${
+    now.devices && !now.devices.length
+      ? ' None of its devices is among those the flow runs on now, so it would likely end without having run on any.'
+      : added.length
+        ? ` Not in run #${run.number}: ${list(added, 10)}.`
+        : now.devices
+          ? ''
+          : ' On which devices is known only when it runs.'
+  }${other.join('')}`;
+}
+
+/**
+ * AFS-595: runs `run` again. A real run is checked first: `question` names the devices it would run
+ * on now, and it starts only as it was then. `named`: the hosts a dialog named already; then
+ * `question` is asked only when it would be others. Undefined: the person said no.
+ */
+export async function startAgain(
+  run: Run,
+  body: RelaunchBody | undefined,
+  signal: () => AbortSignal,
+  question: AgainQuestion,
+  {
+    named,
+    starting,
+    reading,
+  }: {
+    named?: readonly string[];
+    starting?(): void;
+    /** While it is asked what it would run on: the page says so. */
+    reading?(on: boolean): void;
+  } = {},
+): Promise<Run | undefined> {
+  if ((body?.mode ?? run.mode) !== 'real') {
+    starting?.();
+    return api.relaunchRun(run.id, body, signal());
+  }
+  const here = signal();
+  reading?.(true);
+  const now = await api.checkRelaunch(run.id, body).finally(() => reading?.(false));
+  if (here.aborted) return undefined;
+  const same =
+    named &&
+    now.devices?.length === named.length &&
+    now.devices.every((h) => named.includes(h)) &&
+    !now.plan.stepDevices?.length;
+  if (!same) {
+    const { text, ...options } = question(now);
+    const sure = await ask(text, {
+      ...options,
+      signal: here,
+      yes: options.yes ?? 'Run for real',
+      cancelFirst: true,
+    });
+    if (!sure) return undefined;
+  }
+  starting?.();
+  try {
+    return await api.relaunchRun(run.id, { ...body, expect: now.expect }, here);
+  } catch (e) {
+    if (e instanceof ApiError && e.code === 'plan_changed')
+      throw new Error(
+        'What it would run changed while you were asked, so nothing was started. Run it again to see what it would run now',
+      );
+    throw e;
+  }
+}
+
+/** The question of a real run again whose hosts a dialog named, and which would run on others. */
+export const otherDevices =
+  (run: Run): AgainQuestion =>
+  (now) => ({
+    text: `Run ${run.flow.name} for real${onDevices(now)}? It changes the devices it reaches.${newDevices(run, now)}`,
+    yes: 'Run for real',
+    cancelFirst: true,
+  });
 
 /** The hosts that did not go well, each with the step it went wrong at, in the run's order. */
 export function notOkHosts(sets: HostSets): HostAt[] {
@@ -410,7 +502,8 @@ export function RunAgainMenu({
   openAtStart?: boolean;
   /** AFS-398: the report of a run offers its failed hosts as a button of its own, beside the menu. */
   upFront?: boolean;
-  onAgain(body?: RelaunchBody): void;
+  /** `named`: the hosts a question here named; without it a real run is asked about by the page. */
+  onAgain(body?: RelaunchBody, named?: string[]): void;
   onChange(to: string): void;
 }) {
   const [open, setOpen] = useState(openAtStart);
@@ -456,11 +549,12 @@ export function RunAgainMenu({
     button.current?.focus();
     setOpen(false);
     if (what === 'again') {
+      // AFS-595: a real run is asked about with the devices of now, by who starts it.
       if (
+        run.mode !== 'real' &&
         againConfirm &&
         !(await ask(againConfirm, {
           yes: again.confirm ? again.yes : 'Run again',
-          cancelFirst: run.mode === 'real',
         }))
       )
         return;
@@ -479,7 +573,7 @@ export function RunAgainMenu({
         ))
       )
         return;
-      onAgain({ reasons: preselected(reasons) });
+      onAgain({ reasons: preselected(reasons) }, ticked);
     } else if (what === 'only' && offer) {
       if (
         !(await ask(onlyQuestion(run, offer), {
@@ -488,7 +582,7 @@ export function RunAgainMenu({
         }))
       )
         return;
-      onAgain({ hosts: 'not-ok' });
+      onAgain({ hosts: 'not-ok' }, offer.sets?.notOk);
     } else if (what === 'debug') setDebugging(true);
   };
   const notOkNames = sets ? namedSets(sets) : '';
@@ -669,7 +763,7 @@ export function RunAgainMenu({
           onClose={() => setChoosing(false)}
           onStart={(body) => {
             setChoosing(false);
-            onAgain(body);
+            onAgain(body, reasonHosts(reasons, body.reasons ?? []));
           }}
         />
       )}
@@ -680,7 +774,8 @@ export function RunAgainMenu({
           onClose={() => setDebugging(false)}
           onStart={(body) => {
             setDebugging(false);
-            onAgain(body);
+            // The hosts the server takes, which the dialog's list names.
+            onAgain(body, offer.sets && debuggable(offer.sets).map((h) => h.host));
           }}
         />
       )}

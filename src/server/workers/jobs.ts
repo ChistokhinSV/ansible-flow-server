@@ -110,6 +110,8 @@ export interface WorkerJob {
   alsoRead?: string[];
   /** AFS-573: the counts it holds its inputs to. */
   atMost?: Job['atMost'];
+  /** AFS-591: its device scope. An older worker does not hold it to one. */
+  scope?: string[];
   /** AFS-424: its workspace inventory's text, at the version it was launched with. */
   inventoryText?: string;
   /** AFS-489: why it has none though the run names one. An older worker says it in its own words. */
@@ -286,6 +288,7 @@ export class WorkerJobs {
         ...(job.limitHosts ? { limitHosts: job.limitHosts } : {}),
         ...(wanted ? { wanted: wanted.names, alsoRead: wanted.read } : {}),
         ...(job.atMost ? { atMost: job.atMost } : {}),
+        ...(job.scope ? { scope: job.scope } : {}),
         ...(job.inventoryText !== undefined ? { inventoryText: job.inventoryText } : {}),
         ...(job.inventoryProblem ? { inventoryProblem: job.inventoryProblem } : {}),
         timeoutMinutes: this.deps.timeoutMinutes(),

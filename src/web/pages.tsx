@@ -1060,19 +1060,25 @@ function SourceAddress({
           gitUrl: url.trim(),
           ...(elsewhere ? { gitCredential: credential || null } : {}),
         };
-        try {
-          await api.changeProject(project.id, change);
-        } catch (e) {
-          if (!(e instanceof ApiError) || e.code !== 'commits_lost' || !e.details.lost) throw e;
-          if (
-            !(await ask(loseQuestion(e.details.lost), {
-              yes: 'Change the address all the same',
-              danger: true,
-            }))
-          )
-            return;
-          await api.changeProject(project.id, { ...change, acceptLostCommits: true });
-        }
+        // AFS-592: asked again when a save came in between that the question did not name.
+        for (let known: string[] | undefined; ; )
+          try {
+            await api.changeProject(project.id, {
+              ...change,
+              ...(known ? { acceptLostCommits: known } : {}),
+            });
+            break;
+          } catch (e) {
+            if (!(e instanceof ApiError) || e.code !== 'commits_lost' || !e.details.lost) throw e;
+            if (
+              !(await ask(loseQuestion(e.details.lost), {
+                yes: 'Change the address all the same',
+                danger: true,
+              }))
+            )
+              return;
+            known = e.details.lost.map((l) => l.from);
+          }
         onSaved();
       }}
     >

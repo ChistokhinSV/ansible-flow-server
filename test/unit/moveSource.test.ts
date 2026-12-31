@@ -263,6 +263,64 @@ describe('a hosted project moved to an external repository', () => {
     expect(await branches(edge)).toEqual(there);
   });
 
+  it('gets another address only when a save on its way is through (AFS-592)', async () => {
+    const edge = await hosted('readdressed');
+    await push(edge, 'main', 'site.yml');
+    await push(edge, 'side', 'side.yml');
+    const [first, second] = [await hosted('address-one'), await hosted('address-two')];
+    for (const to of [first, second])
+      for (const branch of ['main', 'side'])
+        await must(bare(edge), 'push', '--quiet', bare(to), `${branch}:${branch}`);
+    const body = { gitUrl: url(first), gitCredential: credential };
+    expect((await move(edge, body)).statusCode).toBe(200);
+
+    // The save has pushed, and waits before that is written down.
+    let go = () => {};
+    const others = new Promise<void>((resolve) => {
+      go = resolve;
+    });
+    let pushed = () => {};
+    const there = new Promise<void>((resolve) => {
+      pushed = resolve;
+    });
+    const real = sync.landed.bind(sync);
+    const landing = vi.spyOn(sync, 'landed').mockImplementationOnce(async (...args) => {
+      pushed();
+      await others;
+      return real(...args);
+    });
+    const change = (payload: object) =>
+      app.inject({
+        method: 'PATCH',
+        url: `/api/v2/projects/${edge.id}`,
+        headers: { cookie: cookies.dana ?? '', host: base },
+        payload,
+      });
+    try {
+      const saving = app.inject({
+        method: 'POST',
+        url: `/api/v2/projects/${edge.id}/files`,
+        headers: { cookie: cookies.dana ?? '', host: base },
+        payload: { branch: 'side', changes: [{ op: 'write', path: 'saved.yml', text: 'a: 1\n' }] },
+      });
+      await there;
+      const changing = change({ gitUrl: url(second) });
+      await Promise.race([changing, new Promise((resolve) => setTimeout(resolve, 1500))]);
+      go();
+      const saved = await saving;
+      expect([200, 201], saved.body).toContain(saved.statusCode);
+      const asked = await changing;
+      expect(asked.statusCode, asked.body).toBe(409);
+      expect(asked.json()).toMatchObject({ error: 'commits_lost', lost: [{ branch: 'side' }] });
+    } finally {
+      go();
+      landing.mockRestore();
+    }
+    expect((await now(edge)).gitUrl).toBe(url(first));
+    await sync.sync(edge.id);
+    expect(await must(bare(edge), 'show', 'side:saved.yml')).toContain('a: 1');
+  });
+
   it('is refused by a repository with other content, and nothing changes on either side', async () => {
     const core = await hosted('core');
     await push(core, 'main', 'core.yml');
