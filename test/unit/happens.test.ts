@@ -79,6 +79,12 @@ describe('AFS-410: what will happen', () => {
     expect(said.lines.check.join()).not.toContain('cut short');
     const safe = flow(step('change', { kind: 'module', ref: 'ansible.builtin.ping' }));
     expect(happensOf(safe).cutShort).toBeUndefined();
+    // AFS-612: beside a playbook step, a role step cannot keep the run going either.
+    const mixed = structuredClone(doc);
+    for (const n of mixed.nodes) if (n.id === 'change') n.impl = { kind: 'role', ref: 'change' };
+    expect(happensOf(mixed).cutShort?.join()).toContain(
+      'cut short at change: if all its hosts become unreachable there',
+    );
   });
 
   it('steps on the server do not connect to any device', () => {

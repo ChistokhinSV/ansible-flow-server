@@ -251,6 +251,7 @@ All notable changes to Ansible Flow Server.
 
 ### Fixed
 
+- A real run limited to some devices no longer ends when all devices of a role step become unreachable: the devices of other branches go on to their next step, a rollback included.
 - An inventory that `ansible.cfg` names on the line below the key, with a capital letter or under `[DEFAULT]` is found and kept when an inventory is saved, and an `ansible.cfg` with indented settings is left as it is. In the candidate before, such a save could send runs that name no inventory to other devices, or make Ansible ignore the file's settings.
 - Links to operations and their runs that 1.3 wrote into NetBox's journal or a mail (`/actions/...`) open the page as it is named now.
 - `install.sh` without `--engine` keeps the engine a Linux service was installed with. Before, an upgrade of a service installed with Docker could switch its user to the one for podman when podman was there too. The guide's backup and restore commands now work for both.
