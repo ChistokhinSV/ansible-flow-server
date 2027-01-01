@@ -2,12 +2,52 @@
 // files of a commit (`git archive`, tar.gz); the worker keeps each commit's archive, newest used
 // last out, up to AFS_WORKER_CACHE_MB, and unpacks it into a folder of the run's own, removed
 // when the job is over (the flow's code is generated into it).
-import { chmod, mkdir, readdir, rename, rm, stat, utimes } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readdir, rename, rm, stat, symlink, utimes } from 'node:fs/promises';
 import { join } from 'node:path';
 import * as tar from 'tar';
 import type { Workdir } from '../runs/workdir';
 
 const SAFE = /^[A-Za-z0-9._-]{1,128}$/;
+
+/**
+ * Unpacks a commit's archive into `dir`. Paths are kept inside it (no absolute paths, no `..`), as
+ * for a backup.
+ *
+ * AFS-529: a repository may hold links that point outside it (`hosts -> /etc/ansible/hosts`), and a
+ * checkout makes them as they are; tar takes such a link for an attack and fails the run. So links
+ * are made here, as a checkout makes them, and last: no file is ever written through one.
+ */
+async function unpack(archive: string, dir: string): Promise<void> {
+  const links: { path: string; to: string }[] = [];
+  await tar.extract({
+    file: archive,
+    cwd: dir,
+    strict: true,
+    preservePaths: false,
+    filter: (path, entry) => {
+      if (!('type' in entry) || entry.type !== 'SymbolicLink') return true;
+      links.push({ path, to: entry.linkpath ?? '' });
+      return false;
+    },
+  });
+  for (const { path, to } of links) {
+    const parts = path.split('/').filter((p) => p && p !== '.');
+    const name = parts.pop();
+    if (!name || path.startsWith('/') || name === '..' || parts.includes('..'))
+      throw new Error(`The link ${path} of the repository is outside it`);
+    let at = dir;
+    for (const part of parts) {
+      at = join(at, part);
+      const info = await lstat(at).catch(() => undefined);
+      if (!info) await mkdir(at, { mode: 0o755 });
+      else if (!info.isDirectory())
+        throw new Error(
+          `${part} in the path of the link ${path} is not a folder of the repository`,
+        );
+    }
+    await symlink(to, join(at, name));
+  }
+}
 
 export class Snapshots {
   private readonly cacheDir: string;
@@ -56,8 +96,7 @@ export class Snapshots {
       // it can a server's checkout. The work folder above stays the worker's alone.
       await mkdir(dir, { recursive: true, mode: 0o755 });
       await chmod(dir, 0o755);
-      // Paths are kept inside the folder (no absolute paths, no `..`), as for a backup.
-      await tar.extract({ file: archive, cwd: dir, strict: true, preservePaths: false });
+      await unpack(archive, dir);
     } catch (e) {
       await rm(dir, { recursive: true, force: true });
       throw e;
