@@ -92,8 +92,8 @@ describe.skipIf(!image)('a step-by-step run in a container (AFS-177)', () => {
   });
 
   const until = async (what: string, check: () => Promise<boolean>, ms = 180_000) => {
-    const end = Date.now() + ms;
-    while (Date.now() < end) {
+    const end = performance.now() + ms;
+    while (performance.now() < end) {
       if (await check()) return;
       await new Promise((r) => setTimeout(r, 200));
     }

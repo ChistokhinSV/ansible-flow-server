@@ -783,20 +783,23 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     D,
   )(
-    "What an empty flow can start from: samples, the repository's playbooks, AWX credentials",
+    "What an empty flow can start from: samples, the repository's playbooks (ro on the workspace), AWX credentials (rw on it)",
     json(ANSWERS.startChoices),
   ),
   'GET /api/v1/drafts/:id/start-from/awx': S(
     'Editing',
     'signed in',
     D,
-  )("An AWX credential's workflow and job templates (`credential`)", json(ANSWERS.startAwx)),
+  )(
+    "An AWX credential's workflow and job templates (`credential`); rw on the workspace",
+    json(ANSWERS.startAwx),
+  ),
   'POST /api/v1/drafts/:id/start-from': S(
     'Editing',
     'signed in',
     D,
   )(
-    'An empty flow made from a sample, a playbook of the repository or an AWX template',
+    'An empty flow made from a sample, a playbook of the repository (ro on the workspace) or an AWX template (rw on it)',
     json(ANSWERS.started),
   ),
   'POST /api/v1/drafts/:id/expand-role': S(

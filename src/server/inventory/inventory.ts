@@ -15,7 +15,7 @@ import {
   inventoryModel,
   type ModelVar,
 } from '@ansible-flow/core/inventory/model';
-import { defaultInventory, newInventoryText } from '@ansible-flow/core/inventory/origins';
+import { newInventoryText } from '@ansible-flow/core/inventory/origins';
 import {
   type InventoryChangeOp,
   type InventoryPlan,
@@ -25,12 +25,12 @@ import { inventoryCandidates } from '@ansible-flow/core/view/inventorySources';
 import type { Git, TreeEntry } from '../projects/git';
 import { treeReader } from '../projects/treeReader';
 import { asShown, readNamed, stopsAt } from './ansibleNames';
-import { CFG, cfgNaming } from './cfg';
+import { CFG, cfgNaming, cfgSettings, inventoriesNamed } from './cfg';
 import { rootInventories } from './found';
 import { brokenLine, type HiddenAt, hasSecretWord, hiddenByAnchor, maskText } from './mask';
 import { rangeProblems } from './ranges';
 import type { Said } from './reads';
-import { cfgText, LINK, linkReader, type RepoFs, repoFs } from './repoFs';
+import { LINK, linkReader, type RepoFs, repoFs } from './repoFs';
 import {
   NAME_MASK,
   namedSecret,
@@ -222,8 +222,8 @@ export async function inventoryChoices(
   overlay: Overlay,
   used: readonly UsedInventory[] = [],
 ): Promise<InventoryChoice[]> {
-  const cfg = cfgText((await overlay.text('ansible.cfg')) ?? '');
-  const names = defaultInventory(cfg).map(cleanPath);
+  const cfg = (await overlay.text(CFG)) ?? '';
+  const names = inventoriesNamed(cfg).map(cleanPath);
   const named = names.filter(inRepo);
   const out: InventoryChoice[] = named.map((path) => ({ path, named: true }));
   if (named.length && names.length > 1) out.unshift({ path: CFG_CHOICE, named: true, all: names });
@@ -451,7 +451,7 @@ export class Inventories {
       const overlay = await this.overlay(project, commit);
       const inventories = await inventoryChoices(overlay, used);
       const inventory = asked ? cleanPath(asked) : firstChoice(inventories);
-      const names = defaultInventory(cfgText((await overlay.text(CFG)) ?? ''));
+      const names = inventoriesNamed((await overlay.text(CFG)) ?? '');
       const outside =
         names.length && !inventories.some((c) => c.named) ? { namedOutside: names } : {};
       if (!inventory) return { inventories, ...outside };
@@ -723,6 +723,11 @@ export async function planAt(
     plan.lines.push(
       `Named ${created ?? cleanPath(inventory)} in ansible.cfg, for runs that name none.`,
     );
+    // Not in the plan otherwise, and it can be what the runs went by until now.
+    if (!work.has(CFG))
+      plan.lines.push(
+        "Runs no longer read an ansible.cfg or hosts file of the image's own /etc/ansible.",
+      );
   }
   return { overlay, plan, ...(created ? { created } : {}) };
 }
@@ -742,11 +747,14 @@ async function namedAfter(
   };
   if (must && (inventory === CFG || !inRepo(inventory) || !(await work.fs().kind(inventory))))
     return refuse(`There is no inventory ${inventory} in the project`);
+  if (must && /\.(md|rst|flow\.ya?ml|scenarios\.ya?ml)$/i.test(inventory))
+    return refuse(`${inventory} is not an inventory`);
   const there = work.has(CFG);
   const text = there ? await work.text(CFG) : '';
   if (text === undefined || work.notUtf8({ writes: [{ path: CFG, text: '' }], renames: [] }).length)
     return refuse('ansible.cfg is a link, too large or not UTF-8 text: change it on the Files tab');
-  if (!must && defaultInventory(cfgText(text)).length) return undefined;
+  // Named in any way Ansible reads, or a file it refuses: not this save's to change.
+  if (!must && (!cfgSettings(text) || inventoriesNamed(text).length)) return undefined;
   const next = cfgNaming(text, inventory);
   if (next === undefined)
     return refuse(`${inventory} cannot be written to ansible.cfg here: change it on the Files tab`);

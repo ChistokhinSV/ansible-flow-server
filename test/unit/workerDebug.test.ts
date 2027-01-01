@@ -52,8 +52,8 @@ const TOKEN = 'env-S3CR3T-value';
 const root = mkdtempSync(join(tmpdir(), 'afs-wd-'));
 
 const until = async (check: () => Promise<boolean> | boolean, ms = 10_000) => {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
+  const end = performance.now() + ms;
+  while (performance.now() < end) {
     if (await check()) return;
     await new Promise((r) => setTimeout(r, 25));
   }

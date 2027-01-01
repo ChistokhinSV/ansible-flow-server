@@ -235,7 +235,10 @@ export class ApiError extends Error {
       /** AFS-575: what somebody else changed since (`changed_since`), as it is now. */
       now?: Record<string, unknown>;
       /** AFS-568: what a new address has not (`commits_lost`). */
-      lost?: Pick<CommitsLost, 'branch' | 'count' | 'commits' | 'from'>[];
+      lost?: (Pick<CommitsLost, 'branch' | 'count' | 'commits' | 'from'> & {
+        /** AFS-606: what a yes to this one is sent back as. */
+        accept: string;
+      })[];
     } = {},
   ) {
     super(message);
@@ -871,6 +874,7 @@ export const api = {
       samples: { key: string; name: string; description: string }[];
       playbooks: string[];
       awx: { id: string; name: string; url: string }[];
+      closed?: ('playbooks' | 'awx')[];
     }>('GET', `/drafts/${id}/start-from`),
   /** AFS-126: the workflow and job templates of an AWX credential's AWX. */
   draftAwxTemplates: (id: string, credential: string) =>

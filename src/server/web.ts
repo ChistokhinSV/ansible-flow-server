@@ -124,6 +124,9 @@ export function webHandler(
     if (request.method !== 'GET' && request.method !== 'HEAD') return undefined;
     const path = request.url.split('?')[0] ?? '/';
     if (NOT_PAGES.test(path)) return undefined;
+    // AFS-588: 1.3 wrote these addresses into NetBox's journal and into mails.
+    if (/^\/actions(\/|$)/.test(path))
+      return reply.redirect(request.url.replace(/^\/actions/, '/operations'), 301);
     // Only what was read at start is served: an address cannot name a file outside the folder.
     let file = files.get(path);
     if (!file) {

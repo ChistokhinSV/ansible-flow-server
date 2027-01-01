@@ -63,7 +63,7 @@ Create a consistent online backup while the server is running:
 # Docker Compose (then copy out with docker compose cp)
 docker compose exec server node dist/server.js backup /var/lib/afs/backup.tar.gz
 # Linux systemd service
-sudo -u afs /usr/local/bin/ansible-flow-server backup /var/lib/ansible-flow-server/backup.tar.gz
+sudo /usr/local/bin/ansible-flow-server backup /var/lib/ansible-flow-server/backup.tar.gz
 ```
 
 The command makes no backup, and says so, when the data folder or the PostgreSQL database it was

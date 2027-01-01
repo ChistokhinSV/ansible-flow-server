@@ -906,10 +906,35 @@ describe('saving a draft open in several tabs (AFS-149)', () => {
     // Somebody went on in the new format: it stays, and the undo is not said to be done.
     await call('mia', 'POST', `/drafts/${id}/commands`, retitle(PING, 'Mia ping'));
     const held = await text();
+    const { revision: refusedAt } = await database.db
+      .selectFrom('flow_draft')
+      .select('revision')
+      .where('id', '=', id)
+      .executeTakeFirstOrThrow();
     const refused = await call('omar', 'POST', `/drafts/${id}/undo`);
     expect(refused.status).toBe(422);
     expect(refused.json.message).toMatch(/changed the flow's format/);
     expect(await text()).toBe(held);
+    // AFS-604: nor is it in the way of what was done before it.
+    await database.db
+      .updateTable('flow_draft')
+      .set({ text: before })
+      .where('id', '=', id)
+      .execute();
+    await call('omar', 'POST', `/drafts/${id}/commands`, retitle(HELLO, 'Omar hello'));
+    await call('omar', 'POST', `/drafts/${id}/commands`, upgrade);
+    await call('mia', 'POST', `/drafts/${id}/commands`, retitle(PING, 'Mia again'));
+    const passed = await call('omar', 'POST', `/drafts/${id}/undo`);
+    expect(passed.json).toMatchObject({ formatStays: true, steps: [expect.any(String)] });
+    expect(await text()).not.toContain('Omar hello');
+    expect(await text()).toContain('Mia again');
+    expect(await format()).toBe(2);
+    await database.db
+      .deleteFrom('flow_draft_edit')
+      .where('draft_id', '=', id)
+      .where('revision', '>', refusedAt)
+      .execute();
+    await database.db.updateTable('flow_draft').set({ text: held }).where('id', '=', id).execute();
     // Theirs goes back alone, then the format can.
     expect((await call('mia', 'POST', `/drafts/${id}/undo`)).json.steps).toHaveLength(1);
     expect((await call('omar', 'POST', `/drafts/${id}/undo`)).status).toBe(200);

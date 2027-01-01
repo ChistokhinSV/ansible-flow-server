@@ -134,6 +134,8 @@ describe('the /api/v1 gate', () => {
     expect(runs).toMatchObject({ caller: 'token ci-nightly of dana' });
     expect(runs?.count).toBeGreaterThanOrEqual(2);
     expect(use.find((u) => u.route === 'GET /api/v1/workspaces')?.count).toBe(1);
+    // AFS-588: what stays at v1 (asked for in a test above) is nothing to move.
+    expect(use.some((u) => u.route === 'GET /api/v1/meta')).toBe(false);
     // Calls made at /api/v2 and MCP's own are not counted.
     expect(use.some((u) => u.route.includes('/api/v2/'))).toBe(false);
   });

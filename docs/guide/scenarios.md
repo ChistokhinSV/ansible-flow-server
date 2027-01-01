@@ -87,9 +87,9 @@ Checks in Ansible go to the workers with all the tags of `AFS_SCENARIO_WORKER_TA
 They need no inventory, no credential and no access to devices: a small worker in a lab can take
 them all.
 
-The image a flow's scenarios run in is the one of the flow's newest operation, else the
-workspace's only [environment](environments.md) (also when that operation names no image), else
-the server's default image.
+The image a flow's scenarios run in is the one the flow's newest operation runs in: its
+[environment](environments.md), or the server's default image when it names none. A flow without
+an operation uses the workspace's only environment, else the server's default image.
 
 Check jobs are not runs: they have no run number and are left out of Runs, a flow's last run, the
 inbox and the notifications of runs; a worker's Recent jobs mark them as scenario checks. A

@@ -40,9 +40,16 @@ const MOST = 20;
 const NAMED = 10;
 const DAY_MS = 86_400_000;
 
+/** One loss a change of address would make, and what a yes to it is sent back as. */
+type Asked = Pick<CommitsLost, 'branch' | 'count' | 'commits' | 'from' | 'to'> & { accept: string };
+
+/** AFS-606: of this branch, these commits: two branches can stand at one commit, or move to it. */
+const acceptOf = (l: Pick<CommitsLost, 'branch' | 'count' | 'from' | 'to'>): string =>
+  `${l.branch}@${l.from}..${l.to ?? ''}#${l.count}`;
+
 /** What a project's change of address would lose, asked before it is made. */
 export class WouldLose extends Error {
-  constructor(readonly lost: Pick<CommitsLost, 'branch' | 'count' | 'commits' | 'from' | 'to'>[]) {
+  constructor(readonly lost: Asked[]) {
     super(
       `The repository at that address does not have all the commits this project has: ${lost
         .map(
@@ -51,7 +58,7 @@ export class WouldLose extends Error {
         )
         .join(
           '; ',
-        )}. Nothing was changed. Push them there first, or send acceptLostCommits with the "from" of each`,
+        )}. Nothing was changed. Push them there first, or send acceptLostCommits with the "accept" of each`,
     );
     this.name = 'WouldLose';
   }
@@ -97,11 +104,21 @@ export async function isProgram(db: Db, user: { id: string }): Promise<boolean> 
   return row?.service === 1;
 }
 
+/**
+ * Whether the yes was to this loss: the same branch between the same commits. Of a branch that is
+ * gone, what other branches have is counted off once they are fetched, so there can be fewer.
+ */
+const names = (asked: Asked, lost: CommitsLost): boolean =>
+  asked.branch === lost.branch &&
+  asked.from === lost.from &&
+  asked.to === lost.to &&
+  lost.count <= asked.count;
+
 export class LostCommits {
   /** Told of each loss, for the notifications. Not awaited. */
   onLost?: (project: string, lost: CommitsLost, waits: LostWaits) => void;
   /** Whose change of a project's address the next look is the first after. */
-  private readonly readdressed = new Map<string, { login: string; accepted: Set<string> }>();
+  private readonly readdressed = new Map<string, { login: string; accepted: readonly Asked[] }>();
   /** Where a branch was when it was last asked whether it has the commits again. */
   private readonly asked = new Map<string, string>();
 
@@ -112,8 +129,8 @@ export class LostCommits {
   ) {}
 
   /** The project's address was changed by `login`, who was shown that `accepted` would go. */
-  changedBy(project: string, login: string, accepted: readonly { from: string }[]): void {
-    this.readdressed.set(project, { login, accepted: new Set(accepted.map((l) => l.from)) });
+  changedBy(project: string, login: string, accepted: readonly Asked[]): void {
+    this.readdressed.set(project, { login, accepted });
   }
 
   /**
@@ -147,7 +164,9 @@ export class LostCommits {
           {
             ...rest,
             ...(by ? { readdressedBy: by.login } : {}),
-            ...(by?.accepted.has(old) ? { seen: { by: by.login, at: rest.at } } : {}),
+            ...(by?.accepted.some((a) => names(a, rest))
+              ? { seen: { by: by.login, at: rest.at } }
+              : {}),
           },
           waits,
         );
@@ -327,7 +346,13 @@ export class LostCommits {
    * What the branches would lose at another address, as far as it can be seen before anything is
    * fetched: a branch there at a commit this server has, or not there at all.
    */
-  async wouldLose(project: Project, url: string, auth?: GitAuth): Promise<WouldLose['lost']> {
+  async wouldLose(
+    project: Project,
+    url: string,
+    auth?: GitAuth,
+    /** The branch the project takes from then on, when that changes too. */
+    ref = project.gitRef,
+  ): Promise<WouldLose['lost']> {
     if (!this.git.isThere(project.id)) return [];
     const now = await this.git.refs(project.id);
     if (!now.size) return [];
@@ -337,10 +362,15 @@ export class LostCommits {
       const to = there.get(branch);
       // A commit this server does not have: newer, for all it can tell.
       if (to === old || (to && !(await this.git.hasCommit(project.id, to)))) continue;
-      const found = await this.found(project, branch, old, to, there);
+      const found =
+        (await this.found(project, branch, old, to, there)) ??
+        (ref === project.gitRef
+          ? undefined
+          : await this.found({ ...project, gitRef: ref }, branch, old, to, there));
       if (found) {
         const { count, commits, from } = found;
-        lost.push({ branch, count, commits, from, ...(to ? { to } : {}) });
+        const one = { branch, count, commits, from, ...(to ? { to } : {}) };
+        lost.push({ ...one, accept: acceptOf(one) });
       }
     }
     return lost;

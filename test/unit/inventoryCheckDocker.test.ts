@@ -141,6 +141,17 @@ describe.skipIf(!image)('the inventory of a run in the engine (AFS-569)', () => 
       'group_vars/plain.yml': 'ansible_connection: "{{ conn | default(\'ssh\') }}"\n',
       'group_vars/joined.yml': 'ansible_ssh_extra_args: "-o ConnectTimeout=4"\n',
       'group_vars/elsewhere.yml': `ansible_ssh_extra_args: "-o Host''Name=127.0.0.3"\n`,
+      // AFS-607: a platform's port by its group, a device named by its own plugin's variable, a
+      // daemon by a variable that a run can turn.
+      'group_vars/api.yml': 'ansible_httpapi_port: 8080\nansible_winrm_transport: ntlm\n',
+      'plugin.yml':
+        'all: {children: {own: {hosts: {sw-edge-01: {ansible_connection: paramiko_ssh, ansible_paramiko_host: 127.0.0.1, ansible_port: 1}}}}}\n',
+      'docked.yml':
+        'all: {children: {daemon: {hosts: {sw-edge-01: {ansible_host: 127.0.0.1, node: 127.0.0.1, ansible_docker_docker_host: "tcp://{{ node }}:1"}}}}}\n',
+      'roles/taken/vars/main.yml': 'ansible_port: 2\n',
+      'roles/taken/tasks/main.yml': '- debug: {msg: hi}\n',
+      'roles/notes/tasks/main.yml': '- debug: {msg: hi}\n  changed_when: true\n  notify: Port\n',
+      'roles/notes/handlers/main.yml': '- name: Port\n  set_fact: {ansible_port: 2}\n',
       'jumped.yml': 'all: {children: {jumped: {hosts: {sw-edge-01: {ansible_host: 127.0.0.1}}}}}\n',
       'group_vars/jumped.yml': 'ansible_ssh_extra_args: "-J sw-core-01"\n',
       'group_vars/zone.yml': 'ansible_ssh_extra_args: "-o ConnectTimeout=4"\n',
@@ -167,6 +178,13 @@ ansible_ssh_extra_args: "-o UserKnownHostsFile={{ playbook_dir }}/known -o Serve
         zone: '- {group_by: {key: zone}, changed_when: false}\n- raw: "true"',
         here: '- {group_by: {key: zone_here}, changed_when: false}\n- raw: "true"',
         port: '- {set_fact: {ansible_port: 2}}\n- raw: "true"',
+        api: '- {group_by: {key: api}, changed_when: false}\n- raw: "true"',
+        taken: '- include_role: {name: taken, public: true}\n- raw: "true"',
+        handled: '- import_role: {name: notes}\n- meta: flush_handlers\n- raw: "true"',
+        made: `- set_fact: {ansible_port: "{{ 2 if mgmt_ip == '127.0.0.1' else 3 }}"}\n- raw: "true"`,
+        // The same, of what the run turned.
+        unmade: `- {address_book: {facts: {rack: 2}}, connection: local}\n- set_fact: {ansible_port: "{{ rack }}"}\n- raw: "true"`,
+        daemon: '- {address_book: {facts: {node: 127.0.0.3}}, connection: local}\n- raw: "true"',
         // What a run does otherwise goes on, on the device and beside it.
         calm: `- {setup: {gather_subset: min}, connection: local}
 - {address_book: {facts: {site: oslo}}, connection: local}
@@ -331,6 +349,12 @@ ansible_ssh_extra_args: "-o UserKnownHostsFile={{ playbook_dir }}/known -o Serve
       ['controller', ['edge'], `${TURNED} (to 127.0.0.3)`],
       ['way', ['edge'], 'Not run: ansible_ssh_common_args of sw-edge-01 is not what its inventory'],
       ['port', ['edge'], 'port 2: Connection refused'],
+      ['taken', ['edge'], 'port 2: Connection refused'],
+      ['handled', ['edge'], 'port 2: Connection refused'],
+      ['made', ['edge'], 'port 2: Connection refused'],
+      ['unmade', ['edge'], 'ansible_port of sw-edge-01 is not what'],
+      ['api', ['plain'], 'port 22: Connection refused', 'plain.yml'],
+      ['daemon', ['daemon'], 'ansible_docker_docker_host of sw-edge-01 is not', 'docked.yml'],
       ['near', ['plain'], 'port 22: Connection refused', 'plain.yml'],
       ['joined', ['plain'], 'port 22: Connection refused', 'plain.yml'],
       ['elsewhere', ['plain'], 'ansible_ssh_extra_args of sw-edge-01 is not what', 'plain.yml'],
@@ -365,6 +389,18 @@ ansible_ssh_extra_args: "-o UserKnownHostsFile={{ playbook_dir }}/known -o Serve
       expect(r.state, book).toBe('failed');
       expect(said.replace(/\s+/g, ' '), `${book} ${scope}: ${said}`).toContain(why);
     }
+    // Whatever else the engine's image lacks for it.
+    const own = await run(
+      'plugin.yml',
+      'sw-edge-01',
+      undefined,
+      'flows/own.flow.yaml',
+      undefined,
+      ['own'],
+      'real',
+    );
+    expect(own.run.state).toBe('failed');
+    expect(own.said).not.toContain('Not run:');
     // Without a scope a run may turn the address of a device, as before.
     for (const [book, scope] of [
       ['controller', undefined],

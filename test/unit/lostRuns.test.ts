@@ -94,8 +94,9 @@ const root = mkdtempSync(join(tmpdir(), 'afs-lost-'));
 const quiet = createLogger({ level: 'error', format: 'json', write: () => undefined });
 
 const until = async (check: () => Promise<boolean> | boolean, ms = 15_000) => {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
+  // Not the wall clock: a busy VM sets it forward (AFS-599).
+  const end = performance.now() + ms;
+  while (performance.now() < end) {
     if (await check()) return;
     await new Promise((r) => setTimeout(r, 25));
   }

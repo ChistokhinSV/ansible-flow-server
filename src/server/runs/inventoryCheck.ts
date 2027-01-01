@@ -245,13 +245,20 @@ def reason_of(path: str, said) -> str:
 
 
 # The variables connection plugins read an address from, beside the name of the host.
-ADDRESSES = ("ansible_host", "ansible_ssh_host", "ansible_winrm_host", "ansible_psrp_host")
+CONTAINERS = "docker|podman|buildah|kubectl|oc|lxc|lxd|incus|jail|zone|chroot|aws_ssm"
+ADDRESSES = ("ansible_host",) + tuple(
+    f"ansible_{p}_host" for p in ("ssh paramiko libssh winrm psrp " + CONTAINERS.replace("|", " ")).split()
+)
 # And those that choose the way there.
 WAY = re.compile(
     r"^ansible_(port|connection|control_path\w*"
     r"|(ssh|scp|sftp|paramiko|libssh|persistent|httpapi|netconf|winrm|psrp)_"
-    r"(\w*args|\w*executable|proxy\w*|port|config_file|ssh_config|kinit_cmd|control_path\w*|transport))$"
+    r"(\w*args|\w*executable|proxy\w*|port|config_file|ssh_config|kinit_cmd|control_path\w*|transport)"
+    # AFS-607: the daemon, the pod or the instance, as launch/ways.ts has them.
+    r"|(" + CONTAINERS + r"|vmware(_tools)?|libvirt_\w+?)_\w+)$"
 )
+# Of those, what says how to talk to a device and never where it is.
+HOW = re.compile(r"^ansible_((ssh|paramiko|libssh|persistent|httpapi|netconf|winrm|psrp)_)?(port|transport)$")
 # What Ansible itself says of the play a task is in: no run can set one of these.
 OF_PLAY = ("ansible_play_hosts", "ansible_play_hosts_all", "ansible_play_batch", "play_hosts")
 WORD = re.compile(r"[A-Za-z_]\w*")
@@ -277,7 +284,7 @@ def _leads(way, text) -> bool:
     if way.endswith("args"):
         # ssh reads Host''Name as HostName.
         return bool(ELSEWHERE.search(re.sub(r"['\"\\]", "", str(text))))
-    return way not in ("ansible_port", "ansible_ssh_port")
+    return not HOW.match(way)
 
 
 class _Nothing(dict):
@@ -310,13 +317,22 @@ class Scope:
         self._groups = [(g, dict(g.vars)) for g in manager.groups.values()]
         # A port or the like that the code sets as it is written there, by set_fact.
         self.written: dict[str, set[str]] = {}
+        # And one made of what the inventory and the code give (AFS-607).
+        self.made: dict[str, list] = {}
+        # The play as it runs: a role taken in with public: true is added to this one alone.
+        self.play = None
 
     def saw(self, task) -> None:
         if str(task.action).rsplit(".", 1)[-1] != "set_fact":
             return
         for name, value in (task.args or {}).items():
-            if WAY.match(str(name)) and "{{" not in str(value) and "{%" not in str(value):
+            if not WAY.match(str(name)):
+                continue
+            if "{{" not in str(value) and "{%" not in str(value):
                 self.written.setdefault(str(name), set()).add(str(value))
+            elif not set(WORD.findall(str(value))) & (ANY_NAME | CHANGING):
+                # As it is: a copy by str() is no template to Ansible any more.
+                self.made.setdefault(str(name), []).append(value)
 
     def text(self, value, variables, loader) -> str:
         try:
@@ -336,7 +352,7 @@ class Scope:
         host = self._hosts[name][0]
 
         def read():
-            out = v.get_vars(play=task.get_play(), host=host, task=task)
+            out = v.get_vars(play=self.play or task.get_play(), host=host, task=task)
             out.update({k: real[k] for k in OF_PLAY if k in real})
             return out
 
@@ -380,6 +396,8 @@ class Scope:
 
     def _turned(self, way, text, real, clean, loader) -> bool:
         if str(real[way]) in self.written.get(way, ()):
+            return False
+        if text and any(self.text(m, clean, loader) == text for m in self.made.get(way, ())):
             return False
         if way not in clean:
             # Ansible itself writes the default port for a device that a task is delegated to.
@@ -503,7 +521,15 @@ class CallbackModule(CallbackBase):
     _manager = None
     _scope = None
 
+    def v2_playbook_on_play_start(self, play) -> None:
+        if self._scope:
+            self._scope.play = play
+
     def v2_playbook_on_task_start(self, task, is_conditional) -> None:
+        if self._scope:
+            self._scope.saw(task)
+
+    def v2_playbook_on_handler_task_start(self, task) -> None:
         if self._scope:
             self._scope.saw(task)
 

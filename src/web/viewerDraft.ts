@@ -564,7 +564,10 @@ export function editDraft(options: {
       tellPage({ type: 'afs-draft-undone' });
       // AFS-136: what was taken back, said each time; AFS-151: a start from a sample or an import
       // is one thing taken back; AFS-186: a note's text is named, not called a move.
-      notify(redoWords(r.data ?? {}, true), 'info');
+      const stays = r.data?.formatStays
+        ? ". The flow's newer format stays: the flow was changed since"
+        : '';
+      notify(`${redoWords(r.data ?? {}, true)}${stays}`, 'info');
     });
   });
 

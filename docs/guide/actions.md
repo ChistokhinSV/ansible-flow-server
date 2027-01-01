@@ -150,8 +150,10 @@ gone](runs.md#operations), which stop their runs.
   while it runs (`group_by`) may set how to talk to it (the kind of connection, the port, SSH options), but
   not a jump host, a proxy or another host name: write those in the inventory. For a step delegated to
   another device, write `ansible_host` in SSH options, not `inventory_hostname`, which stays the first
-  device's. What a script or a shell command connects to by itself cannot be seen,
-  nor an SSH configuration that the run writes on the controller (`~/.ssh/config`). No confirmation gets past it. A schedule outside it cannot be saved, and a fire outside
+  device's. What a script or a shell command connects to by itself cannot be seen, nor the device
+  that a module names in its own parameters (`url` of `uri`, `host` or `provider` of a module that
+  calls an API from the controller): the scope does not hold such a step, nor
+  an SSH configuration that the run writes on the controller (`~/.ssh/config`). No confirmation gets past it. A schedule outside it cannot be saved, and a fire outside
   it (after the scope changed) is refused and says why. Someone who may change the operation can
   still run outside it on purpose from the API (`engineering: true` on a launch); the audit log
   marks that run. The form offers its runners only the devices and groups inside the scope (a

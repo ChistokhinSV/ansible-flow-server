@@ -93,6 +93,8 @@ export function registerV1Gate(app: FastifyInstance, deps: { db: Kysely<Schema> 
     // A stream writes its own head: it carries the header too.
     reply.raw.setHeader('deprecation', 'true');
     const facade = facadeOf(request.method, request.originalUrl.split('?')[0] ?? '');
+    // AFS-588: these stay at v1, so whoever calls them has nothing to move: not in the report.
+    if (!facade && PROTOCOL.some((p) => p.test(route))) return;
     if (facade) markFacade(request, facade);
     // Counted by the address 1.3.1 asked, not the route that answers it now.
     const key = facade
@@ -105,7 +107,7 @@ export function registerV1Gate(app: FastifyInstance, deps: { db: Kysely<Schema> 
       counted.count += 1;
       counted.at = at;
     } else counts.set(`${key}\0${caller}`, { route: key, caller, count: 1, at });
-    if (facade || PROTOCOL.some((p) => p.test(route))) return;
+    if (facade) return;
     const gone = goneReply(request.originalUrl.split('?')[0] ?? '');
     return reply.code(410).send(fromPage(request) ? reloadReply(gone.movedTo) : gone);
   });
