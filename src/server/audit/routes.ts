@@ -6,6 +6,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
 import { type GrantLevel, LEVEL_NAME } from '../access/types';
 import { administrator } from '../auth/guards';
+import { FailureLimiter } from '../auth/limiter';
 import type { Schema } from '../db/schema';
 import { viaMcp } from '../mcp/mark';
 import { titleOf } from '../projects/historyRoutes';
@@ -37,6 +38,8 @@ interface Action {
 }
 
 const at = (param = 'id') => ({ param });
+/** AFS-544: how long the refusals of somebody unknown are counted. */
+const UNKNOWN_WINDOW_MS = 15 * 60 * 1000;
 /** What each changing route does, by method and route. */
 export const ACTIONS: Record<string, Action> = {
   'POST /api/v1/setup': { action: 'user.setup', id: 'reply' },
@@ -794,6 +797,8 @@ export function registerAudit(app: FastifyInstance, deps: AuditDeps): void {
     }
   });
 
+  const unknownOfAddress = new FailureLimiter({ max: 20, windowMs: UNKNOWN_WINDOW_MS });
+  const unknownOfAll = new FailureLimiter({ max: 500, windowMs: UNKNOWN_WINDOW_MS });
   app.addHook('onSend', async (request, reply, payload) => {
     const spec = actionOf(request);
     if (!spec) return payload;
@@ -804,6 +809,17 @@ export function registerAudit(app: FastifyInstance, deps: AuditDeps): void {
     const credentials = !!request.user || !!request.headers.authorization;
     const signingIn = spec.action === 'session.sign-in' || spec.action === 'user.setup';
     if (status === 401 && !credentials && !signingIn) return payload;
+    // AFS-544: nor may anyone who is not signed in fill the log: of refusals with nobody known, an
+    // address gets so many, and all of them together so many more. Wrong passwords are all kept:
+    // the sign-in's own limit ends those.
+    let last = false;
+    if (!request.user && status >= 400 && !(signingIn && status === 401)) {
+      const keys = [`ip:${request.ip}`, 'all'] as const;
+      if (unknownOfAddress.retryAfter(keys[0]) || unknownOfAll.retryAfter(keys[1])) return payload;
+      unknownOfAddress.fail(keys[0]);
+      unknownOfAll.fail(keys[1]);
+      last = unknownOfAddress.retryAfter(keys[0]) > 0 || unknownOfAll.retryAfter(keys[1]) > 0;
+    }
 
     let answer: Record<string, unknown> = {};
     if (typeof payload === 'string' && payload.startsWith('{'))
@@ -816,6 +832,7 @@ export function registerAudit(app: FastifyInstance, deps: AuditDeps): void {
     const detail = detailOfBody(request.method, request.body);
     if (spec.parent && params.id) detail[spec.parent] = params.id;
     Object.assign(detail, request.auditDetail);
+    if (last) detail.notRecorded = 'more refusals like this, for up to 15 minutes';
     // AFS-145: the token by its name, as it was then: a revoked token's row is gone.
     if (request.user?.token) detail.token = request.user.token.name;
     if (result !== 'ok' && typeof answer.error === 'string') detail.error = answer.error;
