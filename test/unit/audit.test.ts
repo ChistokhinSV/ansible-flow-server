@@ -357,7 +357,11 @@ for (const [name, config] of databases) {
       expect(cut.json()).toHaveLength(1);
       expect(cut.headers['content-disposition']).toContain(`-newest-1-of-${total}.json"`);
       expect(cut.headers['x-total-count']).toBe(String(total));
-      expect(await newest('audit.export')).toMatchObject({ detail: { entries: 1, of: total } });
+      // Both exports can be logged in one millisecond, and then either reads as the newest (AFS-614).
+      const { entries } = await listAudit(db(), { action: 'audit.export' });
+      expect(entries.map((e) => e.detail)).toContainEqual(
+        expect.objectContaining({ entries: 1, of: total }),
+      );
     });
 
     it('names what a page mentions by id while it exists (AFS-106)', async () => {
@@ -407,10 +411,11 @@ for (const [name, config] of databases) {
         });
       await members(['dana']);
       await members(['omar']);
-      expect((await newest('group.members'))?.detail).toMatchObject({
-        added: ['omar'],
-        removed: ['dana'],
-      });
+      // By what it says, not as the newest: both can be logged in one millisecond (AFS-614).
+      const changes = (await listAudit(db(), { action: 'group.members' })).entries;
+      expect(changes.map((e) => e.detail)).toContainEqual(
+        expect.objectContaining({ added: ['omar'], removed: ['dana'] }),
+      );
 
       await app.inject({
         method: 'POST',

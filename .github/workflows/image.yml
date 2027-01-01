@@ -36,7 +36,8 @@ jobs:
     needs: gates
     if: vars.AFD_PACKAGES_ON_NPM == 'true' && !inputs.description_only
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # It takes about 6 minutes. The emulated arm64 build can hang: run the job again then.
+    timeout-minutes: 15
     permissions:
       contents: read
       packages: write
