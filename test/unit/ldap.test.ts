@@ -4,7 +4,7 @@
 // left (their open session stops) and enables them when they are back.
 import type { FastifyInstance } from 'fastify';
 import { EqualityFilter } from 'ldapts';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../../src/server/app';
 import {
   BadCredentials,
@@ -99,8 +99,15 @@ describe('sign-in with an LDAP directory', () => {
   const key: MasterKey = { key: bytes, id: keyId(bytes), source: 'env' };
   const cookieOf = (setCookie: string | string[] | undefined) =>
     /afs_session=[^;]*/.exec([setCookie].flat().join(';'))?.[0] ?? '';
-  const call = (method: string, url: string, cookie?: string, body?: unknown) =>
+  const call = (
+    method: string,
+    url: string,
+    cookie?: string,
+    body?: unknown,
+    remoteAddress = '127.0.0.1',
+  ) =>
     app.inject({
+      remoteAddress,
       method: method as 'GET',
       url,
       headers: {
@@ -109,8 +116,8 @@ describe('sign-in with an LDAP directory', () => {
       },
       ...(body !== undefined ? { payload: JSON.stringify(body) } : {}),
     });
-  const signIn = (login: string, password: string) =>
-    call('POST', '/api/v2/session', undefined, { login, password });
+  const signIn = (login: string, password: string, from?: string) =>
+    call('POST', '/api/v2/session', undefined, { login, password }, from);
   const MIA = 'uid=mia,ou=people,dc=example,dc=net';
 
   beforeAll(async () => {
@@ -410,6 +417,32 @@ describe('sign-in with an LDAP directory', () => {
     // With the directory there, wrong passwords still lock.
     for (let i = 0; i < 5; i++) expect((await signIn('mia', 'wrong')).statusCode).toBe(401);
     expect((await signIn('mia', 'mia-directory-pw')).statusCode).toBe(429);
+  });
+
+  it('AFS-584: people waiting for a silent directory do not keep a local account out', async () => {
+    const { LdapSignIn } = await import('../../src/server/auth/ldap/ldap');
+    const at = '192.0.2.40';
+    let answer = () => undefined as void;
+    const silent = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const asked = vi.spyOn(LdapSignIn.prototype, 'authenticate').mockImplementation(async () => {
+      await silent;
+      return undefined as never;
+    });
+    try {
+      const waiting = Array.from({ length: 30 }, (_, i) =>
+        signIn(`person-${i}`, 'some password', at),
+      );
+      await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(30));
+      expect((await signIn('person-31', 'some password', at)).statusCode).toBe(429);
+      expect((await signIn('dana', PASSWORD, at)).statusCode).toBe(200);
+      answer();
+      await Promise.all(waiting);
+    } finally {
+      answer();
+      asked.mockRestore();
+    }
   });
 
   it('Active Directory: an account disabled there cannot sign in', async () => {

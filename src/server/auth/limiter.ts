@@ -21,12 +21,16 @@ export class FailureLimiter {
     return kept;
   }
 
-  /** Seconds until `key` may try again; 0 when it may now. */
-  retryAfter(key: string, now = Date.now()): number {
+  /**
+   * Seconds until `key` may try again; 0 when it may now. `lane`: whose checks it waits for
+   * (AFS-584): those that wait for a slow directory must not hold up the quick ones. The failures
+   * of all lanes count together.
+   */
+  retryAfter(key: string, now = Date.now(), lane = ''): number {
     const kept = this.recent(key, now);
     if (kept.length < this.options.max)
       // Those being checked may all fail: the next one waits for them, not for the whole window.
-      return kept.length + (this.checking.get(key) ?? 0) < this.options.max ? 0 : 1;
+      return kept.length + (this.checking.get(lane + key) ?? 0) < this.options.max ? 0 : 1;
     return Math.ceil(((kept[0] as number) + this.options.windowMs - now) / 1000);
   }
 
@@ -40,7 +44,8 @@ export class FailureLimiter {
    * AFS-545: an attempt whose check takes a while. It counts from now until the returned function
    * is called, so requests sent together cannot all pass the limit before the first has failed.
    */
-  begin(key: string): () => void {
+  begin(name: string, lane = ''): () => void {
+    const key = lane + name;
     this.checking.set(key, (this.checking.get(key) ?? 0) + 1);
     let open = true;
     return () => {

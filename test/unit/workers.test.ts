@@ -347,11 +347,19 @@ for (const [name, config] of databases) {
       expect(
         await registry.authenticate(token, new Date(at.getTime() + OVERLAP_MS + 1000)),
       ).toBeUndefined();
+      // AFS-584: a late heartbeat with the old one, from before the new one was used: the worker
+      // goes on with what it has, until it uses the one of its next answer.
+      const late = await registry.authenticate(token, soon);
+      if (!late) throw new Error('the old token stopped before its 10 minutes');
+      await registry.heartbeat(late, { free: 2 }, '192.0.2.20', soon);
+      expect(await registry.authenticate(third, soon)).toBeDefined();
+      const next = (await heartbeat(third)).json().token as string;
+      expect(next).toMatch(/^afsw_/);
       // An administrator's rotate: the next heartbeat carries a new token.
       expect(
         (await call('POST', `/api/v2/admin/workers/${id}/rotate`, admin)).json(),
       ).toMatchObject({ rotationDue: true });
-      const asked = await heartbeat(third);
+      const asked = await heartbeat(next);
       expect(asked.json().token).toMatch(/^afsw_/);
       expect((await heartbeat(asked.json().token)).json().token).toBeUndefined();
     });
