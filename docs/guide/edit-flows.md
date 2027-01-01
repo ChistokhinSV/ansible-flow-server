@@ -122,7 +122,10 @@ Pressing **Edit** on a flow's page opens a live draft shared by everyone editing
   the role's defaults as its inputs. The steps are a copy: the role's files do not change.
   **Update Expanded Role** reads the role again after it changed, **Collapse to Role Step** goes
   back to the one step, and `Ctrl+Z` takes each back. A note says which variables the tasks read
-  that neither the role nor the step sets (inventory variables are among them).
+  that neither the role nor the step sets (inventory variables are among them). A step that runs a
+  playbook of the repository expands the same way: its failed hosts can then go on to a recovery, and
+  the run no longer ends when all of them fail. It is refused, with the reason, where the steps would
+  do something else than the playbook.
 
 ### Paste steps or Ansible tasks
 

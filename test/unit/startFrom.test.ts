@@ -501,7 +501,7 @@ describe('an empty flow starts from something', () => {
     const other = before.find((n) => n.type === 'task' && n.impl?.kind !== 'role') as Node;
     const refused = await call('mia', 'POST', `/drafts/${id}/expand-role`, { node: other.id });
     expect(refused.status).toBe(422);
-    expect(refused.json.message).toMatch(/runs a role/);
+    expect(refused.json.message).toMatch(/runs a role or a playbook/);
     expect(
       (await call('mia', 'POST', `/drafts/${id}/expand-role`, { node: 'nowhere' })).status,
     ).toBe(404);

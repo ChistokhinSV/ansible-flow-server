@@ -2237,9 +2237,11 @@ export function LaunchConfigPage({
       const stepsToo = (shown?.plan?.stepDevices ?? [])
         .map((s) => ` Also: ${stepDevicesWords(s)}.`)
         .join('');
+      // AFS-611: the last place that says it before hosts are left without their rollback.
+      const cutShort = (form.data?.happens?.cutShort ?? []).map((l) => ` ${l}.`).join('');
       if (
         !(await ask(
-          `Run ${form.data?.flow.name ?? c.name} for real${commitNow}${on}${where}? It changes the hosts it reaches.${notKnown}${stepsToo}${pauses}${skipped}`,
+          `Run ${form.data?.flow.name ?? c.name} for real${commitNow}${on}${where}? It changes the hosts it reaches.${cutShort}${notKnown}${stepsToo}${pauses}${skipped}`,
           { yes: 'Run for real', cancelFirst: true },
         ))
       )

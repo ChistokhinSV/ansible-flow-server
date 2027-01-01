@@ -284,13 +284,18 @@ export function registerStartFrom(
         const doc = current ? (parseFlow(current.text).doc as FlowDocument | undefined) : undefined;
         const node = doc ? modelOf(doc).nodes.get(request.body.node)?.node : undefined;
         if (!node) throw new DraftError('not_found', 'That step is no longer in the flow');
-        const step = { key: node.key, impl: node.expanded_from?.step.impl ?? node.impl };
-        if (step.impl?.kind !== 'role')
-          throw new DraftError('refused', 'Only a step that runs a role expands into a subflow');
+        // AFS-611: with its inputs, so that a value it takes from another step stays wired.
+        const was = node.expanded_from?.step ?? node;
+        const step = { key: node.key, impl: was.impl, inputs: was.inputs };
+        if (step.impl?.kind !== 'role' && step.impl?.kind !== 'playbook')
+          throw new DraftError(
+            'refused',
+            'Only a step that runs a role or a playbook expands into a subflow',
+          );
         const io = repositoryIO(git, project.id, draft.baseCommit);
         const read = await expandRoleSource(io, step, newId);
         if (!read.source || !read.expanded)
-          throw new DraftError('refused', read.error ?? 'The role could not be read');
+          throw new DraftError('refused', read.error ?? 'It could not be read');
         refuseDamaged(JSON.stringify(read.source), io);
         const done = await drafts.apply(
           draft.id,

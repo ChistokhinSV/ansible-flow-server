@@ -168,6 +168,11 @@ Open an operation's **Launch** tab (or click **Run** directly on a flow's canvas
     command and raw steps are named as steps whose changes cannot be known from the flow. A flow
     with no step bound to code says so. A check never says it changes nothing. The editor, the
     published operation's form, the API's check and MCP's `run_check` say it in the same words.
+    For a real run it also names the steps where Ansible can end the run with work left undone: a
+    playbook step whose hosts all fail, or a role in batches that loses a whole batch. Hosts of other
+    branches then get no further step, not even a rollback. The question before the run says it again.
+    Schedules, links and the API run such a flow as before. To remove the limit from a playbook step,
+    [expand it into steps](edit-flows.md#shared-drafts).
   - **Approval**: who it waits for, at which step; a check does not wait, its approvals pass by
     themselves.
 
