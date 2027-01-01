@@ -412,7 +412,7 @@ describe("the draft's frame", () => {
     // Without hostActions the designer offers every one: Open in Text Editor did nothing here.
     await vi.waitFor(() =>
       expect(told.filter((m) => m.type === 'config').at(-1)).toMatchObject({
-        hostActions: ['expandRole', 'insertShared', 'openRole'],
+        hostActions: ['expandRole', 'expandPlaybook', 'insertShared', 'openRole'],
       }),
     );
   });

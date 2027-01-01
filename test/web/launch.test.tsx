@@ -1641,7 +1641,9 @@ describe('AFS-208: launching says what it is about', () => {
 
   it('R6T6: a mistyped branch keeps the fields; a real run elsewhere is asked about by branch and commit', async () => {
     const LAB = 'b'.repeat(40);
-    const lab = { ...form, mode: 'real', commit: LAB, ref: 'lab' };
+    const cutShort = ['It can be cut short at Upgrade: Ansible ends the run'];
+    const happens = { contact: 'yes', realInCheck: [], unknowable: [], cutShort };
+    const lab = { ...form, mode: 'real', commit: LAB, ref: 'lab', happens };
     const questions: string[] = [];
     vi.stubGlobal('confirm', (text: string) => {
       questions.push(text);
@@ -1678,6 +1680,8 @@ describe('AFS-208: launching says what it is about', () => {
     fireEvent.click(go());
     await waitFor(() => expect(questions).toHaveLength(1));
     expect(questions[0]).toMatch(/^Run Firewall upgrade for real at commit bbbbbbb of branch lab/);
+    // AFS-611: and where Ansible can end the run with work left undone.
+    expect(questions[0]).toContain(' It can be cut short at Upgrade: Ansible ends the run.');
   });
 
   it('AFS-575: the Launch tab says that the published form is stopped, though its own commit fits', async () => {

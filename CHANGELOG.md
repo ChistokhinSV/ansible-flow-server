@@ -12,6 +12,8 @@ All notable changes to Ansible Flow Server.
 
 ### Added
 
+- **A real run that can be cut short says so first:** when all hosts of a playbook step fail, or a role in batches loses a whole batch, Ansible ends the run, and hosts of other branches get no further step, not even a rollback. **What will happen** and the question before a real run name these steps. Schedules, links and the API run as before.
+- **Expand into Subflow** on a step that runs a playbook, while editing a flow: it becomes a step per task, so hosts that fail can go on to a recovery and the run goes on for the others. Where steps would do something else than the playbook, it is refused with the reason.
 - **The project's inventory** is set without writing `ansible.cfg` by hand: the first inventory you save on the Inventory tab is named there in the same commit, and the project's **Settings › Inventory** picks another. An inventory that is named already is kept. See [The project's inventory](docs/guide/inventory.md#the-projects-inventory).
 - A project kept by the server can move to an external Git repository and stay the same project: **Settings › Move to an external repository** pushes every branch to a new, empty repository, checks that they arrived, and follows it from then on. Its key, Git address on the server, operations, schedules and runs stay. A repository with other content is refused and never overwritten; when anything fails, the project stays on the server. Needs **Manage** on the workspace. The API has it too: `POST /api/v2/projects/{id}/move-to-source`.
 - **Paste Ansible tasks** while editing a flow: copy tasks, a block or a whole play from a playbook and press Ctrl+V on the canvas. Each task becomes a step bound to its module, wired in order; a play becomes one subflow. A message lists what to look at: relative paths, variables the tasks do not set, handlers that were not copied. Vaulted values are not copied.
@@ -249,6 +251,7 @@ All notable changes to Ansible Flow Server.
 
 ### Fixed
 
+- A real run limited to some devices no longer ends when all devices of a role step become unreachable: the devices of other branches go on to their next step, a rollback included.
 - An inventory that `ansible.cfg` names on the line below the key, with a capital letter or under `[DEFAULT]` is found and kept when an inventory is saved, and an `ansible.cfg` with indented settings is left as it is. In the candidate before, such a save could send runs that name no inventory to other devices, or make Ansible ignore the file's settings.
 - Links to operations and their runs that 1.3 wrote into NetBox's journal or a mail (`/actions/...`) open the page as it is named now.
 - `install.sh` without `--engine` keeps the engine a Linux service was installed with. Before, an upgrade of a service installed with Docker could switch its user to the one for podman when podman was there too. The guide's backup and restore commands now work for both.

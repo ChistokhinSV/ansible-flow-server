@@ -184,7 +184,13 @@ const json = (method: string, url: string, body?: unknown) =>
   }));
 
 /** AFS-416: the canvas menu's host actions the draft editor carries out (see `onMessage`). */
-export const DRAFT_HOST_ACTIONS = ['expandRole', 'insertShared', 'openRole'] as const;
+export const DRAFT_HOST_ACTIONS = [
+  'expandRole',
+  // AFS-611: the same message on a playbook step; a designer that does not know it ignores it.
+  'expandPlaybook',
+  'insertShared',
+  'openRole',
+] as const;
 
 /** Tells the page around the frame (the same origin only). */
 function tellPage(notice: DraftNotice): void {
@@ -688,7 +694,7 @@ export function editDraft(options: {
             else tellPage({ type: 'afs-draft-start-from', what: message.what });
             return;
           case 'expandRole':
-            // AFS-390: the canvas waits for no answer: the server reads the role and edits the
+            // AFS-390: the canvas waits for no answer: the server reads the role (or playbook) and edits the
             // draft, which comes back as the next snapshot; what the importer noted is said here.
             void json('POST', `${base}/expand-role`, { node: asked.node }).then(
               (r) => {

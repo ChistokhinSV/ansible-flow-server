@@ -33,6 +33,27 @@ export async function runLimit(
   return `@${CONTAINER.run}/${LIMIT_FILE}`;
 }
 
+/**
+ * AFS-612: the limit as a file of the run's folder, and the lines it has with localhost beside
+ * them: the check in the run's container (limitGuard) puts those in where localhost is safe to add.
+ */
+export async function keeperLimit(
+  limit: string | undefined,
+  hosts: readonly string[] | undefined,
+  dir: string,
+): Promise<{ limit: string; lines: string[] } | undefined> {
+  const pattern = limit?.trim();
+  if (!hosts?.length && !pattern) return undefined;
+  const text = hosts?.length ? limitFile(hosts) : `${patternWords(pattern as string).join('\n')}\n`;
+  await writeFile(join(dir, LIMIT_FILE), text);
+  return {
+    limit: `@${CONTAINER.run}/${LIMIT_FILE}`,
+    lines: hosts?.length
+      ? [...text.trimEnd().split('\n'), 'localhost']
+      : patternWords(withController(pattern) as string),
+  };
+}
+
 /** AFS-466: whether localhost is in the limit a run got only because the server put it there. */
 export const addsController = (limit: string | undefined, hosts: readonly string[] | undefined) =>
   hosts?.length

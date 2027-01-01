@@ -104,8 +104,8 @@ import {
   wantedNames,
 } from './inventoryCheck';
 import { type JobLink, type JobSecrets, LocalLink } from './jobLink';
-import { addsController, cutsDown, runLimit, withLimit } from './limit';
-import { GUARD_REFUSED, guardHosts, withGuard, writeGuard } from './limitGuard';
+import { addsController, cutsDown, keeperLimit, runLimit, withLimit } from './limit';
+import { GUARD_REFUSED, guardHosts, needsKeeper, withGuard, writeGuard } from './limitGuard';
 import { failStranded, strandedHosts } from './outcomes';
 import { withPlaybookChanges } from './playbookChanges';
 import { addPlayHosts, neverReached } from './playHosts';
@@ -1958,7 +1958,7 @@ export class Executor implements Stepper {
               // AFS-240: a run again of some hosts is limited by a file in the run's folder.
               // AFS-444: a run with approvals carries its host sets in plays on localhost.
               const carries = r.mode !== 'check' && (code.segments?.length ?? 0) > 0;
-              const limit = await runLimit(r.limit, job.limitHosts, folder(runId), {
+              const asked = await runLimit(r.limit, job.limitHosts, folder(runId), {
                 controller: carries,
               });
               // AFS-466: localhost the server put there must be the controller, never a device of
@@ -1972,15 +1972,31 @@ export class Executor implements Stepper {
               // AFS-571: nor may the limit leave localhost out again: the run would end at its first
               // approval, with its first steps done and nobody asked.
               const keep =
-                carries && !job.limitHosts?.length && cutsDown(limit) ? limit : undefined;
+                carries && !job.limitHosts?.length && cutsDown(asked) ? asked : undefined;
               const guarded =
                 fromLaunch || !!keep || (carries && addsController(r.limit, job.limitHosts));
+              const plays = guardHosts(doc, r.targets, inputs);
+              // AFS-612: a role step that loses all its hosts ends a run whose limit has no localhost.
+              const keeper =
+                r.mode !== 'check' &&
+                !guarded &&
+                addsController(r.limit, job.limitHosts) &&
+                needsKeeper(code.files, plays)
+                  ? await keeperLimit(r.limit, job.limitHosts, folder(runId))
+                  : undefined;
+              const limit = keeper?.limit ?? asked;
+              if (keeper)
+                await writeGuard(folder(runId), {
+                  ...(inventoryArg ? { inventory: inventoryArg } : {}),
+                  keeper: keeper.lines,
+                  ...plays,
+                });
               if (guarded)
                 await writeGuard(folder(runId), {
                   ...(inventoryArg ? { inventory: inventoryArg } : {}),
                   ...(!job.limitHosts?.length && r.limit ? { limit: r.limit } : {}),
                   ...(keep ? { keep } : {}),
-                  ...guardHosts(doc, r.targets, inputs),
+                  ...plays,
                 });
               if (asksFor.length) {
                 await mkdir(folder(runId), { recursive: true });
@@ -2006,7 +2022,10 @@ export class Executor implements Stepper {
               }
               const apart = await apartFromClient(
                 withLimit(
-                  rewriteMounts(guarded ? withGuard(spec.args) : spec.args, this.toHost),
+                  rewriteMounts(
+                    guarded || keeper ? withGuard(spec.args, !!keeper) : spec.args,
+                    this.toHost,
+                  ),
                   limit,
                 ),
                 { ...processEnv, ...creds.processEnv, ...serverEnv },

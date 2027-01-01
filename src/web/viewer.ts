@@ -1301,7 +1301,7 @@ async function start(): Promise<void> {
             send({
               type: 'notify',
               level: 'info',
-              text: 'Edit the flow to expand a role into a subflow: this page only shows it.',
+              text: 'Edit the flow to expand a step into a subflow: this page only shows it.',
             });
             return;
           default:

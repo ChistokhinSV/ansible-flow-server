@@ -13,9 +13,9 @@ import { effectiveTargets, resolvePattern } from '@ansible-flow/core/engine/targ
 import { modelOf } from '@ansible-flow/core/flow/model';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import { CONTAINER } from '@ansible-flow/core/run/command';
-import { itemPattern } from '../launch/hostNames';
+import { itemPattern, patternWords } from '../launch/hostNames';
 import { playbookSteps } from '../launch/wrapped';
-import { LIMIT_WAY } from './limit';
+import { LIMIT_FILE, LIMIT_WAY } from './limit';
 
 export const GUARD_FILE = 'limit_guard.py';
 export const GUARD_FACTS = 'limit_guard.json';
@@ -30,6 +30,12 @@ export interface GuardFacts {
   limit?: string;
   /** AFS-571: the whole limit the run gets, when it may leave localhost out again. */
   keep?: string;
+  /**
+   * AFS-612: the lines of the limit file with localhost in it. The check then refuses nothing: it
+   * writes them where localhost would be the controller and in no play of its own, and leaves the
+   * run its limit otherwise.
+   */
+  keeper?: string[];
   /** What the run's plays name as their hosts. */
   hosts: string[];
   /** A play may name localhost itself, or hosts nobody knows before it runs. */
@@ -55,6 +61,28 @@ export function guardHosts(
   };
 }
 
+/** In the code the designer makes: localhost is in the step's play, so the run outlives its hosts. */
+const KEEPER_TASK = 'the run goes on when the step loses all its hosts';
+
+/**
+ * AFS-612: whether a limited run needs localhost in its limit to outlive a role step that loses all
+ * its hosts, and can have it. Without it Ansible ends the run there, and hosts of other branches
+ * miss their rollback. Not where a play may name localhost itself (inside a playbook, or as a
+ * step's own target): the limit kept that play from running, and has to go on doing so.
+ */
+export function needsKeeper(
+  files: readonly { text: string }[],
+  facts: Pick<GuardFacts, 'hosts' | 'anywhere'>,
+): boolean {
+  return (
+    !facts.anywhere &&
+    !facts.hosts.some((h) => patternWords(h).some((w) => NAMES.includes(w))) &&
+    files.some((f) => f.text.includes(KEEPER_TASK))
+  );
+}
+
+const NAMES = ['localhost', '127.0.0.1', '::1'];
+
 /** Python 3, standard library only: the image has Ansible, so it has this. */
 export const GUARD_SCRIPT = `import json, os, subprocess, sys
 
@@ -64,6 +92,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def refuse(why):
+    if facts.get("keeper"):
+        sys.exit(0)
     print("${GUARD_REFUSED}" + why, flush=True)
     sys.exit(5)
 
@@ -109,6 +139,23 @@ for name, group in listing.items():
     if name != "_meta" and isinstance(group, dict):
         known.update(group.get("hosts") or [])
 
+if facts.get("keeper"):
+    path = os.path.join(HERE, "${LIMIT_FILE}")
+    # A limit that matches nothing must still end the run as Ansible ends it.
+    if "localhost" in listing or not matched("all", "@" + path):
+        sys.exit(0)
+    here = matched("localhost") & known
+    if here and any(here & matched(p + "," if p in known else p) for p in facts["hosts"]):
+        sys.exit(0)
+    try:
+        # The folder is the container user's, the file may not be.
+        with open(path + ".new", "w", encoding="utf-8", newline="\\n") as f:
+            f.write("".join(l + "\\n" for l in facts["keeper"]))
+        os.replace(path + ".new", path)
+    except OSError:
+        pass
+    sys.exit(0)
+
 if facts.get("keep") and not matched("localhost", facts["keep"]):
     refuse("the limit " + (facts.get("limit") or facts["keep"]) + " leaves out localhost, where this run passes "
            + "its devices on to its approval: ${LIMIT_WAY}")
@@ -145,8 +192,11 @@ export async function writeGuard(dir: string, facts: GuardFacts): Promise<void> 
 const PYTHON =
   '$(command -v python3 || sed -n "1s/^#! *//p" "$(command -v ansible-playbook)" 2>/dev/null)';
 
-/** The run's command with the check before its ansible-playbook, which starts only if it passes. */
-export function withGuard(args: readonly string[]): string[] {
+/**
+ * The run's command with the check before its ansible-playbook, which starts only if it passes;
+ * `soft`: whatever it comes to (AFS-612: it only adds to the limit).
+ */
+export function withGuard(args: readonly string[], soft = false): string[] {
   const script = args.at(-1) ?? '';
   // After what the designer puts before it: its traps and, when it has one, the setup of its secret
   // files (a vaulted inventory needs the password).
@@ -156,5 +206,6 @@ export function withGuard(args: readonly string[]): string[] {
   const at = start.index + start[0].length;
   const vault = script.includes('--vault-password-file "$vp"') ? ' "$vp"' : '';
   const check = `${PYTHON} ${CONTAINER.run}/${GUARD_FILE}${vault}`;
-  return [...args.slice(0, -1), `${script.slice(0, at)}${check} && ${script.slice(at)}`];
+  const first = soft ? `{ ${check} || true; }` : check;
+  return [...args.slice(0, -1), `${script.slice(0, at)}${first} && ${script.slice(at)}`];
 }

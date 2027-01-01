@@ -5,6 +5,7 @@
 // changes nothing. The inventory says which devices.
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import { type ImpactCode, impactCodes, impactLines, impactOf } from '@ansible-flow/core/run/impact';
+import { cutShortLines } from './cutShort';
 import type { InsideSteps } from './insideSteps';
 
 export interface Happens {
@@ -22,6 +23,8 @@ export interface Happens {
   inside?: InsideSteps;
   /** Steps whose effect the flow cannot show (playbooks, scripts, shell, command, raw), by title. */
   unknowable: string[];
+  /** AFS-611: where Ansible can end a real run with work left undone, a sentence a line. Absent: nowhere. */
+  cutShort?: string[];
   /** The impact's codes in a check run and a real one, in the order the lines say them. */
   codes: { check: ImpactCode[]; real: ImpactCode[] };
   /** What a check run and a real one may change, a sentence a line, in the designer's words. */
@@ -30,6 +33,7 @@ export interface Happens {
 
 export function happensOf(doc: FlowDocument, inside?: InsideSteps): Happens {
   const impact = impactOf(doc);
+  const cutShort = cutShortLines(doc);
   // AFS-575: a step that is known to change devices in a check is not also one it cannot be known of.
   const inCheck = {
     ...impact,
@@ -40,10 +44,11 @@ export function happensOf(doc: FlowDocument, inside?: InsideSteps): Happens {
     realInCheck: impact.runsInCheck.map((s) => s.title),
     ...(inside ? { inside } : {}),
     unknowable: impact.unknown.map((s) => s.title),
+    ...(cutShort.length ? { cutShort } : {}),
     codes: { check: impactCodes(impact, 'check'), real: impactCodes(impact, 'real') },
     lines: {
       check: [...impactLines(inCheck, 'check'), ...insideLines(inside)],
-      real: impactLines(impact, 'real'),
+      real: [...impactLines(impact, 'real'), ...cutShort],
     },
   };
 }
