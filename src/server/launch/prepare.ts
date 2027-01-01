@@ -951,7 +951,9 @@ export async function prepareLaunch(
       };
     form.devices = { run: held.devices, dropped: held.dropped };
     const other = asked?.names.filter((n) => !held.devices.includes(n)) ?? [];
-    if (held.dropped.length && (!asked || other.length || request.unattended)) {
+    // AFS-593: whose hosts were chosen by name has confirmed them; the caller holds the run to those.
+    const chosen = request.heldToHosts;
+    if (held.dropped.length && !chosen && (!asked || other.length || request.unattended)) {
       const not = held.dropped.map((d) => `${d.name} (${d.why})`).join(', ');
       return {
         ok: false,
@@ -965,7 +967,7 @@ export async function prepareLaunch(
         error: 'confirm_devices',
       };
     }
-    if (other.length) return refuseDevices(notAmong(other, held.devices));
+    if (other.length && !chosen) return refuseDevices(notAmong(other, held.devices));
     const runs = asked ? held.devices.filter((d) => asked.names.includes(d)) : held.devices;
     if (asked) form.devices = { run: runs, dropped: held.dropped };
     wrapped = {

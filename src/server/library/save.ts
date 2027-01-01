@@ -407,6 +407,8 @@ export async function saveToLibrary(
     deps,
     place.project,
     {
+      // AFS-593: the branch it was planned on: another one may be set while this waits its turn.
+      branch: place.project.gitRef,
       ...(planned.baseCommit ? { base: planned.baseCommit } : {}),
       message: `${subject}\n\n${body}`,
       changes: [{ op: 'write', path: planned.file, text: planned.text }, ...planned.changes],

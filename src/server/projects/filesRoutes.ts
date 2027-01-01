@@ -17,7 +17,7 @@ import {
   saveFiles,
 } from './files';
 import { type Git, GitError } from './git';
-import { getProject } from './store';
+import { getProject, ProjectError } from './store';
 import type { ProjectSync } from './sync';
 
 export interface FilesRouteDeps {
@@ -194,7 +194,11 @@ export function registerFiles(app: FastifyInstance, deps: FilesRouteDeps): void 
         changes: String(request.body.changes.length),
       };
       try {
-        const saved = await saveFiles(deps, project, request.body, me, { archiveMaxBytes });
+        // AFS-593: the branch as it was asked: another one may be set while this waits its turn.
+        const branch = request.body.branch?.trim() || project.gitRef;
+        const saved = await saveFiles(deps, project, { ...request.body, branch }, me, {
+          archiveMaxBytes,
+        });
         let gone: GoneFlows = { repointed: [], off: [] };
         if (!saved.unchanged) {
           gone = await turnOffGoneFlows(db, deps.git, project, saved, me, {
@@ -245,7 +249,9 @@ export function registerFiles(app: FastifyInstance, deps: FilesRouteDeps): void 
         // AFS-232: the branch moved on: the project's commit and "looked at" are read again now, so
         // its header shows the branch as the conflict does, not as it was before the save.
         if (e instanceof FilesRefused && e.head)
-          await deps.sync.refresh(project.id).catch(() => undefined);
+          await deps.sync.sync(project.id).catch(() => undefined);
+        if (e instanceof ProjectError && e.code === 'not_found')
+          return reply.code(404).send(NO_PROJECT);
         if (e instanceof FilesRefused)
           return reply.code(STATUS[e.code]).send({
             error: e.code,

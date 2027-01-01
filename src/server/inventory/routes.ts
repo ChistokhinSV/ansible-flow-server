@@ -14,7 +14,7 @@ import { signedIn } from '../auth/guards';
 import type { Schema } from '../db/schema';
 import { branchHead, type FileChange, FilesRefused, saveFiles } from '../projects/files';
 import { type Git, GitError } from '../projects/git';
-import { getProject } from '../projects/store';
+import { getProject, ProjectError } from '../projects/store';
 import type { ProjectSync } from '../projects/sync';
 import { usedInventories } from './found';
 import { goneNames, takesNames } from './goneNames';
@@ -227,6 +227,8 @@ export function registerInventory(app: FastifyInstance, deps: InventoryRouteDeps
           deps,
           project,
           {
+            // AFS-593: the branch that was read: another one may be set while this waits its turn.
+            branch: project.gitRef,
             base,
             message: body.message?.trim() || inventoryMessage(planned.plan.lines),
             changes,
@@ -279,7 +281,9 @@ export function registerInventory(app: FastifyInstance, deps: InventoryRouteDeps
             ...(e.choose ? { choose: e.choose } : {}),
           });
         if (e instanceof FilesRefused && e.head)
-          await deps.sync.refresh(project.id).catch(() => undefined);
+          await deps.sync.sync(project.id).catch(() => undefined);
+        if (e instanceof ProjectError && e.code === 'not_found')
+          return reply.code(404).send({ error: 'not_found', message: 'No such project' });
         if (e instanceof FilesRefused)
           return reply.code(STATUS[e.code]).send({
             error: e.code,

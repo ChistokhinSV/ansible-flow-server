@@ -19,7 +19,7 @@ import { migrate } from '../../src/server/db/migrations';
 import { LaunchConfigs } from '../../src/server/launch/configs';
 import { createLogger } from '../../src/server/log';
 import { Notifier } from '../../src/server/notify/notifier';
-import { Git } from '../../src/server/projects/git';
+import { Git, NotKnown } from '../../src/server/projects/git';
 import type { CommitsLost, LostWaits } from '../../src/server/projects/lostTypes';
 import { createProject, createWorkspace, deleteProject } from '../../src/server/projects/store';
 import { ProjectSync } from '../../src/server/projects/sync';
@@ -255,6 +255,24 @@ for (const [name, config] of databases) {
       ).id;
     });
     afterAll(() => source?.remove());
+
+    it('AFS-593: is told after a look the database did not answer, of a side branch too', async () => {
+      inSource('checkout', '--quiet', '-b', 'side');
+      const side = vars('192.0.2.9', 'On the side');
+      inSource('checkout', '--quiet', 'main');
+      await sync.sync(project);
+      await saved(side, 'rita', 'side');
+      inSource('branch', '--force', 'side', first);
+      const silent = vi.spyOn(git, 'mayChange').mockImplementation(async () => {
+        if ((await git.refs(project)).get('side') === first) throw new NotKnown('No answer');
+      });
+      await sync.sync(project);
+      silent.mockRestore();
+      expect((await git.refs(project)).get('side')).toBe(first);
+      expect(await lost()).toEqual([]);
+      await sync.sync(project);
+      expect(await lost()).toMatchObject([{ branch: 'side', from: side, to: first, count: 1 }]);
+    });
 
     it('is told where people look, kept, and brought back by a branch', async () => {
       await saved(fix);

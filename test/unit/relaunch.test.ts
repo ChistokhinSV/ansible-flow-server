@@ -723,6 +723,32 @@ describe('run again', () => {
     expect(patternHosts(['h4', 'edge'], names)).toEqual(['h1', 'h2', 'h4']);
     await commit(wrap, ['fw-a', 'fw-b'], ['fw-c', 'sw-core-01']);
 
+    // AFS-593: one device that left the inventory does not stop the others, chosen by name.
+    await commit(wrap, all, ['sw-core-01']);
+    const three = await start(plain, { inputs: { devices: all } });
+    expect(await end(three, all, all)).toEqual(all);
+    await commit(wrap, ['fw-a', 'fw-b'], ['sw-core-01']);
+    const unsure = await ask(`runs/${three}/relaunch/check`, newest);
+    expect(unsure.status).toBe(422);
+    expect(unsure.json.message).toMatch(/not on fw-c .*Choose the hosts to run again$/);
+    expect(await again(three, { ...newest, hosts: ['fw-a'] }, ['fw-a'])).toMatchObject({
+      plan: ['fw-a'],
+      limit: ['fw-a'],
+    });
+    const retired = await ask(`runs/${three}/relaunch/check`, { ...newest, hosts: ['fw-c'] });
+    expect([retired.status, retired.json.message]).toEqual([
+      422,
+      expect.stringMatching(/^fw-c is not among the devices.*Choose the hosts to run again$/),
+    ]);
+    // A run that reached no other host has none to choose.
+    await commit(wrap, all, ['sw-core-01']);
+    const only = await start(plain);
+    await end(only, ['fw-c'], ['fw-c']);
+    await commit(wrap, ['fw-a', 'fw-b'], ['sw-core-01']);
+    const none = await ask(`runs/${only}/relaunch/check`, { ...newest, hosts: 'failed' });
+    expect(none.json.message).toMatch(/Start the operation in place of running this again$/);
+    await commit(wrap, ['fw-a', 'fw-b'], ['fw-c', 'sw-core-01']);
+
     // So does the operation's limit.
     const limited = await start(await op('fw-a'), { devices: ['fw-a'] });
     expect(await end(limited, ['fw-a'])).toEqual(['fw-a']);

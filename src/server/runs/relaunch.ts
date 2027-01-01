@@ -912,7 +912,10 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       return {
         status: refusedStatus(prepared),
         error: refusedError(prepared),
-        message: prepared.problems[0]?.message ?? 'The run cannot run again',
+        message: `${prepared.problems[0]?.message ?? 'The run cannot run again'}${
+          // AFS-593: nobody can confirm them here, and the hosts can be chosen.
+          refusedError(prepared) === 'confirm_devices' ? '. Choose the hosts to run again' : ''
+        }`,
       };
     const launch = prepared.launch;
     let atMost = was?.atMost;
@@ -1090,10 +1093,15 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       ...(launch.needsController ? CONTROLLERS : []),
     ];
     const gone = launch.devices && names?.filter((n) => !may.includes(n));
+    // AFS-593: a run that had no other host has none to choose.
+    const reached = gone?.length
+      ? (devicesOnly((await queue.view(id)) as ViewOfHosts | undefined, old.controllerSteps)
+          ?.summary?.hosts ?? [])
+      : [];
     if (gone?.length)
       return refuse(
         422,
-        `${gone.slice(0, 5).join(', ').slice(0, 300)}${gone.length > 5 ? ` and ${gone.length - 5} more` : ''} ${gone.length === 1 ? 'is' : 'are'} not among the devices this would run on now (${launch.devices?.slice(0, 5).join(', ').slice(0, 300)}${(launch.devices?.length ?? 0) > 5 ? ', …' : ''}). Choose the hosts to run again`,
+        `${gone.slice(0, 5).join(', ').slice(0, 300)}${gone.length > 5 ? ` and ${gone.length - 5} more` : ''} ${gone.length === 1 ? 'is' : 'are'} not among the devices this would run on now (${launch.devices?.slice(0, 5).join(', ').slice(0, 300)}${(launch.devices?.length ?? 0) > 5 ? ', …' : ''}). ${reached.some((h) => may.includes(h)) ? 'Choose the hosts to run again' : 'Start the operation in place of running this again'}`,
         'hosts',
       );
 
