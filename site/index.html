@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en" data-product="server">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ansible Flow Server | Self-hosted Ansible runs and approvals</title>
+    <meta
+      name="description"
+      content="Run Ansible flows on your own server. Let AI review run results while your team controls who can launch and approve changes."
+    />
+    <link rel="canonical" href="https://chistokhinsv.github.io/ansible-flow-server/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://chistokhinsv.github.io/ansible-flow-server/" />
+    <meta property="og:title" content="Ansible Flow Server | Self-hosted Ansible runs and approvals" />
+    <meta property="og:description" content="Run Ansible flows on your own server. Let AI review run results while your team controls who can launch and approve changes." />
+    <meta property="og:image" content="https://chistokhinsv.github.io/ansible-flow-server/img/share.jpg" />
+    <meta property="og:image:width" content="1280" />
+    <meta property="og:image:height" content="640" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" type="image/svg+xml" href="img/icon.svg" />
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="flow.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to the content</a>
+    <div id="flow" data-hosts="fw-01 fw-02 fw-03">
+      <header class="hero">
+        <div class="wrap">
+          <div class="bar">
+            <a class="brand" href="#flow"><img src="img/icon.svg" alt="" width="36" height="36" />Ansible Flow Server</a>
+            <nav aria-label="Main">
+              <a href="#compare">Compare</a>
+              <a href="https://github.com/ChistokhinSV/ansible-flow-server/blob/main/docs/guide/api-and-mcp.md#agents-mcp">AI setup</a>
+              <a href="https://github.com/ChistokhinSV/ansible-flow-server/blob/main/docs/guide/README.md">Guide</a>
+              <a href="https://chistokhinsv.github.io/ansible-flow-designer/">Flow Designer</a>
+              <a href="https://github.com/ChistokhinSV/ansible-flow-server">GitHub</a>
+            </nav>
+          </div>
+          <div class="hero-in">
+            <div>
+              <h1>Run Ansible with team approvals</h1>
+              <p class="lead">
+                Ask your AI assistant which hosts an upgrade will affect. Your team can review the plan
+                and approve or reject the change in a browser.
+              </p>
+              <a class="start" href="#h-gate"><i></i>Try the approval demo</a>
+              <p class="after-start">
+                Self-hosted and open source (MIT).<br />
+                <a href="#install">Install on your own server</a>
+              </p>
+            </div>
+            <div class="hero-shot">
+              <img
+                src="img/waiting.webp"
+                width="1800"
+                height="1390"
+                alt="A firewall upgrade waiting for a decision: current and target firmware versions for three firewalls, the approver and the paths for approval, rejection and timeout."
+              />
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main id="main" class="wrap">
+        <section class="step" aria-labelledby="h-gate">
+          <h2 class="pill gate port" id="h-gate" data-on-wire data-gate data-fail-from
+            data-waiting="Demo · Awaiting approval"
+            data-approved="Demo · Upgrade approved"
+            data-rejected="Demo · Upgrade rejected">Demo · Awaiting approval</h2>
+          <div class="lanes">
+            <div class="say">
+              <p>
+                Dana started a firmware upgrade. The backups are complete.
+                Ines checks the versions on all three firewalls before she approves the next step.
+              </p>
+              <p>
+                By default, <strong>the person who starts a run can’t approve it</strong>.
+                The audit log records who made the decision.
+              </p>
+            </div>
+            <div>
+              <div
+                class="decide"
+                data-waiting="Is the maintenance window open?"
+                data-approved="The three firewalls move on to Upgrade."
+                data-rejected="The run ends at Not approved. All three firewalls keep their current firmware."
+              >
+                <h3>Upgrade three firewalls to 7.4.3?</h3>
+                <dl>
+                  <dt>fw-01</dt>
+                  <dd>7.2.8 → 7.4.3</dd>
+                  <dt>fw-02</dt>
+                  <dd>7.2.8 → 7.4.3</dd>
+                  <dt>fw-03</dt>
+                  <dd>7.2.6 → 7.4.3</dd>
+                </dl>
+                <div class="acts">
+                  <button type="button" class="btn yes" data-decide="approved">Approve</button>
+                  <button type="button" class="btn" data-decide="rejected">Reject</button>
+                  <button type="button" class="btn" data-decide="waiting" hidden>Reset demo</button>
+                </div>
+                <p class="said" aria-live="polite"></p>
+                <p class="note">Local demo only. No devices are connected.</p>
+              </div>
+              <p class="lane-fail"><span class="pill small end-fail" data-fail-to>Not approved</span></p>
+            </div>
+          </div>
+        </section>
+
+        <section class="step shift" aria-labelledby="h-debug">
+          <h2 class="pill" id="h-debug" data-on-wire>Investigate a failure with AI</h2>
+          <div class="in beside">
+            <div class="say">
+              <p>
+                Give your AI assistant <strong>read-only access</strong> to run results and ask it to check a failure.
+              </p>
+              <blockquote class="prompt">“Why did the upgrade fail on fw-03?”</blockquote>
+              <p>
+                The image needs 412 MB. The firewall has just 41 MB free.
+                You can verify that in the browser, free up space and retry the step on fw-03 alone.
+              </p>
+            </div>
+            <figure class="shot">
+              <picture>
+                <source srcset="img/debug-dark.webp" media="(prefers-color-scheme: dark)" />
+                <img src="img/debug-light.webp" width="1600" height="1352" loading="lazy" alt="A debug run paused after Upgrade: fw-03 failed for lack of space, with its variables at the left and the flow at the right." />
+              </picture>
+            </figure>
+          </div>
+        </section>
+
+        <section class="step" aria-labelledby="h-form">
+          <h2 class="pill" id="h-form" data-on-wire>A form for the service desk</h2>
+          <div class="in beside form-row">
+            <div class="say">
+              <p>
+                Give a colleague permission to run one operation. To put the standard NTP and
+                AAA settings back on a switch, they pick the switch and site from a form.
+              </p>
+              <p>
+                You choose which devices they can select. They can run the job without editing the flow
+                or handling credentials.
+              </p>
+              <details>
+                <summary>See the team’s permissions</summary>
+                <figure class="shot below">
+                  <picture>
+                    <source srcset="img/access-dark.webp" media="(prefers-color-scheme: dark)" />
+                    <img src="img/access-light.webp" width="1500" height="498" loading="lazy" alt="The network operations group can run jobs, Ines can approve changes and Mia can run a single operation." />
+                  </picture>
+                </figure>
+              </details>
+            </div>
+            <figure class="shot phone">
+              <picture>
+                <source srcset="img/operation-dark.webp" media="(prefers-color-scheme: dark)" />
+                <img src="img/operation-light.webp" width="640" height="1097" loading="lazy" alt="The form of Restore the switch baseline on a phone: pick a switch and a site, then read what will happen." />
+              </picture>
+            </figure>
+          </div>
+        </section>
+
+        <section class="step shift" aria-labelledby="h-draw">
+          <h2 class="pill" id="h-draw" data-on-wire>Edit in the browser or in VS Code</h2>
+          <div class="sibling teal">
+            <div>
+              <p>
+                Edit the same diagram in your browser or in Ansible Flow Designer for VS Code.
+                Your team can track changes in Git and schedule runs on the server.
+              </p>
+              <p><a href="https://chistokhinsv.github.io/ansible-flow-designer/">See Ansible Flow Designer</a></p>
+            </div>
+            <img src="img/designer.webp" width="1000" height="648" loading="lazy" alt="The firewall upgrade flow in Ansible Flow Designer." />
+          </div>
+        </section>
+
+        <section class="step" id="compare" aria-labelledby="h-cmp">
+          <h2 class="pill" id="h-cmp" data-on-wire>How it differs from AWX, Semaphore and Rundeck</h2>
+          <div class="in">
+            <p>
+              AWX and Semaphore choose what runs next for the whole job. Here each host takes its own path,
+              so two firewalls can finish while the third rolls back.
+            </p>
+            <table class="cmp">
+              <thead>
+                <tr>
+                  <td></td>
+                  <th scope="col" class="own">Ansible Flow Server</th>
+                  <th scope="col">AWX</th>
+                  <th scope="col">Semaphore UI</th>
+                  <th scope="col">Rundeck</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">After a failure</th>
+                  <td class="own" data-t="Flow Server">Each host takes its own path</td>
+                  <td data-t="AWX">The next job template is chosen: on success, on failure or always</td>
+                  <td data-t="Semaphore">The next task is chosen: on success, on failure or always</td>
+                  <td data-t="Rundeck">A step’s error handler runs</td>
+                </tr>
+                <tr>
+                  <th scope="row">Approvals</th>
+                  <td class="own" data-t="Flow Server">A step of the flow, with named approvers and a time limit</td>
+                  <td data-t="AWX">A node between job templates, with a time limit</td>
+                  <td data-t="Semaphore">In workflows, a Pro feature in its docs</td>
+                  <td data-t="Rundeck">None found in its job documentation</td>
+                </tr>
+                <tr>
+                  <th scope="row">Single sign-on</th>
+                  <td class="own" data-t="Flow Server">OIDC and LDAP included</td>
+                  <td data-t="AWX">LDAP and others included</td>
+                  <td data-t="Semaphore">OIDC and LDAP in paid plans</td>
+                  <td data-t="Rundeck">LDAP; single sign-on in the commercial product</td>
+                </tr>
+                <tr>
+                  <th scope="row">How you install it</th>
+                  <td class="own" data-t="Flow Server">Docker Compose, or a Linux service</td>
+                  <td data-t="AWX">An operator on Kubernetes is the preferred way</td>
+                  <td data-t="Semaphore">A package, a binary or a container</td>
+                  <td data-t="Rundeck">A Java package or a container</td>
+                </tr>
+                <tr>
+                  <th scope="row">Choose it when</th>
+                  <td class="own" data-t="Flow Server">Changes have several steps and a failure must not stop the rest</td>
+                  <td data-t="AWX">You already run it, or plan to move to Red Hat’s platform</td>
+                  <td data-t="Semaphore">You want one simple page for Ansible, Terraform and scripts</td>
+                  <td data-t="Rundeck">Most of your jobs are not Ansible</td>
+                </tr>
+              </tbody>
+            </table>
+            <p class="note">
+              Checked on 1 January 2027 on each project’s own pages:
+              <a href="https://github.com/ansible/awx">AWX</a> (its releases have been paused since July 2024),
+              <a href="https://semaphoreui.com/docs/user-guide/workflows">Semaphore workflows</a> and
+              <a href="https://semaphoreui.com/pricing/">plans</a>,
+              <a href="https://docs.rundeck.com/docs/manual/jobs/job-workflows.html">Rundeck</a>.
+            </p>
+          </div>
+        </section>
+
+        <section class="step shift" id="install" aria-labelledby="h-go">
+          <h2 class="pill" id="h-go" data-on-wire>Get started on your server</h2>
+          <div class="in">
+            <p>
+              Run these commands on a Linux machine with Docker Compose, or install Flow Server as a
+              <a href="https://github.com/ChistokhinSV/ansible-flow-server/blob/main/docs/guide/install.md#install-as-a-linux-service">Linux service</a>.
+            </p>
+            <div class="code copy">
+              <!-- biome-ignore lint/a11y/noNoninteractiveTabindex: it scrolls sideways, and not every browser lets the keyboard reach it otherwise -->
+              <pre tabindex="0">mkdir flow-server &amp;&amp; cd flow-server
+curl -fsSLO https://raw.githubusercontent.com/ChistokhinSV/ansible-flow-server/main/deploy/compose/compose.yaml
+curl -fsSL -o .env https://raw.githubusercontent.com/ChistokhinSV/ansible-flow-server/main/deploy/compose/.env.example</pre>
+              <button type="button" class="btn" data-copy>Copy</button>
+            </div>
+            <p>Edit <code>.env</code> and set <code>AFS_PUBLIC_URL</code> to the address your team will use. Then start the server.</p>
+            <div class="code copy">
+              <!-- biome-ignore lint/a11y/noNoninteractiveTabindex: it scrolls sideways, and not every browser lets the keyboard reach it otherwise -->
+              <pre tabindex="0">docker compose up -d
+docker compose logs server | grep -i "setup code"</pre>
+              <button type="button" class="btn" data-copy>Copy</button>
+            </div>
+            <p class="note">
+              Open the setup URL from the log to create the first administrator.
+              To try approvals, run the
+              <a href="https://github.com/ChistokhinSV/ansible-flow-server/blob/main/docs/guide/install.md#first-project">sample project</a> on localhost in <strong>Real</strong> mode with a second user.
+              <strong>Check</strong> mode skips approvals.
+            </p>
+          </div>
+        </section>
+
+        <section class="step end" aria-label="The end of the run">
+          <p class="pill small" data-on-wire>Demo status</p>
+          <p class="result" data-result="approved" hidden>You approved the upgrade for all three firewalls. <a href="#h-gate">Back to the demo</a></p>
+          <p class="result" data-result="rejected" hidden>You rejected the upgrade. <a href="#h-gate">Go back to the decision</a></p>
+          <p class="result" data-result="waiting">The demo is paused before the upgrade. <a href="#h-gate">Go to the approval</a></p>
+        </section>
+      </main>
+    </div>
+    <footer>
+      <div class="wrap">
+        <p>Ansible Flow Server is an independent project, not made or endorsed by Red Hat.</p>
+        <a href="https://github.com/ChistokhinSV/ansible-flow-server">Source</a>
+        <a href="https://github.com/ChistokhinSV/ansible-flow-server/blob/main/CHANGELOG.md">Changes</a>
+        <a href="https://github.com/ChistokhinSV/ansible-flow-server/issues">Report a problem</a>
+      </div>
+    </footer>
+  </body>
+</html>
