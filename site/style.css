@@ -1,0 +1,795 @@
+/* The same file serves both sites (ansible-flow-designer, ansible-flow-server): change both. The landing pages of Ansible Flow Designer and Ansible Flow Server.
+   The style comes from the product icon: a coloured field, pill-shaped steps, one wire.
+   The wire and the hosts on it are drawn by flow.js; without it the page reads the same. */
+
+@font-face {
+  font-family: "Geologica";
+  src: url("fonts/geologica-latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Plex";
+  src: url("fonts/plex-sans-latin.woff2") format("woff2");
+  font-weight: 100 700;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light dark;
+  --teal: #14b8a6;
+  --ink: #0b1220;
+  --orange: #e8622c;
+  --indigo: #5457e0;
+
+  --ground: #ffffff;
+  --ground-2: #edf3f4;
+  --text: #17222f;
+  --text-2: #4a5a6a;
+  --line: #cfdadd;
+  --link: #0b6f62;
+  --pill: #0b1220;
+  --pill-text: #ffffff;
+  --wire: #c3d0d4;
+  --done: #14b8a6;
+  --fail: #c2460f;
+  --fail-wire: #e8622c;
+  --own: #e2f5f2;
+
+  --hero: var(--teal);
+  --hero-text: #0b1220;
+  --hero-text-2: #06312d;
+  --hero-wire: #ffffff;
+
+  --rail: 96px;
+  --pin: 34px;
+  --display: "Geologica", "Segoe UI", system-ui, sans-serif;
+  --body: "Plex", "Segoe UI", system-ui, sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+}
+:root[data-product="server"] {
+  --hero: #0b1220;
+  --hero-text: #ffffff;
+  --hero-text-2: #b9c7d6;
+  --hero-wire: #14b8a6;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #101a26;
+    --ground-2: #172433;
+    --text: #e8eef3;
+    --text-2: #a9b9c8;
+    --line: #2b3c4e;
+    --link: #5fd9c8;
+    --pill: #e8f1f2;
+    --pill-text: #0b1220;
+    --wire: #34485c;
+    --fail: #ff9a6c;
+    --own: #143a3b;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 32px;
+  -webkit-text-size-adjust: 100%;
+}
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--text);
+  font: 400 1.0625rem / 1.6 var(--body);
+  overflow-x: clip;
+}
+h1,
+h2,
+h3,
+p,
+ul,
+ol,
+dl,
+dd,
+figure,
+pre {
+  margin: 0;
+}
+ul,
+ol {
+  padding: 0;
+  list-style: none;
+}
+img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+a {
+  color: var(--link);
+  text-underline-offset: 0.18em;
+  text-decoration-thickness: 1px;
+}
+a:hover {
+  text-decoration-thickness: 2px;
+}
+:focus-visible {
+  outline: 3px solid var(--indigo);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+code,
+pre {
+  font-family: var(--mono);
+  font-size: 0.875em;
+}
+.skip {
+  position: absolute;
+  left: 16px;
+  top: -60px;
+  z-index: 10;
+  padding: 10px 16px;
+  background: #fff;
+  color: #0b1220;
+}
+.skip:focus {
+  top: 12px;
+}
+
+.wrap {
+  width: min(1200px, 100%);
+  margin-inline: auto;
+  padding-inline: clamp(20px, 4.5vw, 56px);
+}
+#flow {
+  position: relative;
+  isolation: isolate;
+}
+
+/* The wire lies over the fields and under everything a visitor reads or presses. */
+.bar,
+.hero-in > *,
+.pill,
+.in,
+.say,
+.lanes,
+.sibling,
+.result {
+  position: relative;
+  z-index: 1;
+}
+
+/* ---- the field at the top ---- */
+.hero {
+  background: var(--hero);
+  color: var(--hero-text);
+  overflow: clip;
+}
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 28px;
+  padding-block: 22px;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-right: auto;
+  font: 600 1.0625rem / 1.2 var(--display);
+  letter-spacing: -0.01em;
+  color: inherit;
+  text-decoration: none;
+}
+.brand img {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+}
+:root[data-product="designer"] .brand img {
+  outline: 2px solid #fff;
+}
+.bar nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+}
+.bar nav a {
+  padding-block: 8px;
+  color: inherit;
+  text-decoration-color: transparent;
+}
+.bar nav a:hover {
+  text-decoration-color: currentColor;
+}
+.hero-in {
+  display: grid;
+  grid-template-columns: minmax(0, 11fr) minmax(0, 12fr);
+  gap: clamp(28px, 4vw, 64px);
+  padding-block: clamp(28px, 5vw, 72px) clamp(56px, 7vw, 104px);
+}
+h1 {
+  font: 700 clamp(2.3rem, 4.25vw, 3.75rem) / 1.05 var(--display);
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+.lead {
+  margin-top: 24px;
+  max-width: 34em;
+  font-size: clamp(1.0625rem, 1.4vw, 1.2rem);
+  line-height: 1.5;
+  color: var(--hero-text-2);
+}
+.start {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 64px;
+  margin-top: 34px;
+  padding: 10px 30px 10px 12px;
+  border-radius: 999px;
+  background: #fff;
+  color: #0b1220;
+  font: 650 1.1875rem / 1.2 var(--display);
+  letter-spacing: -0.01em;
+  text-decoration: none;
+}
+.start i {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: #0d9488;
+}
+.start i::before {
+  content: "";
+  margin-left: 4px;
+  border: solid transparent;
+  border-width: 9px 0 9px 15px;
+  border-left-color: #fff;
+}
+.start:hover i {
+  background: #0b1220;
+}
+.after-start {
+  margin: 20px 0 0 70px;
+  color: var(--hero-text-2);
+}
+.after-start a {
+  color: var(--hero-text);
+}
+.hero-shot {
+  /* Runs off the right edge: the picture is larger than the column on purpose. */
+  width: max(100%, 860px);
+  align-self: start;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #1f1f1f;
+}
+.hero-shot img {
+  width: 100%;
+}
+
+/* ---- the wire and the hosts on it ---- */
+.wire {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+.wire path {
+  fill: none;
+  stroke-width: 5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.w-pend {
+  stroke: var(--wire);
+}
+.w-done {
+  stroke: var(--done);
+}
+.w-hero {
+  stroke: var(--hero-wire);
+}
+.w-fail {
+  stroke: var(--fail-wire);
+  stroke-dasharray: 2 11;
+}
+.host {
+  position: absolute;
+  left: 0;
+  top: 0;
+  /* Over the wire, under the steps: a host goes behind a heading, never across it. */
+  z-index: 0;
+  padding: 3px 8px;
+  border: 2px solid var(--done);
+  border-radius: 999px;
+  background: var(--ground);
+  color: var(--text);
+  font: 500 0.75rem / 1.25 var(--body);
+  white-space: nowrap;
+  pointer-events: none;
+}
+/* Where their way ends, the hosts stand beside that step. */
+.host.parked {
+  transition: transform 0.45s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.host.failed {
+  border-color: var(--fail-wire);
+  color: var(--fail);
+}
+.host.waiting {
+  border-color: var(--indigo);
+}
+
+/* ---- a step: a pill on the wire, and what it holds ---- */
+main {
+  padding-top: clamp(56px, 7vw, 96px);
+}
+.step {
+  padding-bottom: clamp(68px, 8vw, 112px);
+}
+.pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 16px;
+  max-width: 100%;
+  min-height: 64px;
+  padding: 10px 32px 10px 12px;
+  border-radius: 32px;
+  background: var(--pill);
+  color: var(--pill-text);
+  font: 620 clamp(1.3rem, 2.5vw, 1.95rem) / 1.14 var(--display);
+  letter-spacing: -0.022em;
+  text-wrap: balance;
+}
+.pill::before {
+  content: "";
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 3px solid color-mix(in srgb, var(--pill-text) 38%, transparent);
+}
+.pill.ran::before {
+  border: 0;
+  background: var(--teal)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44'%3E%3Cpath d='M13 23l6 6 12-13' fill='none' stroke='%230b1220' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+.pill.gate {
+  background: var(--indigo);
+  color: #fff;
+}
+.pill.gate::before {
+  border-color: rgb(255 255 255 / 0.55);
+}
+.pill.end-fail {
+  background: var(--ground);
+  color: var(--fail);
+  box-shadow: inset 0 0 0 3px var(--fail-wire);
+}
+.pill.end-fail::before {
+  display: none;
+}
+.pill.end-fail {
+  padding-left: 28px;
+}
+.pill.small {
+  min-height: 52px;
+  font-size: clamp(1.1rem, 1.7vw, 1.35rem);
+}
+/* The fail port, as on the canvas. */
+.port::after {
+  content: "";
+  position: absolute;
+  right: -8px;
+  top: calc(50% - 8px);
+  width: 16px;
+  height: 16px;
+  background: var(--fail-wire);
+}
+.in {
+  margin: 28px 0 0 var(--rail);
+}
+.in > p,
+.say > p {
+  max-width: 38em;
+}
+.in p + p,
+.say p + p {
+  margin-top: 14px;
+}
+.in strong,
+.say strong {
+  font-weight: 600;
+}
+.prompt {
+  margin: 18px 0;
+  padding-left: 16px;
+  border-left: 4px solid var(--teal);
+  font: 500 1.125rem / 1.45 var(--display);
+}
+details {
+  margin-top: 16px;
+}
+summary {
+  padding-block: 8px;
+  color: var(--link);
+  font-weight: 600;
+  cursor: pointer;
+}
+summary:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+details .code + p {
+  margin-top: 18px;
+}
+.beside {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+  gap: clamp(24px, 3.6vw, 56px);
+  align-items: start;
+}
+.shot {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--ground-2);
+}
+.shot img {
+  width: 100%;
+}
+.shot.below {
+  margin-top: 32px;
+}
+figcaption {
+  padding: 10px 16px 12px;
+  border-top: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: 0.9375rem;
+  line-height: 1.45;
+}
+
+/* Two lanes: who goes on, and who takes the fail path. */
+.lanes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: clamp(28px, 4vw, 64px);
+  margin: 28px 0 0 var(--rail);
+}
+.lane-fail {
+  padding-top: 26px;
+}
+.lane-fail .shot,
+.lane-fail p {
+  margin-top: 20px;
+}
+.code {
+  margin-top: 22px;
+  border-radius: 12px;
+  background: #0b1220;
+  color: #d7e2ea;
+  overflow-x: auto;
+}
+.code pre {
+  padding: 18px 20px;
+  line-height: 1.6;
+}
+.code b {
+  color: #5fd9c8;
+  font-weight: 400;
+}
+.code em {
+  color: #ffa57c;
+  font-style: normal;
+}
+.note {
+  margin-top: 10px;
+  color: var(--text-2);
+  font-size: 0.9375rem;
+}
+
+/* ---- comparison ---- */
+.cmp {
+  width: 100%;
+  margin-top: 32px;
+  border-collapse: collapse;
+  font-size: 0.9875rem;
+  line-height: 1.45;
+}
+.cmp th,
+.cmp td {
+  padding: 14px 16px;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+.cmp thead td,
+.cmp thead th {
+  border-top: 0;
+  font: 600 1rem / 1.3 var(--display);
+}
+.cmp tbody th {
+  width: 17%;
+  padding-left: 0;
+  font-weight: 600;
+}
+.cmp .own {
+  background: var(--own);
+}
+.cmp thead .own {
+  border-radius: 14px 14px 0 0;
+}
+.cmp tbody tr:last-child .own {
+  border-radius: 0 0 14px 14px;
+}
+
+/* ---- the sibling product ---- */
+.sibling {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  gap: clamp(24px, 4vw, 56px);
+  align-items: center;
+  margin: 28px 0 0 var(--rail);
+  padding: clamp(24px, 3.5vw, 44px);
+  border-radius: 28px;
+  background: #0b1220;
+  color: #d7e2ea;
+}
+.sibling.teal {
+  background: var(--teal);
+  color: #06312d;
+}
+.sibling a {
+  color: #fff;
+  font-weight: 600;
+}
+.sibling.teal a {
+  color: #0b1220;
+}
+.sibling p + p {
+  margin-top: 16px;
+}
+.sibling img {
+  border-radius: 12px;
+}
+
+/* ---- start, and the end of the run ---- */
+.in .start {
+  background: var(--teal);
+  color: #0b1220;
+}
+.in .start i {
+  background: #0b1220;
+}
+.in .start:hover i {
+  background: #0b6f62;
+}
+.copy {
+  overflow: visible;
+}
+
+.in .code + p:not(.note) {
+  margin-top: 22px;
+}
+.copy pre {
+  font-size: 0.8125rem;
+  overflow-x: auto;
+}
+.copy .btn {
+  margin: 0 0 16px 20px;
+}
+.btn {
+  min-height: 44px;
+  padding: 8px 20px;
+  border: 2px solid currentColor;
+  border-radius: 999px;
+  background: none;
+  color: inherit;
+  font: 600 1rem / 1.2 var(--display);
+  cursor: pointer;
+}
+.btn.yes {
+  border-color: var(--teal);
+  background: var(--teal);
+  color: #0b1220;
+}
+.copy .btn {
+  min-height: 36px;
+  padding: 5px 14px;
+  border-width: 1px;
+  background: #0b1220;
+  color: #fff;
+  font-size: 0.875rem;
+}
+.end .result {
+  margin: 16px 0 0 var(--rail);
+  color: var(--text-2);
+}
+footer {
+  border-top: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: 0.9375rem;
+}
+footer .wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  padding-block: 28px 36px;
+}
+footer p {
+  margin-right: auto;
+}
+
+/* ---- the approval the visitor decides (server) ---- */
+.decide {
+  padding: clamp(20px, 2.6vw, 32px);
+  border: 3px solid var(--indigo);
+  border-radius: 24px;
+  background: var(--ground);
+}
+.decide h3 {
+  font: 620 1.375rem / 1.25 var(--display);
+  letter-spacing: -0.015em;
+}
+.decide dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 20px;
+  margin-top: 14px;
+}
+.decide dt {
+  color: var(--text-2);
+}
+.decide .acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 20px;
+}
+.decide .said {
+  min-height: 3.2em;
+  margin-top: 16px;
+}
+
+/* ---- narrower ---- */
+@media (max-width: 1040px) {
+  .hero-in,
+  .beside,
+  .sibling {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hero-shot {
+    width: 100%;
+  }
+}
+@media (max-width: 860px) {
+  :root {
+    --rail: 40px;
+    --pin: 22px;
+  }
+  .wire path {
+    stroke-width: 4;
+  }
+  .pill {
+    gap: 12px;
+    min-height: 52px;
+    padding: 8px 22px 8px 6px;
+    border-radius: 26px;
+  }
+  .pill::before {
+    width: 32px;
+    height: 32px;
+    background-size: 100%;
+  }
+  .start {
+    padding-left: 6px;
+    min-height: 56px;
+  }
+  .start i {
+    width: 32px;
+    height: 32px;
+  }
+  .start i::before {
+    border-width: 7px 0 7px 11px;
+    margin-left: 3px;
+  }
+  .host {
+    width: 14px;
+    height: 14px;
+    padding: 0;
+    overflow: hidden;
+    background: var(--done);
+    border-color: var(--ground);
+  }
+  .host,
+  .host.failed {
+    color: transparent;
+  }
+  .host.failed {
+    background: var(--fail-wire);
+    border-color: var(--ground);
+  }
+  .host.waiting {
+    background: var(--indigo);
+    border-color: var(--ground);
+  }
+  .lanes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lane-fail {
+    order: -1;
+    padding-top: 8px;
+  }
+  /* Each row of the comparison becomes its own small list. */
+  .cmp thead {
+    display: none;
+  }
+  .cmp,
+  .cmp tbody,
+  .cmp tr,
+  .cmp th,
+  .cmp td {
+    display: block;
+    width: auto;
+  }
+  .cmp tbody th {
+    width: auto;
+    padding: 22px 0 8px;
+    font: 600 1.125rem / 1.35 var(--display);
+  }
+  .cmp td {
+    display: grid;
+    grid-template-columns: 8.2em minmax(0, 1fr);
+    gap: 12px;
+    padding: 9px 12px;
+  }
+  .cmp td::before {
+    content: attr(data-t);
+    color: var(--text-2);
+  }
+  .cmp tbody .own {
+    border-radius: 10px;
+  }
+}
+@media (max-width: 359px) {
+  /* The longest words of the comparison need the room. */
+  .cmp td {
+    grid-template-columns: 5.6em minmax(0, 1fr);
+  }
+}
+@media (min-width: 1041px) {
+  /* The steps sit left and right of each other, as in the icon, and the wire bends between them. */
+  .step.shift {
+    margin-left: 72px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+@media print {
+  .wire,
+  .host {
+    display: none;
+  }
+}
+/* A phone's picture beside its words: kept the size of a phone. */
+.shot.phone {
+  width: min(100%, 320px);
+}
+@media (min-width: 1041px) {
+  .form-row {
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  }
+}

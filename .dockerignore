@@ -9,6 +9,7 @@ design
 docs
 # AFS-155: the pages carry the user guide; the image is built from it.
 !docs/guide
+site
 test
 *.log
 .env
