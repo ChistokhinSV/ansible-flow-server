@@ -4,7 +4,7 @@ All notable changes to Ansible Flow Server.
 
 ## Unreleased
 
-Carries Ansible Flow Designer 2.0.0-rc.15.
+Carries Ansible Flow Designer 2.0.0-rc.16.
 
 **Coming from 1.3, start with [Upgrading from 1.3](docs/guide/upgrading.md):** what to do before, during and after, what stops working, and what looks different.
 
