@@ -166,12 +166,19 @@ function hostWords(lines: string[]): string {
         // biome-ignore lint/suspicious/noControlCharactersInRegex: they are what is taken out
         .replace(/\u001b\[[0-9;]*[A-Za-z]|[\u0000-\u001f\u007f]/g, '')
         .trim()
-        .replace(/^(error|fatal): /i, ''),
+        .replace(/^(error|fatal):\s*/i, ''),
     )
     .filter((l) => /[\p{L}\p{N}]/u.test(l))
     .join(' ');
   return text.length > HOST_WORDS ? `${text.slice(0, HOST_WORDS)}…` : text;
 }
+
+/** AFS-597: a push that came second: git says so in several ways, by where it is noticed. */
+const MOVED_ON = 'The branch has moved at the Git host meanwhile, so nothing was pushed: try again';
+/** The host's own git, when another push landed between the lease's check and the write. */
+const LANDED_FIRST = /cannot lock ref .*(is at [0-9a-f]+ but expected|incorrect old value)/;
+/** A proxy, or the host, that takes no request of this size. */
+const TOO_LARGE = /(RPC failed; HTTP|returned error:) 413\b/;
 
 /** Why a push was refused; undefined when these are not the words of one that was. */
 function pushReason(lines: string[]): string | undefined {
@@ -179,10 +186,11 @@ function pushReason(lines: string[]): string | undefined {
     .map((l) => /^! \[(remote )?rejected\] .*\((.+)\)$/.exec(l))
     .find((m) => m !== null);
   const words = hostWords(lines);
+  if (refused?.[1] && lines.some((l) => LANDED_FIRST.test(l))) return MOVED_ON;
   if (refused?.[1]) return `The Git host refused the change: ${words || refused[2]}`;
   if (refused)
     return /stale info|fetch first|non-fast-forward/.test(refused[2] ?? '')
-      ? 'The branch has moved at the Git host meanwhile, so nothing was pushed: try again'
+      ? MOVED_ON
       : `The change was not pushed: ${refused[2]}`;
   // Over HTTPS a host can refuse the whole push, or the repository, before any branch is named.
   if (words && /^fatal: unable to access .*error: 403$/.test(lines.at(-1) ?? ''))
@@ -201,6 +209,11 @@ export function gitReason(said: string): string {
     .filter(Boolean);
   const push = pushReason(lines);
   if (push) return push;
+  // Git's last line of a request cut off is only that "the remote end hung up unexpectedly".
+  if (lines.some((l) => TOO_LARGE.test(l)))
+    return 'The Git host, or a proxy in front of it, refused the change because it is too large (HTTP 413). Save fewer or smaller files at once, or have the limit for a request raised there';
+  const failed = lines.find((l) => /^error: RPC failed; /.test(l));
+  if (failed) return `The Git host did not take the request: ${failed.slice('error: '.length)}`;
   const own = lines.filter((l) => !GIT_TRAILER.test(l));
   if (own.length === lines.length) return lines.at(-1) ?? 'Git failed';
   const why = own.at(-1)?.replace(/^(fatal|ssh): /, '');
@@ -1161,7 +1174,7 @@ export class Git {
       [
         'for-each-ref',
         '--sort=-committerdate',
-        '--format=%(refname:short)%00%(objectname)%00%(authorname)%00%(committerdate:iso-strict)%00%(subject)',
+        '--format=%(refname:lstrip=2)%00%(objectname)%00%(authorname)%00%(committerdate:iso-strict)%00%(subject)',
         'refs/heads',
       ],
       { cwd, timeoutMs: READ_TIMEOUT_MS },
@@ -1297,7 +1310,7 @@ export class Git {
   /** Every branch of the mirror with the commit it is at. */
   async refs(projectId: string): Promise<Map<string, string>> {
     const out = await this.run(
-      ['for-each-ref', '--format=%(objectname) %(refname:short)', 'refs/heads'],
+      ['for-each-ref', '--format=%(objectname) %(refname:lstrip=2)', 'refs/heads'],
       { cwd: this.mirror(projectId), timeoutMs: READ_TIMEOUT_MS },
     );
     const refs = new Map<string, string>();
@@ -1742,7 +1755,7 @@ export class Git {
   async branchesWith(projectId: string, commit: string): Promise<string[]> {
     if (!COMMIT.test(commit)) return [];
     const out = await this.run(
-      ['for-each-ref', '--contains', commit, '--format=%(refname:short)', 'refs/heads'],
+      ['for-each-ref', '--contains', commit, '--format=%(refname:lstrip=2)', 'refs/heads'],
       { cwd: this.mirror(projectId), timeoutMs: READ_TIMEOUT_MS },
     );
     return out
@@ -2199,20 +2212,35 @@ export class Git {
     if (upstream) {
       const urlProblem = gitUrlProblem(upstream.url, this.options.allowLocal);
       if (urlProblem) throw new GitError(urlProblem);
-      await this.withSource(upstream.url, upstream.auth, (env, at) =>
-        this.run(
-          [
-            'push',
-            '--quiet',
-            '--atomic',
-            `--force-with-lease=${ref}:${old}`,
-            '--',
-            at,
-            `${commit}:${ref}`,
-          ],
-          { cwd, timeoutMs: FETCH_TIMEOUT_MS, env },
-        ),
-      );
+      await this.withSource(upstream.url, upstream.auth, async (env, at) => {
+        try {
+          return await this.run(
+            [
+              'push',
+              '--quiet',
+              '--atomic',
+              `--force-with-lease=${ref}:${old}`,
+              '--',
+              at,
+              `${commit}:${ref}`,
+            ],
+            { cwd, timeoutMs: FETCH_TIMEOUT_MS, env },
+          );
+        } catch (e) {
+          if (!(e instanceof GitError) || e.message !== MOVED_ON) throw e;
+          // AFS-597: a branch that is gone there reads as one that moved, and trying again never helps.
+          const there = await this.run(['ls-remote', '--', at, ref], {
+            cwd,
+            timeoutMs: READ_TIMEOUT_MS,
+            env,
+          }).catch(() => undefined);
+          if (!there || there.length) throw e;
+          throw new GitError(
+            `The Git host has no branch ${branch} now, so nothing was pushed: it was deleted or renamed there, or is hidden from the project's credential. Put the branch back there, or choose another branch in the project's settings`,
+            e.detail,
+          );
+        }
+      });
     }
     await this.run(['update-ref', ref, commit, old], { cwd, timeoutMs: READ_TIMEOUT_MS });
   }

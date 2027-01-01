@@ -213,6 +213,24 @@ exit 1
     await expect(git.publish('p1', 'main', old, commit, { url: source })).rejects.toThrow(
       /^The branch has moved at the Git host meanwhile/,
     );
+    // AFS-597: the branch is gone there: trying again never helps.
+    execFileSync('git', ['update-ref', '-d', 'refs/heads/main'], { cwd: source });
+    await expect(git.publish('p1', 'main', old, commit, { url: source })).rejects.toThrow(
+      /^The Git host has no branch main now/,
+    );
+  });
+
+  it('AFS-584: names a branch as it is, also where the short name could be another', async () => {
+    const git = new Git({ reposDir: join(root, 'ambiguous'), allowLocal: true });
+    const repo = testRepo({ 'a.txt': 'a\n' });
+    await git.ensure('p1', 'main');
+    await git.fetch('p1', repo.dir);
+    const cwd = git.mirror('p1');
+    const commit = await git.resolve('p1', 'main');
+    for (const ref of ['refs/heads/HEAD', 'refs/heads/x', 'refs/heads/heads/x', 'refs/tags/x'])
+      execFileSync('git', ['update-ref', ref, commit], { cwd });
+    expect([...(await git.refs('p1')).keys()].sort()).toEqual(['HEAD', 'heads/x', 'main', 'x']);
+    repo.remove();
   });
 
   it('is told in the words of the hosts people use', () => {
@@ -246,6 +264,29 @@ exit 1
         ],
       ),
     ).toBe('The Git host refused the request: Permission to network/flows.git denied to dana.');
+    // Gitea ends its reason with an empty "error:".
+    expect(refused(['Gitea: Not allowed to push', 'error:'], declined('hook declined'))).toBe(
+      'The Git host refused the change: Gitea: Not allowed to push',
+    );
+    // AFS-597: another push landed in the same second.
+    expect(
+      refused(
+        ["error: cannot lock ref 'refs/heads/main': is at 1f2e3d4c but expected 9a8b7c6d"],
+        declined('failed to update ref'),
+      ),
+    ).toMatch(/^The branch has moved at the Git host meanwhile/);
+    // A proxy that takes no request of this size, and one that cut it off.
+    const cut = (why: string) => [
+      `error: RPC failed; ${why}`,
+      'send-pack: unexpected disconnect while reading sideband packet',
+      'fatal: the remote end hung up unexpectedly',
+    ];
+    expect(refused([], cut('HTTP 413 curl 22 The requested URL returned error: 413'))).toMatch(
+      /refused the change because it is too large \(HTTP 413\)/,
+    );
+    expect(refused([], cut('curl 55 Send failure: Connection was reset'))).toBe(
+      'The Git host did not take the request: RPC failed; curl 55 Send failure: Connection was reset',
+    );
     // Long words are cut, and a host's colours are not shown.
     const long = refused(['\u001b[31mNo\u001b[0m', 'x'.repeat(2000)], declined('hook declined'));
     expect(long).toMatch(/^The Git host refused the change: No x+…$/);
