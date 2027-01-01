@@ -2,6 +2,24 @@
 
 All notable changes to Ansible Flow Server.
 
+## Unreleased
+
+### Fixed
+
+- **Workers**: a repository with a link that points outside it (`hosts -> /etc/ansible/hosts`) runs on a remote worker too. Every run of such a repository failed there, also when nothing used the link.
+- **Sign-in**: with an LDAP directory that does not answer, people waiting for it behind one address no longer keep an account of the server itself from signing in from there.
+- **Audit log**: someone who is not signed in can no longer fill the log with refused requests. Of these an address gets 20 entries in 15 minutes, and the last one says that more are not recorded. Every wrong password is still recorded.
+- **Run again**: a device that left the inventory no longer stops a run again of other hosts you chose by name. With nobody chosen, the refusal says to choose the hosts; for a run that reached no other host it says to start the operation instead.
+- **Roles edited as flows**: a save is refused, instead of changing what the role does, when the merge would give a task a key twice in a file that had another double key already, when one side added `loop` and the other `with_items` to the same task, and when the branch got the same defaults file under another ending (`defaults/main.yaml` beside `defaults/main.yml`).
+- **Saving files**:
+  - a save or an inventory change that waits while somebody sets another branch for the project goes to the branch it was made on;
+  - a save refused because the branch changed the same files no longer disturbs another save that goes on at the same moment;
+  - a project deleted during a save is said to be gone, not that the database did not answer.
+- **Git hosts**: a refused push says why in more cases: the change is too large for the host or a proxy (HTTP 413), the branch is no longer there, or another push landed in the same moment. Gitea's reasons no longer end in an empty `error:`.
+- **Lost commits**: commits that a side branch lost at the source are told also when the database did not answer during that look.
+- **Moving a project to an external repository**: a branch named `HEAD`, or one with a tag of the same name, keeps its name.
+- **Workers**: a late request with a worker's previous token no longer cuts off the worker that has the new one.
+
 ## 2.0.0 — Operations, workers, inventories of a workspace, scenario checks, and what is known of each device after a run
 
 Carries Ansible Flow Designer 2.0.0.
