@@ -222,6 +222,8 @@ class AFSClient(object):
                     timeout=self.timeout,
                     follow_redirects="none",
                     use_proxy=True,
+                    # A netrc entry for this host would replace the token's Authorization header.
+                    use_netrc=False,
                 )
             except HTTPError as e:
                 if e.code not in (301, 302, 303, 307, 308) or hop == _MAX_REDIRECTS:
