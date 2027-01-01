@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.0.0
 
 Needs Ansible Flow Server 2.0 or newer: the server calls its launch configurations **operations** and its API is
 `/api/v2`. With an older server the modules stop before they change anything and say so; use the collection of

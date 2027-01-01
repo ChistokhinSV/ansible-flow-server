@@ -2,9 +2,9 @@
 
 All notable changes to Ansible Flow Server.
 
-## Unreleased
+## 2.0.0 — Operations, workers, inventories of a workspace, scenario checks, and what is known of each device after a run
 
-Carries Ansible Flow Designer 2.0.0-rc.17.
+Carries Ansible Flow Designer 2.0.0.
 
 **Coming from 1.3, start with [Upgrading from 1.3](docs/guide/upgrading.md):** what to do before, during and after, what stops working, and what looks different.
 
