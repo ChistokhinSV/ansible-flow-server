@@ -10,10 +10,11 @@ import { parseFlow } from '@ansible-flow/core/flow/document';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import { runProcess } from '@ansible-flow/core/run/command';
 import { afterAll, describe, expect, it } from 'vitest';
-import { addsController, withLimit } from '../../src/server/runs/limit';
+import { addsController, keeperLimit, withLimit } from '../../src/server/runs/limit';
 import {
   type GuardFacts,
   guardHosts,
+  needsKeeper,
   withGuard,
   writeGuard,
 } from '../../src/server/runs/limitGuard';
@@ -38,8 +39,12 @@ if "--list" in args:
     sys.exit(0)
 hosts = set(inv["_meta"]["hostvars"])
 def match(pattern):
+    if pattern[0] == "@":
+        pattern = ",".join(open(pattern[1:]).read().split())
     out = set()
     parts = [p for p in pattern.split(",") if p]
+    if all(p[0] in "!&" for p in parts):
+        out |= hosts
     for p in parts:
         if p[0] in "!&":
             continue
@@ -73,7 +78,7 @@ for h in sorted(found):
 type Vars = Record<string, Record<string, string>>;
 async function check(
   inventory: { groups?: Record<string, string[]>; vars: Vars } | null,
-  facts: Pick<GuardFacts, 'limit' | 'hosts' | 'anywhere'>,
+  facts: Pick<GuardFacts, 'limit' | 'hosts' | 'anywhere' | 'keeper'>,
 ) {
   writeFileSync(join(dir, 'fake.py'), FAKE);
   const listing = inventory && {
@@ -276,3 +281,58 @@ describe('the check in the run command (AFS-466)', () => {
     });
   });
 });
+
+describe.skipIf(!python)(
+  'a limited run outlives a role step that loses all its hosts (AFS-612)',
+  { timeout: 60_000 },
+  () => {
+    const limitAfter = async (
+      inventory: Parameters<typeof check>[0],
+      limit: string | undefined,
+      picked?: string[],
+    ) => {
+      const keeper = await keeperLimit(limit, picked, dir);
+      const got = await check(inventory, { hosts: ['web'], keeper: keeper?.lines ?? [] });
+      // It only ever adds: the run starts whatever the check finds.
+      expect(got).toEqual({ starts: true, said: '' });
+      return readFileSync(join(dir, 'limit.txt'), 'utf8').trim().split('\n');
+    };
+    const web = { groups: { web: ['fw-01', 'fw-02'] }, vars: { 'fw-01': {}, 'fw-02': {} } };
+
+    it('adds the controller to the devices picked and to a limit as text', async () => {
+      expect(await limitAfter(web, undefined, ['fw-01'])).toEqual(['fw-01', 'localhost']);
+      expect(await limitAfter(web, 'web:!fw-02')).toEqual(['web', '!fw-02', 'localhost']);
+      expect(await limitAfter(web, '!fw-02')).toEqual(['all', '!fw-02', 'localhost']);
+      const beside = {
+        groups: { ...web.groups, tools: ['localhost'] },
+        vars: { ...web.vars, localhost: CONTROLLER },
+      };
+      expect(await limitAfter(beside, undefined, ['fw-01'])).toEqual(['fw-01', 'localhost']);
+    });
+
+    it('leaves the limit as it is where localhost would be a host of the run', async () => {
+      const among = {
+        groups: { web: ['fw-01', 'localhost'] },
+        vars: { 'fw-01': {}, localhost: DEVICE },
+      };
+      expect(await limitAfter(among, undefined, ['fw-01'])).toEqual(['fw-01']);
+      const named = { groups: { ...web.groups, localhost: ['fw-02'] }, vars: web.vars };
+      expect(await limitAfter(named, undefined, ['fw-01'])).toEqual(['fw-01']);
+      expect(await limitAfter(null, undefined, ['fw-01'])).toEqual(['fw-01']);
+      // A limit that matches nothing still ends the run.
+      expect(await limitAfter(web, 'fw-09')).toEqual(['fw-09']);
+    });
+
+    it('is asked only for code that relies on it, and never beside plays on localhost', () => {
+      const files = [
+        { text: '- name: "[role] the run goes on when the step loses all its hosts"' },
+      ];
+      expect(needsKeeper(files, { hosts: ['web'] })).toBe(true);
+      expect(needsKeeper([{ text: '- hosts: web' }], { hosts: ['web'] })).toBe(false);
+      expect(needsKeeper(files, { hosts: ['web'], anywhere: true })).toBe(false);
+      expect(needsKeeper(files, { hosts: ['web', 'localhost'] })).toBe(false);
+      const args = ['run', 'sh', '-c', 'ansible-playbook site.yml'];
+      expect(withGuard(args, true).at(-1)).toMatch(/^\{ .* \|\| true; \} && ansible-playbook/);
+    });
+  },
+);

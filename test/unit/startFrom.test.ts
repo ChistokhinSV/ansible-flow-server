@@ -472,7 +472,7 @@ describe('an empty flow starts from something', () => {
       type: string;
       impl?: { kind: string; ref?: string };
       subflow?: { nodes: Node[] };
-      expanded_from?: { role: string };
+      expanded_from?: { role?: string; playbook?: string };
     };
     // Every level: an imported play is a subflow with its steps inside.
     const all = (nodes: Node[]): Node[] =>
@@ -501,10 +501,24 @@ describe('an empty flow starts from something', () => {
     const other = before.find((n) => n.type === 'task' && n.impl?.kind !== 'role') as Node;
     const refused = await call('mia', 'POST', `/drafts/${id}/expand-role`, { node: other.id });
     expect(refused.status).toBe(422);
-    expect(refused.json.message).toMatch(/runs a role/);
+    expect(refused.json.message).toMatch(/runs a role or a playbook/);
     expect(
       (await call('mia', 'POST', `/drafts/${id}/expand-role`, { node: 'nowhere' })).status,
     ).toBe(404);
+    // AFS-611: a step that runs a playbook expands the same way.
+    const bound = await call('mia', 'POST', `/drafts/${id}/commands`, {
+      command: {
+        kind: 'setBinding',
+        id: other.id,
+        impl: { kind: 'playbook', ref: 'prechecks.yml' },
+      },
+    });
+    expect(bound.status, JSON.stringify(bound.json)).toBe(200);
+    const book = await call('mia', 'POST', `/drafts/${id}/expand-role`, { node: other.id });
+    expect(book.status, JSON.stringify(book.json)).toBe(200);
+    const steps = (await nodesOf(id)).find((n) => n.id === other.id) as Node;
+    expect(steps.expanded_from?.playbook).toBe('prechecks.yml');
+    expect(steps.subflow?.nodes.length).toBeGreaterThan(0);
   });
 
   it('AFS-525: pasted Ansible tasks are bound steps in one edit, with notes; other text is refused', async () => {

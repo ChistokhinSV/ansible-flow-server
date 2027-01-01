@@ -168,6 +168,12 @@ Open an operation's **Launch** tab (or click **Run** directly on a flow's canvas
     command and raw steps are named as steps whose changes cannot be known from the flow. A flow
     with no step bound to code says so. A check never says it changes nothing. The editor, the
     published operation's form, the API's check and MCP's `run_check` say it in the same words.
+    For a real run it also names the steps where Ansible can end the run with work left undone: a
+    playbook step whose hosts all fail, or a role in batches that loses a whole batch. Hosts of other
+    branches then get no further step, not even a rollback. In a flow that also has a playbook step,
+    a role step whose hosts all become unreachable is named too. The question before the run says it again.
+    Schedules, links and the API run such a flow as before. To remove the limit from a playbook step,
+    [expand it into steps](edit-flows.md#shared-drafts).
   - **Approval**: who it waits for, at which step; a check does not wait, its approvals pass by
     themselves.
 
@@ -523,6 +529,11 @@ Once a run has ended, operators can open **Run again ▾** in its header:
   started** and says which host: add it to the limit, or take it out of the group the run takes
   (the controller's own entry needs `ansible_connection: local`). If a run still ends before its hosts reach the approval, they read **stopped
   at** that approval, never as gone well, runs from before 2.0.0-rc.2 included.
+  A real run limited to some devices gets `localhost` added as well when a role or task file step
+  must not end the run for other branches: when all its devices become unreachable, the others still
+  get their next step, a rollback included. It is added only where `localhost` is the controller and
+  no step would run on it. Otherwise the limit stays as it is, and Ansible ends the run there: in a
+  flow with a playbook step, with an `&` limit, or when the run's own group contains `localhost`.
 - **Debug this failure…** (`rw`, or operators when allowed): runs those problem hosts under the
   [debugger](debugging.md), pausing before the step where they failed. Defaults to **Check** mode,
   or choose **Real run** (which asks to confirm, names the hosts, and asks approvals again).

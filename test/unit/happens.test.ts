@@ -48,6 +48,45 @@ describe('AFS-410: what will happen', () => {
     });
   });
 
+  it('AFS-611: names where Ansible can end a real run, unless it was accepted', () => {
+    const wire = (from: string, port: string, to: string) => ({
+      id: `${from}-${port}`,
+      from: { node: from, port },
+      to: { node: to, port: 'in' },
+    });
+    const doc = flow(
+      {
+        id: 'branches',
+        key: 'branches',
+        title: 'Branches',
+        type: 'parallel',
+        branches: ['a', 'b'],
+      },
+      step('upgrade', { kind: 'playbook', ref: 'playbooks/upgrade.yml' }),
+      step('recover', { kind: 'module', ref: 'ansible.builtin.ping' }),
+      step('change', { kind: 'module', ref: 'ansible.builtin.ping' }),
+    );
+    doc.edges = [
+      wire('start', 'ok_hosts', 'branches'),
+      wire('branches', 'branch_1', 'upgrade'),
+      wire('branches', 'branch_2', 'change'),
+      wire('upgrade', 'failed_hosts', 'recover'),
+    ] as unknown as Doc['edges'];
+    const said = happensOf(doc);
+    expect(said.cutShort).toHaveLength(2);
+    expect(said.cutShort?.[0]).toMatch(/recover never runs|cut short at upgrade/);
+    expect(said.lines.real).toEqual(expect.arrayContaining(said.cutShort ?? ['-']));
+    expect(said.lines.check.join()).not.toContain('cut short');
+    const safe = flow(step('change', { kind: 'module', ref: 'ansible.builtin.ping' }));
+    expect(happensOf(safe).cutShort).toBeUndefined();
+    // AFS-612: beside a playbook step, a role step cannot keep the run going either.
+    const mixed = structuredClone(doc);
+    for (const n of mixed.nodes) if (n.id === 'change') n.impl = { kind: 'role', ref: 'change' };
+    expect(happensOf(mixed).cutShort?.join()).toContain(
+      'cut short at change: if all its hosts become unreachable there',
+    );
+  });
+
   it('steps on the server do not connect to any device', () => {
     const said = happensOf(
       flow(
