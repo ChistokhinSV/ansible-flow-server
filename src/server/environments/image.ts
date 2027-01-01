@@ -46,10 +46,10 @@ export async function environmentImage(
 }
 
 /**
- * The image a flow is edited and checked against: the one its newest operation names, else the
- * workspace's only environment, else none (the server's default). One rule for the editor's
- * module catalog and the scenario checks, so a module offered there is one the checks have
- * (AFS-600). A run uses its own operation's.
+ * The image a flow is edited and checked against: the one its newest operation runs in, so none
+ * (the server's default) when that names none (AFS-604); of a flow without an operation, the
+ * workspace's only environment, which its first check run takes too. One rule for the editor's
+ * module catalog and the scenario checks (AFS-600).
  */
 export async function flowImage(
   db: Kysely<Schema>,
@@ -68,9 +68,7 @@ export async function flowImage(
     const env = await environmentImage(db, config.environment_id);
     if (env.image) return env.image;
   }
-  if (config?.ee_image) return config.ee_image;
-  // AFS-357 (R1E2-3): a configuration that names no image falls through as having none does,
-  // so the first check (before any configuration) and later ones run in the same image.
+  if (config) return config.ee_image ?? undefined;
   const space = await db
     .selectFrom('project')
     .select('workspace_id')

@@ -295,7 +295,8 @@ export class ScenarioChecks {
 
   /**
    * The image a flow's scenarios run in (ADR-0041 open question 17): the one the flow's newest
-   * operation uses, else the workspace's only environment, else the server's default.
+   * operation uses (the server's default when it names none); without an operation the workspace's
+   * only environment, else the server's default.
    */
   async imageFor(project: string, flow: string): Promise<string> {
     return (await flowImage(this.deps.db, project, flow)) ?? this.deps.defaultImage();

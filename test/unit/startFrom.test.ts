@@ -245,6 +245,42 @@ describe('an empty flow starts from something', () => {
     ).toBe(403);
   });
 
+  it('AFS-546: a right on the flow alone opens neither the other playbooks nor the AWX', async () => {
+    const id = await draftOf('one');
+    const file = 'flows/one/one.flow.yaml';
+    for (const login of ['finn', 'rosa']) {
+      const u = await createUser(database.db, {
+        login,
+        name: login,
+        email: `${login}@example.net`,
+      });
+      await grant(database.db, 'net', login, 'rw', { project: project.id, file });
+      tokens[login] = (await createToken(database.db, u.id, { name: 't' })).token;
+    }
+    await grant(database.db, 'net', 'rosa', 'ro');
+    const from = (who: string) => call(who, 'GET', `/drafts/${id}/start-from`);
+    const flowOnly = await from('finn');
+    expect(flowOnly.json).toMatchObject({ playbooks: [], awx: [], closed: ['playbooks', 'awx'] });
+    expect(flowOnly.json.samples.length).toBeGreaterThan(0);
+    const reads = await from('rosa');
+    expect(reads.json.playbooks).toContain('site.yml');
+    expect(reads.json).toMatchObject({ awx: [], closed: ['awx'] });
+    expect((await from('mia')).json.closed).toEqual([]);
+    const before = seen.length;
+    for (const who of ['finn', 'rosa']) {
+      const list = `/drafts/${id}/start-from/awx?credential=${awxCredential}`;
+      expect((await call(who, 'GET', list)).status, who).toBe(403);
+      const awx = { credential: awxCredential, kind: 'job', id: 3 };
+      expect((await call(who, 'POST', `/drafts/${id}/start-from`, { awx })).status, who).toBe(403);
+    }
+    expect(seen.length).toBe(before);
+    const refused = await call('finn', 'POST', `/drafts/${id}/start-from`, {
+      playbook: 'site.yml',
+    });
+    expect(refused.status).toBe(403);
+    expect(refused.json.message).toContain('ro on the workspace');
+  });
+
   it("a sample keeps the flow's version and owner; the count and the undo are the steps (AFS-151)", async () => {
     const id = await draftOf('five');
     const done = await call('mia', 'POST', `/drafts/${id}/start-from`, { sample: 'edge-baseline' });

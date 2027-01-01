@@ -3,7 +3,7 @@
 // runs that nobody starts by hand wait until somebody has read it; an ordinary rebase or merge of a
 // side branch is nobody's loss. On SQLite, and PostgreSQL when AFS_TEST_POSTGRES_URL is set.
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -37,6 +37,10 @@ const key: MasterKey = { key: bytes, id: keyId(bytes), source: 'env' };
 const HELLO = readFileSync(join(__dirname, '../fixtures/hello.flow.yaml'), 'utf8');
 const root = mkdtempSync(join(tmpdir(), 'afs-lost-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+/** What a yes to each loss of a refusal is sent back as. */
+const acceptsOf = (refused: { json(): { lost: { accept: string }[] } }) =>
+  refused.json().lost.map((l) => l.accept);
 
 const postgres = process.env.AFS_TEST_POSTGRES_URL;
 const databases: [string, Config['database'] | undefined][] = [
@@ -490,11 +494,11 @@ for (const [name, config] of databases) {
       });
       expect(await branch()).toBe(fix);
       // AFS-592: a yes is for the commits it was asked about, not for what came since.
-      const other = await move({ gitUrl: behind, acceptLostCommits: [first] });
+      const other = await move({ gitUrl: behind, acceptLostCommits: [`main@${first}..`] });
       expect(other.statusCode).toBe(409);
       expect(other.json()).toMatchObject({ lost: [{ from: fix }] });
       expect(await branch()).toBe(fix);
-      const moved = await move({ gitUrl: behind, acceptLostCommits: [fix] });
+      const moved = await move({ gitUrl: behind, acceptLostCommits: acceptsOf(asked) });
       expect(moved.json()).toMatchObject({ commit: first });
       // Who changed it was told before: runs go on. The others hear of it.
       expect((await lost())[0]).toMatchObject({
@@ -510,6 +514,63 @@ for (const [name, config] of databases) {
       // Taken unseen, it is a notice nobody has read.
       expect((await move({ gitUrl: behind, acceptLostCommits: true })).statusCode).toBe(200);
       expect((await lost())[0]?.seen).toBeUndefined();
+    });
+
+    // AFS-606
+    it('a yes about one branch is none about another at the same commit', async () => {
+      const there = join(root, `fork-${name}-${count}`);
+      cpSync(source.dir, there, { recursive: true });
+      at(there, 'reset', '--hard', '--quiet', first);
+      writeFileSync(join(there, 'theirs.txt'), 'theirs\n');
+      at(there, 'add', '.');
+      at(there, 'commit', '--quiet', '-m', 'The other team');
+      source.branch('stage');
+      source.checkout('main');
+      await sync.sync(project);
+      await saved(fix, 'rita', 'main');
+      const move = (body: object) =>
+        call('mia', 'PATCH', `/projects/${project}`, { gitUrl: there, ...body });
+      // What main is there, this server does not have yet: only the branch that is gone is named.
+      const asked = await move({});
+      expect(asked.json().lost.map((l: CommitsLost) => l.branch)).toEqual(['stage']);
+      // The commit alone says of no branch that it was read of.
+      expect((await move({ acceptLostCommits: [fix] })).statusCode).toBe(409);
+      expect((await move({ acceptLostCommits: acceptsOf(asked) })).statusCode).toBe(200);
+      const all = await lost();
+      expect(all.find((l) => l.branch === 'main')?.seen).toBeUndefined();
+      expect(all.find((l) => l.branch === 'main')).toMatchObject({ from: fix });
+      expect((await fired('real')).first.result).toBe('refused');
+    });
+
+    it('a yes is for the loss it named, not for one that grew', async () => {
+      const there = join(root, `grew-${name}-${count}`);
+      cpSync(source.dir, there, { recursive: true });
+      source.commit({ 'more.txt': 'more\n' }, 'More');
+      await sync.sync(project);
+      const move = (body: object) =>
+        call('mia', 'PATCH', `/projects/${project}`, { gitUrl: there, ...body });
+      const asked = await move({});
+      expect(asked.json()).toMatchObject({ lost: [{ branch: 'main', count: 1, to: fix }] });
+      at(there, 'reset', '--hard', '--quiet', first);
+      const again = await move({ acceptLostCommits: acceptsOf(asked) });
+      expect(again.statusCode).toBe(409);
+      expect(again.json()).toMatchObject({ lost: [{ branch: 'main', count: 2, to: first }] });
+    });
+
+    it('another branch taken with the address is asked about as the one runs go on', async () => {
+      const there = join(root, `ref-${name}-${count}`);
+      source.branch('next');
+      const next = source.commit({ 'next.txt': 'one\n' }, 'Next');
+      source.checkout('main');
+      await sync.sync(project);
+      cpSync(source.dir, there, { recursive: true });
+      at(there, 'branch', '--force', '--quiet', 'next', 'main');
+      const asked = await call('mia', 'PATCH', `/projects/${project}`, {
+        gitUrl: there,
+        gitRef: 'next',
+      });
+      expect(asked.statusCode).toBe(409);
+      expect(asked.json()).toMatchObject({ lost: [{ branch: 'next', from: next }] });
     });
 
     it('a look cut off before it was written down is told of by the next one', async () => {

@@ -118,6 +118,9 @@ const breaks = (errors: string[]) =>
   );
 
 /** An undo or redo that would lose a wire someone made or moved since, or a name read since: refused, not done in part. */
+/** AFS-604: an edit that only changed the format, and cannot be taken back any more. */
+class FormatStays extends DraftError {}
+
 /** The draft without an edit, whose text was `after` it and `before` it; refuses what it cannot. */
 const takenBack = (edit: { before_text: string; after_text: string }, current: string): string => {
   const { before_text: before, after_text: after } = edit;
@@ -136,7 +139,7 @@ const takenBack = (edit: { before_text: string; after_text: string }, current: s
   // back, nothing would be, and it would be said to be.
   const format = (t: string) => doc(t).schema_version;
   if (format(before) !== format(after) && isDeepStrictEqual(doc(text), doc(current)))
-    throw new DraftError(
+    throw new FormatStays(
       'refused',
       "This changed the flow's format, and the flow was changed since: a format is taken back only right away",
     );
@@ -917,19 +920,24 @@ export class Drafts {
     started?: { what: string; steps: number };
     changes?: EditChange[];
     wires?: number;
+    /** AFS-604: a newer change of the format was passed over: it stays. */
+    formatStays?: true;
   }> {
     return this.one(id, async () => {
       const current = await this.text(id);
       if (!current) throw new DraftError('not_found', 'No such draft');
-      const last = await this.deps.db
-        .selectFrom('flow_draft_edit')
-        .selectAll()
-        .where('draft_id', '=', id)
-        .where('user_id', '=', by.id)
-        .where('undone', '=', 0)
-        .where('kind', 'not in', ['undo', 'undo-start'])
-        .orderBy('revision', 'desc')
-        .executeTakeFirst();
+      const before = (revision?: number) =>
+        this.deps.db
+          .selectFrom('flow_draft_edit')
+          .selectAll()
+          .where('draft_id', '=', id)
+          .where('user_id', '=', by.id)
+          .where('undone', '=', 0)
+          .where('kind', 'not in', ['undo', 'undo-start'])
+          .$if(revision !== undefined, (q) => q.where('revision', '<', revision as number))
+          .orderBy('revision', 'desc')
+          .executeTakeFirst();
+      let last = await before();
       // AFS-149: nothing to take back is an answer, not a refusal.
       if (!last)
         return {
@@ -938,7 +946,19 @@ export class Drafts {
           nothing: true,
           message: 'Nothing of yours to undo in this draft',
         };
-      const text = takenBack(last, current.text);
+      // AFS-604: a format that stays is not in the way of what the person did before it.
+      let stays: FormatStays | undefined;
+      let text: string | undefined;
+      while (text === undefined)
+        try {
+          text = takenBack(last, current.text);
+        } catch (e) {
+          if (!(e instanceof FormatStays)) throw e;
+          stays ??= e;
+          last = await before(last.revision);
+          if (!last) throw stays;
+        }
+      const passed = stays ? { formatStays: true as const } : {};
       // AFS-172: an undo of a start says so, for its redo.
       const kind = last.kind === 'start' ? 'undo-start' : 'undo';
       const revision = await this.write(id, by, kind, current, text);
@@ -948,13 +968,14 @@ export class Drafts {
         .where('id', '=', last.id)
         .execute();
       if (last.kind === 'start')
-        return { revision, steps: [], started: startedFrom(last.after_text) };
+        return { revision, steps: [], started: startedFrom(last.after_text), ...passed };
       // AFS-136: what was taken back, by the steps' titles as they are again (none: a move).
       // AFS-186: and what it was (a note's text, the flow's goal), in the activity's words.
       return {
         revision,
         steps: stepTitles(last.before_text, last.after_text),
         ...changesOf(last.after_text, last.before_text),
+        ...passed,
       };
     });
   }

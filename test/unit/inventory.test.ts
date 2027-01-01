@@ -377,7 +377,10 @@ describe("the project's default inventory (AFS-601)", () => {
     await call(dana, 'POST', `/api/v2/projects/${id}/files`, {
       base: made.commit,
       message: 'Start',
-      changes: [{ op: 'write', path: 'ansible.cfg', text: '[defaults]\nforks = 20\n' }],
+      changes: [
+        { op: 'write', path: 'ansible.cfg', text: '[defaults]\nforks = 20\n' },
+        { op: 'write', path: 'NOTES.md', text: 'fw-01\n' },
+      ],
     });
   });
 
@@ -395,6 +398,9 @@ describe("the project's default inventory (AFS-601)", () => {
 
   it('Settings names another: for who may write, and only one that is there', async () => {
     const body = { inventory: 'inventories/lab.yml', makeDefault: true };
+    const flow = await post(omar, { ...body, inventory: 'NOTES.md' });
+    expect(flow.statusCode).toBe(422);
+    expect(flow.json().message).toMatch(/is not an inventory/);
     expect((await post(lina, body)).statusCode).toBe(403);
     const gone = await post(omar, { ...body, inventory: 'inventories/gone.yml' });
     expect(gone.statusCode).toBe(422);
@@ -424,12 +430,29 @@ describe("the project's default inventory (AFS-601)", () => {
     };
     const preview = (await post(omar, { ...change, preview: true })).json();
     expect(preview.message, JSON.stringify([base, preview])).toBeUndefined();
-    expect(preview.lines.at(-1)).toBe(
+    expect(preview.lines.slice(-2)).toEqual([
       'Named inventories/lab.yml in ansible.cfg, for runs that name none.',
-    );
+      "Runs no longer read an ansible.cfg or hosts file of the image's own /etc/ansible.",
+    ]);
     expect(preview.files.map((f: { path: string }) => f.path)).toContain('ansible.cfg');
     const saved = await post(omar, change);
     expect(await cfg(saved.json().commit)).toBe('[defaults]\ninventory = inventories/lab.yml\n');
+  });
+
+  it('AFS-605: one named in another way than on one line is kept', async () => {
+    const text = '[defaults]\ninventory =\n    inventories/prod.yml\n';
+    await call(dana, 'POST', `/api/v2/projects/${id}/files`, {
+      base: (await view()).commit,
+      message: 'The inventory below its key',
+      changes: [{ op: 'write', path: 'ansible.cfg', text }],
+    });
+    const saved = await post(omar, {
+      inventory: 'inventories/lab.yml',
+      ops: [{ op: 'add_group', group: 'spare' }],
+      base: (await view()).commit,
+    });
+    expect(saved.statusCode, saved.body).toBe(201);
+    expect(await cfg(saved.json().commit)).toBe(text);
   });
 
   it('one outside the repository is kept and told', async () => {

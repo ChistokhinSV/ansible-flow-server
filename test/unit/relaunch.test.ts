@@ -709,6 +709,18 @@ describe('run again', () => {
     // A flow that wraps no playbook too: its plan names only the group.
     await commit(FLOW, all, ['sw-core-01']);
     expect(await devices(next.id)).toEqual([all, ['fw-c']]);
+    // AFS-604: several targets are one pattern, as Ansible reads them.
+    const { patternHosts } = await import('../../src/server/actions/store');
+    const names = {
+      hosts: ['h1', 'h2', 'h3', 'h4'],
+      groups: {
+        edge: { hosts: ['h1', 'h2'], parents: [] },
+        prod: { hosts: ['h2', 'h3'], parents: [] },
+      },
+    } as unknown as Parameters<typeof patternHosts>[1];
+    expect(patternHosts(['edge', '!h1'], names)).toEqual(['h2']);
+    expect(patternHosts(['edge', '&prod'], names)).toEqual(['h2']);
+    expect(patternHosts(['h4', 'edge'], names)).toEqual(['h1', 'h2', 'h4']);
     await commit(wrap, ['fw-a', 'fw-b'], ['fw-c', 'sw-core-01']);
 
     // So does the operation's limit.

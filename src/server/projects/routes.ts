@@ -468,15 +468,15 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
           pollSeconds: { type: 'integer', minimum: 0 },
           library: { type: 'boolean' },
           // AFS-568: the caller knows that the new address has not all the commits.
-          // AFS-592: of each branch the refusal named, the commit it was `from`; `true`: whatever
-          // it has not, and then nobody is said to have read of it.
+          // AFS-592: the `accept` of each loss the refusal named; `true`: whatever it has not, and
+          // then nobody is said to have read of it.
           acceptLostCommits: {
             anyOf: [
               { type: 'boolean' },
               {
                 type: 'array',
                 maxItems: 1000,
-                items: { type: 'string', pattern: '^[0-9a-f]{7,64}$' },
+                items: { type: 'string', maxLength: 500 },
               },
             ],
           },
@@ -512,7 +512,9 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
             if (!next.gitUrl || !now || now.gitUrl === next.gitUrl) return undefined;
             accepted = await deps.sync
               .auth(next)
-              .then((auth) => deps.sync.lost.wouldLose(now, next.gitUrl as string, auth))
+              .then((auth) =>
+                deps.sync.lost.wouldLose(now, next.gitUrl as string, auth, next.gitRef),
+              )
               .catch((e) => {
                 // One that does not answer: the project says why, as before.
                 if (!(e instanceof GitError)) throw e;
@@ -520,7 +522,7 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
               });
             const known = Array.isArray(acceptLostCommits) ? acceptLostCommits : undefined;
             // A save may have come since it was asked: that one was not in the question.
-            if (known ? accepted.some((l) => !known.includes(l.from)) : accepted.length)
+            if (known ? accepted.some((l) => !known.includes(l.accept)) : accepted.length)
               if (acceptLostCommits !== true) throw new WouldLose(accepted);
             if (!known) accepted = [];
             return undefined;

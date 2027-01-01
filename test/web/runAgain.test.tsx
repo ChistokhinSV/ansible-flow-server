@@ -65,7 +65,7 @@ const offer: RelaunchOffer = {
   sets,
   line: '3 of 40 hosts did not go well: 2 failed at Apply config, 1 unreachable',
   risks: [
-    'Collect report runs on localhost: the host limit skips it unless localhost is one of the hosts',
+    'Collect report runs on core: with none of its hosts chosen, the chosen hosts fail there',
   ],
   approvals: ['Change board'],
 };
@@ -156,7 +156,7 @@ describe('Run again ▾', () => {
     await waitFor(() => expect(posted).toEqual([{ hosts: 'not-ok', expect: 'sha256:1' }]));
     expect(asked).toHaveLength(1);
     expect(asked[0]).toMatch(
-      /^Run #41 again for real on 3 hosts: edge-02\.lab\.example, edge-07\.lab\.example, lb-02\.lab\.example \(commit 3f9c2a1d0b4e, .*\)\? It changes the hosts it reaches\. Approvals are asked again\. Collect report runs on localhost/,
+      /^Run #41 again for real on 3 hosts: edge-02\.lab\.example, edge-07\.lab\.example, lb-02\.lab\.example \(commit 3f9c2a1d0b4e, .*\)\? It changes the hosts it reaches\. Approvals are asked again\. Collect report runs on core: with none of its hosts chosen, the chosen hosts fail there/,
     );
     // The new run says what it is again of.
     expect(
@@ -558,11 +558,15 @@ describe('Run again ▾ of real runs', () => {
     routes['GET /runs/r1/relaunch'] = () => ({ body: { ...offer, sets: none } });
     window.history.replaceState(null, '', '/runs/r1');
     render(<App />);
-    expect(
-      within(await openMenu())
-        .getAllByRole('menuitem')
-        .map((b) => b.querySelector('span')?.textContent),
-    ).toEqual(['Run again', 'Debug this failure…']);
+    const menu = await openMenu();
+    // "Debug this failure…" comes with the person's access to the flow, read on its own.
+    await waitFor(() =>
+      expect(
+        within(menu)
+          .getAllByRole('menuitem')
+          .map((b) => b.querySelector('span')?.textContent),
+      ).toEqual(['Run again', 'Debug this failure…']),
+    );
   });
 
   it('a stopped run lists its hosts and where they stopped, also before its first step', async () => {

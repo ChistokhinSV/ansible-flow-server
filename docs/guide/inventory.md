@@ -44,7 +44,10 @@ write that file yourself:
 
 Ansible reads one `ansible.cfg`: with one in the repository, it no longer reads the one an execution
 environment image may have in `/etc/ansible`. If your image sets something there, write it in the
-repository's file too. An `ansible.cfg` that is a link or is not UTF-8 text is not changed here.
+repository's file too. The same goes for an inventory the image has in `/etc/ansible/hosts`. An
+`ansible.cfg` that is a link or is not UTF-8 text is not changed here, nor one whose settings Ansible
+would read otherwise afterwards (such as settings that are indented): **Settings › Inventory** says
+so, and you name the inventory on the **Files** tab.
 
 ## The tree and the details
 

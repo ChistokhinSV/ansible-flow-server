@@ -240,7 +240,7 @@ All notable changes to Ansible Flow Server.
 - Where runs go no longer says the server's last resort twice when it is one of the targets.
 - `AFS_MAX_RUNS` is the server's own worker's slots, and a change on the Settings page reaches them at once.
 - The menu's **Server** item is now **Settings**: the overview of the parts with their own page comes first on it. The old `/admin/server` address opens it.
-- After a repository lost commits, schedules, signed links and service accounts start no real run of the older state until somebody has read the notice. A new repository address that lacks commits of the project asks first; over the API it is refused with `commits_lost` unless `acceptLostCommits` is sent.
+- After a repository lost commits, schedules, signed links and service accounts start no real run of the older state until somebody has read the notice. A new repository address that lacks commits of the project asks first; over the API it is refused with `commits_lost` unless `acceptLostCommits` is sent. A yes counts for the branches and commits the question named, sent back as the `accept` of each; a loss it did not name stays unread.
 - Who may not change a flow launches the commit its operation is published at, from everywhere, and the Launch tab says which commit runs.
 - Running a run again gives nobody more than they could launch now. People with only a form are held to the form as it is today, and a check does not become a real run at a commit you may not launch. The guide has a table of [who may run what again](docs/guide/runs.md).
 - A run does not start while its operation, schedule or form keeps a value for an input the flow no longer has. One press removes or moves it, the Schedules tab says it before the next time, and the Upgrade report lists such values: look at it before you upgrade.
@@ -249,6 +249,11 @@ All notable changes to Ansible Flow Server.
 
 ### Fixed
 
+- An inventory that `ansible.cfg` names on the line below the key, with a capital letter or under `[DEFAULT]` is found and kept when an inventory is saved, and an `ansible.cfg` with indented settings is left as it is. In the candidate before, such a save could send runs that name no inventory to other devices, or make Ansible ignore the file's settings.
+- Links to operations and their runs that 1.3 wrote into NetBox's journal or a mail (`/actions/...`) open the page as it is named now.
+- `install.sh` without `--engine` keeps the engine a Linux service was installed with. Before, an upgrade of a service installed with Docker could switch its user to the one for podman when podman was there too. The guide's backup and restore commands now work for both.
+- The Upgrade report no longer lists callers of the `/api/v1` addresses that stay, such as a repository's push hook.
+- An empty flow's **Start from**: who may change only that flow no longer sees the repository's other playbooks or the workspace's AWX. Importing a playbook needs `ro` on the workspace, reading AWX `rw`.
 - **Run again** of a real run asks with the devices it would run on now and names those the run did not have ("Not in run #41: fw-03"). When they change before you answer, nothing starts and the page says so. Before, a group that had grown since took its new devices along unasked.
 - **Run again** of a run whose hosts were chosen keeps to those hosts, also when the group they were chosen from has others now.
 - A device scope is held while a run goes on, too: a step that would connect to a device outside the scope, or whose address, port or SSH options the run itself changed, fails before it connects. Before, an answer of some modules could send a run to a device outside the scope.
@@ -258,7 +263,11 @@ All notable changes to Ansible Flow Server.
 - The summary of an end, and the summary and message of an approval, keep an input you picked when only `afd_each` reads it (`has.os_version`). Problems now names what such a text reads that is not an input, with **Add as input**; the run left out a summary like that without a word.
 - On the canvas: **Extract into Subflow** on steps with nothing wired after them lets the hosts leave by `ok_hosts`; a wire let go anywhere on a step connects to it; a box drawn with Shift around wired steps selects the steps; a value a `set_fact` step sets inside an earlier subflow is offered in the **@** list.
 - **Binding › About** on the canvas: each parameter is a title line with its description as a paragraph below. In a narrow panel the descriptions were squeezed to about one word per line.
-- The flow editor offers the modules and roles of the environment the flow's newest operation uses, else of the workspace's only environment. Before, a new flow always got the server's default image, and with several operations any one of their environments could be read.
+- Runs with a device scope that were refused although nothing had changed the address now run: a platform group that sets the HTTP API port or the WinRM transport, a device whose address is in its connection plugin's own variable, a port set in a handler or by a role taken in with `public: true`. A run that turns the container daemon or instance of a connection is refused.
+- **Rollback** in the flow editor: an "Undo" step runs on the **Inventory target** of the step it reverses, not on the hosts that failed. Problems names such steps in the Rollbacks you already have.
+- Undo passes over a format upgrade that cannot be taken back any more and takes back what you did before it.
+- Run again names only the devices the run will touch when the targets have an exclusion or an intersection (`edge` with `!fw-01`).
+- The flow editor offers the modules and roles of the image the flow's newest operation runs in; for a flow without an operation, of the workspace's only environment. Before, a new flow always got the server's default image, and with several operations any one of their environments could be read.
 - The guide says how runs trust the SSH keys of network devices reached through `ansible-pylibssh`: from the execution environment image. The setting it named works only for hosts reached with `ssh`.
 - A project with a repository address such as `git@host:/srv/git/flows.git` (a path from the host's root) can be given its SSH key on the pages.
 - **Security, 1.3 is affected:** someone holding a leaked access token of an administrator could make an account with a password, or a new administrator, that stayed after the token was revoked. Look through the list of people for accounts nobody knows.
@@ -548,7 +557,7 @@ All notable changes to Ansible Flow Server.
 - A scenario check no longer takes a run number: a project's first run is #1, a check is not shown as a flow's last run, and a worker's recent jobs mark checks as scenario checks.
 - A run lost with its worker no longer reads as gone well, nor a host stopped part-way through a step as unchanged or finished: those hosts read stopped at the step they were in, also after a late report, and Run again on another worker offers them as not finished.
 - A scenario verdict is reused only from a commit in the checked commit's own history, and not when the scenarios changed in between.
-- A flow's scenario checks run in the workspace's only environment when its operation names no image, as the guide says, not in the server's default image.
+- A flow's scenario checks run in the image its newest operation runs in; for a flow without an operation, in the workspace's only environment.
 - A registry credential's Used by names the environments that push with it.
 - A registry with a port outside 1 to 65535 is refused when an environment is saved.
 - Server backups and restores have words in the audit log.

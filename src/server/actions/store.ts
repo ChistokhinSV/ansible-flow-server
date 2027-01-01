@@ -1114,9 +1114,10 @@ export function limitedHosts(
  * AFS-595: the hosts a pattern comes to, as Ansible takes one: names and wildcards together, then
  * `&` leaves what is in both, then `!` takes away. For what a page says; a scope is held by
  * `limitedHosts`. Undefined: only the run knows (`~regex`, `[0:3]`, `@file`, an open inventory).
+ * AFS-604: several targets are one pattern, so a `!` among them takes from all the others.
  */
 export function patternHosts(
-  pattern: string,
+  pattern: string | readonly string[],
   inventory: InventoryNames,
   more: readonly string[] = [],
 ): string[] | undefined {
@@ -1143,7 +1144,9 @@ export function patternHosts(
       ...hosts.filter((h) => like.test(h)),
     ];
   };
-  const words = known.has(pattern.trim()) ? [pattern.trim()] : patternWords(pattern);
+  const words = (typeof pattern === 'string' ? [pattern] : pattern).flatMap((p) =>
+    known.has(p.trim()) ? [p.trim()] : patternWords(p),
+  );
   const read = (sign: string) =>
     words.filter((w) => w.startsWith(sign)).map((w) => of(w.slice(sign.length)));
   const plain = words.filter((w) => !/^[&!]/.test(w)).map(of);

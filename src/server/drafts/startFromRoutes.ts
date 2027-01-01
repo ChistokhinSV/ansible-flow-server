@@ -12,8 +12,9 @@ import { createIdFactory } from '@ansible-flow/core/flow/ids';
 import { modelOf } from '@ansible-flow/core/flow/model';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import { expandRoleSource, roleFolder } from '@ansible-flow/core/import/expandRole';
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
+import { accessOf, atLeast } from '../access/grants';
 import { signedIn } from '../auth/guards';
 import type { Schema } from '../db/schema';
 import type { Git } from '../projects/git';
@@ -76,6 +77,25 @@ export function registerStartFrom(
     if (!draft || !project) throw new DraftError('not_found', 'No such draft');
     return { draft, project };
   };
+  /**
+   * AFS-546: the right to change one flow is not one to read the rest of the repository, nor to use
+   * the workspace's AWX: who holds only that starts from a sample.
+   */
+  const closedTo = async (request: FastifyRequest, workspace: string) => {
+    const level = (await accessOf(db, request))?.onWorkspace(workspace);
+    return {
+      playbooks: !atLeast(level, 'ro'),
+      awx: !atLeast(level, 'rw'),
+    };
+  };
+  const forbid = (reply: FastifyReply, what: 'playbooks' | 'awx') =>
+    reply.code(403).send({
+      error: 'forbidden',
+      message:
+        what === 'awx'
+          ? "Reading the workspace's AWX needs rw on the workspace"
+          : "Importing one of the repository's playbooks needs ro on the workspace",
+    });
   const awxCredential = async (workspace: string, credential: string) => {
     if (!deps.key) throw new StartFromError('refused', 'The server keeps no credentials');
     const row = await db
@@ -102,21 +122,25 @@ export function registerStartFrom(
       if (!signedIn(request, reply)) return reply;
       try {
         const { draft, project } = await placeOf(request.params.id);
-        const awx = await db
-          .selectFrom('credential')
-          .select(['id', 'name', 'fields_json'])
-          .where('workspace_id', '=', project.workspace)
-          .where('kind', '=', 'awx')
-          .orderBy('name')
-          .execute();
+        const closed = await closedTo(request, project.workspace);
+        const awx = closed.awx
+          ? []
+          : await db
+              .selectFrom('credential')
+              .select(['id', 'name', 'fields_json'])
+              .where('workspace_id', '=', project.workspace)
+              .where('kind', '=', 'awx')
+              .orderBy('name')
+              .execute();
         return {
           samples: listSamples(),
-          playbooks: await playbooksIn(git, project.id, draft.baseCommit),
+          playbooks: closed.playbooks ? [] : await playbooksIn(git, project.id, draft.baseCommit),
           awx: awx.map((c) => ({
             id: c.id,
             name: c.name,
             url: (JSON.parse(c.fields_json) as { url?: string }).url ?? '',
           })),
+          closed: (['playbooks', 'awx'] as const).filter((what) => closed[what]),
         };
       } catch (e) {
         return fail(reply, e);
@@ -140,6 +164,7 @@ export function registerStartFrom(
       if (!signedIn(request, reply)) return reply;
       try {
         const { project } = await placeOf(request.params.id);
+        if ((await closedTo(request, project.workspace)).awx) return forbid(reply, 'awx');
         const reader = await awxCredential(project.workspace, request.query.credential);
         return { templates: await awxTemplates(reader) };
       } catch (e) {
@@ -182,6 +207,9 @@ export function registerStartFrom(
         const { draft, project } = await placeOf(request.params.id);
         const io = repositoryIO(git, project.id, draft.baseCommit);
         const body = request.body;
+        const closed = await closedTo(request, project.workspace);
+        if ('awx' in body && closed.awx) return forbid(reply, 'awx');
+        if ('playbook' in body && closed.playbooks) return forbid(reply, 'playbooks');
         let notes: string[] = [];
         let made = '';
         let from = '';

@@ -37,9 +37,10 @@ You need **Edit** (`rw`) access on the workspace or on the flow (administrators 
    existing work instead, see [Import playbooks](import-playbooks.md).
 3. **Bind Ansible modules**: select a step and open **Details** on the right to bind a module from
    the flow's execution environment catalog and fill its parameters. The server indexes the image's
-   plugin docs on first use. The catalog is the one of the flow's newest operation, else of the
-   workspace's only [environment](environments.md) (also when that operation names no image), else
-   of the server's default image; the module list names the image. In a workspace with several
+   plugin docs on first use. The catalog is the one of the image the flow's newest operation
+   runs in: its [environment](environments.md), or the server's default image when it names none. A
+   flow without an operation gets the workspace's only environment, else the server's default
+   image. The module list names the image. In a workspace with several
    environments, make the flow's operation first to pick one. To bind a role, pick **Role**: the list has the repository's
    `roles/<name>` folders, the `roles/` folder beside the flow, the roles of collections kept in
    the repository (`collections/ansible_collections/<namespace>/<collection>/roles/`) and the roles
@@ -70,8 +71,8 @@ Pressing **Edit** on a flow's page opens a live draft shared by everyone editing
   header show who is present and what changed last; **N earlier** lists prior edits.
 - **Personal undo**: `Ctrl+Z` undoes only _your_ last edit without reverting teammates' work (if
   someone edited the same field after you, undo tells you why it kept theirs). An upgrade of the
-  flow's format goes back only while nobody has changed the flow since. `Ctrl+Y` or
-  `Ctrl+Shift+Z` redoes it.
+  flow's format goes back only while nobody has changed the flow since; after that, undo leaves it
+  and takes back what you did before it. `Ctrl+Y` or `Ctrl+Shift+Z` redoes it.
 - **Saving**: **Save** (`Ctrl+S`) commits the draft to the project's branch with you as author and
   every other contributor as `Co-authored-by`, bumping `flow.version` when logic changed. If the
   branch moved while the draft was open, the server merges non-overlapping changes automatically and
