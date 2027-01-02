@@ -59,9 +59,10 @@ When a debug run starts, the workbench opens around the canvas (or switches to *
 Console** tabs on a phone):
 
 - **Floating toolbar** (drag sideways by `⋮⋮`), in the row of the canvas's top bar so it covers
-  no step: **Continue / Pause** (`F5` or `F8`), **Step** (`F10`), **Retry** (at a failure pause),
-  **Stop** (`Shift+F5`, filled red: it ends the run), and, on the flow's page, **Restart** once ended (a run's page has
-  **Run again ▾** instead). It steps aside while a dialog is open on the
+  no step: **Continue / Pause** (`F8`, the filled button), **Step** (`F10`), **Retry** (at a failure
+  pause), **Stop** (`Shift+F5`, filled red: it ends the run), and, on the flow's page, **Restart**
+  once ended (a run's page has **Run again ▾** instead). A [step-by-step run](runs.md#step-by-step)
+  has the same toolbar and keys. The keys work on the page and on the canvas. It steps aside while a dialog is open on the
   canvas, such as **Edit Pause Point…**. In full screen, **Exit full screen** sits at the end of
   the status line.
   - **Continue**, **Step** and **Retry** answer the pause you see. If someone else drove the run to

@@ -663,7 +663,16 @@ export function FlowPage({
     !at &&
     closed !== shownRun.id &&
     (startedHere.has(shownRun.id) || (runGoing && drivesShown));
-  const inPlace = debugHere && !editing;
+  // AFS-619: a step-by-step run going, for who may drive it (operators of the flow): the same
+  // toolbar and status line around the canvas, for as long as it goes.
+  const stepsHere =
+    !!shownRun?.step &&
+    !shownRun.step.debug &&
+    runGoing &&
+    !!shownRun.startedAt &&
+    !at &&
+    mayStopShown;
+  const inPlace = (debugHere || stepsHere) && !editing;
   /** AFS-310: a debug run going that someone else drives, shown on the canvas but not debugged here. */
   const watchedDebug =
     !!shownRun?.step?.debug && runGoing && !debugHere && !drivesShown && !editing && !at;
@@ -720,7 +729,7 @@ export function FlowPage({
    * AFS-287: Edit while the debug run here is paused asks first: the canvas shows the draft, and
    * the run waits until it is driven again.
    */
-  const pausedHere = inPlace && runGoing && !!(fed.step ?? fed.view?.step)?.paused;
+  const pausedHere = inPlace && debugHere && runGoing && !!(fed.step ?? fed.view?.step)?.paused;
   const editAsked = async () => {
     if (
       pausedHere &&
@@ -1174,7 +1183,12 @@ export function FlowPage({
             // AFS-316: the step of the run shown before (stopped) went with no run for a moment
             // after a new one started here, and asked for the flow of no project.
             step={shownRun ? (fed.step ?? fed.view?.step) : undefined}
-            debug
+            debug={!stepsHere}
+            steps={
+              stepsHere && shownRun?.state === 'running'
+                ? { drives: true, mine: shownRun.requestedBy.login === me.login }
+                : undefined
+            }
             going={runGoing}
             mayDrive={drivesShown}
             mayStop={mayStopShown}
@@ -1184,7 +1198,7 @@ export function FlowPage({
               ? { problems: <WhyList whys={whys} />, problemCount: whys.length }
               : {})}
             state={wb}
-            panelWanted={!!shownRun && !!fed.output}
+            panelWanted={debugHere && !!fed.output}
             frame={frame}
             sizeKey="flow"
             canvas={

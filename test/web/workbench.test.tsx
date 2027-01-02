@@ -114,6 +114,7 @@ function Bench({
   active = true,
   watched = false,
   output = true,
+  steps,
   pausedBy,
 }: {
   step: ShownStep;
@@ -123,6 +124,8 @@ function Bench({
   watched?: boolean;
   /** AFS-618: whether the run has said something yet. */
   output?: boolean;
+  /** AFS-619: a step-by-step run that is not a debug run. */
+  steps?: { drives: boolean; mine: boolean };
   pausedBy?: Run['pausedBy'];
 }) {
   const state = useWorkbenchState(true);
@@ -132,7 +135,8 @@ function Bench({
       step={step}
       active={active}
       watched={watched}
-      debug
+      debug={!steps}
+      steps={steps}
       going={going}
       mayDrive={mayDrive}
       launcher="Dana"
@@ -383,7 +387,44 @@ describe('the views and the canvas', () => {
     posted = [];
     say({ type: 'afs-canvas-ready' });
     // The toolbar floats over the canvas's top bar: the canvas keeps its chips clear of it.
-    expect(posted).toContainEqual({ type: 'afs-host-toolbar', on: true, floats: true });
+    expect(posted).toContainEqual({
+      type: 'afs-host-toolbar',
+      on: true,
+      floats: true,
+      f5: true,
+      stop: true,
+    });
+  });
+
+  it('AFS-619: F5 and Shift+F5 are the browser’s, in the canvas too, where no toolbar answers them', async () => {
+    width(1440);
+    const plain = { ...running, debug: false } as ShownStep;
+    const keys = () => {
+      const { f5, stop } = posted.findLast((m) => m.type === 'afs-host-toolbar') ?? {};
+      return { f5, stop };
+    };
+    // Only watching a debug run; and one that ended.
+    for (const props of [{ mayDrive: false }, { going: false }]) {
+      const page = render(<Bench step={paused} {...props} />);
+      expect(keys()).toEqual({ f5: false, stop: false });
+      for (const shiftKey of [false, true])
+        expect(fireEvent.keyDown(document, { key: 'F5', shiftKey })).toBe(true);
+      page.unmount();
+    }
+    asked = [];
+    // A step-by-step run's operator has Stop, and F5 still reloads; a reader has neither.
+    const mine = render(<Bench step={plain} steps={{ drives: true, mine: true }} />);
+    expect(keys()).toEqual({ f5: false, stop: true });
+    expect(fireEvent.keyDown(document, { key: 'F5' })).toBe(true);
+    expect(commands).toEqual([]);
+    expect(fireEvent.keyDown(document, { key: 'F5', shiftKey: true })).toBe(false);
+    await waitFor(() => expect(commands).toEqual([{ command: 'stop' }]));
+    mine.unmount();
+    render(<Bench step={plain} steps={{ drives: false, mine: false }} />);
+    expect(keys()).toEqual({ f5: false, stop: false });
+    expect(screen.queryByRole('toolbar')).toBeNull();
+    // Nobody looks into a step-by-step run's values.
+    expect(asked).toEqual([]);
   });
 
   it('F5 continues, Shift+F5 stops, Ctrl+Shift+D folds the side bar and opens it again', async () => {
@@ -422,7 +463,9 @@ describe('the views and the canvas', () => {
   it('AFS-369: on a phone the toolbar sits above the tabs, so the canvas gives its chips the bar', () => {
     width(390);
     render(<Bench step={paused} />);
-    expect(posted).toContainEqual({ type: 'afs-host-toolbar', on: true, floats: false });
+    expect(posted).toContainEqual(
+      expect.objectContaining({ type: 'afs-host-toolbar', on: true, floats: false }),
+    );
     expect(posted).not.toContainEqual(expect.objectContaining({ floats: true }));
   });
   it('the flow page with no debug run there leaves the canvas its run words', () => {
@@ -498,7 +541,7 @@ describe('AFS-266: the toolbar over the canvas', () => {
     ]);
     expect(bar.textContent?.trim()).toBe('');
     expect(buttons.map((b) => b.getAttribute('title'))).toEqual([
-      'Continue (F5)',
+      'Continue (F8)',
       'Step to the next step (F10)',
       'Retry the step: runs Push baseline again on sw-edge-02. Changes on hosts are not undone.',
       'Stop (Shift+F5)',

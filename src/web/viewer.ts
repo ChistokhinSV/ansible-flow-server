@@ -140,12 +140,16 @@ window.addEventListener(
   true,
 );
 
-// AFS-265: F5 and Shift+F5 are the page's debug toolbar's (Continue or Pause, Stop) while it has
-// one: never the browser's reload here. The canvas sends F10 and F8 itself.
+/** AFS-619: which of the two the page's toolbar answers now; the other one is the browser's. */
+let pageKeys = { f5: false, stop: false };
+// AFS-265: F5 and Shift+F5 are the page's toolbar's (a debug run's Continue or Pause; Stop) while it
+// answers them: never the browser's reload then. The canvas sends F10 and F8 itself: they are not
+// handed over, so neither acts twice.
 window.addEventListener(
   'keydown',
   (e) => {
-    if (!hostToolbar || e.key !== 'F5' || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key !== 'F5' || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!(e.shiftKey ? pageKeys.stop : pageKeys.f5)) return;
     e.preventDefault();
     if (!e.repeat) tellPage({ type: 'afs-debug-key', key: 'F5', shift: e.shiftKey });
   },
@@ -858,6 +862,9 @@ async function start(): Promise<void> {
       on?: boolean;
       /** AFS-369: the page's toolbar floats over the canvas's top bar (absent: it does). */
       floats?: boolean;
+      /** AFS-619: the page's toolbar answers F5, and Shift+F5. */
+      f5?: boolean;
+      stop?: boolean;
       host?: string | null;
       node?: string;
       points?: PointSpec[];
@@ -885,6 +892,7 @@ async function start(): Promise<void> {
       case 'afs-host-toolbar':
         // AFS-369: the top bar's chips keep clear of the page's toolbar only where it floats there.
         document.body.classList.toggle('afs-toolbar-floats', !!data.on && data.floats !== false);
+        pageKeys = { f5: !!data.f5, stop: !!data.stop };
         if (hostToolbar === !!data.on) return;
         hostToolbar = !!data.on;
         // rc.3 of the designer does not know hostToolbar: its buttons are hidden by viewer.css.

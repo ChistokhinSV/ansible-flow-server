@@ -38,7 +38,16 @@ import { ApiError, api, type Run } from './api';
 import { behindSince } from './behind';
 import { ask } from './confirm';
 import { refusedNow } from './refused';
-import { type ShownStep, stepKey, stepLine, stepName, stopsIn } from './stepBar';
+import {
+  type ShownStep,
+  StepWords,
+  stepKey,
+  stepLine,
+  stepName,
+  stopsIn,
+  stopsOthers,
+} from './stepBar';
+import { typingInField } from './typing';
 import { Icon, Time } from './ui';
 import { debugStopQuestion, stepAsk } from './viewerRuns';
 
@@ -603,7 +612,10 @@ export function LogLines({
   );
 }
 
-/** AFS-265: the command a key gives a debug run: F5 (or F8) Continue or Pause, F10 Step, Shift+F5 Stop. */
+/**
+ * AFS-265: the command a key gives a debug run: F8 Continue or Pause, F10 Step, Shift+F5 Stop, and
+ * F5 as F8 (AFS-619: it goes on working, and is named nowhere: in a browser it reloads the page).
+ */
 export function debugKey(
   e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>,
   paused: boolean,
@@ -612,6 +624,39 @@ export function debugKey(
   if (e.key === 'F5' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey)
     return paused ? 'continue' : 'pause';
   return stepKey(e, paused);
+}
+
+/**
+ * AFS-619: the command a key gives a run on the page: a debug run's keys, or a step-by-step run's,
+ * which are the same but for F5: that one reloads the page there, as it always did.
+ */
+export function runKey(
+  e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>,
+  paused: boolean,
+  debug: boolean,
+): StepCommand | undefined {
+  return debug || e.key !== 'F5' || e.shiftKey ? debugKey(e, paused) : undefined;
+}
+
+/** The keys of the run's toolbar, while `on`, pressed anywhere on the page. */
+export function useRunKeys(s: DebugSession, on: boolean) {
+  // AFS-518: whether it is paused is read at the press, as `send` is: a listener made anew for
+  // each state comes a moment after the page is drawn, and until then F10 stepped a run that goes.
+  const now = useRef(s);
+  now.current = s;
+  const debug = !s.steps;
+  useEffect(() => {
+    if (!on) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      // A debug run's keys work in the Debug Console and in Watch too, as in VS Code.
+      const command = runKey(e, now.current.paused, debug);
+      if (!command) return;
+      e.preventDefault();
+      if (!e.repeat) void now.current.send(command);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [on, debug]);
 }
 
 /** What a paused run said to one Evaluate: the expression, the host and the answer. */
@@ -641,8 +686,14 @@ export interface DebugSession {
   /** The step the run is paused at, by its path. */
   title: string;
   now: number;
+  /** AFS-619: it waits at a pause (by its record, until its view is there). */
+  paused: boolean;
   mayDrive: boolean;
   mayStop: boolean;
+  /** AFS-619: a step-by-step run that is not debugged; see `Steps`. */
+  steps: Steps | undefined;
+  /** Continue, Pause, Step and Stop are this person's: of a debug run, or of a step-by-step one. */
+  drives: boolean;
   launcher: string;
   busy: boolean;
   /** The run answers questions at this pause. */
@@ -677,6 +728,14 @@ export interface DebugSession {
   worker: string | undefined;
 }
 
+/** AFS-619: who looks at a step-by-step run that is not a debug run. */
+export interface Steps {
+  /** Operator on the run's flow (or an administrator): may press the buttons. */
+  drives: boolean;
+  /** They launched it: Stop asks nothing. */
+  mine: boolean;
+}
+
 /** AFS-258: what was typed in Evaluate and its answers, per run and pause, for this page's life. */
 interface ConsoleKept {
   expr: string;
@@ -691,6 +750,7 @@ export function useDebugSession({
   step,
   mayDrive,
   mayStop = false,
+  steps,
   launcher,
   problems,
   onRun,
@@ -702,6 +762,8 @@ export function useDebugSession({
   mayDrive: boolean;
   /** AFS-253: an operator of the flow, who may Stop the run though not drive it. */
   mayStop?: boolean;
+  /** AFS-619: a step-by-step run: driven by its operators, and nobody looks into its values. */
+  steps?: Steps | undefined;
   launcher: string;
   /**
    * AFS-297: the run's view of where hosts went wrong (per step, per host), so a run stopped at a
@@ -720,6 +782,9 @@ export function useDebugSession({
   const [watches, setWatches] = useState<string[]>([]);
   const [watched, setWatched] = useState<InspectAnswer['results']>();
   const pauseId = pause?.id;
+  // The view (live) says whether it waits; the record only until the view is there.
+  const paused = step ? !!pause : !!(run.pausedBefore || run.pausedAfter);
+  const drives = mayDrive || !!steps?.drives;
   // AFS-575: one console for the whole run, so before and after a step can be compared.
   const keptKey = run.id;
   const [kept, setKept] = useState<ConsoleKept>(
@@ -862,11 +927,18 @@ export function useDebugSession({
     // another, which must not get this answer.
     const asked = stepAsk(command, pauseId);
     if ('error' in asked) return onError(asked.error);
-    if (!mayDrive && !(command === 'stop' && mayStop)) return;
+    if (!drives && !(command === 'stop' && mayStop)) return;
+    if (
+      command === 'stop' &&
+      steps &&
+      !steps.mine &&
+      !(await ask(stopsOthers(run, launcher, paused), { yes: 'Stop the run', danger: true }))
+    )
+      return;
     // AFS-253: an operator stopping someone else's debug run is asked first, naming whose.
     if (
       command === 'stop' &&
-      !mayDrive &&
+      !drives &&
       !(await ask(
         debugStopQuestion({
           launcher,
@@ -942,8 +1014,11 @@ export function useDebugSession({
     pause,
     title,
     now,
+    paused,
     mayDrive,
     mayStop,
+    steps,
+    drives,
     launcher,
     busy,
     debuggable,
@@ -1402,9 +1477,10 @@ export function ConsoleView({ s }: { s: DebugSession }) {
 }
 
 /**
- * AFS-265: the one debug toolbar, over the canvas: Continue or Pause (F5), Step (F10), Retry (a
- * failure pause only), Stop (Shift+F5), and Restart (Run again, once the run has ended). Readers
- * have none of them; an operator of the flow has Stop (AFS-253).
+ * AFS-265: the one toolbar of a run driven by hand, over the canvas: Continue or Pause (F8), Step
+ * (F10), Retry (a failure pause only), Stop (Shift+F5), and Restart (Run again, once the run has
+ * ended). Readers have none of them; an operator of the flow has Stop (AFS-253). AFS-619: a
+ * step-by-step run has the same one.
  * AFS-266: icons only, as VS Code's: each button's name is its aria-label, its title says the key.
  * Why it paused is the status line's alone; Retry's warning is its title.
  */
@@ -1419,7 +1495,7 @@ export function DebugToolbar({
   onRestart?: (() => void) | undefined;
   continueRef?: Ref<HTMLButtonElement>;
 }) {
-  const paused = !!s.pause;
+  const { paused } = s;
   const button = (
     command: StepCommand,
     label: string,
@@ -1442,19 +1518,24 @@ export function DebugToolbar({
     </button>
   );
   const failedHosts = (s.pause?.failed ?? []).map((f) => f.host);
-  const drives = going && s.mayDrive;
-  const stops = going && !s.mayDrive && s.mayStop;
+  const drives = going && s.drives;
+  const stops = going && !s.drives && s.mayStop;
   const restarts = !going && !!onRestart;
   if (!drives && !stops && !restarts) return null;
   return (
-    <div className="wb-toolbar" role="toolbar" aria-label="Debug" data-debugger>
+    <div
+      className="wb-toolbar"
+      role="toolbar"
+      aria-label={s.steps ? 'Step by step' : 'Debug'}
+      data-debugger
+    >
       {drives &&
         (paused
           ? button('continue', 'Continue', {
-              key: 'F5',
+              key: 'F8',
               ...(continueRef ? { ref: continueRef } : {}),
             })
-          : button('pause', 'Pause', { key: 'F5' }))}
+          : button('pause', 'Pause', { key: 'F8' }))}
       {drives &&
         button('step', 'Step', {
           key: 'F10',
@@ -1481,6 +1562,37 @@ export function DebugToolbar({
           <Icon name="restart" />
         </button>
       )}
+    </div>
+  );
+}
+
+/**
+ * AFS-619: a step-by-step run over its report, where there is no canvas: its words and the same
+ * toolbar, in a row.
+ */
+export function RunStepBar({
+  run,
+  step,
+  steps,
+  launcher,
+  onRun,
+  onError,
+}: {
+  run: Run;
+  step: ShownStep | undefined;
+  steps: Steps;
+  launcher: string;
+  onRun(run: Run): void;
+  onError(message: string | undefined): void;
+}) {
+  const s = useDebugSession({ run, step, mayDrive: false, steps, launcher, onRun, onError });
+  useRunKeys(s, s.drives);
+  return (
+    <div className={`step-bar${s.paused ? ' paused' : ''}`} data-step-bar>
+      <div className="step-says" role="status" aria-live="polite">
+        <StepWords run={run} step={step} now={s.now} launcher={launcher} mayDrive={s.drives} />
+      </div>
+      <DebugToolbar s={s} going />
     </div>
   );
 }

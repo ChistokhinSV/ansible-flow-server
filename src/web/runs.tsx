@@ -29,7 +29,7 @@ import {
 import { APPROVALS_CHANGED, RunApprovals, runSaid } from './approvals';
 import { ask } from './confirm';
 import { ContactNotices, lostShort } from './contact';
-import { DebugKept, useNarrow } from './debugger';
+import { DebugKept, RunStepBar, useNarrow } from './debugger';
 import { environmentAddress } from './environments';
 import { Missing } from './help';
 import { AfterCheck, countsText, errorLineOf, HostOutcomes, useRunHosts } from './hostOutcomes';
@@ -51,7 +51,7 @@ import {
 import { useFrameFeed, useRunFeed } from './runFeed';
 import { DeviceTable, EndBlocks, HostKeyHelp, StatusBlock } from './runReport';
 import { useHere } from './startHold';
-import { RunStepBar, waitedFor } from './stepBar';
+import { waitedFor } from './stepBar';
 import { EndSummaries } from './summaryText';
 import { RunsTabs, RunWhereFacts } from './targets';
 import type { ThemeChoice } from './theme';
@@ -2122,7 +2122,8 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
   const by = personOf(run.requestedBy);
   // AFS-284: why it ended, less what the line of how its hosts went says already.
   const why = run.error ? (lostShort(run) ?? endedWhy(offer?.line, run.error)) : '';
-  // AFS-177: a step-by-step run going: paused where, and Step, Continue, Pause, Stop.
+  // AFS-177: a step-by-step run going: paused where, and Continue, Pause, Step, Stop. AFS-619: on
+  // the same toolbar as a debug run's.
   const stepBar = !!run.step && going && run.state === 'running' && !!run.startedAt;
   // AFS-179: a debug run going has the debug toolbar and views; its launcher and administrators
   // drive it and see variables, others the reason line.
@@ -2385,18 +2386,12 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
       )}
     </section>
   );
+  const steps =
+    stepBar && !debugging
+      ? { drives: !!mayAct, mine: run.requestedBy.login === me.login }
+      : undefined;
   const toolbar =
-    stepBar && !debugging ? (
-      <RunStepBar
-        run={run}
-        step={step ?? view?.step}
-        mayDrive={mayAct}
-        launcher={by}
-        mine={run.requestedBy.login === me.login}
-        onRun={setRun}
-        onError={setError}
-      />
-    ) : mayAct && going && !stepBar ? (
+    mayAct && going && !stepBar ? (
       <div className="wb-toolbar" role="toolbar" aria-label="Run">
         <button
           type="button"
@@ -2633,7 +2628,18 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
               <RunStatusWords run={run} hosts={hostCount} pause={(step ?? view?.step)?.paused} />
             }
           />
-          {toolbar}
+          {steps ? (
+            <RunStepBar
+              run={run}
+              step={step ?? view?.step}
+              steps={steps}
+              launcher={by}
+              onRun={setRun}
+              onError={setError}
+            />
+          ) : (
+            toolbar
+          )}
           {problems && (
             <section aria-labelledby="report-problems" data-report-problems>
               <h2 id="report-problems">Problems</h2>
@@ -2649,6 +2655,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
             run={run}
             step={step ?? view?.step}
             debug={debugRun}
+            steps={steps}
             going={going}
             mayDrive={debugDriver}
             mayStop={mayAct}

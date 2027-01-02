@@ -2048,7 +2048,8 @@ textarea.code {
 .run-side .facts {
   font-size: 14px;
 }
-/* AFS-177: a step-by-step run: paused where, and Step, Continue, Pause, Stop, outside the canvas. */
+/* AFS-177: a step-by-step run over its report: where it is, and its toolbar (AFS-619: the
+   debugger's, as over the canvas). */
 .step-bar {
   display: flex;
   flex-wrap: wrap;
@@ -2068,8 +2069,7 @@ textarea.code {
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-/* AFS-205: what the bar says under its line: the hosts that wait, the pause points, the keys or
-   who may go on. */
+/* AFS-205: what the bar says under its line: the pause points, and who may go on. */
 .step-says {
   display: flex;
   flex-direction: column;
@@ -2080,15 +2080,6 @@ textarea.code {
 .step-more {
   font-size: 13px;
   overflow-wrap: anywhere;
-}
-.step-actions button[aria-disabled="true"] {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-.step-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 /* AFS-86: a host's name stays whole on one line (.mono breaks anywhere, which left it a letter
    wide beside long words); a name longer than the column is cut with an ellipsis. */
@@ -4821,12 +4812,6 @@ details.test-box {
 .wb-paused .wb-bar {
   border-bottom-color: var(--warn);
 }
-.wb-bar .step-bar {
-  flex: 1 1 auto;
-  border: 0;
-  padding: 0;
-  background: transparent;
-}
 .wb-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -5232,9 +5217,14 @@ details.test-box {
   background: var(--button-hover);
   color: var(--fg);
 }
-.wb-tool.icon-button[data-step-command="continue"],
 .wb-tool.icon-button[data-step-command="pause"] {
   color: var(--link);
+}
+/* AFS-619: Continue is the filled button of a run that waits, wherever it is offered. */
+.wb-tool.icon-button[data-step-command="continue"],
+.wb-tool.icon-button[data-step-command="continue"]:hover:not([aria-disabled="true"]) {
+  background: var(--accent);
+  color: var(--accent-fg);
 }
 .wb-tool.icon-button[data-step-command="retry"] {
   color: var(--warn);
@@ -5766,7 +5756,8 @@ button.rail-item:hover:not(:disabled) {
   margin: 4px 0 0 6px;
 }
 /* A finger needs a bigger target than a pointer. */
-.wb-phone .wb-tool.icon-button {
+.wb-phone .wb-tool.icon-button,
+.step-bar .wb-tool.icon-button {
   width: 32px;
   height: 32px;
   min-width: 32px;
