@@ -1918,12 +1918,19 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
     }
   }, [id, !!run, over, run?.state, problemsFound, debugRun]);
 
+  // AFS-618: what opens the panel by itself: a debug run's first output, and what says why another
+  // run failed. A run with nothing to read keeps its room for the canvas.
+  const panelWanted = debugRun
+    ? !!output
+    : (run?.state === 'lost' || (run?.state === 'failed' && !run.decidedAgainst)) &&
+      (!!output || problemsFound);
+
   // AFS-96: Show Terminal on the canvas of this page opens the panel's Terminal (the canvas asks,
   // in its frame); from elsewhere it opens this page at #output. The output is marked for a moment,
   // so it is plain where the eye should go.
   const [shownOutput, setShownOutput] = useState(0);
   const toOutput = () => {
-    wb.setPanel('terminal');
+    wb.showPanel('terminal');
     wb.setTab('panel');
     setShownOutput((n) => n + 1);
   };
@@ -2648,6 +2655,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
             launcher={by}
             hostProblems={view?.summary?.problems}
             state={wb}
+            panelWanted={panelWanted}
             frame={frame}
             sizeKey="run"
             titleBase={`${title} · Ansible Flow Server`}

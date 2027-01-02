@@ -8,7 +8,9 @@
 
 Once signed in, the side menu organizes everything into groups plus your account menu (fold it
 to a compact icon rail with **«** at the bottom, which hands the keyboard's focus to **»** that
-unfolds it; on phones it collapses into **Menu**). The menu follows your rights only: a group you
+unfolds it; on phones it collapses into **Menu**). On the page of a flow or a run it starts as that
+rail, to leave the canvas its room, until you fold or unfold it yourself: then every page has it as
+you left it. The menu follows your rights only: a group you
 have nothing in is not shown.
 
 - **Work** (spans _every_ workspace you can see):

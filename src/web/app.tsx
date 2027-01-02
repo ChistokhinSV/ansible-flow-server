@@ -63,7 +63,7 @@ import { StartHold } from './startHold';
 import { StreamsPage } from './streams';
 import { QueuePage } from './targets';
 import { applyTheme, nextTheme, storedTheme, type ThemeChoice } from './theme';
-import { BarSlot, Icon, type IconName, keepFold, keptFold, useFocusLanding, useLoad } from './ui';
+import { BarSlot, Icon, type IconName, keepFold, keptChoice, useFocusLanding, useLoad } from './ui';
 import { UpgradeReportPage } from './upgradeReport';
 import { WorkerPage, WorkersPage } from './workers';
 import { WorkspaceInventoryPage } from './workspaceInventories';
@@ -403,6 +403,11 @@ export function useFocusOnNewPage(path: string): void {
 
 /** AFS-266: where this browser keeps the app menu folded to its icon rail. */
 export const MENU_FOLDED = 'afs.menu.folded';
+/**
+ * AFS-618: the pages of a canvas (a flow, a role as a flow, a run) start with the menu folded, to
+ * leave the canvas its room, until the person folds or unfolds it themselves.
+ */
+const CANVAS_PAGE = /^\/(?:runs\/(?!queue$)[^/]+|w\/[^/]+\/[^/]+\/(?:flow|role)\/.+)$/;
 /** Up to this width the menu is the phone's (a Menu button over the page); it never folds there. */
 const PHONE_MENU = '(max-width: 860px)';
 
@@ -700,11 +705,12 @@ function Side({
   const setOpen = (to: boolean) => setOpenOn(to ? path : undefined);
   // AFS-266: on a wide screen the menu folds to an icon rail, as this browser last left it.
   const phone = useNarrow(PHONE_MENU);
-  const [folded, setFolded] = useState(() => keptFold(MENU_FOLDED));
+  const [chosen, setChosen] = useState(() => keptChoice(MENU_FOLDED));
+  const folded = chosen ?? CANVAS_PAGE.test(path);
   // AFS-307: the button pressed is swapped for the other one: the focus goes to it, not the body.
   const land = useFocusLanding();
   const fold = (to: boolean) => {
-    setFolded(to);
+    setChosen(to);
     keepFold(MENU_FOLDED, to);
     land(() => document.querySelector<HTMLElement>(to ? '[data-menu-unfold]' : '[data-menu-fold]'));
   };

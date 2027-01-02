@@ -5572,8 +5572,10 @@ button.rail-item {
   align-items: center;
   justify-content: center;
   width: 40px;
-  height: 40px;
-  min-height: 40px;
+  /* AFS-618: an administrator's 18 items stay in a short window, the button that unfolds the menu
+     last: the rail cannot scroll (its menus open beside it). */
+  height: clamp(24px, calc((100vh - 166px) / 18), 40px);
+  min-height: 24px;
   padding: 0;
   border-radius: 8px;
   background: transparent;

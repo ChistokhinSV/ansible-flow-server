@@ -298,7 +298,8 @@ runs that wait longest and says how many more there are; the API says it as `mor
   approvals, the [summary](approvals.md#the-summary-a-flow-computes) an end of the flow computed,
   hosts (problem hosts first), flow outputs and what ran (including `skippedTargets` not
   present in the inventory); the bottom panel (`Ctrl+J`) streams **Terminal** output (secrets
-  masked) and **Problems**. The Terminal follows the end of the output until you scroll up, and
+  masked) and **Problems**. It starts folded to its tabs and opens by itself when the run fails (a
+  debug run: at its first output), unless you folded or opened it yourself. The Terminal follows the end of the output until you scroll up, and
   follows again once you scroll back to the end. A failed run opened after it ended shows
   **Problems** first; its Terminal opens at the end of the output. After a dropped connection the
   output goes on where it stopped.

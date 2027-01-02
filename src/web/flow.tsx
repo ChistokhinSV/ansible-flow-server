@@ -1184,6 +1184,7 @@ export function FlowPage({
               ? { problems: <WhyList whys={whys} />, problemCount: whys.length }
               : {})}
             state={wb}
+            panelWanted={!!shownRun && !!fed.output}
             frame={frame}
             sizeKey="flow"
             canvas={

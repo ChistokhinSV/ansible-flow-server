@@ -530,6 +530,8 @@ describe('a run', () => {
       act(() => (FakeStream.last as FakeStream).emit('output', { text, next: 1 }));
       expect(document.querySelector('pre.output')).toBeNull();
       allow();
+      // AFS-618: a run that goes well leaves the panel folded: the person opens it.
+      fireEvent.click(await screen.findByRole('tab', { name: 'Terminal' }));
       const box = async (inside: string) =>
         (await waitFor(() => {
           const found = document.querySelector(`${inside} pre.output`);
@@ -571,6 +573,8 @@ describe('a run', () => {
       window.history.replaceState(null, '', '/runs/r1');
       render(<App />);
       await screen.findByRole('heading', { name: 'Hello, Ansible #7' });
+      // AFS-618: a run that goes well leaves the panel folded: the person opens it.
+      fireEvent.click(await screen.findByRole('tab', { name: 'Terminal' }));
       const stream = FakeStream.last as FakeStream;
       const lines = (n: number, from: number) =>
         Array.from({ length: n }, (_, i) => `ok ${from + i}${NL}`).join('');
@@ -1231,6 +1235,9 @@ describe('a run', () => {
     expect(screen.getByRole('menuitem', { name: 'The output as text' }).getAttribute('href')).toBe(
       '/api/v2/runs/r1/output',
     );
+    // AFS-618: a queued run with nothing to read has its panel folded; the person opens it.
+    expect(screen.queryByRole('heading', { name: 'Terminal output' })).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: 'Terminal' }));
     const terminal = screen.getByRole('heading', { name: 'Terminal output' }).closest('section');
     // The Terminal is a tab of the panel under the canvas; another tab is open.
     fireEvent.click(screen.getByRole('tab', { name: /^Problems|^Terminal/ }));

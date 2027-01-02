@@ -500,6 +500,50 @@ for (const [width, height] of RUN_SIZES)
       expect(found, `${name} at ${width} x ${height}`).toEqual([]);
     });
 
+// AFS-618: a run that has said nothing yet, and a flow, leave their room to the canvas: the menu is
+// the icon rail and the panel its tab row, until the person opens them; what they chose holds.
+for (const [width, height] of [
+  [1440, 900],
+  [1280, 720],
+] as const)
+  test(`the canvas has the room of a fresh run and of a flow at ${width} x ${height}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    const share = async () => {
+      const box = await page.locator('#wb-canvas').boundingBox();
+      return box ? (box.width * box.height) / (width * height) : 0;
+    };
+    const found: string[] = [];
+    for (const [name, least] of [
+      ['run', 0.4],
+      ['approvalRun', 0.4],
+      ['flow', 0.7],
+    ] as const) {
+      await page.goto(stack.base + stack.pages?.[name]);
+      await expect(page.locator('#wb-canvas')).toBeVisible({ timeout: 45_000 });
+      await expect(page.locator('.side.rail')).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Unfold the menu' })).toBeInViewport({
+        ratio: 1,
+      });
+      await page.waitForTimeout(600);
+      const has = await share();
+      if (has < least)
+        found.push(`${name}: the canvas has ${Math.round(has * 100)}% of the window`);
+      const panel = page.locator('#wb-panel');
+      const tall = (await panel.count()) ? ((await panel.boundingBox())?.height ?? 0) : 0;
+      if (tall > 40) found.push(`${name}: a panel with nothing in it is ${tall}px tall`);
+    }
+    expect(found).toEqual([]);
+    await page.evaluate(() => {
+      localStorage.setItem('afs.workbench.panelFolded', '0');
+      localStorage.setItem('afs.menu.folded', '0');
+    });
+    await page.goto(stack.base + stack.pages?.run);
+    await expect(page.locator('#wb-panel-terminal')).toBeVisible({ timeout: 45_000 });
+    await expect(page.getByRole('button', { name: 'Fold the menu' })).toBeVisible();
+  });
+
 // AFS-304: on a phone the flow's page scrolls (its head is tall), but a debug run's status line in
 // place there is in the window as the page opens, not below the fold.
 test('flowDebug at 390 x 844: the status line is in the window', async ({ page }) => {

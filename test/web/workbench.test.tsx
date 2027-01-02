@@ -113,6 +113,7 @@ function Bench({
   going = true,
   active = true,
   watched = false,
+  output = true,
   pausedBy,
 }: {
   step: ShownStep;
@@ -120,6 +121,8 @@ function Bench({
   going?: boolean;
   active?: boolean;
   watched?: boolean;
+  /** AFS-618: whether the run has said something yet. */
+  output?: boolean;
   pausedBy?: Run['pausedBy'];
 }) {
   const state = useWorkbenchState(true);
@@ -134,6 +137,7 @@ function Bench({
       mayDrive={mayDrive}
       launcher="Dana"
       state={state}
+      panelWanted={output}
       frame={() => frame}
       canvas={<div data-canvas />}
       terminal={<p>No output.</p>}
@@ -674,15 +678,55 @@ describe('AFS-266: folding the side bar and the panel', () => {
     expect(side().hidden).toBe(false);
   });
 
-  it('Ctrl+Shift+D folds it and is kept too; a pause opens it, without changing what is kept', async () => {
+  it('Ctrl+Shift+D folds it and is kept too; a pause leaves it folded', async () => {
     width(1440);
     const page = render(<Bench step={running} />);
     fireEvent.keyDown(document, { key: 'D', ctrlKey: true, shiftKey: true });
     expect(side().hidden).toBe(true);
     expect(window.localStorage.getItem('afs.workbench.sideFolded')).toBe('1');
     page.rerender(<Bench step={paused} />);
-    await waitFor(() => expect(side().hidden).toBe(false));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Continue' })),
+    );
+    // AFS-618: what the person folded stays so; the status line says the pause.
+    expect(side().hidden).toBe(true);
     expect(window.localStorage.getItem('afs.workbench.sideFolded')).toBe('1');
+  });
+
+  it('AFS-618: the panel is its tab strip until the run says something, then opens once', () => {
+    width(1440);
+    const page = render(<Bench step={running} output={false} />);
+    expect(consoleBody().hidden).toBe(true);
+    expect(screen.getByRole('tablist', { name: 'Panel views' })).toBeTruthy();
+    page.rerender(<Bench step={running} output />);
+    expect(consoleBody().hidden).toBe(false);
+    // Nobody chose: the next run starts folded again.
+    expect(window.localStorage.getItem('afs.workbench.panelFolded')).toBeNull();
+  });
+
+  it('AFS-618: a panel folded or opened by hand stays so, whatever the run says', () => {
+    width(1440);
+    window.localStorage.setItem('afs.workbench.panelFolded', '1');
+    const page = render(<Bench step={running} output={false} />);
+    page.rerender(<Bench step={running} output />);
+    expect(consoleBody().hidden).toBe(true);
+    page.unmount();
+    window.localStorage.setItem('afs.workbench.panelFolded', '0');
+    render(<Bench step={running} output={false} />);
+    expect(consoleBody().hidden).toBe(false);
+    cleanup();
+    // Also where the browser keeps nothing.
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('closed');
+    });
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('closed');
+    });
+    const closed = render(<Bench step={running} output={false} />);
+    fireEvent.keyDown(document, { key: 'j', ctrlKey: true });
+    fireEvent.keyDown(document, { key: 'j', ctrlKey: true });
+    closed.rerender(<Bench step={running} output />);
+    expect(consoleBody().hidden).toBe(true);
   });
 
   it('Ctrl+J and the chevron fold the panel to its tab strip; a tab opens it; kept', () => {

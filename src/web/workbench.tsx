@@ -7,8 +7,9 @@
 // AFS-266: the debug toolbar floats over the canvas, icons only (dragged sideways by its grip); why
 // it paused is said once, in the status line. The side bar folds to its activity bar (Ctrl+B,
 // Ctrl+Shift+D, or its active icon), the panel to its tab strip (Ctrl+J or its chevron); both folds
-// are kept in this browser.
-// At a pause the side bar opens on Variables at the first failed or matching host, Continue takes
+// are kept in this browser. AFS-618: until the person folds or opens the panel, it is folded while
+// there is nothing in it, and opens by itself once there is (`panelWanted`).
+// At a pause the side bar (unless kept folded) opens on Variables at the first failed or matching host, Continue takes
 // the focus (the page does not scroll), the window's title says "⏸ Paused", a hidden tab shows a
 // notification (once the person allowed them), and a phone shows the Debug tab.
 // The canvas (viewer.ts, in its frame) and the page talk by postMessage:
@@ -43,7 +44,7 @@ import {
 } from './debugger';
 import { tellFrame } from './runFeed';
 import { pausedByName, type ShownStep } from './stepBar';
-import { Icon, keepFold, keptFold, Splitter, useKeptSize } from './ui';
+import { Icon, keepFold, keptChoice, keptFold, Splitter, useKeptSize } from './ui';
 
 export type SideView = 'debug' | 'details';
 export type PanelTab = 'console' | 'terminal' | 'problems';
@@ -58,8 +59,12 @@ export interface WorkbenchState {
   /** `keep`: the person folded or unfolded it (kept in this browser); a pause opening it is not. */
   setSideOpen(open: boolean, keep?: boolean): void;
   panel: PanelTab;
-  /** Shows a tab of the panel, unfolding the panel. */
+  /** The person picked a tab of the panel: it unfolds, and stays so (kept in this browser). */
   setPanel(tab: PanelTab): void;
+  /** AFS-618: shows a tab of the panel for a link or a button of the page; nothing is kept. */
+  showPanel(tab: PanelTab): void;
+  /** AFS-618: there is something to read in the panel: it opens, unless the person chose. */
+  offerPanel(): void;
   /** AFS-284: picks the panel's tab the page opens on, leaving the panel folded if it was. */
   pickPanel(tab: PanelTab): void;
   /** AFS-266: the panel folded to its tab strip. */
@@ -86,13 +91,16 @@ export function useWorkbenchState(debug: boolean): WorkbenchState {
   // 1100 px or less it starts folded; wider, as the person last left it.
   const [sideOpen, setSideShown] = useState(() => wide && !keptFold(SIDE_FOLDED));
   const [panel, setPanelTab] = useState<PanelTab>(debug ? 'console' : 'terminal');
-  const [panelOpen, setPanelShown] = useState(() => !keptFold(PANEL_FOLDED));
+  const [panelOpen, setPanelShown] = useState(() => keptChoice(PANEL_FOLDED) === false);
+  // By hand, on this page: it holds where the browser keeps nothing too.
+  const panelChosen = useRef(false);
   const [tab, setTab] = useState<PhoneTab>(debug ? 'side' : 'flow');
   const setSideOpen = useCallback((open: boolean, keep = false) => {
     setSideShown(open);
     if (keep && wideRef.current) keepFold(SIDE_FOLDED, !open);
   }, []);
   const setPanelOpen = useCallback((open: boolean) => {
+    panelChosen.current = true;
     setPanelShown(open);
     keepFold(PANEL_FOLDED, !open);
   }, []);
@@ -103,6 +111,13 @@ export function useWorkbenchState(debug: boolean): WorkbenchState {
     },
     [setPanelOpen],
   );
+  const showPanel = useCallback((next: PanelTab) => {
+    setPanelTab(next);
+    setPanelShown(true);
+  }, []);
+  const offerPanel = useCallback(() => {
+    if (!panelChosen.current && keptChoice(PANEL_FOLDED) === undefined) setPanelShown(true);
+  }, []);
   // A debug run seen after the page opened (the run's record came later): its views first.
   useEffect(() => {
     if (!debug) return;
@@ -124,6 +139,8 @@ export function useWorkbenchState(debug: boolean): WorkbenchState {
     setSideOpen,
     panel,
     setPanel,
+    showPanel,
+    offerPanel,
     pickPanel: setPanelTab,
     panelOpen,
     setPanelOpen,
@@ -201,6 +218,7 @@ export function DebugWorkbench({
   terminal,
   problems,
   problemCount = 0,
+  panelWanted = false,
   toolbar,
   statusText,
   titleBase,
@@ -238,6 +256,8 @@ export function DebugWorkbench({
   terminal: ReactNode;
   problems?: ReactNode;
   problemCount?: number;
+  /** AFS-618: the panel holds something to read now (a debug run's output, why a run failed). */
+  panelWanted?: boolean;
   /** Not a debug run: what the toolbar holds instead (a step-by-step run's bar, Stop). */
   toolbar?: ReactNode;
   /** Not a debug run: the status line. */
@@ -448,9 +468,16 @@ export function DebugWorkbench({
     if (ended && debug && !kept && !details) state.setSideOpen(false);
   }, [going]);
 
+  // AFS-618: once per run, as the first of it comes; folded again by hand, it stays folded.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another run is offered anew
+  useEffect(() => {
+    if (active && panelWanted) state.offerPanel();
+  }, [active, panelWanted, run.id]);
+
   // At a new pause: the side bar on Variables, the host marked on the canvas, the focus on Continue.
   // AFS-310: from 861 to 1100 px it stays folded, as it started (the guide says so): the canvas
-  // keeps its room, the status line says the pause, and Ctrl+B opens the side bar.
+  // keeps its room, the status line says the pause, and Ctrl+B opens the side bar. AFS-618: so does
+  // one the person keeps folded.
   const pauseId = s.pause?.id;
   const seen = useRef<string | undefined>(undefined);
   // biome-ignore lint/correctness/useExhaustiveDependencies: once per pause
@@ -458,7 +485,7 @@ export function DebugWorkbench({
     if (!pauseId || seen.current === pauseId || !drives) return;
     seen.current = pauseId;
     state.setSide('debug');
-    if (wide || phone) state.setSideOpen(true);
+    if (phone || (wide && !keptFold(SIDE_FOLDED))) state.setSideOpen(true);
     if (phone) state.setTab('side');
     // Not revealed: that selects the step, and the canvas's own panel then takes half its room
     // (CI layout check). The canvas marks the paused step itself; Hosts and Pause points reveal.
