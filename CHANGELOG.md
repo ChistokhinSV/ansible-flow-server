@@ -2,9 +2,9 @@
 
 All notable changes to Ansible Flow Server.
 
-## Unreleased
+## 2.0.1 — More room for the canvas, one toolbar for debug runs, and fixes for workers, sign-in and Git
 
-Carries Ansible Flow Designer 2.0.1-rc.1.
+Carries Ansible Flow Designer 2.0.1.
 
 ### Added
 
