@@ -97,6 +97,8 @@ def test_request_sends_bearer_token_and_json(calls):
     assert seen["data"] == {"mode": "check"}
     assert seen["kwargs"]["validate_certs"] is True
     assert seen["kwargs"]["timeout"] == 30
+    # A netrc entry for the host would be sent in place of the token.
+    assert seen["kwargs"]["use_netrc"] is False
 
 
 @pytest.mark.parametrize("suffix", ["/api/v1/", "/api/v2"])

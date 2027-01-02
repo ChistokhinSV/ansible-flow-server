@@ -913,10 +913,10 @@ export class WorkerRegistry {
       set.rotate_due = 0;
       // No end yet: `authenticate` sets it when the new one is first used.
       set.prev_until = null;
-      if (rotated !== 'again') {
-        set.prev_token_hash = row.token_hash;
-        set.rotated_at = at;
-      }
+      // AFS-584: the new one was used already, so this may be a late request of a worker that has
+      // it: that one goes on working until the one given now is used.
+      if (rotated !== 'again' || row.prev_until) set.prev_token_hash = row.token_hash;
+      if (rotated !== 'again') set.rotated_at = at;
     }
     await this.db.updateTable('worker').set(set).where('id', '=', row.id).execute();
     const named = report.jobs ?? [];

@@ -155,6 +155,45 @@ for (const [name, config] of databases) {
       expect(all).not.toContain('not the password');
     });
 
+    it('AFS-544: somebody who is not signed in cannot fill the log', async () => {
+      const count = async () => (await listAudit(db(), { limit: 1000 })).entries.length;
+      const before = await count();
+      const send = (i: number, remoteAddress: string) =>
+        i % 2
+          ? app.inject({
+              method: 'POST',
+              url: '/api/v2/groups',
+              remoteAddress,
+              headers: { authorization: `Bearer nobody-${i}` },
+              payload: { name: 'netops' },
+            })
+          : app.inject({
+              method: 'POST',
+              url: '/api/v2/session',
+              remoteAddress,
+              headers: { 'content-type': 'application/json' },
+              payload: '{broken',
+            });
+      for (let i = 0; i < 60; i++)
+        expect((await send(i, '192.0.2.77')).statusCode).toBeGreaterThanOrEqual(400);
+      expect((await count()) - before).toBe(20);
+      const { entries } = await listAudit(db(), { limit: 2 });
+      expect(entries[0]?.detail?.notRecorded).toMatch(/more refusals like this/);
+      expect(entries[1]?.detail?.notRecorded).toBeUndefined();
+      // Another address is still heard, and so is a person who is known.
+      await send(1, '192.0.2.78');
+      expect((await count()) - before).toBe(21);
+      const known = await app.inject({
+        method: 'POST',
+        url: '/api/v2/groups',
+        remoteAddress: '192.0.2.77',
+        headers: { cookie: member },
+        payload: { name: 'netops' },
+      });
+      expect(known.statusCode).toBe(403);
+      expect((await count()) - before).toBe(22);
+    });
+
     it('records changes with what they changed (fields, not values) and names what was deleted', async () => {
       const made = await app.inject({
         method: 'POST',

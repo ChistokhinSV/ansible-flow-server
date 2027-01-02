@@ -119,6 +119,8 @@ export class LostCommits {
   onLost?: (project: string, lost: CommitsLost, waits: LostWaits) => void;
   /** Whose change of a project's address the next look is the first after. */
   private readonly readdressed = new Map<string, { login: string; accepted: readonly Asked[] }>();
+  /** AFS-593: where the branches of a project were before a look whose losses nobody was told of. */
+  private readonly untold = new Map<string, Map<string, string>>();
   /** Where a branch was when it was last asked whether it has the commits again. */
   private readonly asked = new Map<string, string>();
 
@@ -133,6 +135,11 @@ export class LostCommits {
     this.readdressed.set(project, { login, accepted });
   }
 
+  /** AFS-593: a look that ended before its losses could be told: the next one looks from there. */
+  later(project: string, before: Refs): void {
+    this.untold.set(project, new Map([...before, ...(this.untold.get(project) ?? [])]));
+  }
+
   /**
    * After a look at the source, by a caller that holds the project and whose the work of the
    * database is. `before`: where the branches were. A fault here never stops the project from
@@ -144,7 +151,7 @@ export class LostCommits {
       const kept = await this.settle(project.id, await lostOf(this.db, project.id), now);
       const by = this.readdressed.get(project.id);
       this.readdressed.delete(project.id);
-      const was = new Map(before);
+      const was = new Map([...before, ...(this.untold.get(project.id) ?? [])]);
       // The branch moved in a look that was cut off before it was written down.
       if (
         from &&
@@ -171,7 +178,9 @@ export class LostCommits {
           waits,
         );
       }
+      this.untold.delete(project.id);
     } catch (e) {
+      this.later(project.id, before);
       this.log.error({ err: e, project: project.key }, 'Commits that are gone were not looked for');
     }
   }

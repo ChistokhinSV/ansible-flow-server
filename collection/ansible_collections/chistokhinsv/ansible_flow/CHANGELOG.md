@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A `.netrc` entry for the server's host no longer replaces the token, which made every task fail with 401.
+
 ## 2.0.0
 
 Needs Ansible Flow Server 2.0 or newer: the server calls its launch configurations **operations** and its API is

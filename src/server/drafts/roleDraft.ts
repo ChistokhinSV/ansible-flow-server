@@ -13,7 +13,7 @@ import {
   type RoleMap,
   roleAsFlow,
 } from '@ansible-flow/core/role/roleFlow';
-import { parseAllDocuments } from 'yaml';
+import { isMap, isScalar, parseAllDocuments, visit } from 'yaml';
 import { wrappedFlowText } from '../firstCheck/wrap';
 import type { Git } from '../projects/git';
 import { isDamaged, notUtf8, textOf } from '../projects/utf8';
@@ -85,11 +85,38 @@ export async function rereadRole(
   return steps(base) === steps(role.base) ? { dir: role.dir, map: read.map, base } : undefined;
 }
 
-/** How many of each fault a YAML text has (a key given twice, a line that does not fit). */
+/**
+ * The faults of a YAML text, and how many there are of each: a key given twice, a task with two
+ * loops, a line that does not fit. Each is named by what is written there (AFS-597): a fault the
+ * file had before must not hide another of its kind, and a line number moves.
+ */
 function yamlFaults(text: string): Map<string, number> {
   const faults = new Map<string, number>();
-  for (const doc of parseAllDocuments(text))
-    for (const e of doc.errors) faults.set(e.code, (faults.get(e.code) ?? 0) + 1);
+  const add = (...what: string[]) => {
+    const fault = JSON.stringify(what);
+    faults.set(fault, (faults.get(fault) ?? 0) + 1);
+  };
+  const written = (node: unknown) => {
+    const range = (node as { range?: [number, number, number] } | null)?.range;
+    return range ? text.slice(range[0], range[1]).trim() : '';
+  };
+  for (const doc of parseAllDocuments(text, { uniqueKeys: false })) {
+    for (const e of doc.errors) add(e.code, (text.slice(e.pos[0]).split('\n')[0] ?? '').trim());
+    visit(doc, {
+      Map(_, map) {
+        if (!isMap(map)) return;
+        const values = new Map<string, string[]>();
+        for (const pair of map.items) {
+          const key = isScalar(pair.key) ? String(pair.key.value) : written(pair.key);
+          values.set(key, [...(values.get(key) ?? []), written(pair.value)]);
+        }
+        for (const [key, all] of values) if (all.length > 1) add('twice', key, ...all.sort());
+        // Ansible takes one loop for a task, and refuses the file for a second.
+        const loops = [...values].filter(([key]) => key === 'loop' || key.startsWith('with_'));
+        if (loops.length > 1) add('loops', ...loops.map(([key, all]) => `${key}: ${all}`).sort());
+      },
+    });
+  }
   return faults;
 }
 
@@ -103,6 +130,27 @@ function mergeBroke(merged: string, ours: string, theirs: string): boolean {
   return [...yamlFaults(merged)].some(
     ([code, n]) => n > Math.max(a.get(code) ?? 0, b.get(code) ?? 0),
   );
+}
+
+/** The names Ansible reads one file of a role under: it takes the first there is. */
+const SAME_FILE = ['.yml', '.yaml', '.json', ''];
+
+/**
+ * AFS-597: a file the draft would add, while the branch has got the same one under another ending
+ * (`defaults/main.yaml` beside `defaults/main.yml`): of the two Ansible reads only one.
+ */
+async function twinOf(
+  git: Git,
+  project: string,
+  head: string,
+  path: string,
+): Promise<string | undefined> {
+  const stem = path.replace(/\.(ya?ml|json)$/, '');
+  for (const ending of SAME_FILE) {
+    const twin = `${stem}${ending}`;
+    if (twin !== path && (await git.read(project, head, twin))) return twin;
+  }
+  return undefined;
 }
 
 /**
@@ -135,6 +183,13 @@ export async function roleWrites(
     if (lossy.has(path)) throw new RoleRefusal(notUtf8([path]));
     // A step copied here from a file that is not UTF-8 brings its lost characters.
     if (isDamaged(f.text, lossy)) throw new RoleRefusal(notUtf8(lossy));
+    if (now === undefined && before === undefined && head !== base) {
+      const twin = await twinOf(git, project, head, path);
+      if (twin)
+        throw new RoleRefusal(
+          `${twin} was added on the branch since the draft began, and the draft would add ${path} beside it: Ansible reads only one of the two. Discard the draft and open the role again`,
+        );
+    }
     if (now === before) {
       out.push({ path, text: f.text });
       continue;

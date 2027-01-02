@@ -193,7 +193,10 @@ export class ProjectSync {
       if (project.gitUrl) {
         const before = await this.git.refs(project.id);
         await this.git.fetch(project.id, project.gitUrl, await this.auth(project));
-        await this.git.mayChange();
+        await this.git.mayChange().catch((e) => {
+          this.lost.later(project.id, before);
+          throw e;
+        });
         await this.lost.look(project, before, pushed ? undefined : project.commit);
         if (project.gitCredential) await bindFirst(this.db, project.gitCredential, project.gitUrl);
       }
@@ -339,6 +342,12 @@ export class ProjectSync {
       ({ ours } = await this.look(project.id, true));
       if (ours) await recordPushes(this.db, project.id, by, [ref], kind);
     } catch (e) {
+      // AFS-593: deleted while this was going on: the database answers, and has no place for it.
+      const gone = await getProject(this.db, project.id).then(
+        (p) => !p,
+        () => false,
+      );
+      if (gone) throw new ProjectError('not_found', 'The project was deleted meanwhile');
       this.doubt(project, e);
       throw new NotWritten(ref.to);
     }

@@ -73,6 +73,19 @@ describe('passwords', () => {
 });
 
 describe('the failure limiter', () => {
+  it('AFS-584: slow checks of one lane do not hold up another; their failures count for both', () => {
+    const limiter = new FailureLimiter({ max: 2, windowMs: 60_000 });
+    const slow = [limiter.begin('ip', 'directory '), limiter.begin('ip', 'directory ')];
+    expect(limiter.retryAfter('ip', 0, 'directory ')).toBe(1);
+    expect(limiter.retryAfter('ip', 0)).toBe(0);
+    for (const done of slow) done();
+    expect(limiter.retryAfter('ip', 0, 'directory ')).toBe(0);
+    limiter.fail('ip', 0);
+    limiter.fail('ip', 0);
+    expect(limiter.retryAfter('ip', 0)).toBe(60);
+    expect(limiter.retryAfter('ip', 0, 'directory ')).toBe(60);
+  });
+
   it('refuses after the allowed failures, and allows again when the window has passed', () => {
     const limiter = new FailureLimiter({ max: 3, windowMs: 60_000 });
     expect(limiter.retryAfter('login:dana', 0)).toBe(0);

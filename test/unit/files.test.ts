@@ -15,7 +15,7 @@ import { migrate } from '../../src/server/db/migrations';
 import { createLogger } from '../../src/server/log';
 import { Notifier } from '../../src/server/notify/notifier';
 import { Git } from '../../src/server/projects/git';
-import { getProject, listPushes } from '../../src/server/projects/store';
+import { deleteProject, getProject, listPushes } from '../../src/server/projects/store';
 import { ProjectSync } from '../../src/server/projects/sync';
 import { grant } from './helpers/grant';
 
@@ -198,6 +198,56 @@ describe('the files of a project', () => {
       detail: { branch: 'main' },
     });
     project.commit = commit;
+  });
+
+  it('AFS-593: keeps to its branch, its turn and its project while others change them', async () => {
+    const change = (path: string) => ({ changes: [{ op: 'write', path, text: 'x\n' }] });
+    const main = (await git.refs(project.id)).get('main') as string;
+    await git.setBranch(project.id, 'other', { commit: main });
+    const ref = (git_ref: string) =>
+      database.db.updateTable('project').set({ git_ref }).where('id', '=', project.id).execute();
+    const real = ProjectSync.prototype.changingNow;
+    const waits = vi
+      .spyOn(ProjectSync.prototype, 'changingNow')
+      .mockImplementationOnce(async function (this: ProjectSync, id, work) {
+        await ref('other');
+        return real.call(this, id, work) as never;
+      });
+    const saved = await save(omar, change('late.txt'));
+    waits.mockRestore();
+    await ref('main');
+    expect(saved.json()).toMatchObject({ branch: 'main' });
+    expect((await git.refs(project.id)).get('other')).toBe(main);
+
+    // A conflict is looked at again in turn, never beside another change.
+    const outside = vi.spyOn(ProjectSync.prototype, 'sync');
+    const clash = await save(omar, {
+      base: main,
+      changes: [{ op: 'write', path: 'late.txt', text: 'y\n' }],
+    });
+    expect(clash.statusCode).toBe(409);
+    expect(outside).toHaveBeenCalledWith(project.id);
+    outside.mockRestore();
+
+    // Deleted while its save goes on.
+    const gone = (
+      await call(dana, 'POST', '/api/v2/workspaces/net/projects', {
+        key: 'gone',
+        name: 'Gone',
+        sample: 'hello',
+      })
+    ).json();
+    const landed = ProjectSync.prototype.landed;
+    const deleting = vi
+      .spyOn(ProjectSync.prototype, 'landed')
+      .mockImplementationOnce(async function (this: ProjectSync, ...args) {
+        await deleteProject(database.db, gone.id);
+        return landed.apply(this, args);
+      });
+    const late = await call(omar, 'POST', `/api/v2/projects/${gone.id}/files`, change('late.txt'));
+    deleting.mockRestore();
+    expect([late.statusCode, late.json().error]).toEqual([404, 'not_found']);
+    project.commit = (await git.refs(project.id)).get('main') as string;
   });
 
   it('goes on top of a branch that moved, and refuses where the branch changed the same files', async () => {

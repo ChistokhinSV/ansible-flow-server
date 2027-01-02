@@ -75,6 +75,7 @@ beforeAll(async () => {
     [`${ROLE}/tasks/users.yml`]: USERS,
     [`${ROLE}/handlers/main.yml`]: HANDLERS,
     [`${ROLE}/defaults/main.yml`]: DEFAULTS,
+    'roles/plain/tasks/main.yml': USERS,
     'hello.flow.yaml': readFileSync(join(__dirname, '../fixtures/hello.flow.yaml'), 'utf8'),
     'site.flow.yaml': await wrappedFlowText({ role: 'edge_baseline' }, 'Site', 'site'),
     'inventory/hosts.yaml': 'all:\n  hosts:\n    sw-edge-01:\n      ansible_host: 192.0.2.21\n',
@@ -246,6 +247,65 @@ describe('a role edited as a flow (AFS-404)', () => {
     expect((await call('GET', `/drafts/${id}/summary`)).json.changed).toBe(true);
     await call('DELETE', `/drafts/${id}`);
     pushElsewhere(main, (t) => t.replace('  when: not frozen | bool\n', ''));
+  });
+
+  it('AFS-597: refuses a new double key, also where the file had another; and a second loop', async () => {
+    const main = `${ROLE}/tasks/main.yml`;
+    const original = show('main', main);
+    const name = /- name: Push the .*\n/;
+    const ntp = /- name: NTP\n/;
+    for (const [theirs, mine] of [
+      ['  when: not frozen | bool\n', { when: "inventory_hostname in groups['edge']" }],
+      ['  with_items: [a]\n', { loop: ['b'] }],
+    ] as const) {
+      // An old double key in another task.
+      pushElsewhere(main, (t) => t.replace(ntp, (l) => `${l}  when: one\n  when: two\n`));
+      await sync.sync(project.id);
+      const { id, ids } = await openRole();
+      const edit = await call('POST', `/drafts/${id}/commands`, {
+        command: {
+          kind: 'updateNode',
+          id: ids.get('push-the-login-banner'),
+          patch: { keywords: mine },
+        },
+      });
+      expect(edit.status, JSON.stringify(edit.json)).toBe(200);
+      pushElsewhere(main, (t) => t.replace(name, (l) => `${l}${theirs}`));
+      const saved = await call('POST', `/drafts/${id}/save`, {});
+      expect(saved.status, JSON.stringify(saved.json)).toBe(422);
+      expect(saved.json.message).toContain(`${main} was changed on the branch in the same places`);
+      await call('DELETE', `/drafts/${id}`);
+      pushElsewhere(main, () => original);
+      await sync.sync(project.id);
+    }
+  });
+
+  it('AFS-597: does not add a file the branch has got under another ending', async () => {
+    const opened = await call('POST', `/projects/${project.id}/role-drafts?path=roles/plain`);
+    const added = await call('POST', `/drafts/${opened.json.id}/commands`, {
+      command: {
+        kind: 'setContractField',
+        target: 'flow',
+        side: 'inputs',
+        name: 'netops_shell',
+        field: { type: 'string', default: 'sh' },
+      },
+    });
+    expect(added.status, JSON.stringify(added.json)).toBe(200);
+    const clone = mkdtempSync(join(root, 'twin-'));
+    execFileSync('git', ['clone', '--quiet', bare, clone]);
+    mkdirSync(join(clone, 'roles/plain/defaults'));
+    writeFileSync(join(clone, 'roles/plain/defaults/main.yaml'), 'netops_shell: bash\n');
+    const as = ['-c', 'user.name=Dana', '-c', 'user.email=dana@example.net'];
+    execFileSync('git', ['add', '.'], { cwd: clone });
+    execFileSync('git', [...as, 'commit', '-qm', 'Defaults'], { cwd: clone });
+    execFileSync('git', ['push', '--quiet', 'origin', 'HEAD:main'], { cwd: clone });
+    const saved = await call('POST', `/drafts/${opened.json.id}/save`, {});
+    expect(saved.status, JSON.stringify(saved.json)).toBe(422);
+    expect(saved.json.message).toContain(
+      'roles/plain/defaults/main.yaml was added on the branch since the draft began',
+    );
+    await call('DELETE', `/drafts/${opened.json.id}`);
   });
 
   it("says why the Git host refused the save, in the host's words (AFS-586)", async () => {

@@ -259,9 +259,9 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
     request: FastifyRequest<{ Body: SignIn }>,
     reply: FastifyReply,
     login: string,
+    account: Awaited<ReturnType<typeof accountByLogin>>,
     keys: readonly [string, string],
   ) => {
-    const account = await accountByLogin(db, login);
     // AFS-31: a login with no password here is a directory's to check (local accounts first).
     if (deps.ldap && !account?.password_hash) {
       let found: { userId: string; login: string } | undefined;
@@ -332,10 +332,15 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
     async (request, reply) => {
       const login = normalLogin(request.body.login);
       const keys = [`login:${login}`, `ip:${request.ip}`] as const;
-      if (tooMany(reply, byLogin.retryAfter(keys[0]), byAddress.retryAfter(keys[1]))) return reply;
-      const checked = [byLogin.begin(keys[0]), byAddress.begin(keys[1])];
+      const account = await accountByLogin(db, login);
+      // AFS-584: a directory that does not answer holds each check for a while. People waiting for
+      // it behind one address must not keep a local account out: that one is checked at once.
+      const lane = deps.ldap && !account?.password_hash ? 'directory ' : '';
+      const waits = [byLogin.retryAfter(keys[0]), byAddress.retryAfter(keys[1], Date.now(), lane)];
+      if (tooMany(reply, ...waits)) return reply;
+      const checked = [byLogin.begin(keys[0]), byAddress.begin(keys[1], lane)];
       try {
-        return await signInWith(request, reply, login, keys);
+        return await signInWith(request, reply, login, account, keys);
       } finally {
         for (const done of checked) done();
       }

@@ -13,6 +13,9 @@ audit log:
   `failed`), HTTP status, client IP and request ID.
 - **No secrets**: request text and secret values are never logged — only changed field names,
   booleans, numbers, refusal reasons and approval decision comments.
+- **Requests nobody signed in for**: refused requests with an unknown token or a broken body are
+  recorded too, at most 20 from one address (and 500 in all) within 15 minutes, so nobody can fill
+  the log from outside. The last entry says `notRecorded`. Wrong passwords are always recorded.
 - **Viewing and exporting**: administrators browse entries grouped by day under **Govern › Audit
   log** (`/admin/audit`), filter by actor, category, outcome, source or date range (a **Since**
   after **Until** is said, not shown as an empty log), and export up to 50,000 matching entries as
