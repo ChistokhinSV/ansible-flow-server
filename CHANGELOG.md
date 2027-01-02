@@ -4,6 +4,8 @@ All notable changes to Ansible Flow Server.
 
 ## Unreleased
 
+Carries Ansible Flow Designer 2.0.1-rc.1.
+
 ### Added
 
 - **Operations** lists every operation you may launch, in all workspaces. Published ones are marked and open their form; the others open their **Launch** page, and were missing here before. **All / Published** narrows the list. People who may only run published operations see what they saw. In the API: `GET /api/v2/operations`.
