@@ -169,11 +169,15 @@ gone](runs.md#operations), which stop their runs.
 
 ## The Operations page
 
-**Work › Operations** (`/operations`) is the catalog of the published operations you may run:
+**Work › Operations** (`/operations`) lists every operation you may launch, in all workspaces. A
+**published** one is marked and opens its form; any other opens its
+[Launch page](runs.md#launching-a-run) and is there for operators of its flow (`operator` or higher).
+Who may only run published operations sees those alone.
 
+- **All / Published** narrows the list to the published ones. The choice is kept in the address.
 - **Search** finds an operation by any word of its title or description ("running configuration"
   finds "Back up the firewall: Saves the running configuration of fw-01").
-- **Favourites** come first: star an operation with its ☆ button (**Star** / **Unstar**). The server
+- **Favourites** come first: star a published operation with its ☆ button (**Star** / **Unstar**). The server
   keeps your stars for you, on every device.
 - **Recent** lists the five operations you ran last, newest first.
 - Then every operation, by workspace and project. With one operation to show, its card is there once,
@@ -183,7 +187,8 @@ Each card has the title, the description, **For real · changes hosts** or **Che
 would change**, and **asks for approval** when a real run of it waits at an approval. When two operations
 you see have the same title, each card also says its workspace, project, inventory and mode
 ("Lab · Edge · lab.ini · real run"). An operation you can no longer run leaves Favourites and Recent;
-given back, it is a favourite again.
+given back, it is a favourite again. An operation whose flow is no longer on the project's branch says
+so: it cannot be launched. The list is in the API too: `GET /api/v2/operations`.
 
 ## Running a published operation and watching progress
 

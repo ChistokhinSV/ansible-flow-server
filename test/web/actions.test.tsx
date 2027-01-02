@@ -77,10 +77,16 @@ beforeEach(() => {
     const key = `${init.method ?? 'GET'} ${url.replace('/api/v2', '')}`;
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
     asked.push({ key, body });
-    const answer = routes[key]?.(body) ?? {
-      status: 404,
-      body: { error: 'not_found', message: key },
+    // AFS-620: who has no others to launch gets their published ones, each said to be one.
+    const published = (): { status?: number; body?: unknown } | undefined => {
+      const got = routes['GET /operations/published']?.();
+      return got && { body: (got.body as object[]).map((c) => ({ ...c, published: true })) };
     };
+    const answer = routes[key]?.(body) ??
+      (key === 'GET /operations' ? published() : undefined) ?? {
+        status: 404,
+        body: { error: 'not_found', message: key },
+      };
     const status = answer.status ?? 200;
     return { ok: status < 300, status, json: async () => answer.body } as Response;
   });
@@ -140,6 +146,45 @@ describe('actions', () => {
     render(<App />);
     expect(await screen.findByRole('heading', { name: 'Favourites' })).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Recent' })).toBeTruthy();
+  });
+
+  it('AFS-620: lists what one may launch, published or not; the published ones are marked and open their form', async () => {
+    const all = [
+      { ...card, published: true },
+      {
+        ...card,
+        id: 'c9',
+        published: false,
+        title: 'Back up the firewalls',
+        summary: '',
+        project: { key: 'edge', name: 'Edge' },
+      },
+    ];
+    routes = { ...actionOnly(), 'GET /operations': () => ({ body: all }) };
+    window.history.replaceState(null, '', '/operations');
+    const page = render(<App />);
+    const other = await screen.findByRole('link', { name: /Back up the firewalls/ });
+    expect(other.getAttribute('href')).toBe('/w/net/edge/launch/c9');
+    expect(other.querySelector('[data-published]')).toBeNull();
+    const published = screen.getByRole('link', { name: /Restart the edge switch/ });
+    expect(published.getAttribute('href')).toBe('/operations/c1');
+    expect(published.querySelector('[data-published]')).toBeTruthy();
+    // The filter is kept in the address.
+    fireEvent.click(screen.getByRole('button', { name: 'Published' }));
+    expect(window.location.search).toBe('?show=published');
+    expect(screen.queryByRole('link', { name: /Back up the firewalls/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'All' }));
+    expect(window.location.search).toBe('');
+    expect(screen.getByRole('link', { name: /Back up the firewalls/ })).toBeTruthy();
+    // One request for the page's list.
+    expect(asked.filter((a) => a.key === 'GET /operations')).toHaveLength(1);
+    page.unmount();
+    // Who has published ones only has no choice to make, and no mark.
+    routes = actionOnly();
+    render(<App />);
+    await screen.findByRole('link', { name: /Restart the edge switch/ });
+    expect(screen.queryByRole('button', { name: 'Published' })).toBeNull();
+    expect(document.querySelector('[data-published]')).toBeNull();
   });
 
   it('who has only actions lands on them: Actions is home and the whole menu', async () => {

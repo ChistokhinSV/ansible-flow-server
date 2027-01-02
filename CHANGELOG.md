@@ -4,6 +4,10 @@ All notable changes to Ansible Flow Server.
 
 ## Unreleased
 
+### Added
+
+- **Operations** lists every operation you may launch, in all workspaces. Published ones are marked and open their form; the others open their **Launch** page, and were missing here before. **All / Published** narrows the list. People who may only run published operations see what they saw. In the API: `GET /api/v2/operations`.
+
 ### Changed
 
 - **Approvals**: **Approve…** and **Reject…** stay in sight at the bottom of the window while you read what is asked, on a computer as on a phone. On a laptop a run that waits for your decision opens with it beside the canvas.

@@ -1,6 +1,7 @@
 // AFS-175: actions over HTTP (ADR-0036). Who may run an action is checked here, on every route:
 // the catalog's access-level hook does not know action grants, so these routes are "may run the
 // action" there. A person who may not even see the workspace is told nothing is there (404).
+//   GET    /api/v1/operations                                   AFS-620: every operation I may launch
 //   GET    /api/v1/operations/published                         the actions I may run, my last run of each
 //   GET    /api/v1/operations/published/:id                     its form: the asked inputs, what will happen
 //   GET    /api/v1/operations/published/:id/hosts               the inventory's names, for a host list
@@ -73,6 +74,7 @@ import { runResults } from '../runs/outcomes';
 import { ACTIVE, type Run, type RunQueue, type RunState } from '../runs/queue';
 import { everyUnused, startsGone } from './afterSave';
 import { atMostOf, inventoryOf as formInventory, hostsAnswer, problemsOf } from './form';
+import { unpublishedOperations } from './launchable';
 import { forLauncher, pinOf } from './pinned';
 import { flowSteps, progressOf, runLine } from './progress';
 import { scopedHosts, scopeRefusal } from './scope';
@@ -438,11 +440,8 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
     return { user, access, action, place, config };
   };
 
-  app.get('/api/v1/operations/published', async (request, reply) => {
-    const user = signedIn(request, reply);
-    if (!user) return reply;
-    const access = await accessOf(db, request);
-    if (!access) return [];
+  /** The published operations this person may run, each with their newest run of it. */
+  const cardsOf = async (user: SessionUser, access: Access): Promise<ActionCard[]> => {
     const granted = await grantedActions(db, user.id);
     const scope = user.token?.workspace;
     const mine = (await enabledActions(db, true)).filter(
@@ -511,6 +510,29 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       });
     }
     return cards;
+  };
+
+  app.get('/api/v1/operations/published', async (request, reply) => {
+    const user = signedIn(request, reply);
+    if (!user) return reply;
+    const access = await accessOf(db, request);
+    return access ? cardsOf(user, access) : [];
+  });
+
+  app.get('/api/v1/operations', async (request, reply) => {
+    const user = signedIn(request, reply);
+    if (!user) return reply;
+    const access = await accessOf(db, request);
+    if (!access) return [];
+    const only = user.token?.workspace;
+    const [cards, others] = await Promise.all([
+      cardsOf(user, access),
+      unpublishedOperations(
+        { db, git: deps.git },
+        { user: user.id, access, ...(only ? { only } : {}) },
+      ),
+    ]);
+    return [...cards.map((c) => ({ ...c, published: true })), ...others];
   });
 
   type Got = NonNullable<Awaited<ReturnType<typeof runnable>>>;

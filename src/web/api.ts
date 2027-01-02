@@ -33,6 +33,7 @@ import type {
   ActionProgress,
   ActionSettings,
   ActionToken,
+  LaunchableOperation,
   PublishedStanding,
   WorkspaceAction,
   WorkspaceActionGrant,
@@ -154,6 +155,7 @@ export type {
   InboxItem,
   InboxVerb,
   LastRun,
+  LaunchableOperation,
   LaunchConfig,
   LaunchConfigInput,
   LaunchForm,
@@ -1145,6 +1147,8 @@ export const api = {
 
   // AFS-175: actions, for whoever may run them.
   actions: () => call<ActionCard[]>('GET', '/operations/published'),
+  /** AFS-620: every operation one may launch, published or not, in every workspace. */
+  operations: () => call<LaunchableOperation[]>('GET', '/operations'),
   action: (id: string) =>
     call<ActionForm>('GET', `/operations/published/${encodeURIComponent(id)}`),
   actionHosts: (id: string) =>

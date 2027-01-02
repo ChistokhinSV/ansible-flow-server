@@ -1,6 +1,7 @@
 // AFS-175: actions (ADR-0036). An operation marked as an action, a person whose only
 // access is that action, an operator, a group's grant, approvals that still apply, inputs that are
 // not asked, and the audit log. On both databases (PostgreSQL when AFS_TEST_POSTGRES_URL is set).
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -318,6 +319,8 @@ for (const [name, config] of databases) {
     let gated: string;
     let other: string;
     const token: Partial<Record<Person, string>> = {};
+    let net: Awaited<ReturnType<typeof createWorkspace>>;
+    let people: Record<string, string>;
     const db = () => database.db;
 
     beforeAll(async () => {
@@ -343,7 +346,7 @@ for (const [name, config] of databases) {
         runs: queue,
         projects: { git, sync, allowLocal: true },
       });
-      const net = await createWorkspace(db(), { key: 'net', name: 'Network' });
+      net = await createWorkspace(db(), { key: 'net', name: 'Network' });
       const made = await createProject(
         db(),
         net.id,
@@ -385,6 +388,7 @@ for (const [name, config] of databases) {
           u.id,
         ]),
       );
+      people = ids;
       for (const login of PEOPLE)
         token[login] = (await createToken(db(), ids[login] as string, { name: 't' })).token;
       const managers = await createGroup(db(), { name: 'managers' });
@@ -593,6 +597,110 @@ for (const [name, config] of databases) {
       expect(
         (await call('mia', 'PATCH', '/api/v2/session/preferences', { home: null })).body,
       ).toEqual({ favourites: [] });
+    });
+
+    it('AFS-620: every operation one may launch, and to who only runs published ones nothing more', async () => {
+      type Row = { id: string; title: string; published: boolean; flowGone?: string };
+      const list = async (who: Person, bearer?: string) => {
+        const get = async (url: string) => {
+          const reply = await app.inject({
+            method: 'GET',
+            url,
+            headers: { authorization: `Bearer ${bearer ?? token[who]}` },
+          });
+          expect(reply.statusCode, `${who} ${url}`).toBe(200);
+          return JSON.parse(reply.body) as Row[];
+        };
+        const all = await get('/api/v2/operations');
+        // The published ones are always the ones of the published list, as it says them.
+        expect(all.filter((o) => o.published)).toEqual(
+          (await get('/api/v2/operations/published')).map((c) => ({ ...c, published: true })),
+        );
+        return all;
+      };
+      const ids = (rows: Row[]) => rows.map((o) => o.id).sort();
+      const others = (rows: Row[]) => ids(rows.filter((o) => !o.published));
+      const everything = [edge, gated, other].sort();
+      const move = (flow_file: string) =>
+        db().updateTable('launch_config').set({ flow_file }).where('id', '=', other).execute();
+      // Another workspace, with an operation of its own.
+      const lab = await createWorkspace(db(), { key: 'lab', name: 'Lab' });
+      const bench = (await createProject(
+        db(),
+        lab.id,
+        { key: 'bench', name: 'Bench', gitUrl: source.dir, pollSeconds: 0 },
+        true,
+      )) as Project;
+      const elsewhere = randomUUID();
+      await db()
+        .insertInto('launch_config')
+        .values({
+          ...(await db()
+            .selectFrom('launch_config')
+            .selectAll()
+            .where('id', '=', other)
+            .executeTakeFirstOrThrow()),
+          id: elsewhere,
+          project_id: bench.id,
+          name: 'Elsewhere',
+        })
+        .execute();
+      // A grant left on an operation that is not published gives nothing.
+      await db()
+        .insertInto('launch_grant')
+        .values({
+          ...(await db().selectFrom('launch_grant').selectAll().executeTakeFirstOrThrow()),
+          id: randomUUID(),
+          config_id: other,
+          principal_type: 'user',
+          principal_id: people.mia as string,
+        })
+        .execute();
+      const bot = await createUser(db(), { login: 'bot', name: 'bot', service: true });
+      await createGrant(db(), net.id, { user: 'bot', level: 'operator' }, 'dana');
+      try {
+        expect(ids(await list('dana'))).toEqual([...everything, elsewhere].sort());
+        expect(ids(await list('wanda'))).toEqual(everything);
+        expect(ids(await list('otto'))).toEqual(everything);
+        expect(others(await list('otto'))).toEqual([other]);
+        // Read, approve, a grant of a published one (their own or a group's), and nothing at all.
+        for (const who of ['rita', 'approver', 'nobody'] as const)
+          expect(await list(who), who).toEqual([]);
+        expect(ids(await list('mia'))).toEqual([edge, gated].sort());
+        expect(ids(await list('gail'))).toEqual([edge]);
+        // A token of an administrator made for one workspace, and a service account.
+        const inLab = await createToken(db(), people.dana as string, {
+          name: 'lab',
+          workspace: lab.id,
+        });
+        expect(ids(await list('dana', inLab.token))).toEqual([elsewhere]);
+        const service = await createToken(db(), bot.id, { name: 's' });
+        expect(ids(await list('dana', service.token))).toEqual(everything);
+        // Operator on one flow only: that flow's operations, and a lower grant of a flow counts.
+        const nobody = { user: 'nobody', project: core.id, flow: 'gate.flow.yaml' };
+        await createGrant(db(), net.id, { ...nobody, level: 'operator' }, 'dana');
+        expect(ids(await list('nobody'))).toEqual([gated]);
+        await createGrant(
+          db(),
+          net.id,
+          { user: 'otto', project: core.id, flow: 'edge.flow.yaml', level: 'ro' },
+          'dana',
+        );
+        expect(others(await list('otto'))).toEqual([]);
+        const shown = async () => (await list('dana')).find((o) => o.id === other);
+        expect(await shown()).toMatchObject({ title: 'Not an action', published: false });
+        // Its flow left the branch: it cannot be launched, and says so.
+        expect((await shown())?.flowGone).toBeUndefined();
+        await move('gone.flow.yaml');
+        expect((await shown())?.flowGone).toMatch(/gone\.flow/);
+      } finally {
+        await move('edge.flow.yaml');
+        await db().deleteFrom('launch_grant').where('config_id', '=', other).execute();
+        await db().deleteFrom('access_grant').where('flow_file', 'is not', null).execute();
+        await db().deleteFrom('launch_config').where('id', '=', elsewhere).execute();
+        await db().deleteFrom('project').where('id', '=', bench.id).execute();
+        await db().deleteFrom('workspace').where('id', '=', lab.id).execute();
+      }
     });
 
     it('an action-only person sees their actions and the asked inputs only', async () => {

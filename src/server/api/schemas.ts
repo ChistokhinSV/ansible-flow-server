@@ -1451,6 +1451,29 @@ export const SCHEMAS = {
     },
     'A published operation on the Operations page',
   ),
+  LaunchableOperation: obj(
+    {
+      published: bool,
+      id: str,
+      title: str,
+      summary: str,
+      mode,
+      workspace: obj({ key: str, name: str }),
+      project: obj({ key: str, name: str }),
+    },
+    {
+      inventory: str,
+      approval: { const: true },
+      favourite: { const: true },
+      lastRun: obj(
+        { id: str, number: int, state: str, createdAt: time, words: str },
+        { endedAt: time },
+      ),
+      off: str,
+      flowGone: str,
+    },
+    'An operation you may launch: a published one, or another of a flow you may launch',
+  ),
   PublishedForm: obj(
     {
       id: str,

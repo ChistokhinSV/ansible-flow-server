@@ -21,8 +21,8 @@ have nothing in is not shown.
     paused, waiting for an approval); **Running** and **Waiting** are narrower, and each choice
     says what it holds when you point at it.
   - **Approvals** (`/approvals`): gates waiting for a decision, badged with your pending count.
-  - **Operations** (`/operations`): the [catalog of published operations](actions.md#the-operations-page)
-    you can run (people who may only run published operations see **Operations** as their entire
+  - **Operations** (`/operations`): every operation you can launch, in all workspaces, the
+    [published ones](actions.md#the-operations-page) marked (people who may only run published operations see **Operations** as their entire
     menu).
 - **Build** (for people who may edit something: `rw` on a workspace or a flow, Manage, or
   administrators; scoped to the **workspace switcher** at the top of the group): **Projects** and

@@ -26,6 +26,7 @@ import {
   ApiError,
   answerLost,
   api,
+  type LaunchableOperation,
   type LaunchRequest,
 } from './api';
 import { useChangedSince, wasOf } from './changedSince';
@@ -33,6 +34,7 @@ import { ask } from './confirm';
 import { launchHeld } from './heldDevices';
 import { midnight, runAddress } from './home';
 import { type HostOutcomeLine, HostOutcomes } from './hostOutcomes';
+import { launchAddress } from './launch';
 import { LiveStream } from './liveStream';
 import { OlderState } from './lostCommits';
 import { formChangedWords } from './planWords';
@@ -187,6 +189,15 @@ function YourRuns() {
   );
 }
 
+/** AFS-620: All or Published, kept in the address beside the workspace. */
+function showPublished(only: boolean) {
+  const query = new URLSearchParams(window.location.search);
+  if (only) query.set('show', 'published');
+  else query.delete('show');
+  const rest = query.toString();
+  navigate(`${window.location.pathname}${rest ? `?${rest}` : ''}`, { replace: true });
+}
+
 /** AFS-409: how many of one's last-run operations Recent lists. */
 export const RECENT = 5;
 
@@ -214,7 +225,7 @@ export function sharedTitles(cards: readonly Pick<ActionCard, 'title'>[]): Set<s
 }
 
 /** AFS-409: one's last-run operations, newest first. */
-export function recentOf(cards: readonly ActionCard[]): ActionCard[] {
+export function recentOf<C extends Pick<ActionCard, 'lastRun'>>(cards: readonly C[]): C[] {
   return cards
     .filter((c) => c.lastRun)
     .sort((a, b) => (b.lastRun?.createdAt ?? '').localeCompare(a.lastRun?.createdAt ?? ''))
@@ -222,10 +233,10 @@ export function recentOf(cards: readonly ActionCard[]): ActionCard[] {
 }
 
 /** AFS-409: the cards by workspace, then project, in the order they come (by title). */
-function grouped(cards: readonly ActionCard[]) {
+function grouped(cards: readonly LaunchableOperation[]) {
   const out = new Map<
     string,
-    { name: string; projects: Map<string, { name: string; cards: ActionCard[] }> }
+    { name: string; projects: Map<string, { name: string; cards: LaunchableOperation[] }> }
   >();
   for (const c of cards) {
     const ws = out.get(c.workspace.key) ?? { name: c.workspace.name, projects: new Map() };
@@ -240,9 +251,12 @@ function grouped(cards: readonly ActionCard[]) {
 function OperationCard({
   card,
   where,
+  mark,
   onStar,
 }: {
-  card: ActionCard;
+  card: LaunchableOperation;
+  /** AFS-620: say that it is published: the page lists others too. */
+  mark: boolean;
   /** Say its workspace, project, inventory and mode: another shown card has its title. */
   where: boolean;
   onStar(card: ActionCard): void;
@@ -251,11 +265,16 @@ function OperationCard({
   const star = a.favourite ? `Unstar ${a.title}` : `Star ${a.title}`;
   return (
     <li className="op-card">
-      <Link to={actionAddress(a.id)} className="card">
+      {/* AFS-620: a published one opens its form, another its Launch page. */}
+      <Link
+        to={a.published ? actionAddress(a.id) : launchAddress(a.workspace.key, a.project.key, a.id)}
+        className="card"
+      >
         <strong>{a.title}</strong>
         {a.summary && <span>{a.summary}</span>}
         {/* AFS-260: switched off, it stays here, said so, with whom to ask. */}
         {a.off && <span className="notice warn small">{a.off}</span>}
+        {a.flowGone && <span className="notice warn small">{a.flowGone}</span>}
         {where && (
           <span className="op-where small" data-op-where>
             {[
@@ -297,21 +316,39 @@ function OperationCard({
               asks for approval
             </span>
           )}
+          {mark && a.published && (
+            <span
+              className="approval-mark"
+              title="It has a form, for the people and groups it is published to"
+              data-published
+            >
+              published
+            </span>
+          )}
         </span>
       </Link>
-      <button
-        type="button"
-        className={`icon-button op-star${a.favourite ? ' on' : ''}`}
-        aria-label={star}
-        title={star}
-        aria-pressed={!!a.favourite}
-        onClick={() => onStar(a)}
-      >
-        <Icon name="star" />
-      </button>
+      {a.published && (
+        <button
+          type="button"
+          className={`icon-button op-star${a.favourite ? ' on' : ''}`}
+          aria-label={star}
+          title={star}
+          aria-pressed={!!a.favourite}
+          onClick={() => onStar(a)}
+        >
+          <Icon name="star" />
+        </button>
+      )}
       {/* AFS-207: one's last run opens from its card. */}
       {a.lastRun && (
-        <Link to={progressAddress(a.lastRun.id)} className="card-run small">
+        <Link
+          to={
+            a.published
+              ? progressAddress(a.lastRun.id)
+              : `/runs/${encodeURIComponent(a.lastRun.id)}`
+          }
+          className="card-run small"
+        >
           Your last run (#{a.lastRun.number})
         </Link>
       )}
@@ -322,23 +359,32 @@ function OperationCard({
 /**
  * AFS-409: the operations one may run, as a catalog: a search over titles and summaries, one's
  * starred and last-run operations on top, then every one by workspace and project. `home`: the
- * page is one's home (their runs that need them come first).
+ * page is one's home (their runs that need them come first). AFS-620: every operation one may
+ * launch: the published ones are marked and open their form, the others open their Launch page.
  */
 export function ActionsPage({ home }: { home?: boolean }) {
-  const actions = useLoad(api.actions, []);
+  const actions = useLoad(api.operations, []);
+  const search = new URLSearchParams(useSearch());
   // AFS-274: every workspace's actions; `?workspace=<key>` narrows to one. The choices are the
   // actions' own workspaces: someone who only runs actions sees no workspace otherwise.
-  const chosen = new URLSearchParams(useSearch()).get('workspace') ?? undefined;
+  const chosen = search.get('workspace') ?? undefined;
+  const publishedOnly = search.get('show') === 'published';
   const [query, setQuery] = useState('');
   const [stars, setStars] = useState<Record<string, boolean>>({});
   const [problem, setProblem] = useState('');
   // A star pressed here counts at once; the server's list says it next time it is read.
-  const cards: ActionCard[] = (actions.data ?? []).map((a) => {
+  const all: LaunchableOperation[] = (actions.data ?? []).map((a) => {
     const on = stars[a.id] ?? !!a.favourite;
     const { favourite: _, ...rest } = a;
     return on ? { ...rest, favourite: true } : rest;
   });
-  const workspaces = [...new Map(cards.map((a) => [a.workspace.key, a.workspace])).values()];
+  all.sort((a, b) => a.title.localeCompare(b.title));
+  // Who may only run published operations has no others: no choice to make, and no mark.
+  const mixed = all.some((a) => !a.published);
+  const cards = publishedOnly ? all.filter((a) => a.published) : all;
+  const workspaces = [
+    ...new Map((actions.data ?? []).map((a) => [a.workspace.key, a.workspace])).values(),
+  ];
   const inPlace = cards.filter((a) => !chosen || a.workspace.key === chosen);
   const searching = query.trim().length > 0;
   const shown = searching ? inPlace.filter((a) => catalogMatches(a, query)) : inPlace;
@@ -360,13 +406,14 @@ export function ActionsPage({ home }: { home?: boolean }) {
       if (answerLost(e)) actions.reload();
     }
   };
-  const list = (items: readonly ActionCard[]) => (
+  const list = (items: readonly LaunchableOperation[]) => (
     <ul className="cards action-cards">
       {items.map((a) => (
         <OperationCard
           key={a.id}
           card={a}
           where={shared.has(a.title.toLocaleLowerCase())}
+          mark={mixed}
           onStar={star}
         />
       ))}
@@ -379,7 +426,13 @@ export function ActionsPage({ home }: { home?: boolean }) {
       </PageHead>
       {home && <YourRuns />}
       <Loading state={actions} />
-      {actions.data?.length === 0 && <p className="empty">No operations for you yet.</p>}
+      {actions.data?.length === 0 && (
+        <p className="empty">
+          No operations for you yet. An operation is made on a flow's page, with its{' '}
+          <strong>Operations</strong> button, by someone who may edit the flow; it is listed here
+          for everyone who may launch it.
+        </p>
+      )}
       {!!actions.data?.length && (
         <div className="op-search">
           <input
@@ -390,6 +443,26 @@ export function ActionsPage({ home }: { home?: boolean }) {
             aria-label="Search operations by title or description"
             data-op-search
           />
+          {(mixed || publishedOnly) && (
+            <fieldset className="op-show">
+              <legend className="sr-only">Show</legend>
+              {(
+                [
+                  [false, 'All'],
+                  [true, 'Published'],
+                ] as const
+              ).map(([only, label]) => (
+                <button
+                  key={label}
+                  type="button"
+                  aria-pressed={publishedOnly === only}
+                  onClick={() => showPublished(only)}
+                >
+                  {label}
+                </button>
+              ))}
+            </fieldset>
+          )}
         </div>
       )}
       {problem && (
@@ -398,7 +471,11 @@ export function ActionsPage({ home }: { home?: boolean }) {
         </p>
       )}
       {!!actions.data?.length && inPlace.length === 0 && (
-        <p className="empty">No operation of yours in this workspace.</p>
+        <p className="empty">
+          {publishedOnly && all.some((a) => !chosen || a.workspace.key === chosen)
+            ? "No published operation here. An operation is published in its Settings, under Operation's form."
+            : 'No operation of yours in this workspace.'}
+        </p>
       )}
       {searching && inPlace.length > 0 && shown.length === 0 && (
         <p className="empty" role="status">

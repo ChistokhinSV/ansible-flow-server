@@ -46,6 +46,18 @@ describe('reach', () => {
     ).toBe(true);
   });
 
+  it('AFS-620: who may launch one has Operations in the menu, published or not; a reader not', () => {
+    const of = (level: Row['level'], more: Partial<Row> = {}) =>
+      reachOf({ admin: false, workspaces: 1, access: access(row(level, more)), actions: 0 });
+    expect(of('operator')).toMatchObject({ operations: true, home: 'inbox', homes: ['inbox'] });
+    expect(
+      of('ro', {
+        flows: [{ project: 'edge', projectId: 'p1', file: 'a.flow.yaml', level: 'operator' }],
+      }).operations,
+    ).toBe(true);
+    expect(of('ro').operations).toBe(false);
+  });
+
   it('a choice survives a new grant', () => {
     const before = reachOf({
       admin: false,

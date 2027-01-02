@@ -864,7 +864,7 @@ function Side({
           counted: `${waiting} waiting for you`,
           dot: approvalsDot,
         },
-        ...(reach?.actions
+        ...(reach?.operations
           ? [
               {
                 to: '/operations',

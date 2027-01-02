@@ -8,6 +8,8 @@ import type { Home, MyAccess } from './api';
 export interface Reach {
   /** How many published operations they may run. */
   actions: number;
+  /** AFS-620: the menu has Operations: they may launch one, published or not. */
+  operations: boolean;
   /** Operations are all they have: Work shows only Operations. */
   actionOnly: boolean;
   /** They may edit something: Build is theirs. */
@@ -37,6 +39,9 @@ export function reachOf(input: {
     admin ||
     !access ||
     rows.some((w) => w.level === 'rw' || w.manage || w.flows.some((f) => f.level === 'rw'));
+  const launches =
+    edits ||
+    rows.some((w) => w.level === 'operator' || w.flows.some((f) => f.level === 'operator'));
   const inbox = admin || input.workspaces > 0 || !!access?.approves;
   const homes: Home[] = [
     ...(inbox || actions === 0 ? (['inbox'] as const) : []),
@@ -46,6 +51,7 @@ export function reachOf(input: {
   const fallback = homes.includes(suggested) ? suggested : (homes[0] ?? 'inbox');
   return {
     actions,
+    operations: actions > 0 || launches,
     actionOnly: !inbox && actions > 0,
     edits,
     manages: rows.filter((w) => w.manage).map((w) => w.workspace.key),
