@@ -987,6 +987,14 @@ export const ROUTES: Record<string, RouteDoc> = {
     one('Run', 201),
   ),
 
+  'GET /api/v1/operations': S(
+    'Operations',
+    'signed in',
+    'self',
+  )(
+    "Every operation you may launch, in all workspaces: the published ones you may run, as `GET /operations/published` lists them (`published` true), then the others whose flow you may launch (operator or more; `published` false: `title` is the operation's name), each by title, with your newest run of it. `flowGone` when its flow is not on the project's branch any more. Someone who may only run published operations gets those alone",
+    list('LaunchableOperation'),
+  ),
   'GET /api/v1/operations/published': S(
     'Published operations',
     'signed in',

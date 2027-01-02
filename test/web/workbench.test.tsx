@@ -113,6 +113,8 @@ function Bench({
   going = true,
   active = true,
   watched = false,
+  output = true,
+  steps,
   pausedBy,
 }: {
   step: ShownStep;
@@ -120,6 +122,10 @@ function Bench({
   going?: boolean;
   active?: boolean;
   watched?: boolean;
+  /** AFS-618: whether the run has said something yet. */
+  output?: boolean;
+  /** AFS-619: a step-by-step run that is not a debug run. */
+  steps?: { drives: boolean; mine: boolean };
   pausedBy?: Run['pausedBy'];
 }) {
   const state = useWorkbenchState(true);
@@ -129,11 +135,13 @@ function Bench({
       step={step}
       active={active}
       watched={watched}
-      debug
+      debug={!steps}
+      steps={steps}
       going={going}
       mayDrive={mayDrive}
       launcher="Dana"
       state={state}
+      panelWanted={output}
       frame={() => frame}
       canvas={<div data-canvas />}
       terminal={<p>No output.</p>}
@@ -379,7 +387,44 @@ describe('the views and the canvas', () => {
     posted = [];
     say({ type: 'afs-canvas-ready' });
     // The toolbar floats over the canvas's top bar: the canvas keeps its chips clear of it.
-    expect(posted).toContainEqual({ type: 'afs-host-toolbar', on: true, floats: true });
+    expect(posted).toContainEqual({
+      type: 'afs-host-toolbar',
+      on: true,
+      floats: true,
+      f5: true,
+      stop: true,
+    });
+  });
+
+  it('AFS-619: F5 and Shift+F5 are the browser’s, in the canvas too, where no toolbar answers them', async () => {
+    width(1440);
+    const plain = { ...running, debug: false } as ShownStep;
+    const keys = () => {
+      const { f5, stop } = posted.findLast((m) => m.type === 'afs-host-toolbar') ?? {};
+      return { f5, stop };
+    };
+    // Only watching a debug run; and one that ended.
+    for (const props of [{ mayDrive: false }, { going: false }]) {
+      const page = render(<Bench step={paused} {...props} />);
+      expect(keys()).toEqual({ f5: false, stop: false });
+      for (const shiftKey of [false, true])
+        expect(fireEvent.keyDown(document, { key: 'F5', shiftKey })).toBe(true);
+      page.unmount();
+    }
+    asked = [];
+    // A step-by-step run's operator has Stop, and F5 still reloads; a reader has neither.
+    const mine = render(<Bench step={plain} steps={{ drives: true, mine: true }} />);
+    expect(keys()).toEqual({ f5: false, stop: true });
+    expect(fireEvent.keyDown(document, { key: 'F5' })).toBe(true);
+    expect(commands).toEqual([]);
+    expect(fireEvent.keyDown(document, { key: 'F5', shiftKey: true })).toBe(false);
+    await waitFor(() => expect(commands).toEqual([{ command: 'stop' }]));
+    mine.unmount();
+    render(<Bench step={plain} steps={{ drives: false, mine: false }} />);
+    expect(keys()).toEqual({ f5: false, stop: false });
+    expect(screen.queryByRole('toolbar')).toBeNull();
+    // Nobody looks into a step-by-step run's values.
+    expect(asked).toEqual([]);
   });
 
   it('F5 continues, Shift+F5 stops, Ctrl+Shift+D folds the side bar and opens it again', async () => {
@@ -418,7 +463,9 @@ describe('the views and the canvas', () => {
   it('AFS-369: on a phone the toolbar sits above the tabs, so the canvas gives its chips the bar', () => {
     width(390);
     render(<Bench step={paused} />);
-    expect(posted).toContainEqual({ type: 'afs-host-toolbar', on: true, floats: false });
+    expect(posted).toContainEqual(
+      expect.objectContaining({ type: 'afs-host-toolbar', on: true, floats: false }),
+    );
     expect(posted).not.toContainEqual(expect.objectContaining({ floats: true }));
   });
   it('the flow page with no debug run there leaves the canvas its run words', () => {
@@ -494,7 +541,7 @@ describe('AFS-266: the toolbar over the canvas', () => {
     ]);
     expect(bar.textContent?.trim()).toBe('');
     expect(buttons.map((b) => b.getAttribute('title'))).toEqual([
-      'Continue (F5)',
+      'Continue (F8)',
       'Step to the next step (F10)',
       'Retry the step: runs Push baseline again on sw-edge-02. Changes on hosts are not undone.',
       'Stop (Shift+F5)',
@@ -674,15 +721,55 @@ describe('AFS-266: folding the side bar and the panel', () => {
     expect(side().hidden).toBe(false);
   });
 
-  it('Ctrl+Shift+D folds it and is kept too; a pause opens it, without changing what is kept', async () => {
+  it('Ctrl+Shift+D folds it and is kept too; a pause leaves it folded', async () => {
     width(1440);
     const page = render(<Bench step={running} />);
     fireEvent.keyDown(document, { key: 'D', ctrlKey: true, shiftKey: true });
     expect(side().hidden).toBe(true);
     expect(window.localStorage.getItem('afs.workbench.sideFolded')).toBe('1');
     page.rerender(<Bench step={paused} />);
-    await waitFor(() => expect(side().hidden).toBe(false));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Continue' })),
+    );
+    // AFS-618: what the person folded stays so; the status line says the pause.
+    expect(side().hidden).toBe(true);
     expect(window.localStorage.getItem('afs.workbench.sideFolded')).toBe('1');
+  });
+
+  it('AFS-618: the panel is its tab strip until the run says something, then opens once', () => {
+    width(1440);
+    const page = render(<Bench step={running} output={false} />);
+    expect(consoleBody().hidden).toBe(true);
+    expect(screen.getByRole('tablist', { name: 'Panel views' })).toBeTruthy();
+    page.rerender(<Bench step={running} output />);
+    expect(consoleBody().hidden).toBe(false);
+    // Nobody chose: the next run starts folded again.
+    expect(window.localStorage.getItem('afs.workbench.panelFolded')).toBeNull();
+  });
+
+  it('AFS-618: a panel folded or opened by hand stays so, whatever the run says', () => {
+    width(1440);
+    window.localStorage.setItem('afs.workbench.panelFolded', '1');
+    const page = render(<Bench step={running} output={false} />);
+    page.rerender(<Bench step={running} output />);
+    expect(consoleBody().hidden).toBe(true);
+    page.unmount();
+    window.localStorage.setItem('afs.workbench.panelFolded', '0');
+    render(<Bench step={running} output={false} />);
+    expect(consoleBody().hidden).toBe(false);
+    cleanup();
+    // Also where the browser keeps nothing.
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('closed');
+    });
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('closed');
+    });
+    const closed = render(<Bench step={running} output={false} />);
+    fireEvent.keyDown(document, { key: 'j', ctrlKey: true });
+    fireEvent.keyDown(document, { key: 'j', ctrlKey: true });
+    closed.rerender(<Bench step={running} output />);
+    expect(consoleBody().hidden).toBe(true);
   });
 
   it('Ctrl+J and the chevron fold the panel to its tab strip; a tab opens it; kept', () => {

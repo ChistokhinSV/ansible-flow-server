@@ -883,9 +883,57 @@ describe('checking a draft before saving it (AFS-403)', () => {
     expect(screen.getByRole('button', { name: 'Stop editing' })).toBeTruthy();
   });
 
+  it("the canvas's Check run does what Check… does, and the canvas is told whether it may (AFD-602)", async () => {
+    let asks = 0;
+    routes = {
+      ...base(),
+      'GET /projects/p1/operations': () => ({
+        body: [{ id: 'c1', name: 'Nightly check', flowFile: FILE }],
+      }),
+      'POST /drafts/d1/dev-bundle': () => {
+        asks++;
+        return { status: 201, body: { id: 'b1', commit: COMMIT, base: COMMIT, file: FILE } };
+      },
+    };
+    await editing();
+    const frame = screen.getByTitle(/on the designer's canvas/) as HTMLIFrameElement;
+    const told: unknown[] = [];
+    frame.contentWindow?.addEventListener('message', (e) => told.push(e.data));
+    const from = (source: Window | null, type: string) =>
+      window.dispatchEvent(
+        new MessageEvent('message', { data: { type }, origin: window.location.origin, source }),
+      );
+    // The canvas loads after the page has the operations: it is told then.
+    from(frame.contentWindow, 'afs-draft-ready');
+    await waitFor(() => expect(told).toContainEqual({ type: 'afs-draft-check', may: true }));
+    from(window, 'afs-check-draft');
+    expect(asks).toBe(0);
+    from(frame.contentWindow, 'afs-check-draft');
+    expect(await screen.findByRole('link', { name: 'Check with Nightly check' })).toBeTruthy();
+    expect(asks).toBe(1);
+  });
+
   it('a flow with no operation says what a check run needs, and keeps nothing', async () => {
     routes = base();
     await editing();
+    // AFD-602: the canvas's Run tab says the same instead of a button.
+    const frame = screen.getByTitle(/on the designer's canvas/) as HTMLIFrameElement;
+    const told: unknown[] = [];
+    frame.contentWindow?.addEventListener('message', (e) => told.push(e.data));
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        data: { type: 'afs-draft-ready' },
+        origin: window.location.origin,
+        source: frame.contentWindow,
+      }),
+    );
+    await waitFor(() =>
+      expect(told).toContainEqual({
+        type: 'afs-draft-check',
+        may: false,
+        why: 'A check run needs an operation of this flow (its inventory and environment): add one first.',
+      }),
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Check…' }));
     expect(await screen.findByText(/A check run needs an operation of this flow/)).toBeTruthy();
     expect(bodies['POST /drafts/d1/dev-bundle']).toBeUndefined();

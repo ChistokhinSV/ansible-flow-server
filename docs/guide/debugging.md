@@ -59,9 +59,10 @@ When a debug run starts, the workbench opens around the canvas (or switches to *
 Console** tabs on a phone):
 
 - **Floating toolbar** (drag sideways by `⋮⋮`), in the row of the canvas's top bar so it covers
-  no step: **Continue / Pause** (`F5` or `F8`), **Step** (`F10`), **Retry** (at a failure pause),
-  **Stop** (`Shift+F5`, filled red: it ends the run), and, on the flow's page, **Restart** once ended (a run's page has
-  **Run again ▾** instead). It steps aside while a dialog is open on the
+  no step: **Continue / Pause** (`F8`, the filled button), **Step** (`F10`), **Retry** (at a failure
+  pause), **Stop** (`Shift+F5`, filled red: it ends the run), and, on the flow's page, **Restart**
+  once ended (a run's page has **Run again ▾** instead). A [step-by-step run](runs.md#step-by-step)
+  has the same toolbar and keys. The keys work on the page and on the canvas. It steps aside while a dialog is open on the
   canvas, such as **Edit Pause Point…**. In full screen, **Exit full screen** sits at the end of
   the status line.
   - **Continue**, **Step** and **Retry** answer the pause you see. If someone else drove the run to
@@ -84,7 +85,8 @@ Console** tabs on a phone):
     to turn back on with its settings. Click its name to show the step on the canvas, and click **Edit** (the
     pencil at the row's end) to open **Edit Pause Point…** for it on the canvas (on a point turned
     off, Edit turns it back on first).
-- **Bottom panel (`Ctrl+J`)**:
+- **Bottom panel (`Ctrl+J`)**: folded to its row of tabs until the run's first output, then it opens
+  by itself. Once you fold or open it yourself, it stays as you left it, in this browser:
   - **Debug Console**: evaluate read-only Jinja expressions (`Enter`, `Shift+Enter` for newline, `↑`
     for history; `2` s limit; `lookup`/`query` and vault filters are refused). Braces typed on one
     side only are left out, and the line says so under its answer, as Watch does. Log point lines
@@ -109,7 +111,8 @@ flow's page the debugger stays once the run ends, with its outcome in the status
 the paused step and the panel's tabs stay in sight; up to 860 px the parts are tabs, and on the
 flow's page and the run's page the status line stays at the window's bottom while the page
 scrolls; the Debug tab is as long as what it holds and scrolls with the page. `Ctrl+B`, `Ctrl+J`
-and `Ctrl+Shift+D` work while the canvas has the focus too.
+and `Ctrl+Shift+D` work while the canvas has the focus too. What you fold yourself stays folded: no
+pause opens it again.
 
 **Retry** re-runs the failed step on the hosts that failed (asking first, because partial changes
 from the failed attempt are not rolled back). Rolling subflows and failures outside a step's rescue

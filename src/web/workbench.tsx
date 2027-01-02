@@ -7,14 +7,15 @@
 // AFS-266: the debug toolbar floats over the canvas, icons only (dragged sideways by its grip); why
 // it paused is said once, in the status line. The side bar folds to its activity bar (Ctrl+B,
 // Ctrl+Shift+D, or its active icon), the panel to its tab strip (Ctrl+J or its chevron); both folds
-// are kept in this browser.
-// At a pause the side bar opens on Variables at the first failed or matching host, Continue takes
+// are kept in this browser. AFS-618: until the person folds or opens the panel, it is folded while
+// there is nothing in it, and opens by itself once there is (`panelWanted`).
+// At a pause the side bar (unless kept folded) opens on Variables at the first failed or matching host, Continue takes
 // the focus (the page does not scroll), the window's title says "⏸ Paused", a hidden tab shows a
 // notification (once the person allowed them), and a phone shows the Debug tab.
 // The canvas (viewer.ts, in its frame) and the page talk by postMessage:
 //   canvas → page: afs-canvas-ready, afs-node-selected {node}, afs-points {points, failures},
 //                  afs-debug-key {key, shift}, afs-canvas-dialog {open} (AFS-286)
-//   page → canvas: afs-host-toolbar {on, floats}, afs-host {host}, afs-reveal {node},
+//   page → canvas: afs-host-toolbar {on, floats, f5, stop}, afs-host {host}, afs-reveal {node},
 //                  afs-set-points {points, failures}, afs-edit-point {node} (AFS-288)
 import type { FailureFilters, PausePoint, PointSpec } from '@ansible-flow/core/run/step';
 import {
@@ -32,18 +33,20 @@ import {
   ConsoleView,
   type DebugSession,
   DebugToolbar,
-  debugKey,
   HostsView,
   PointsView,
+  runKey,
+  type Steps,
   useDebugSession,
   useNarrow,
+  useRunKeys,
   useStepNames,
   VariablesView,
   WatchView,
 } from './debugger';
 import { tellFrame } from './runFeed';
-import { pausedByName, type ShownStep } from './stepBar';
-import { Icon, keepFold, keptFold, Splitter, useKeptSize } from './ui';
+import { pausedByName, type ShownStep, StepWords } from './stepBar';
+import { Icon, keepFold, keptChoice, keptFold, Splitter, useKeptSize } from './ui';
 
 export type SideView = 'debug' | 'details';
 export type PanelTab = 'console' | 'terminal' | 'problems';
@@ -58,8 +61,12 @@ export interface WorkbenchState {
   /** `keep`: the person folded or unfolded it (kept in this browser); a pause opening it is not. */
   setSideOpen(open: boolean, keep?: boolean): void;
   panel: PanelTab;
-  /** Shows a tab of the panel, unfolding the panel. */
+  /** The person picked a tab of the panel: it unfolds, and stays so (kept in this browser). */
   setPanel(tab: PanelTab): void;
+  /** AFS-618: shows a tab of the panel for a link or a button of the page; nothing is kept. */
+  showPanel(tab: PanelTab): void;
+  /** AFS-618: there is something to read in the panel: it opens, unless the person chose. */
+  offerPanel(): void;
   /** AFS-284: picks the panel's tab the page opens on, leaving the panel folded if it was. */
   pickPanel(tab: PanelTab): void;
   /** AFS-266: the panel folded to its tab strip. */
@@ -86,13 +93,16 @@ export function useWorkbenchState(debug: boolean): WorkbenchState {
   // 1100 px or less it starts folded; wider, as the person last left it.
   const [sideOpen, setSideShown] = useState(() => wide && !keptFold(SIDE_FOLDED));
   const [panel, setPanelTab] = useState<PanelTab>(debug ? 'console' : 'terminal');
-  const [panelOpen, setPanelShown] = useState(() => !keptFold(PANEL_FOLDED));
+  const [panelOpen, setPanelShown] = useState(() => keptChoice(PANEL_FOLDED) === false);
+  // By hand, on this page: it holds where the browser keeps nothing too.
+  const panelChosen = useRef(false);
   const [tab, setTab] = useState<PhoneTab>(debug ? 'side' : 'flow');
   const setSideOpen = useCallback((open: boolean, keep = false) => {
     setSideShown(open);
     if (keep && wideRef.current) keepFold(SIDE_FOLDED, !open);
   }, []);
   const setPanelOpen = useCallback((open: boolean) => {
+    panelChosen.current = true;
     setPanelShown(open);
     keepFold(PANEL_FOLDED, !open);
   }, []);
@@ -103,6 +113,13 @@ export function useWorkbenchState(debug: boolean): WorkbenchState {
     },
     [setPanelOpen],
   );
+  const showPanel = useCallback((next: PanelTab) => {
+    setPanelTab(next);
+    setPanelShown(true);
+  }, []);
+  const offerPanel = useCallback(() => {
+    if (!panelChosen.current && keptChoice(PANEL_FOLDED) === undefined) setPanelShown(true);
+  }, []);
   // A debug run seen after the page opened (the run's record came later): its views first.
   useEffect(() => {
     if (!debug) return;
@@ -124,6 +141,8 @@ export function useWorkbenchState(debug: boolean): WorkbenchState {
     setSideOpen,
     panel,
     setPanel,
+    showPanel,
+    offerPanel,
     pickPanel: setPanelTab,
     panelOpen,
     setPanelOpen,
@@ -188,6 +207,7 @@ export function DebugWorkbench({
   step,
   active = true,
   debug: debugRun,
+  steps: stepRun,
   going,
   mayDrive,
   mayStop = false,
@@ -201,6 +221,7 @@ export function DebugWorkbench({
   terminal,
   problems,
   problemCount = 0,
+  panelWanted = false,
   toolbar,
   statusText,
   titleBase,
@@ -221,6 +242,11 @@ export function DebugWorkbench({
   active?: boolean;
   /** A debug run: the Run and Debug view, the Debug Console and the debug toolbar. */
   debug: boolean;
+  /**
+   * AFS-619: a step-by-step run that runs or waits at a pause, and is not a debug run: the same
+   * toolbar and keys, its words in the status line, and no views that look into it.
+   */
+  steps?: Steps | undefined;
   going: boolean;
   mayDrive: boolean;
   mayStop?: boolean;
@@ -238,7 +264,9 @@ export function DebugWorkbench({
   terminal: ReactNode;
   problems?: ReactNode;
   problemCount?: number;
-  /** Not a debug run: what the toolbar holds instead (a step-by-step run's bar, Stop). */
+  /** AFS-618: the panel holds something to read now (a debug run's output, why a run failed). */
+  panelWanted?: boolean;
+  /** Neither a debug run nor a step-by-step one: what the toolbar holds instead (Stop). */
   toolbar?: ReactNode;
   /** Not a debug run: the status line. */
   statusText?: ReactNode;
@@ -262,12 +290,14 @@ export function DebugWorkbench({
   const phone = useNarrow(PHONE);
   const wide = !useNarrow(NOT_WIDE);
   const debug = active && debugRun;
+  const steps = active && !debugRun && going ? stepRun : undefined;
   const hasViews = debug || !!details;
   const s = useDebugSession({
     run,
     step,
     mayDrive: debug && mayDrive,
     mayStop: debug && mayStop,
+    steps,
     launcher,
     problems: hostProblems,
     onRun,
@@ -289,14 +319,27 @@ export function DebugWorkbench({
   // AFS-310: and its run words to the status line, for everyone the workbench is around: a
   // watcher with no Stop got the canvas's failure bar again, and a run that ended its "Stopped"
   // pill beside Restart.
-  const hostToolbar = debug || watched;
-  const tools = debug && ((going && (s.mayDrive || s.mayStop)) || (!going && !!onRestart));
+  // AFS-619: a step-by-step run's words and buttons are the page's too.
+  const hostToolbar = debug || watched || !!steps;
+  const tools =
+    (debug || !!steps) && ((going && (s.drives || s.mayStop)) || (!going && !!onRestart));
   // AFS-369: the toolbar floats in the canvas's top bar row (not on a phone, where it sits above
   // the tabs): only then does the canvas keep its flow chip and scenario chip clear of the middle.
   const floats = !!tools && !phone;
+  // AFS-619: the keys the page answers, which the canvas then hands over (F10 and F8 it sends to
+  // the run itself). The others stay the browser's: F5 reloads the page for a reader, for a
+  // step-by-step run and once the run has ended.
+  const stopKey = drives || !!steps?.drives;
   const tellToolbar = useCallback(
-    () => tellFrame(frame(), { type: 'afs-host-toolbar', on: hostToolbar, floats }),
-    [frame, hostToolbar, floats],
+    () =>
+      tellFrame(frame(), {
+        type: 'afs-host-toolbar',
+        on: hostToolbar,
+        floats,
+        f5: drives,
+        stop: stopKey,
+      }),
+    [frame, hostToolbar, floats, drives, stopKey],
   );
   useEffect(() => {
     tellToolbar();
@@ -336,8 +379,8 @@ export function DebugWorkbench({
       else if (data?.type === 'afs-node-selected') setSelected(data.node ?? undefined);
       else if (data?.type === 'afs-points' && Array.isArray(data.points))
         setTold({ points: data.points, ...(data.failures ? { failures: data.failures } : {}) });
-      else if (data?.type === 'afs-debug-key' && drives) {
-        const command = debugKey(
+      else if (data?.type === 'afs-debug-key' && stopKey) {
+        const command = runKey(
           {
             key: String(data.key),
             shiftKey: !!data.shift,
@@ -345,30 +388,19 @@ export function DebugWorkbench({
             metaKey: false,
             altKey: false,
           },
-          !!sRef.current.pause,
+          sRef.current.paused,
+          drives,
         );
         if (command) void sRef.current.send(command);
       }
     };
     window.addEventListener('message', heard);
     return () => window.removeEventListener('message', heard);
-  }, [frame, tellToolbar, tellKeys, drives]);
+  }, [frame, tellToolbar, tellKeys, drives, stopKey]);
 
-  // F5 Continue or Pause, F10 Step, Shift+F5 Stop (F8 too, as the canvas has it).
   const paused = !!s.pause;
-  useEffect(() => {
-    if (!drives) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
-      // AFS-518: whether it is paused is read at the press, as `send` is.
-      const command = debugKey(e, !!sRef.current.pause);
-      if (!command) return;
-      e.preventDefault();
-      if (!e.repeat) void sRef.current.send(command);
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [drives]);
+  // F8 Continue or Pause, F10 Step, Shift+F5 Stop, and a debug run's F5.
+  useRunKeys(s, stopKey);
 
   // Ctrl+Shift+D: the Run and Debug view, as in VS Code (again: the side bar closes). AFS-266:
   // Ctrl+B folds the side bar and unfolds it, Ctrl+J the panel; the person's choice is kept.
@@ -448,9 +480,16 @@ export function DebugWorkbench({
     if (ended && debug && !kept && !details) state.setSideOpen(false);
   }, [going]);
 
+  // AFS-618: once per run, as the first of it comes; folded again by hand, it stays folded.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another run is offered anew
+  useEffect(() => {
+    if (active && panelWanted) state.offerPanel();
+  }, [active, panelWanted, run.id]);
+
   // At a new pause: the side bar on Variables, the host marked on the canvas, the focus on Continue.
   // AFS-310: from 861 to 1100 px it stays folded, as it started (the guide says so): the canvas
-  // keeps its room, the status line says the pause, and Ctrl+B opens the side bar.
+  // keeps its room, the status line says the pause, and Ctrl+B opens the side bar. AFS-618: so does
+  // one the person keeps folded.
   const pauseId = s.pause?.id;
   const seen = useRef<string | undefined>(undefined);
   // biome-ignore lint/correctness/useExhaustiveDependencies: once per pause
@@ -458,7 +497,7 @@ export function DebugWorkbench({
     if (!pauseId || seen.current === pauseId || !drives) return;
     seen.current = pauseId;
     state.setSide('debug');
-    if (wide || phone) state.setSideOpen(true);
+    if (phone || (wide && !keptFold(SIDE_FOLDED))) state.setSideOpen(true);
     if (phone) state.setTab('side');
     // Not revealed: that selects the step, and the canvas's own panel then takes half its room
     // (CI layout check). The canvas marks the paused step itself; Hosts and Pause points reveal.
@@ -509,7 +548,7 @@ export function DebugWorkbench({
     ...(details ? [{ id: 'details' as const, label: 'Details', icon: 'details' as const }] : []),
   ];
   const view = views.some((v) => v.id === state.side) ? state.side : views[0]?.id;
-  const sideShown = phone ? state.tab === 'side' : state.sideOpen && !!view;
+  const sideShown = phone ? state.tab === 'side' && !!view : state.sideOpen && !!view;
   const panelTabs: { id: PanelTab; label: string }[] = [
     // AFS-288: only who drives the run evaluates in it.
     ...(debug && mayDrive ? [{ id: 'console' as const, label: 'Debug Console' }] : []),
@@ -522,7 +561,9 @@ export function DebugWorkbench({
     ...(view ? [{ id: 'side' as const, label: debug ? 'Debug' : 'Details' }] : []),
     { id: 'panel', label: debug ? 'Console' : 'Output' },
   ];
-  const shows = (t: PhoneTab) => !phone || state.tab === t;
+  // A step-by-step run on the flow's page has no side bar: the canvas then, not an empty tab.
+  const phoneTab = phoneTabs.some((t) => t.id === state.tab) ? state.tab : 'flow';
+  const shows = (t: PhoneTab) => !phone || phoneTab === t;
   // A phone shows one part at a time: the panel is never folded there.
   const panelOpen = phone || state.panelOpen;
   const debugBar = (
@@ -548,6 +589,8 @@ export function DebugWorkbench({
           </span>
         )}
       </>
+    ) : steps ? (
+      <StepWords run={run} step={step} now={s.now} launcher={launcher} mayDrive={steps.drives} />
     ) : (
       statusText
     );
@@ -566,13 +609,13 @@ export function DebugWorkbench({
       data-workbench
     >
       {/* AFS-312: a phone shows the toolbar of a run that is not debugged too (its Stop). */}
-      {active && (debug ? phone && tools : toolbar) && (
-        <div className="wb-bar">{debug ? debugBar : toolbar}</div>
+      {active && (debug || steps ? phone && tools : toolbar) && (
+        <div className="wb-bar">{debug || steps ? debugBar : toolbar}</div>
       )}
       {active && phone && (
         <WorkbenchTabs
           tabs={phoneTabs}
-          tab={state.tab}
+          tab={phoneTab}
           onTab={state.setTab}
           label="Parts of the debugger"
           idOf={(t) => `wb-tab-${t}`}
@@ -689,7 +732,7 @@ export function DebugWorkbench({
             onSize={setSideSize}
           />
         )}
-        <div className="wb-main" hidden={active && phone && state.tab === 'side'}>
+        <div className="wb-main" hidden={active && phone && phoneTab === 'side'}>
           <section
             className="wb-canvas"
             id="wb-canvas"
@@ -699,9 +742,7 @@ export function DebugWorkbench({
             {...(active && phone ? { role: 'tabpanel', 'aria-labelledby': 'wb-tab-flow' } : {})}
           >
             {canvas}
-            {debug && tools && !phone && (
-              <FloatingBar hidden={canvasDialog}>{debugBar}</FloatingBar>
-            )}
+            {tools && !phone && <FloatingBar hidden={canvasDialog}>{debugBar}</FloatingBar>}
           </section>
           {active && !phone && panelOpen && (
             <Splitter

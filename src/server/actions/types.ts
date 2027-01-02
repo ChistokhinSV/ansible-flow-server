@@ -249,6 +249,16 @@ export interface ActionCard {
   off?: string;
 }
 
+/**
+ * AFS-620: an operation this person may launch: a published one (its card, which opens its form) or
+ * another (by its name; it opens the Launch page).
+ */
+export type LaunchableOperation = ActionCard & {
+  published: boolean;
+  /** AFS-147: its flow is not on the project's branch any more: it cannot be launched. */
+  flowGone?: string;
+};
+
 /** One field of an action's form. */
 export interface ActionField {
   name: string;

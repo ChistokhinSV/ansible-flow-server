@@ -386,6 +386,19 @@ for (const [width, height] of SIZES)
           const side = await page.locator('.wb-side').boundingBox();
           if (!frame || (side && side.x > frame.x))
             found.push('the side bar is not left of the canvas');
+        }
+      }
+      if (name === 'debugRun' || name === 'pausedRun') {
+        // AFS-619: a step-by-step run has the same toolbar: Continue is its filled button.
+        const go = page.locator('[data-debugger] [data-step-command="continue"]');
+        await expect(go).toBeVisible({ timeout: 45_000 });
+        const fills = await page
+          .locator('[data-debugger] button')
+          .evaluateAll((all) => all.map((b) => getComputedStyle(b).backgroundColor));
+        const clear = 'rgba(0, 0, 0, 0)';
+        if (fills[0] === clear || fills.slice(1, -1).some((fill) => fill !== clear))
+          found.push(`Continue and Stop are not the only filled buttons: ${fills.join(' · ')}`);
+        if (width > 860) {
           // AFS-286: the floating debug toolbar covers no step, and none of the canvas's top bar
           // controls (it sits in that bar's row, between its flow chip and its menu).
           const bar = await page.locator('[data-debug-float]').boundingBox();
@@ -429,21 +442,22 @@ const RUN_SIZES = [
   [1024, 900],
 ] as const;
 for (const [width, height] of RUN_SIZES)
-  for (const name of ['debugRun', 'debugEnded', 'flowDebug'] as const)
+  for (const name of ['debugRun', 'debugEnded', 'flowDebug', 'pausedRun', 'flowSteps'] as const)
     test(`${name}: the workbench fits the window at ${width} x ${height}`, async ({ page }) => {
-      const inPlace = name === 'flowDebug';
+      const inPlace = name === 'flowDebug' || name === 'flowSteps';
       const path = stack.pages?.[inPlace ? 'flow' : name];
       expect(path, `the stack has a ${name} page`).toBeTruthy();
       await page.setViewportSize({ width, height });
       await page.goto(stack.base + path);
       await expect(page.locator('main h1').first()).toBeVisible({ timeout: 45_000 });
       if (inPlace) {
-        // The flow's page shows its newest run; the canvas is asked for the paused debug run, as
-        // its run list does, and the page opens its workbench in place.
+        // The flow's page shows its newest run; the canvas is asked for the paused run, as its run
+        // list does, and the page opens its workbench in place.
         await expect(page.frameLocator('iframe.flow-frame').locator('.afd-center')).toBeAttached({
           timeout: 45_000,
         });
-        const id = stack.pages?.debugRun?.split('/').at(-1);
+        const paused = name === 'flowSteps' ? stack.pages?.pausedRun : stack.pages?.debugRun;
+        const id = paused?.split('/').at(-1);
         await page.waitForTimeout(1500);
         await page.evaluate((run) => {
           const frame = document.querySelector<HTMLIFrameElement>('iframe.flow-frame');
@@ -499,6 +513,87 @@ for (const [width, height] of RUN_SIZES)
       }
       expect(found, `${name} at ${width} x ${height}`).toEqual([]);
     });
+
+// AFS-618: a run that has said nothing yet, and a flow, leave their room to the canvas: the menu is
+// the icon rail and the panel its tab row, until the person opens them; what they chose holds.
+for (const [width, height] of [
+  [1440, 900],
+  [1280, 720],
+] as const)
+  test(`the canvas has the room of a fresh run and of a flow at ${width} x ${height}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    const share = async () => {
+      const box = await page.locator('#wb-canvas').boundingBox();
+      return box ? (box.width * box.height) / (width * height) : 0;
+    };
+    const found: string[] = [];
+    for (const [name, least] of [
+      ['run', 0.4],
+      ['approvalRun', 0.4],
+      ['flow', 0.7],
+    ] as const) {
+      await page.goto(stack.base + stack.pages?.[name]);
+      await expect(page.locator('#wb-canvas')).toBeVisible({ timeout: 45_000 });
+      await expect(page.locator('.side.rail')).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Unfold the menu' })).toBeInViewport({
+        ratio: 1,
+      });
+      await page.waitForTimeout(600);
+      const has = await share();
+      if (has < least)
+        found.push(`${name}: the canvas has ${Math.round(has * 100)}% of the window`);
+      const panel = page.locator('#wb-panel');
+      const tall = (await panel.count()) ? ((await panel.boundingBox())?.height ?? 0) : 0;
+      if (tall > 40) found.push(`${name}: a panel with nothing in it is ${tall}px tall`);
+    }
+    expect(found).toEqual([]);
+    await page.evaluate(() => {
+      localStorage.setItem('afs.workbench.panelFolded', '0');
+      localStorage.setItem('afs.menu.folded', '0');
+    });
+    await page.goto(stack.base + stack.pages?.run);
+    await expect(page.locator('#wb-panel-terminal')).toBeVisible({ timeout: 45_000 });
+    await expect(page.getByRole('button', { name: 'Fold the menu' })).toBeVisible();
+  });
+
+// AFS-619: the same key does the same on the page and inside the canvas's frame, once: F8 Continue,
+// F10 Step, Shift+F5 Stop, and F5 Continue in a debug run only. The frame keeps some of them to
+// itself and hands others over: a key handled by both would step a run twice.
+for (const name of ['pausedRun', 'debugRun'] as const)
+  test(`${name}: each key sends one command, on the page and in the canvas`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    const sent: string[] = [];
+    // Refused: the run stays paused, for the next key and for the other tests.
+    await page.route('**/step', async (route) => {
+      sent.push(JSON.parse(route.request().postData() ?? '{}').command);
+      await route.fulfill({
+        status: 409,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'conflict', message: 'Not now' }),
+      });
+    });
+    await page.goto(stack.base + stack.pages?.[name]);
+    await expect(page.locator('[data-debug-float]')).toBeVisible({ timeout: 45_000 });
+    const canvas = page.frameLocator('iframe.flow-frame');
+    await expect(canvas.locator('.react-flow__node').first()).toBeVisible({ timeout: 45_000 });
+    await page.waitForTimeout(600);
+    const said: Record<string, string[]> = {};
+    for (const where of ['page', 'canvas'] as const)
+      for (const key of ['F8', 'F10', 'Shift+F5', ...(name === 'debugRun' ? ['F5'] : [])]) {
+        sent.length = 0;
+        if (where === 'canvas')
+          await canvas.locator('.react-flow__pane').click({ position: { x: 5, y: 80 } });
+        else await page.locator('main h1').first().click();
+        await page.keyboard.press(key);
+        await page.waitForTimeout(700);
+        said[`${where} ${key}`] = [...sent];
+      }
+    const each = { F8: ['continue'], F10: ['step'], 'Shift+F5': ['stop'], F5: ['continue'] };
+    for (const [pressed, commands] of Object.entries(said))
+      expect(commands, pressed).toEqual(each[pressed.split(' ')[1] as keyof typeof each]);
+  });
 
 // AFS-304: on a phone the flow's page scrolls (its head is tall), but a debug run's status line in
 // place there is in the window as the page opens, not below the fold.
@@ -602,6 +697,63 @@ for (const where of ['approvals', 'run'] as const) {
     expect(m.page, 'the page does not scroll sideways').toBeLessThanOrEqual(390);
   });
 }
+
+// AFS-617: the answer to an approval is in the window while its evidence (a long host table, long
+// names) is read: at the bottom edge of the page's scroll or of the run page's side bar. What is
+// reached by Tab on the way down is not under it.
+for (const [width, height] of [
+  [1024, 768],
+  [1280, 720],
+  [1440, 900],
+] as const)
+  for (const where of ['approvals', 'run'] as const)
+    test(`Approve and Reject are in sight at ${width} x ${height} (${where})`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      if (where === 'approvals')
+        // Two of them: the second card's answer comes with the second card.
+        await page.route('**/api/v2/approvals*', async (route) => {
+          const answer = await route.fetch();
+          const list = (await answer.json()) as { gate: { id: string } }[];
+          const again = list.map((a) => ({ ...a, gate: { ...a.gate, id: `${a.gate.id}-2` } }));
+          await route.fulfill({ response: answer, json: [...list, ...again] });
+        });
+      await page.goto(stack.base + (where === 'run' ? stack.pages?.approvalRun : '/approvals'));
+      const card = page.locator('.decision').first();
+      const answers = card.locator('.decide .actions button');
+      await expect(answers).toHaveCount(2, { timeout: 45_000 });
+      await expect(card.locator('table').first()).toBeVisible();
+      for (const button of await answers.all()) await expect(button).toBeInViewport({ ratio: 1 });
+      if (where === 'approvals')
+        await expect(
+          page
+            .locator('.decision')
+            .nth(1)
+            .getByRole('button', { name: /^Approve/ }),
+        ).not.toBeInViewport();
+      // By Tab through the card: the evidence, the comment, then the decision, each in sight.
+      const order: string[] = [];
+      await card.locator('a, button, textarea').first().focus();
+      for (let i = 0; i < 40; i++) {
+        const at = await card.evaluate((box) => {
+          const e = document.activeElement;
+          const bar = box.querySelector('.decide .actions');
+          if (!e || !bar || !box.contains(e)) return undefined;
+          const a = e.getBoundingClientRect();
+          const b = bar.getBoundingClientRect();
+          return {
+            what: bar.contains(e) ? 'decision' : e.tagName === 'TEXTAREA' ? 'comment' : 'evidence',
+            under: !bar.contains(e) && a.bottom > b.top + 1 && a.top < b.bottom - 1,
+            name: e.textContent?.trim() || e.tagName,
+          };
+        });
+        if (!at) break;
+        expect(at.under, `${at.name} is under the answer`).toBe(false);
+        if (order.at(-1) !== at.what) order.push(at.what);
+        await page.keyboard.press('Tab');
+      }
+      expect(order.slice(-2)).toEqual(['comment', 'decision']);
+      expect(order.filter((o) => o === 'decision')).toHaveLength(1);
+    });
 
 /**
  * AFS-418: Stop ends the run, so it is filled red and its label or icon is readable on it (4.5:1).

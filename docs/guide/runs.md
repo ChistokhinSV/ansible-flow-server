@@ -298,7 +298,8 @@ runs that wait longest and says how many more there are; the API says it as `mor
   approvals, the [summary](approvals.md#the-summary-a-flow-computes) an end of the flow computed,
   hosts (problem hosts first), flow outputs and what ran (including `skippedTargets` not
   present in the inventory); the bottom panel (`Ctrl+J`) streams **Terminal** output (secrets
-  masked) and **Problems**. The Terminal follows the end of the output until you scroll up, and
+  masked) and **Problems**. It starts folded to its tabs and opens by itself when the run fails (a
+  debug run: at its first output), unless you folded or opened it yourself. The Terminal follows the end of the output until you scroll up, and
   follows again once you scroll back to the end. A failed run opened after it ended shows
   **Problems** first; its Terminal opens at the end of the output. After a dropped connection the
   output goes on where it stopped.
@@ -688,7 +689,12 @@ without the answer it would run without them.
 ## Step by step
 
 Tick **Step by step** on the **Launch** tab (or **Run ▾ › Run Step by Step** on the canvas) to pause
-before each step or at your **pause points** (`F10` Step, `F8` Continue/Pause, or Stop).
+before each step or at your **pause points**. An operator of the flow has the debugger's toolbar over
+the canvas, on the run's page and on the flow's: **Continue / Pause** (`F8`), **Step** (`F10`) and
+**Stop** (`Shift+F5`).
+
+- **The status line** under the canvas says where the run waits, for how long, whose pause point that
+  is, what **Continue** does, and, to others, who may go on.
 
 - **Resource limits while paused**: a paused run **keeps its container and its `AFS_MAX_RUNS`
   runner slot**, and counts toward `AFS_RUN_TIMEOUT_MINUTES`. With `AFS_MAX_RUNS_PER_PROJECT` at its

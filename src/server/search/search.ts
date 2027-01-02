@@ -12,7 +12,7 @@
 //   AFS-200: the server's settings (name, variable, help): "Settings › Runs › Run timeout".
 //   AFS-366: the pages of the app menu, by their names ("inbox", "credentials").
 import type { Kysely } from 'kysely';
-import type { Access } from '../access/grants';
+import { type Access, atLeast } from '../access/grants';
 import { enabledActions, mayRun } from '../actions/store';
 import { listGroups, listUsers } from '../auth/users';
 import type { Schema } from '../db/schema';
@@ -160,10 +160,14 @@ export async function search(
     .selectFrom('launch_config')
     .select(['id', 'project_id', 'name', 'flow_file'])
     .execute();
+  // AFS-620: the Operations page lists what one may launch, published or not.
+  let launches = false;
   for (const c of configs) {
     const p = projectById.get(c.project_id);
     const ws = p && wsById.get(p.workspace);
-    if (!p || !ws || !access.onFlow(p.workspace, p.id, c.flow_file)) continue;
+    const level = p && access.onFlow(p.workspace, p.id, c.flow_file);
+    if (!p || !ws || !level) continue;
+    launches ||= atLeast(level, 'operator');
     add(
       {
         kind: 'operation',
@@ -176,11 +180,10 @@ export async function search(
   }
 
   // AFS-207: actions, for whoever may run them: their form.
-  let runsActions = false;
   for (const a of await enabledActions(db)) {
     if (onlyWorkspace && a.place.workspace !== onlyWorkspace) continue;
     if (!mayRun(access, a.place, granted)) continue;
-    runsActions = true;
+    launches = true;
     add(
       {
         kind: 'published-operation',
@@ -311,7 +314,7 @@ export async function search(
 
   // AFS-366 (R3E1-1): the app menu's pages, those of each workspace the person sees too. A title
   // that names the question ranks them with the rest; one found by its other words only, low.
-  for (const p of pagesFor(q, { admin, actions: runsActions, workspaces }))
+  for (const p of pagesFor(q, { admin, actions: launches, workspaces }))
     add(
       { kind: 'page', title: p.title, detail: 'page', to: p.to },
       Math.max(1, score(q, [p.title])),

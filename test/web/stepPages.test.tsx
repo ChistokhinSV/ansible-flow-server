@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Run } from '../../src/web/api';
 import { latestRuns } from '../../src/web/flow';
 import { shownState } from '../../src/web/runs';
-import { RunStepBar, type ShownStep, stepKey, stepLine, stopsIn } from '../../src/web/stepBar';
+import { type ShownStep, StepWords, stepKey, stepLine, stopsIn } from '../../src/web/stepBar';
 import { runToShow, whoGoesOn } from '../../src/web/viewerRuns';
 
 const r = (id: string, state: string, login: string) =>
@@ -87,15 +87,7 @@ describe("the bar's Continue line", () => {
   } as unknown as Run;
   const bar = (step: ShownStep) =>
     render(
-      <RunStepBar
-        run={run}
-        step={step}
-        mayDrive={false}
-        launcher="Dana Whitfield"
-        mine
-        onRun={() => undefined}
-        onError={() => undefined}
-      />,
+      <StepWords run={run} step={step} now={0} launcher="Dana Whitfield" mayDrive={false} />,
     ).container.querySelector('.step-more')?.textContent;
 
   it('leaves log points out of the pause points ahead', () => {

@@ -1588,6 +1588,24 @@ describe('AFS-152: one own access, in words', () => {
 });
 
 describe('AFS-266: the app menu folded to an icon rail', () => {
+  it('AFS-618: a flow and a run start with it folded, unless the person chose; nothing is kept', async () => {
+    routes = { ...signedInAs(dana), 'GET /approvals': () => ({ body: [] }) };
+    const at = async (path: string) => {
+      cleanup();
+      window.history.replaceState(null, '', path);
+      render(<App />);
+      await screen.findByRole('navigation', { name: 'Work' });
+      return !!document.querySelector('.side.rail');
+    };
+    const pages = ['/w/netops/edge/flow/flows/baseline.flow.yaml', '/runs/r1'];
+    for (const page of pages) expect(await at(page), page).toBe(true);
+    for (const page of ['/runs', '/runs/queue', '/workspaces'])
+      expect(await at(page), page).toBe(false);
+    expect(window.localStorage.getItem('afs.menu.folded')).toBeNull();
+    window.localStorage.setItem('afs.menu.folded', '0');
+    for (const page of pages) expect(await at(page), page).toBe(false);
+  });
+
   const waitingRun = (id: string) => ({
     id,
     run: { id: `r-${id}`, number: 7 },
@@ -1617,7 +1635,7 @@ describe('AFS-266: the app menu folded to an icon rail', () => {
         e.getAttribute('aria-label'),
       );
     // AFS-274, AFS-409: the same groups as the menu unfolded.
-    expect(labels('Work')).toEqual(['Inbox', 'Runs', 'Approvals, 2 waiting for you']);
+    expect(labels('Work')).toEqual(['Inbox', 'Runs', 'Approvals, 2 waiting for you', 'Operations']);
     expect(labels('Build')).toEqual([
       'Workspace: Network team, change',
       'Projects',

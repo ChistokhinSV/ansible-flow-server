@@ -59,6 +59,8 @@ describe('the side menu', () => {
       ['Inbox', '/'],
       ['Runs', '/runs'],
       ['Approvals', '/approvals'],
+      // AFS-620: also while nothing is published: the page lists what one may launch.
+      ['Operations', '/operations'],
     ]);
     // Build is of the workspace its switcher shows; Library is every project's.
     expect(links('Build')).toEqual([

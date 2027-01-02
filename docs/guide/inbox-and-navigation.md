@@ -8,7 +8,9 @@
 
 Once signed in, the side menu organizes everything into groups plus your account menu (fold it
 to a compact icon rail with **«** at the bottom, which hands the keyboard's focus to **»** that
-unfolds it; on phones it collapses into **Menu**). The menu follows your rights only: a group you
+unfolds it; on phones it collapses into **Menu**). On the page of a flow or a run it starts as that
+rail, to leave the canvas its room, until you fold or unfold it yourself: then every page has it as
+you left it. The menu follows your rights only: a group you
 have nothing in is not shown.
 
 - **Work** (spans _every_ workspace you can see):
@@ -19,8 +21,8 @@ have nothing in is not shown.
     paused, waiting for an approval); **Running** and **Waiting** are narrower, and each choice
     says what it holds when you point at it.
   - **Approvals** (`/approvals`): gates waiting for a decision, badged with your pending count.
-  - **Operations** (`/operations`): the [catalog of published operations](actions.md#the-operations-page)
-    you can run (people who may only run published operations see **Operations** as their entire
+  - **Operations** (`/operations`): every operation you can launch, in all workspaces, the
+    [published ones](actions.md#the-operations-page) marked (people who may only run published operations see **Operations** as their entire
     menu).
 - **Build** (for people who may edit something: `rw` on a workspace or a flow, Manage, or
   administrators; scoped to the **workspace switcher** at the top of the group): **Projects** and
@@ -61,15 +63,15 @@ only run published operations always lands on Operations.
 **Inbox** (`/`) surfaces what needs your attention across all workspaces (use **Workspace** in the
 top right to narrow to one workspace via `?workspace=<key>`):
 
-- **Day summary**: runs today, 7-day success rate, items waiting on you, and active runner capacity
-  (the running runs against the slots of every worker that takes jobs now, the server's own and
-  the remote ones). Each count of the day (**2 failed**, **1 stopped**) opens **Runs** with the
-  runs made since the start of your day, as the count has them; **Any date** there shows the
-  rest.
+- **The day in numbers**: runs today, 7-day success rate, and active runner capacity (the running
+  runs against the slots of every worker that takes jobs now, the server's own and the remote
+  ones). **Runs today** opens **Runs** with the runs made since the start of your day; **Any date**
+  there shows the rest.
 - **Paused runs** show **Stepping…** or **Continuing…** after **Step** or **Continue** until the run
   moves on, and the button keeps the keyboard's focus. They answer the pause the row shows: at
   another one by then, nothing is sent and the row says so.
-- **Needs you**:
+- **Needs you**, with how many. The first item's main button is the filled one: what to do next.
+  **Why** in a row opens the error as the server or Ansible gave it.
   - **Approvals** you may decide (**Review**).
   - **Paused runs** you started (**Continue**, **Step**, **Open**).
   - **Failed runs** of yours from the last 7 days until that operation or flow runs again

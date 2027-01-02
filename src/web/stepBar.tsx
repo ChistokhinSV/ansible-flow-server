@@ -1,7 +1,6 @@
-// AFS-177: a step-by-step run on its page, outside the canvas (and on a phone, where the canvas is
-// small): where it is paused and how many hosts wait, and Step, Continue, Pause, Stop.
-// AFS-205: the same bar as the canvas's: "Running X…" with Pause once it goes on, the hosts that
-// wait, the pause points and whose they are, who may go on, keys (F10, F8), and the focus kept.
+// AFS-177, AFS-205: a step-by-step run in words: where it is paused and how many hosts wait there,
+// "Running X…" once it goes on, the pause points and whose they are, who may go on; and its keys.
+// AFS-619: its buttons are the debugger's toolbar (debugger.tsx), for both kinds of run.
 import { pointHow } from '@ansible-flow/core/run/debug';
 import {
   type PausePoint,
@@ -10,14 +9,8 @@ import {
   type RunStep,
   type StepCommand,
 } from '@ansible-flow/core/run/step';
-import { useEffect, useRef, useState } from 'react';
 import { pauseTitle, playTitle } from '../server/runs/words';
-import { api, type Run } from './api';
-import { behindSince } from './behind';
-import { ask } from './confirm';
-import { refusedNow } from './refused';
-import { typingInField } from './typing';
-import { stepAsk } from './viewerRuns';
+import type { Run } from './api';
 
 /**
  * What the run's view says of it. `running` and `who` came with designer 1.1.0 (AFS-205): typed
@@ -151,145 +144,61 @@ export function pausingPoints(
   return specs.filter((p) => pointHow(p) !== 'log').map(pointNode);
 }
 
-export function RunStepBar({
+/**
+ * AFS-619: a step-by-step run in words: where it is and for how long it waits there, whose pause
+ * point that is, what Continue does, and who may go on, for someone who may not. Said once on the
+ * page: in the workbench's status line, in the report over its hosts.
+ */
+export function StepWords({
   run,
   step,
-  mayDrive,
+  now,
   launcher,
-  mine,
-  onRun,
-  onError,
+  mayDrive,
 }: {
   run: Run;
   step: ShownStep | undefined;
-  /** Operator on the run's flow (or an administrator): may press the buttons. */
-  mayDrive: boolean;
-  /** Who launched the run, by name. */
+  now: number;
   launcher: string;
-  /** The person looking launched it. */
-  mine: boolean;
-  onRun(run: Run): void;
-  onError(message: string | undefined): void;
+  mayDrive: boolean;
 }) {
-  const [busy, setBusy] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
-  // The view (live) says whether it waits; the record only until the view is there.
-  const paused = step ? !!step.paused : !!run.pausedBefore;
-  // The minutes left tick on while it waits.
-  useEffect(() => {
-    if (!paused) return;
-    const timer = setInterval(() => refusedNow() ?? behindSince() ?? setNow(Date.now()), 15_000);
-    return () => clearInterval(timer);
-  }, [paused]);
-  const send = async (command: StepCommand) => {
-    if (busy) return;
-    // Step and Continue answer the pause this bar shows, and no other.
-    const asked = stepAsk(command, step?.paused?.id);
-    if ('error' in asked) return onError(asked.error);
-    // AFS-205: Stop of someone else's run asks first, naming whose it is.
-    if (
-      command === 'stop' &&
-      !mine &&
-      !(await ask(
-        paused
-          ? `Stop ${launcher}'s run #${run.number}? It is paused before ${run.pausedBefore ?? 'a step'}: its hosts stop there and the run cannot go on.`
-          : `Stop ${launcher}'s run #${run.number}? It stops before its next step and cannot go on.`,
-        { yes: 'Stop the run', danger: true },
-      ))
-    )
-      return;
-    setBusy(true);
-    try {
-      onRun(await api.stepRun(run.id, asked));
-      // AFS-205: a refusal said before (409) goes once the run is driven again.
-      onError(undefined);
-    } catch (e) {
-      onError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  const sendRef = useRef(send);
-  sendRef.current = send;
-  // AFS-518: read at the press. A listener made anew for each state comes a moment after the bar
-  // is drawn, and until then F10 stepped a run that goes.
-  const pausedRef = useRef(paused);
-  pausedRef.current = paused;
-  // AFS-205: F10 and F8 while the bar shows (F5 reloads a page, so it is not one of them).
-  useEffect(() => {
-    if (!mayDrive) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || typingInField(e)) return;
-      const command = stepKey(e, pausedRef.current);
-      if (!command) return;
-      e.preventDefault();
-      if (!e.repeat) void sendRef.current(command);
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [mayDrive]);
-  // AFS-205: buttons are never taken away or disabled under the focus: one that cannot be
-  // pressed now says why (aria-disabled), and Continue and Pause share one place.
-  const button = (
-    command: StepCommand,
-    label: string,
-    title: string,
-    options: { primary?: boolean; key?: string; off?: string } = {},
-  ) => (
-    <button
-      type="button"
-      className={command === 'stop' ? 'danger' : options.primary ? 'primary' : undefined}
-      aria-disabled={busy || options.off ? true : undefined}
-      title={`${options.off ?? title}${options.key ? ` (${options.key})` : ''}`}
-      aria-keyshortcuts={options.key}
-      data-step-command={command}
-      onClick={() => {
-        if (!options.off) void send(command);
-      }}
-    >
-      {label}
-    </button>
-  );
   const pause = step?.paused;
   const point = pointWords(run, step, launcher);
   const pointIds = pausingPoints(run, step);
   const points = pointIds.length;
   // AFS-258: the pause points still ahead: paused at the only one, Continue runs to the end.
   const ahead = pointIds.filter((id) => id !== pause?.node).length;
+  const by = pausedByName(run, pause);
   return (
-    <div className={`step-bar${paused ? ' paused' : ''}`} data-step-bar>
-      <div className="step-says">
-        <span className="step-line" role="status" aria-live="polite">
-          {stepLine(run, step, now)}
-          {point ? ` · ${point}` : ''}
-        </span>
-        <span className="step-more muted">
-          {pause?.hosts.length ? `Waiting there: ${pause.hosts.join(', ')}. ` : ''}
-          {!points
-            ? 'No pause point: Continue runs to the end. '
-            : !ahead
-              ? `${points === 1 ? 'The only pause point is here' : `${points} pause points, all here`}: Continue runs to the end. `
-              : `${points} pause point${points === 1 ? '' : 's'}: Continue runs on to the next one. `}
-          {mayDrive
-            ? 'Keys: F10 Step, F8 Continue or Pause.'
-            : paused
-              ? `Waiting for ${launcher} or an operator of this flow to go on.`
-              : ''}
-        </span>
-      </div>
-      {mayDrive && (
-        <span className="step-actions">
-          {button('step', 'Step', 'Run this step, then pause before the next one', {
-            primary: true,
-            key: 'F10',
-            ...(paused ? {} : { off: 'The run is going: Step answers its next pause' }),
-          })}
-          {paused
-            ? button('continue', 'Continue', 'Run on; pause only at a pause point', { key: 'F8' })
-            : button('pause', 'Pause', 'Pause before the next step', { key: 'F8' })}
-          {button('stop', 'Stop', 'End the run before its next step; what ran is kept')}
-        </span>
-      )}
-    </div>
+    <>
+      <strong
+        className="step-line"
+        title={pause?.hosts.length ? `Waiting there: ${pause.hosts.join(', ')}` : undefined}
+      >
+        {stepLine(run, step, now)}
+        {point ? ` · ${point}` : ''}
+        {by ? ` · paused by ${by}` : ''}
+      </strong>{' '}
+      <span className="step-more muted">
+        {!points
+          ? 'No pause point: Continue runs to the end.'
+          : !ahead
+            ? `${points === 1 ? 'The only pause point is here' : `${points} pause points, all here`}: Continue runs to the end.`
+            : `${points} pause point${points === 1 ? '' : 's'}: Continue runs on to the next one.`}
+        {!mayDrive && (pause || (!step && run.pausedBefore))
+          ? ` Waiting for ${launcher} or an operator of this flow to go on.`
+          : ''}
+      </span>
+    </>
   );
 }
+
+/** AFS-205: what Stop of someone else's step-by-step run asks first, naming whose it is. */
+export const stopsOthers = (
+  run: Pick<Run, 'number' | 'pausedBefore'>,
+  launcher: string,
+  paused: boolean,
+): string =>
+  paused
+    ? `Stop ${launcher}'s run #${run.number}? It is paused before ${run.pausedBefore ?? 'a step'}: its hosts stop there and the run cannot go on.`
+    : `Stop ${launcher}'s run #${run.number}? It stops before its next step and cannot go on.`;

@@ -52,7 +52,7 @@ import { personShown, showPerson, watchPerson } from './person';
 import { type Reach, reachOf } from './reach';
 import { RefusedNotice } from './refusedNotice';
 import { ROLE_FOLDER, RoleEditPage } from './roleEdit';
-import { Link, match, mayLeave, navigate, usePath } from './router';
+import { Link, match, mayLeave, navigate, usePath, useSearch } from './router';
 import { RunPage, RunsPage } from './runs';
 import { listenForSaveKey } from './saveKey';
 import { SearchBox } from './search';
@@ -63,7 +63,7 @@ import { StartHold } from './startHold';
 import { StreamsPage } from './streams';
 import { QueuePage } from './targets';
 import { applyTheme, nextTheme, storedTheme, type ThemeChoice } from './theme';
-import { BarSlot, Icon, type IconName, keepFold, keptFold, useFocusLanding, useLoad } from './ui';
+import { BarSlot, Icon, type IconName, keepFold, keptChoice, useFocusLanding, useLoad } from './ui';
 import { UpgradeReportPage } from './upgradeReport';
 import { WorkerPage, WorkersPage } from './workers';
 import { WorkspaceInventoryPage } from './workspaceInventories';
@@ -403,6 +403,11 @@ export function useFocusOnNewPage(path: string): void {
 
 /** AFS-266: where this browser keeps the app menu folded to its icon rail. */
 export const MENU_FOLDED = 'afs.menu.folded';
+/**
+ * AFS-618: the pages of a canvas (a flow, a role as a flow, a run) start with the menu folded, to
+ * leave the canvas its room, until the person folds or unfolds it themselves.
+ */
+const CANVAS_PAGE = /^\/(?:runs\/(?!queue$)[^/]+|w\/[^/]+\/[^/]+\/(?:flow|role)\/.+)$/;
 /** Up to this width the menu is the phone's (a Menu button over the page); it never folds there. */
 const PHONE_MENU = '(max-width: 860px)';
 
@@ -663,13 +668,15 @@ interface MenuLink {
   count?: number;
   /** What the count is, in words ("2 waiting for you"). */
   counted?: string;
+  /** AFS-621: the page shown says that count itself: the menu shows it, and does not say it again. */
+  said?: boolean;
   /** AFS-226: something waits for you; `fresh` since you last looked (it ripples). */
   dot?: { fresh: boolean; stamp: string } | undefined;
 }
 
 /** AFS-226: a counted link's name: "Approvals, 1 waiting for you", and ", new" while it ripples. */
 const linkName = (i: MenuLink) =>
-  i.count ? `${i.label}, ${i.counted}${i.dot?.fresh ? ', new' : ''}` : i.label;
+  i.count && !i.said ? `${i.label}, ${i.counted}${i.dot?.fresh ? ', new' : ''}` : i.label;
 
 /**
  * The side menu (AFS-274, ADR-0039 §10): Work (across every workspace you may see), Build (in the
@@ -700,11 +707,12 @@ function Side({
   const setOpen = (to: boolean) => setOpenOn(to ? path : undefined);
   // AFS-266: on a wide screen the menu folds to an icon rail, as this browser last left it.
   const phone = useNarrow(PHONE_MENU);
-  const [folded, setFolded] = useState(() => keptFold(MENU_FOLDED));
+  const [chosen, setChosen] = useState(() => keptChoice(MENU_FOLDED));
+  const folded = chosen ?? CANVAS_PAGE.test(path);
   // AFS-307: the button pressed is swapped for the other one: the focus goes to it, not the body.
   const land = useFocusLanding();
   const fold = (to: boolean) => {
-    setFolded(to);
+    setChosen(to);
     keepFold(MENU_FOLDED, to);
     land(() => document.querySelector<HTMLElement>(to ? '[data-menu-unfold]' : '[data-menu-fold]'));
   };
@@ -812,6 +820,7 @@ function Side({
   const counts = inbox.data?.counts;
   const newest = inbox.data?.newest;
   const [seen, setSeen] = useState(() => keptSeen(me.login));
+  const search = useSearch();
   // AFS-409: Inbox is at / when it is the home, else at /inbox.
   const inboxAt = reach?.home === 'operations' ? '/inbox' : '/';
   const looking = path === inboxAt || path === '/approvals';
@@ -846,6 +855,8 @@ function Side({
           current: path === inboxAt,
           count: needs,
           counted: `${needs} ${needs === 1 ? 'needs' : 'need'} you`,
+          // Narrowed to a workspace, the page counts that one's only.
+          said: path === inboxAt && !new URLSearchParams(search).get('workspace'),
           dot: inboxDot,
         },
         { to: '/runs', icon: 'runs', label: 'Runs', current: /^\/runs(\/|$)/.test(path) },
@@ -858,7 +869,7 @@ function Side({
           counted: `${waiting} waiting for you`,
           dot: approvalsDot,
         },
-        ...(reach?.actions
+        ...(reach?.operations
           ? [
               {
                 to: '/operations',

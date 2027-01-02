@@ -29,7 +29,7 @@ import {
 import { APPROVALS_CHANGED, RunApprovals, runSaid } from './approvals';
 import { ask } from './confirm';
 import { ContactNotices, lostShort } from './contact';
-import { DebugKept, useNarrow } from './debugger';
+import { DebugKept, RunStepBar, useNarrow } from './debugger';
 import { environmentAddress } from './environments';
 import { Missing } from './help';
 import { AfterCheck, countsText, errorLineOf, HostOutcomes, useRunHosts } from './hostOutcomes';
@@ -51,7 +51,7 @@ import {
 import { useFrameFeed, useRunFeed } from './runFeed';
 import { DeviceTable, EndBlocks, HostKeyHelp, StatusBlock } from './runReport';
 import { useHere } from './startHold';
-import { RunStepBar, waitedFor } from './stepBar';
+import { waitedFor } from './stepBar';
 import { EndSummaries } from './summaryText';
 import { RunsTabs, RunWhereFacts } from './targets';
 import type { ThemeChoice } from './theme';
@@ -61,6 +61,7 @@ import {
   formatTime,
   HelpButton,
   Icon,
+  keptFold,
   Loading,
   PageHead,
   span,
@@ -74,6 +75,7 @@ import { stopQuestion } from './viewerRuns';
 import {
   DebugWorkbench,
   PHONE,
+  SIDE_FOLDED,
   terminalInSight,
   useFollowEnd,
   useWorkbenchState,
@@ -1916,12 +1918,19 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
     }
   }, [id, !!run, over, run?.state, problemsFound, debugRun]);
 
+  // AFS-618: what opens the panel by itself: a debug run's first output, and what says why another
+  // run failed. A run with nothing to read keeps its room for the canvas.
+  const panelWanted = debugRun
+    ? !!output
+    : (run?.state === 'lost' || (run?.state === 'failed' && !run.decidedAgainst)) &&
+      (!!output || problemsFound);
+
   // AFS-96: Show Terminal on the canvas of this page opens the panel's Terminal (the canvas asks,
   // in its frame); from elsewhere it opens this page at #output. The output is marked for a moment,
   // so it is plain where the eye should go.
   const [shownOutput, setShownOutput] = useState(0);
   const toOutput = () => {
-    wb.setPanel('terminal');
+    wb.showPanel('terminal');
     wb.setTab('panel');
     setShownOutput((n) => n + 1);
   };
@@ -2113,7 +2122,8 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
   const by = personOf(run.requestedBy);
   // AFS-284: why it ended, less what the line of how its hosts went says already.
   const why = run.error ? (lostShort(run) ?? endedWhy(offer?.line, run.error)) : '';
-  // AFS-177: a step-by-step run going: paused where, and Step, Continue, Pause, Stop.
+  // AFS-177: a step-by-step run going: paused where, and Continue, Pause, Step, Stop. AFS-619: on
+  // the same toolbar as a debug run's.
   const stepBar = !!run.step && going && run.state === 'running' && !!run.startedAt;
   // AFS-179: a debug run going has the debug toolbar and views; its launcher and administrators
   // drive it and see variables, others the reason line.
@@ -2131,8 +2141,13 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
         inputs={run.inputs}
         // A debug run opens on its debug views, folded for who does not drive it: the decision
         // asked of this person is what the page is for then.
+        // AFS-617: and on a window where the side bar starts folded, the decision is in it: it opens,
+        // unless this person keeps it folded.
         onYours={() => {
-          if (!debugRun) return;
+          if (!debugRun) {
+            if (!keptFold(SIDE_FOLDED)) wb.setSideOpen(true);
+            return;
+          }
           wb.setSide('details');
           wb.setSideOpen(true);
           wb.setTab('side');
@@ -2371,18 +2386,12 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
       )}
     </section>
   );
+  const steps =
+    stepBar && !debugging
+      ? { drives: !!mayAct, mine: run.requestedBy.login === me.login }
+      : undefined;
   const toolbar =
-    stepBar && !debugging ? (
-      <RunStepBar
-        run={run}
-        step={step ?? view?.step}
-        mayDrive={mayAct}
-        launcher={by}
-        mine={run.requestedBy.login === me.login}
-        onRun={setRun}
-        onError={setError}
-      />
-    ) : mayAct && going && !stepBar ? (
+    mayAct && going && !stepBar ? (
       <div className="wb-toolbar" role="toolbar" aria-label="Run">
         <button
           type="button"
@@ -2619,7 +2628,18 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
               <RunStatusWords run={run} hosts={hostCount} pause={(step ?? view?.step)?.paused} />
             }
           />
-          {toolbar}
+          {steps ? (
+            <RunStepBar
+              run={run}
+              step={step ?? view?.step}
+              steps={steps}
+              launcher={by}
+              onRun={setRun}
+              onError={setError}
+            />
+          ) : (
+            toolbar
+          )}
           {problems && (
             <section aria-labelledby="report-problems" data-report-problems>
               <h2 id="report-problems">Problems</h2>
@@ -2635,12 +2655,14 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
             run={run}
             step={step ?? view?.step}
             debug={debugRun}
+            steps={steps}
             going={going}
             mayDrive={debugDriver}
             mayStop={mayAct}
             launcher={by}
             hostProblems={view?.summary?.problems}
             state={wb}
+            panelWanted={panelWanted}
             frame={frame}
             sizeKey="run"
             titleBase={`${title} · Ansible Flow Server`}

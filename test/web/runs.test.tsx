@@ -530,6 +530,8 @@ describe('a run', () => {
       act(() => (FakeStream.last as FakeStream).emit('output', { text, next: 1 }));
       expect(document.querySelector('pre.output')).toBeNull();
       allow();
+      // AFS-618: a run that goes well leaves the panel folded: the person opens it.
+      fireEvent.click(await screen.findByRole('tab', { name: 'Terminal' }));
       const box = async (inside: string) =>
         (await waitFor(() => {
           const found = document.querySelector(`${inside} pre.output`);
@@ -571,6 +573,8 @@ describe('a run', () => {
       window.history.replaceState(null, '', '/runs/r1');
       render(<App />);
       await screen.findByRole('heading', { name: 'Hello, Ansible #7' });
+      // AFS-618: a run that goes well leaves the panel folded: the person opens it.
+      fireEvent.click(await screen.findByRole('tab', { name: 'Terminal' }));
       const stream = FakeStream.last as FakeStream;
       const lines = (n: number, from: number) =>
         Array.from({ length: n }, (_, i) => `ok ${from + i}${NL}`).join('');
@@ -1231,6 +1235,9 @@ describe('a run', () => {
     expect(screen.getByRole('menuitem', { name: 'The output as text' }).getAttribute('href')).toBe(
       '/api/v2/runs/r1/output',
     );
+    // AFS-618: a queued run with nothing to read has its panel folded; the person opens it.
+    expect(screen.queryByRole('heading', { name: 'Terminal output' })).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: 'Terminal' }));
     const terminal = screen.getByRole('heading', { name: 'Terminal output' }).closest('section');
     // The Terminal is a tab of the panel under the canvas; another tab is open.
     fireEvent.click(screen.getByRole('tab', { name: /^Problems|^Terminal/ }));
@@ -1243,7 +1250,7 @@ describe('a run', () => {
       }),
     );
     await waitFor(() => expect(terminal?.className).toMatch(/run-output-shown/));
-    expect(document.activeElement).toBe(terminal);
+    await waitFor(() => expect(document.activeElement).toBe(terminal));
   });
 
   it("AFS-296: the menu's workspace switcher shows the run's workspace, not the first", async () => {
@@ -1711,7 +1718,7 @@ describe('a step-by-step run', () => {
     },
   };
   const barOf = async (text: RegExp) =>
-    (await screen.findByText(text)).closest('[data-step-bar]') as HTMLElement;
+    (await screen.findByText(text)).closest('[data-step-bar], [data-workbench]') as HTMLElement;
 
   it('says where it is paused and sends Step, Continue and Stop; Pause while it goes', async () => {
     const sent: unknown[] = [];
@@ -1820,7 +1827,7 @@ describe('AFS-205: the step bar', () => {
     },
   };
   const barOf = async (text: RegExp) =>
-    (await screen.findByText(text)).closest('[data-step-bar]') as HTMLElement;
+    (await screen.findByText(text)).closest('[data-step-bar], [data-workbench]') as HTMLElement;
 
   it('says the step that runs after Step, keeps the focus, and takes F10 and F8', async () => {
     const sent: unknown[] = [];
@@ -1842,8 +1849,17 @@ describe('AFS-205: the step bar', () => {
     stream.emit('view', { state: 'running', step: paused });
     // Never more than the timeout, though the run's clock is ahead; the hosts that wait.
     const bar = await barOf(/^Paused before Read a few facts · 2 hosts · stops by itself in 60 s$/);
-    expect(bar.textContent).toContain('Waiting there: fw-edge-01, fw-edge-02.');
-    expect(bar.textContent).toContain('Keys: F10 Step, F8 Continue or Pause.');
+    expect(screen.getByTitle('Waiting there: fw-edge-01, fw-edge-02')).toBeTruthy();
+    expect(bar.textContent).toContain('No pause point: Continue runs to the end.');
+    // AFS-619: the debugger's toolbar, over the canvas, its keys in its names.
+    const keys = within(screen.getByRole('toolbar', { name: 'Step by step' }))
+      .getAllByRole('button')
+      .map((b) => [b.getAttribute('aria-label'), b.getAttribute('aria-keyshortcuts')]);
+    expect(keys).toEqual([
+      ['Continue', 'F8'],
+      ['Step', 'F10'],
+      ['Stop', 'Shift+F5'],
+    ]);
     // The header has no Stop of its own: the bar's is the one.
     expect(screen.getAllByRole('button', { name: 'Stop' })).toHaveLength(1);
     expect(document.querySelector('.run-head .badge')?.textContent).toBe('paused');
@@ -1878,6 +1894,11 @@ describe('AFS-205: the step bar', () => {
     fireEvent.keyDown(document.body, { key: 'F10' });
     await waitFor(() => expect(sent).toHaveLength(3));
     expect(sent[2]).toEqual({ command: 'step', pause: 't-1' });
+    // AFS-619: F5 is the browser's here, as it was; Shift+F5 is Stop, as in a debug run.
+    expect(fireEvent.keyDown(document.body, { key: 'F5' })).toBe(true);
+    expect(fireEvent.keyDown(document.body, { key: 'F5', shiftKey: true })).toBe(false);
+    await waitFor(() => expect(sent).toHaveLength(4));
+    expect(sent[3]).toEqual({ command: 'stop' });
   });
 
   it('AFS-518: a key pressed as the bar changes means what the bar says', async () => {

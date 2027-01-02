@@ -42,7 +42,7 @@ Both are TypeScript on Node 24, linted with Biome, tested with Vitest, and use `
 The server's debug UI is like VS Code:
 
 - a left side bar (Variables, Watch, Hosts, Pause points; Details on the run page);
-- one floating icon-only toolbar over the canvas (Continue/Pause F5, Step F10, Retry at failure pauses, Stop Shift+F5, Restart);
+- one floating icon-only toolbar over the canvas (Continue/Pause F8, Step F10, Retry at failure pauses, Stop Shift+F5, Restart), for debug and step-by-step runs; F5 still continues a debug run and is named nowhere;
 - a bottom panel (Debug Console, Terminal, Problems);
 - a status line, the only place the pause reason is said.
 
@@ -53,8 +53,8 @@ It opens in place on the flow page and on the run page.
 
 The page and the canvas talk over `postMessage`.
 
-- **Page → viewer:** `afs-host-toolbar`, `afs-host`, `afs-reveal`, `afs-set-points`, `afs-watch-run`, `afs-run-event`, `afs-scenario-results`, `afs-show-scenario`.
-- **Viewer → page:** `afs-run-started`, `afs-node-selected`, `afs-points`, `afs-canvas-ready`, `afs-run-scenarios`, F5 and Shift+F5 forwarded.
+- **Page → viewer:** `afs-host-toolbar`, `afs-host`, `afs-reveal`, `afs-set-points`, `afs-watch-run`, `afs-run-event`, `afs-scenario-results`, `afs-show-scenario`; while a draft is edited, `afs-draft-check` (`may`, `why`: whether its Run tab offers Check run).
+- **Viewer → page:** `afs-run-started`, `afs-node-selected`, `afs-points`, `afs-canvas-ready`, `afs-run-scenarios`, `afs-draft-ready`, `afs-check-draft` (the canvas's `checkDraft`: do what **Check…** does), F5 and Shift+F5 forwarded while the page's toolbar answers them (`f5`, `stop` of `afs-host-toolbar`).
 - **The page holds the run's only EventSource** and feeds the canvas.
 
 On the designer side:

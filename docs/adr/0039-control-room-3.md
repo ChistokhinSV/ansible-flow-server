@@ -148,6 +148,15 @@ The glyph is decoration: the word stays the accessible text.
 - **Across workspaces,** as the whole Work group (§10): it lists what needs you in every workspace
   you may see, each item names its workspace, and its count on the menu covers them all.
 
+**Amended by AFS-621: a calmer inbox.** The count stood in the menu, in a number and in the heading,
+up to seven buttons were filled, and rows printed errors as Ansible gave them. Now:
+
+- The heading says how many; the sentence and that number are gone. Above the list stay three
+  numbers: runs today (a link to them), went well in 7 days, runners. On this page the menu's badge
+  is for the eye only, so a screen reader hears the count once.
+- Only the first item's main button is filled.
+- A row says in plain words what happened. **Why** opens the error as it was given.
+
 ### 10. The menu (S1, AFS-274)
 
 - **A workspace switcher** heads the Build group. It scopes that group only.
@@ -195,6 +204,23 @@ Control Room 3 keeps that layout. It adds the state's shape, the Real or Check b
 run's stripe in the head (AFS-269), and the page's colours on the canvas (AFS-270). An approval is
 decided in the side bar's Details view, where `RunApprovals` comes first; AFS-271 adds to that
 card. Nothing here changes `workbench.tsx` or `debugger.tsx`.
+
+**Amended by AFS-619: one toolbar and one set of keys.** A step-by-step run that is not a debug run
+had a bar of its own (labelled buttons, Step filled, F10 and F8), and a debug run an icon toolbar
+with other keys (F5). Two designs for one job made the same key do different things:
+
+- **The toolbar** is the debugger's for both, over the canvas of the run's page and of the flow's:
+  Continue or Pause, Step, Retry (a debug run's failure pause), Stop. **Continue is the filled
+  button** wherever it is offered, as in the Inbox; Stop is filled red.
+- **The keys** are F8 Continue or Pause, F10 Step, Shift+F5 Stop. Tooltips, `aria-keyshortcuts` and
+  the guide name these. F5 still works as F8 in a debug run, and is named nowhere: in a browser it
+  reloads the page, and it does so in a step-by-step run, for a reader and once a run has ended.
+- **Each key acts once.** The canvas answers F8 and F10 itself. It hands over F5 and Shift+F5 only
+  while the page says that its toolbar answers them (`f5` and `stop` of `afs-host-toolbar`).
+- **The status line** says what the bar said: where the run waits and for how long, whose pause
+  point that is, what Continue does, and, to someone who may not go on, who may. The report, which
+  has no canvas, says it over the hosts, beside the same toolbar.
+- Variables, Watch, Evaluate and Retry stay the debug run's.
 
 ## Order of work
 

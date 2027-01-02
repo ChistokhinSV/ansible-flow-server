@@ -250,6 +250,8 @@ for (const [name, config] of databases) {
       expect(await pages('rita', 'workers')).not.toContain('Workers /admin/workers');
       expect(await pages('dana', 'workers')).toContain('Workers /admin/workers');
       expect(await pages('dana', 'actions')).toContain('Operations /operations');
+      // AFS-620: an operator of a flow has its operations there, published or not.
+      expect(await pages('omar', 'operations')).toContain('Operations /operations');
     });
 
     it('a grant on one flow finds that flow and its runs, not the flow beside it', async () => {

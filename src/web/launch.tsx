@@ -3177,7 +3177,7 @@ export function LaunchConfigPage({
                       <button
                         type="button"
                         data-launch-debug
-                        title="A debug run: pauses at your pause points and where a host fails, and shows each host's variables there (F5 Continue, F10 Step)"
+                        title="A debug run: pauses at your pause points and where a host fails, and shows each host's variables there (F8 Continue, F10 Step)"
                         onClick={() => void launch(true)}
                         disabled={!!busy || !form.data || !!offWhy}
                       >

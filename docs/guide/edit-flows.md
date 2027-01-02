@@ -109,7 +109,8 @@ Pressing **Edit** on a flow's page opens a live draft shared by everyone editing
   reaches the branch and the draft stays open, so you can fix the flow, check again and save once.
   It needs an operation of the flow (for its inventory and environment) and checks the
   flow as edited, on the commit the draft began from: files and inventory changed elsewhere and
-  not yet committed are not part of it. A kept draft is dropped after 24 hours.
+  not yet committed are not part of it. A kept draft is dropped after 24 hours. **Check run** in the
+  canvas's **Run** tab does the same; where a check run is not possible the tab says why.
 - **Real runs use the branch, not the draft**: save your draft before launching a real run.
 - **Repository files**: a step bound to a script or a file (`copy`'s `src`, say) that is not in the
   repository gets a warning on the canvas while you edit, as in VS Code: check runs and scenarios

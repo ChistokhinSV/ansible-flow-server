@@ -1223,10 +1223,15 @@ export function useKeptSize(key: string, initial: number): [number, (size: numbe
  * browser as useKeptSize keeps a size. Storage may be closed: the fold is kept for the page's life.
  */
 export function keptFold(key: string): boolean {
+  return keptChoice(key) === true;
+}
+/** AFS-618: folded, unfolded, or not chosen yet (then the page decides how it starts). */
+export function keptChoice(key: string): boolean | undefined {
   try {
-    return window.localStorage.getItem(key) === '1';
+    const kept = window.localStorage.getItem(key);
+    return kept === '1' ? true : kept === '0' ? false : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 export function keepFold(key: string, folded: boolean): void {
