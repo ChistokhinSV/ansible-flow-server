@@ -603,6 +603,63 @@ for (const where of ['approvals', 'run'] as const) {
   });
 }
 
+// AFS-617: the answer to an approval is in the window while its evidence (a long host table, long
+// names) is read: at the bottom edge of the page's scroll or of the run page's side bar. What is
+// reached by Tab on the way down is not under it.
+for (const [width, height] of [
+  [1024, 768],
+  [1280, 720],
+  [1440, 900],
+] as const)
+  for (const where of ['approvals', 'run'] as const)
+    test(`Approve and Reject are in sight at ${width} x ${height} (${where})`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      if (where === 'approvals')
+        // Two of them: the second card's answer comes with the second card.
+        await page.route('**/api/v2/approvals*', async (route) => {
+          const answer = await route.fetch();
+          const list = (await answer.json()) as { gate: { id: string } }[];
+          const again = list.map((a) => ({ ...a, gate: { ...a.gate, id: `${a.gate.id}-2` } }));
+          await route.fulfill({ response: answer, json: [...list, ...again] });
+        });
+      await page.goto(stack.base + (where === 'run' ? stack.pages?.approvalRun : '/approvals'));
+      const card = page.locator('.decision').first();
+      const answers = card.locator('.decide .actions button');
+      await expect(answers).toHaveCount(2, { timeout: 45_000 });
+      await expect(card.locator('table').first()).toBeVisible();
+      for (const button of await answers.all()) await expect(button).toBeInViewport({ ratio: 1 });
+      if (where === 'approvals')
+        await expect(
+          page
+            .locator('.decision')
+            .nth(1)
+            .getByRole('button', { name: /^Approve/ }),
+        ).not.toBeInViewport();
+      // By Tab through the card: the evidence, the comment, then the decision, each in sight.
+      const order: string[] = [];
+      await card.locator('a, button, textarea').first().focus();
+      for (let i = 0; i < 40; i++) {
+        const at = await card.evaluate((box) => {
+          const e = document.activeElement;
+          const bar = box.querySelector('.decide .actions');
+          if (!e || !bar || !box.contains(e)) return undefined;
+          const a = e.getBoundingClientRect();
+          const b = bar.getBoundingClientRect();
+          return {
+            what: bar.contains(e) ? 'decision' : e.tagName === 'TEXTAREA' ? 'comment' : 'evidence',
+            under: !bar.contains(e) && a.bottom > b.top + 1 && a.top < b.bottom - 1,
+            name: e.textContent?.trim() || e.tagName,
+          };
+        });
+        if (!at) break;
+        expect(at.under, `${at.name} is under the answer`).toBe(false);
+        if (order.at(-1) !== at.what) order.push(at.what);
+        await page.keyboard.press('Tab');
+      }
+      expect(order.slice(-2)).toEqual(['comment', 'decision']);
+      expect(order.filter((o) => o === 'decision')).toHaveLength(1);
+    });
+
 /**
  * AFS-418: Stop ends the run, so it is filled red and its label or icon is readable on it (4.5:1).
  * Says what is wrong, or ''.

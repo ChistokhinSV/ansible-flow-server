@@ -5967,21 +5967,37 @@ button.rail-item:hover:not(:disabled) {
     margin-bottom: var(--near);
   }
 }
+/* AFS-617: the answer stays at the bottom edge, at the thumb on a phone, while the approval is read:
+   the window on the Approvals page, the side bar's own scroll on a run's page. The form's own box
+   would hold the buttons at its end; laid out as part of the approval, they stick for as long as
+   that approval is on screen, and no longer. */
+.decision .decide {
+  display: contents;
+}
+.decision .decide .field,
+.decision .decide .notice {
+  max-width: 480px;
+}
+.decision .decide .actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  padding-block: 10px calc(10px + env(safe-area-inset-bottom, 0px));
+  background: var(--warn-bg);
+  border-top: 1px solid var(--warn-badge);
+}
+.decision .decide .actions button {
+  flex: 1 1 80px;
+  max-width: 236px;
+}
+/* What is reached by Tab is scrolled clear of the answer, not left under it. */
+html:has(.decision .decide),
+.wb-side:has(.decision .decide) {
+  scroll-padding-bottom: 6rem;
+}
 @media (max-width: 640px) {
-  /* On a phone the answer stays at the thumb while the approval is read. The form's own box
-     would hold the buttons at its end; laid out as part of the approval, they stick to the
-     bottom of the screen for as long as the approval is on it. */
-  .decision .decide {
-    display: contents;
-  }
-  .decision .decide .actions {
-    position: sticky;
-    bottom: 0;
-    z-index: 2;
-    padding-block: 10px calc(10px + env(safe-area-inset-bottom, 0px));
-    background: var(--warn-bg);
-  }
   .decision .decide .actions button {
+    max-width: none;
     min-height: 44px;
   }
 }

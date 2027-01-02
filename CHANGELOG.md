@@ -4,6 +4,10 @@ All notable changes to Ansible Flow Server.
 
 ## Unreleased
 
+### Changed
+
+- **Approvals**: **Approve…** and **Reject…** stay in sight at the bottom of the window while you read what is asked, on a computer as on a phone. On a laptop a run that waits for your decision opens with it beside the canvas.
+
 ### Fixed
 
 - **Workers**: a repository with a link that points outside it (`hosts -> /etc/ansible/hosts`) runs on a remote worker too. Every run of such a repository failed there, also when nothing used the link.

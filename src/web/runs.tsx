@@ -61,6 +61,7 @@ import {
   formatTime,
   HelpButton,
   Icon,
+  keptFold,
   Loading,
   PageHead,
   span,
@@ -74,6 +75,7 @@ import { stopQuestion } from './viewerRuns';
 import {
   DebugWorkbench,
   PHONE,
+  SIDE_FOLDED,
   terminalInSight,
   useFollowEnd,
   useWorkbenchState,
@@ -2131,8 +2133,13 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
         inputs={run.inputs}
         // A debug run opens on its debug views, folded for who does not drive it: the decision
         // asked of this person is what the page is for then.
+        // AFS-617: and on a window where the side bar starts folded, the decision is in it: it opens,
+        // unless this person keeps it folded.
         onYours={() => {
-          if (!debugRun) return;
+          if (!debugRun) {
+            if (!keptFold(SIDE_FOLDED)) wb.setSideOpen(true);
+            return;
+          }
           wb.setSide('details');
           wb.setSideOpen(true);
           wb.setTab('side');
