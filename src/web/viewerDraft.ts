@@ -93,7 +93,11 @@ export type DraftNotice =
   /** AFS-202: Save to Library… on a subflow: the page opens its own dialog. */
   | { type: 'afs-draft-save-to-library'; node: string }
   /** AFS-404: Edit Role as Flow on a role step: the page opens the role (its folder). */
-  | { type: 'afs-draft-open-role'; path: string };
+  | { type: 'afs-draft-open-role'; path: string }
+  /** AFD-602: the canvas takes settings now: the page says again whether the draft may be checked. */
+  | { type: 'afs-draft-ready' }
+  /** AFD-602: Check run in the draft's Run tab: the page does what its own Check… does. */
+  | { type: 'afs-check-draft' };
 
 /**
  * AFS-126: Get Started on the empty canvas: the guide. AFS-155: its walkthrough of a first flow in
@@ -265,11 +269,19 @@ export function editDraft(options: {
   // verified from a draft (it is checked once saved): no Verify (viewer.css hides the buttons for
   // a designer that does not know mayCheckScenarios).
   document.body.classList.add('afs-no-scenario-checks');
+  /** AFD-602: whether the page's Check… runs here, as the page says it (`afs-draft-check`). */
+  let check: { may: boolean; why?: string } = { may: false };
   const sendConfig = () =>
     send({
       type: 'config',
       testMode: false,
-      embed: { mayRun: false, words: 'server' },
+      // AFD-602: a designer that does not know the two check fields ignores them.
+      embed: {
+        mayRun: false,
+        words: 'server',
+        mayCheckDraft: check.may,
+        ...(check.why ? { whyNoDraftCheck: check.why } : {}),
+      },
       ...(implied ? { impliedApprovers: implied } : {}),
       ...(saveToLibrary ? { saveToLibrary: true } : {}),
       scenarios: 'readonly',
@@ -577,6 +589,19 @@ export function editDraft(options: {
     });
   });
 
+  window.addEventListener('message', (event) => {
+    if (event.origin !== window.location.origin || event.source !== window.parent) return;
+    const said = event.data as { type?: string; may?: unknown; why?: unknown } | null;
+    if (said?.type !== 'afs-draft-check') return;
+    const next = {
+      may: said.may === true,
+      ...(typeof said.why === 'string' ? { why: said.why } : {}),
+    };
+    if (next.may === check.may && next.why === check.why) return;
+    check = next;
+    if (ready) sendConfig();
+  });
+
   const designer = mount(root, {
     ...pageColours(), // AFS-270, as on the view (viewer.ts)
     theme: options.theme,
@@ -588,6 +613,11 @@ export function editDraft(options: {
         if (asked.type === 'saveToLibrary') {
           if (saveToLibrary && asked.node)
             tellPage({ type: 'afs-draft-save-to-library', node: asked.node });
+          return;
+        }
+        // AFD-602: loosely too: a newer designer's Check run.
+        if (asked.type === 'checkDraft') {
+          if (check.may) tellPage({ type: 'afs-check-draft' });
           return;
         }
         // AFD-505: loosely too: the pinned designer may not know it.
@@ -607,6 +637,7 @@ export function editDraft(options: {
           case 'ready':
             ready = true;
             sendConfig();
+            tellPage({ type: 'afs-draft-ready' });
             if (latest) {
               send({ type: 'snapshot', snapshot: withVars(latest) } as unknown as HostMessage);
               revealOnce();

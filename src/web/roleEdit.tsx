@@ -210,7 +210,7 @@ export function RoleEditPage({
             onDone={(words) => finish(words)}
             ended={over}
             // Any operation lends its inventory and hosts: the check runs the role, not its flow.
-            checks={(configs.data ?? []).map((c) => ({
+            checks={configs.data?.map((c) => ({
               id: c.id,
               name: c.name,
               to: launchAddress(workspace, key, c.id),

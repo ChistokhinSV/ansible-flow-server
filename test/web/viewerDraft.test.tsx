@@ -107,6 +107,45 @@ describe("the draft's frame", () => {
     commandDone();
   });
 
+  it('offers Check run as the page says it may, and hands it to the page (AFD-602)', async () => {
+    const told: { type: string }[] = [];
+    const page = { postMessage: (m: { type: string }) => told.push(m) };
+    vi.stubGlobal('parent', page);
+    const root = document.createElement('div');
+    document.body.append(root);
+    editDraft({ root, draft: 'd1', me: 'dana', theme: 'dark', stateKey: 'k', tab: 'tab-b' });
+    const embeds: unknown[] = [];
+    transport?.subscribe?.((m) => m.type === 'config' && embeds.push(m.embed));
+    const say = (data: object, source: unknown = page) => {
+      const event = new MessageEvent('message', { data, origin: window.location.origin });
+      Object.defineProperty(event, 'source', { value: source });
+      window.dispatchEvent(event);
+    };
+    const sent = () => new Promise((resolve) => setTimeout(resolve, 5));
+    const asks = () => told.filter((m) => m.type === 'afs-check-draft').length;
+    transport?.post({ type: 'ready' });
+    expect(told).toContainEqual({ type: 'afs-draft-ready' });
+    await sent();
+    expect(embeds.at(-1)).toMatchObject({ mayRun: false, mayCheckDraft: false });
+    transport?.post({ type: 'checkDraft' });
+    expect(asks()).toBe(0);
+    say({ type: 'afs-draft-check', may: false, why: 'Add an operation first.' });
+    await sent();
+    expect(embeds.at(-1)).toMatchObject({
+      mayCheckDraft: false,
+      whyNoDraftCheck: 'Add an operation first.',
+    });
+    // Only the page around the frame is listened to.
+    say({ type: 'afs-draft-check', may: true }, {});
+    await sent();
+    expect(embeds.at(-1)).toMatchObject({ mayCheckDraft: false });
+    say({ type: 'afs-draft-check', may: true });
+    await sent();
+    expect(embeds.at(-1)).toMatchObject({ mayRun: false, mayCheckDraft: true });
+    transport?.post({ type: 'checkDraft' });
+    expect(asks()).toBe(1);
+  });
+
   it('hands what a paste left to look at to the page, where it stays (AFS-525)', async () => {
     const told: Record<string, unknown>[] = [];
     vi.stubGlobal('parent', { postMessage: (m: Record<string, unknown>) => told.push(m) });

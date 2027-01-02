@@ -7,6 +7,7 @@ All notable changes to Ansible Flow Server.
 ### Added
 
 - **Operations** lists every operation you may launch, in all workspaces. Published ones are marked and open their form; the others open their **Launch** page, and were missing here before. **All / Published** narrows the list. People who may only run published operations see what they saw. In the API: `GET /api/v2/operations`.
+- **Editing a flow**: the canvas's **Run** tab has a **Check run** button that does what **Check…** above the canvas does. Where a check run is not possible, the tab says why.
 
 ### Changed
 
