@@ -177,9 +177,11 @@ for (const [name, config] of databases) {
       for (let i = 0; i < 60; i++)
         expect((await send(i, '192.0.2.77')).statusCode).toBeGreaterThanOrEqual(400);
       expect((await count()) - before).toBe(20);
-      const { entries } = await listAudit(db(), { limit: 2 });
-      expect(entries[0]?.detail?.notRecorded).toMatch(/more refusals like this/);
-      expect(entries[1]?.detail?.notRecorded).toBeUndefined();
+      // One entry says it. Not by its place: entries of one millisecond have no order among them.
+      const { entries } = await listAudit(db(), { limit: 20 });
+      expect(entries.map((e) => e.detail?.notRecorded).filter(Boolean)).toEqual([
+        expect.stringMatching(/more refusals like this/),
+      ]);
       // Another address is still heard, and so is a person who is known.
       await send(1, '192.0.2.78');
       expect((await count()) - before).toBe(21);
