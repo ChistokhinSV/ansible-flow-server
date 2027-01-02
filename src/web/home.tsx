@@ -1,10 +1,19 @@
-// Home (AFS-64), an inbox since AFS-212 (ADR-0039 §9, §10): the day in one sentence and four
-// numbers, what needs this person with what they may do about it, what runs now, what they may
-// launch again and the latest runs. It spans every workspace they may see (it does not follow the
+// Home (AFS-64), an inbox since AFS-212 (ADR-0039 §9, §10): the day in three numbers, what needs
+// this person with what they may do about it, what runs now, what they may launch again and the
+// latest runs. AFS-621: how much needs them is said once, in its heading; only the first item's
+// main button is filled; a raw error opens on a click. It spans every workspace they may see (it does not follow the
 // menu's workspace); `?workspace=<key>` narrows it to one.
 // AFS-85: and what this person launched lately, one step from launching it again.
 
-import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  Fragment,
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { lostWords, newestWords } from '../server/projects/lostTypes';
 import { launchesAny, useMyAccess } from './access';
 import { api, type InboxItem, type InboxVerb, type Run, type User, type Workspace } from './api';
@@ -12,7 +21,16 @@ import { launchAddress } from './launch';
 import { ROLE_FOLDER, roleEditAddress } from './roleEdit';
 import { Link, useSearch } from './router';
 import { ModeBadge, RunList, StateGlyph } from './runs';
-import { ago, Loading, PageHead, span, useFocusLanding, useLoad, WorkspaceFilter } from './ui';
+import {
+  ago,
+  Icon,
+  Loading,
+  PageHead,
+  span,
+  useFocusLanding,
+  useLoad,
+  WorkspaceFilter,
+} from './ui';
 
 const greeting = (hour: number) =>
   hour < 5
@@ -166,8 +184,11 @@ function KindGlyph({ item }: { item: InboxItem }) {
   );
 }
 
-/** What the item is, in a line, and the facts under it (its workspace first). */
-function itemWords(item: InboxItem): { what: ReactNode; facts: string[] } {
+/**
+ * What the item is, in a line, and the facts under it (its workspace first). `why`: the error as
+ * the server or Ansible gave it, which the row opens on a click.
+ */
+function itemWords(item: InboxItem): { what: ReactNode; facts: string[]; why?: string } {
   const run = item.run;
   const named = run ? `${run.flow.name} #${run.number}` : '';
   const place = item.workspace?.name ?? 'This server';
@@ -233,11 +254,13 @@ function itemWords(item: InboxItem): { what: ReactNode; facts: string[] } {
             : []),
           ...(item.failure?.later ? ['a later run was made'] : []),
           ...(item.failure?.hosts?.failed
-            ? [`${plural(item.failure.hosts.failed, 'host', 'hosts')} failed`]
+            ? [
+                `${item.failure.hosts.failed} of ${plural(item.failure.hosts.total, 'host', 'hosts')} failed`,
+              ]
             : []),
-          ...(item.failure?.error ? [item.failure.error] : []),
           ago(item.since),
         ],
+        ...(item.failure?.error ? { why: item.failure.error } : {}),
       };
     case 'contact':
       return {
@@ -278,11 +301,11 @@ function itemWords(item: InboxItem): { what: ReactNode; facts: string[] } {
         facts: [
           place,
           `${n?.by === 'link' ? 'signed link' : 'schedule'} of ${n?.operation.name}`,
-          n?.why ?? '',
           (n?.times ?? 1) > 1
             ? `refused ${n?.times} times, first ${ago(item.since)}`
             : ago(item.since),
         ],
+        ...(n?.why ? { why: n.why } : {}),
       };
     }
     case 'commits-lost': {
@@ -323,16 +346,16 @@ function itemWords(item: InboxItem): { what: ReactNode; facts: string[] } {
           ...(item.certificate?.names.slice(0, 1) ?? []),
           // AFS-200: why a setting saved for the restart was refused.
           ...(item.setting?.refused.map((r) => `${r.label}: ${r.why}`) ?? []),
-          // AFS-426: why the read failed, and what launches use meanwhile.
+          // AFS-426: what launches use while the read fails.
           ...(item.inventory
             ? [
-                item.inventory.error,
                 item.inventory.lastGood
                   ? `launches use its answer of ${ago(item.inventory.lastGood)}`
                   : 'it has no good answer yet: launches with it are refused',
               ]
             : []),
         ],
+        ...(item.inventory?.error ? { why: item.inventory.error } : {}),
       };
   }
 }
@@ -418,12 +441,15 @@ const pickKey = (item: InboxItem) => `${item.kind} ${item.id}`;
 
 function InboxRow({
   item,
+  first = false,
   onDone,
   onRefused,
   onGone,
   pick,
 }: {
   item: InboxItem;
+  /** AFS-621: the first thing to do: its main button is the page's one filled button. */
+  first?: boolean;
   onDone: () => void;
   /** Step or Continue was refused: what the row shows may be old. */
   onRefused?: () => void;
@@ -449,7 +475,9 @@ function InboxRow({
     },
     [],
   );
-  const { what, facts } = itemWords(item);
+  const { what, facts, why } = itemWords(item);
+  const [open, setOpen] = useState(false);
+  const whyId = useId();
   const run = item.run;
   // AFS-356 (R1E1-2): the run takes some seconds to move on: the row stays busy until it says
   // something new (or 15 s pass), instead of showing the old step as if nothing was asked.
@@ -519,7 +547,6 @@ function InboxRow({
       </Link>
     );
   };
-  // An approval's Review is the main thing to do; one's own run waiting for others is only said.
   const verbs =
     item.kind === 'paused'
       ? // Step and Continue answer the pause this row shows: with none known, its page is opened.
@@ -556,15 +583,30 @@ function InboxRow({
       <span className="inbox-what">
         <span className="inbox-title">{what}</span>
         <span className="inbox-facts">{facts.join(' · ')}</span>
+        {why && (
+          <>
+            <button
+              type="button"
+              className="link inbox-why"
+              aria-expanded={open}
+              aria-controls={whyId}
+              aria-label={`Why: ${about}`}
+              onClick={() => setOpen((o) => !o)}
+            >
+              Why <Icon name={open ? 'chevron-up' : 'chevron-down'} />
+            </button>
+            <span id={whyId} className="inbox-error mono" hidden={!open}>
+              {why}
+            </span>
+          </>
+        )}
         {error && (
           <span className="bad-text" role="alert">
             {error}
           </span>
         )}
       </span>
-      <span className="inbox-verbs">
-        {verbs.map((v, i) => verb(v, i === 0 && item.kind !== 'request'))}
-      </span>
+      <span className="inbox-verbs">{verbs.map((v, i) => verb(v, first && i === 0))}</span>
     </li>
   );
 }
@@ -693,108 +735,12 @@ export function Home({ me }: { me: User }) {
     }
   };
   const requests = box?.items.filter((i) => i.kind === 'request') ?? [];
-  // AFS-249: debug runs are said as debug runs, not "step by step".
-  const pausedWords = !today
-    ? ''
-    : today.pausedDebug === 0
-      ? `${today.paused} paused step by step`
-      : today.pausedDebug === today.paused
-        ? `${plural(today.paused, 'debug run', 'debug runs')} paused`
-        : `${today.paused} paused`;
   // AFS-356 (R1E1-7): the runs of the day the count is of (and of the workspace shown), not of
   // every day: count and list agree.
-  const dayLink = (state: string) =>
-    `/runs?${new URLSearchParams({
-      state,
-      ...(today?.since ? { since: today.since } : {}),
-      ...(shownWorkspace ? { workspace: shownWorkspace.key } : {}),
-    }).toString()}`;
-  // AFS-208: each count is a link to those runs.
-  const counts: [string, ReactNode][] = today
-    ? [
-        [
-          'well',
-          <Link key="well" to={dayLink('succeeded')}>{`${today.succeeded} went well`}</Link>,
-        ],
-        ...(today.failed
-          ? [
-              [
-                'failed',
-                <Link key="failed" to={dayLink('failed')}>{`${today.failed} failed`}</Link>,
-              ] as [string, ReactNode],
-            ]
-          : []),
-        ...(today.rejected
-          ? [
-              [
-                'rejected',
-                <Link
-                  key="rejected"
-                  to={dayLink('rejected')}
-                >{`${today.rejected} not approved`}</Link>,
-              ] as [string, ReactNode],
-            ]
-          : []),
-        ...(today.cancelled
-          ? [
-              [
-                'stopped',
-                <Link key="stopped" to={dayLink('cancelled')}>{`${today.cancelled} stopped`}</Link>,
-              ] as [string, ReactNode],
-            ]
-          : []),
-        // AFS-417: one count of the runs not ended, as the Runs page's Not ended lists them; the
-        // ones that wait for someone are named inside it.
-        ...(today.going + today.waiting + today.paused
-          ? [
-              [
-                'going',
-                <Fragment key="going">
-                  <Link
-                    to={dayLink('going')}
-                  >{`${today.going + today.waiting + today.paused} not ended`}</Link>
-                  {today.waiting || today.paused ? ' (' : ''}
-                  {today.waiting ? (
-                    <Link to={dayLink('waiting')}>
-                      {`${today.waiting} ${today.waiting === 1 ? 'waits' : 'wait'} for a decision`}
-                    </Link>
-                  ) : null}
-                  {today.waiting && today.paused ? ', ' : ''}
-                  {today.paused ? <Link to={dayLink('paused')}>{pausedWords}</Link> : null}
-                  {today.waiting || today.paused ? ')' : ''}
-                </Fragment>,
-              ] as [string, ReactNode],
-            ]
-          : []),
-      ]
-    : [];
-  // AFS-208: each count is a link to those runs; the totals live in the stat cards right below.
-  const summary =
-    box &&
-    today &&
-    (today.runs ? (
-      <>
-        Today{shownWorkspace ? ` in ${shownWorkspace.name}` : ''}:{' '}
-        {counts.map(([k, c], i) => (
-          <Fragment key={k}>
-            {i ? ' · ' : ''}
-            {c}
-          </Fragment>
-        ))}
-      </>
-    ) : shownWorkspace ? (
-      `No run yet today in ${shownWorkspace.name}.`
-    ) : (
-      'No run yet today.'
-    ));
-  // How long a run has waited for this person: a draft or the certificate does not wait so.
-  const oldest = needs
-    .filter((i) =>
-      ['approval', 'paused', 'failed', 'contact', 'twice', 'not-launched', 'commits-lost'].includes(
-        i.kind,
-      ),
-    )
-    .reduce<string | undefined>((o, i) => (!o || i.since < o ? i.since : o), undefined);
+  const dayRuns = `/runs?${new URLSearchParams({
+    ...(today?.since ? { since: today.since } : {}),
+    ...(shownWorkspace ? { workspace: shownWorkspace.key } : {}),
+  }).toString()}`;
   const week = box?.week;
   const runners = box?.runners;
   const first = me.name.split(/\s+/)[0] || me.name;
@@ -828,12 +774,8 @@ export function Home({ me }: { me: User }) {
     .filter(Boolean)
     .join(', ');
   const workspaceOf = (run: Run) => at.get(run.project)?.workspace.name;
-  const head = (lead?: ReactNode) => (
-    <PageHead
-      help="inbox-and-navigation.md"
-      title={`${greeting(new Date().getHours())}, ${first}`}
-      lead={lead}
-    >
+  const head = () => (
+    <PageHead help="inbox-and-navigation.md" title={`${greeting(new Date().getHours())}, ${first}`}>
       {/* AFS-212: the inbox spans workspaces; this narrows it to one, kept in the address. */}
       <WorkspaceFilter workspaces={workspaces.data ?? []} chosen={chosen} />
     </PageHead>
@@ -919,10 +861,11 @@ export function Home({ me }: { me: User }) {
               </div>
             )}
             <ul className={canRead.length ? 'inbox-items picks' : 'inbox-items'}>
-              {needs.map((item) => (
+              {needs.map((item, i) => (
                 <InboxRow
                   key={`${item.kind}:${item.id}`}
                   item={item}
+                  first={i === 0}
                   onDone={() => {
                     inbox.reload();
                     // The row may go (the run went on to its end): the focus goes to the list.
@@ -1057,13 +1000,15 @@ export function Home({ me }: { me: User }) {
 
   return (
     <div className="home inbox" ref={setPage}>
-      {head(summary || undefined)}
+      {head()}
       <Loading state={inbox} />
       {box && today && week && runners && (
         <ul className="inbox-numbers" aria-label="The day in numbers">
           <li>
             <span className="label">Runs today</span>
-            <span className="number">{today.runs}</span>
+            <span className="number">
+              {today.runs ? <Link to={dayRuns}>{today.runs}</Link> : 0}
+            </span>
             <span className="sub">
               {today.real} real · {today.check} check
             </span>
@@ -1077,13 +1022,6 @@ export function Home({ me }: { me: User }) {
               {week.ended
                 ? `${week.succeeded} of ${plural(week.ended, 'run', 'runs')}`
                 : 'no run ended'}
-            </span>
-          </li>
-          <li>
-            <span className="label">Needs you</span>
-            <span className={box.count ? 'number warn-text' : 'number'}>{box.count}</span>
-            <span className="sub">
-              {oldest ? `oldest ${span(oldest)}` : box.count ? 'listed below' : 'nothing waits'}
             </span>
           </li>
           <li>

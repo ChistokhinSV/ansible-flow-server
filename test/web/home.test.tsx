@@ -168,21 +168,7 @@ afterEach(() => {
 });
 
 describe('home, the inbox', () => {
-  it('one not decided in time is not said to be rejected (AFS-575)', async () => {
-    routes = {
-      ...PROJECTS,
-      'GET /session': () => ({ body: dana }),
-      'GET /runs?limit=100': () => ({ body: [run(1, 'failed')] }),
-      'GET /approvals': () => ({ body: [] }),
-      'GET /inbox': () => ({ body: inbox([], { today: day({ runs: 1, real: 1, rejected: 1 }) }) }),
-    };
-    render(<App />);
-    expect(
-      (await screen.findByRole('link', { name: '1 not approved' })).getAttribute('href'),
-    ).toContain('rejected');
-  });
-
-  it('greets, says the day in a sentence and four numbers, and lists what needs you with what you may do', async () => {
+  it('greets, says the day in three numbers, and lists what needs you with what you may do', async () => {
     const stepped: unknown[] = [];
     routes = {
       ...PROJECTS,
@@ -214,26 +200,18 @@ describe('home, the inbox', () => {
     };
     render(<App />);
     await screen.findByRole('heading', { name: /, Dana$/ });
-    const lead = await screen.findByText(
-      (_, el) => el?.tagName === 'P' && !!el.textContent?.startsWith('Today:'),
-    );
-    expect(lead.textContent).toBe(
-      'Today: 2 went well · 1 failed · 2 not ended (1 waits for a decision, 1 paused step by step)',
-    );
-    // AFS-208: each count is a link to those runs.
-    // AFS-356 (R1E1-7): of today only, as the count is.
-    expect(within(lead).getByRole('link', { name: '1 failed' }).getAttribute('href')).toBe(
-      '/runs?state=failed&since=2026-12-08T00%3A00%3A00.000Z',
-    );
-    const numbers = screen.getByRole('list', { name: 'The day in numbers' });
+    const numbers = await screen.findByRole('list', { name: 'The day in numbers' });
     expect([...numbers.querySelectorAll('li')].map((li) => li.textContent)).toEqual([
       'Runs today53 real · 2 check',
       'Went well, 7 days94%47 of 50 runs',
-      'Needs you5oldest 25 min',
       'Runners1 of 4busy · nothing queued',
     ]);
+    // AFS-356 (R1E1-7): the number opens those runs, of today only.
+    expect(within(numbers).getByRole('link', { name: '5' }).getAttribute('href')).toBe(
+      '/runs?since=2026-12-08T00%3A00%3A00.000Z',
+    );
     const needs = screen
-      .getByRole('heading', { name: /^Needs you/ })
+      .getByRole('heading', { name: 'Needs you 5' })
       .closest('section') as HTMLElement;
     const rows = [...needs.querySelectorAll('.inbox-items:not(.quiet) > li')];
     // A decision first, then one's own runs, then the rest.
@@ -254,7 +232,21 @@ describe('home, the inbox', () => {
     expect(link(/^Run again: Firewall firmware upgrade #7/)).toBe('/runs/r7?again=1');
     expect(link(/^Open draft/)).toBe('/w/lab/core/flow/flows/fw.flow.yaml?edit=1');
     expect(link(/^Replace/)).toBe('/admin/certificate');
-    expect(rows[2]?.textContent).toContain('sw-edge-01: connection timed out');
+    // AFS-621: one filled button on the page, the first item's.
+    expect(
+      [...document.querySelectorAll('main .primary')].map((b) => b.getAttribute('aria-label')),
+    ).toEqual(['Review: Firewall firmware upgrade #3']);
+    // The raw error is not in the row until asked for, and its button says whether it is open.
+    const raw = within(rows[2] as HTMLElement).getByText('sw-edge-01: connection timed out');
+    expect(raw.hidden).toBe(true);
+    const why = within(rows[2] as HTMLElement).getByRole('button', {
+      name: 'Why: Firewall firmware upgrade #7',
+    });
+    expect(why.getAttribute('aria-expanded')).toBe('false');
+    expect(why.getAttribute('aria-controls')).toBe(raw.id);
+    fireEvent.click(why);
+    expect(why.getAttribute('aria-expanded')).toBe('true');
+    expect(raw.hidden).toBe(false);
     expect(rows[4]?.textContent).toContain('the flow changed since it began');
     expect(rows[4]?.textContent).toContain('Mia Ortega edited it too');
     expect(rows[1]?.textContent).toContain('stops by itself in 59 min');
@@ -299,6 +291,8 @@ describe('home, the inbox', () => {
     const inboxLink = within(work).getByRole('link', { name: /^Inbox/ });
     expect(inboxLink.getAttribute('aria-current')).toBe('page');
     await waitFor(() => expect(inboxLink.textContent).toBe('Inbox5'));
+    // The heading says how many: the menu shows it here, and does not say it a second time.
+    expect(inboxLink.getAttribute('aria-label')).toBe('Inbox');
     const build = screen.getByRole('navigation', { name: 'Build' });
     expect(
       within(build).getByRole('button', { name: 'Workspace: Network team, change' }),
@@ -504,12 +498,11 @@ describe('home, the inbox', () => {
         'li',
       ) as HTMLElement;
     const schedule = await row('At three');
-    // AFS-575: "nothing waits" is not said beside two that do.
-    const needs = screen.getByText('Needs you', { selector: '.label' }).closest('li');
-    expect(needs?.textContent).toMatch(/oldest 3 h/);
     expect(schedule.textContent).toMatch(
-      /schedule of Nightly backup · The flow has 1 error · refused 4 times, first /,
+      /At three did not run.*schedule of Nightly backup · refused 4 times, first /,
     );
+    fireEvent.click(within(schedule).getByRole('button', { name: /^Why: / }));
+    expect(within(schedule).getByText('The flow has 1 error').hidden).toBe(false);
     expect(within(schedule).getByRole('link').getAttribute('href')).toBe(
       '/w/lab/core/launch/op1/schedules',
     );
@@ -630,17 +623,11 @@ describe('home, the inbox', () => {
       name: 'Workspace',
     })) as HTMLSelectElement;
     expect(filter.value).toBe('');
-    await screen.findByText(
-      (_, el) => el?.tagName === 'P' && el.textContent === 'No run yet today.',
-    );
     fireEvent.change(filter, { target: { value: 'lab' } });
     expect(window.location.pathname + window.location.search).toBe('/?workspace=lab');
-    await screen.findByText(
-      (_, el) => el?.tagName === 'P' && el.textContent === 'Today in Lab: 1 went well',
-    );
-    expect(asked).toContain('GET /inbox?workspace=lab');
+    await vi.waitFor(() => expect(asked).toContain('GET /inbox?workspace=lab'));
     // AFS-366 (R3E1-4): the runners are the server's, said so on a narrowed page.
-    const tiles = screen.getByRole('list', { name: 'The day in numbers' });
+    const tiles = await screen.findByRole('list', { name: 'The day in numbers' });
     expect(within(tiles).getByText(/busy · nothing queued · whole server/)).toBeTruthy();
     const recent = screen
       .getByRole('heading', { name: 'Latest runs' })
@@ -754,7 +741,7 @@ describe('home, the inbox', () => {
       'GET /inbox': () => ({ body: inbox([]) }),
     };
     render(<App />);
-    await screen.findByText('No run yet today.');
+    await screen.findByText('Nothing runs now.');
     expect(await screen.findByText('Nothing needs you.')).toBeTruthy();
     expect(screen.queryByRole('heading', { name: 'Launch again' })).toBeNull();
 
@@ -767,36 +754,12 @@ describe('home, the inbox', () => {
       'GET /workspaces': () => ({ body: [] }),
     };
     render(<App />);
-    await screen.findByText('No run yet today.');
+    await screen.findByText('Nothing runs now.');
     expect(screen.queryByRole('combobox', { name: 'Workspace' })).toBeNull();
     // AFS-135: workspaces may exist that this person has no access to.
     expect(
       screen.getByText(/You have no access to a workspace yet: ask an administrator/),
     ).toBeTruthy();
-  });
-
-  it('counts paused runs as paused, not as going (AFS-205), and debug runs as debug runs (AFS-249)', async () => {
-    routes = {
-      'GET /session': () => ({ body: dana }),
-      'GET /runs?limit=100': () => ({ body: [] }),
-      'GET /approvals': () => ({ body: [] }),
-      'GET /inbox': () => ({
-        body: inbox([], { today: day({ runs: 3, going: 1, paused: 2, pausedDebug: 2 }) }),
-      }),
-      'GET /workspaces': () => ({ body: [] }),
-    };
-    render(<App />);
-    const line = await screen.findByText(
-      (_, el) => el?.tagName === 'P' && !!el.textContent?.includes('debug runs paused'),
-    );
-    expect(line.textContent).toBe('Today: 0 went well · 3 not ended (2 debug runs paused)');
-    // AFS-417: the count is of every run not ended, as the Runs page's Not ended lists them.
-    expect(within(line).getByRole('link', { name: '3 not ended' }).getAttribute('href')).toBe(
-      '/runs?state=going',
-    );
-    expect(
-      within(line).getByRole('link', { name: '2 debug runs paused' }).getAttribute('href'),
-    ).toBe('/runs?state=paused');
   });
 });
 

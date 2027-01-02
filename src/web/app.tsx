@@ -52,7 +52,7 @@ import { personShown, showPerson, watchPerson } from './person';
 import { type Reach, reachOf } from './reach';
 import { RefusedNotice } from './refusedNotice';
 import { ROLE_FOLDER, RoleEditPage } from './roleEdit';
-import { Link, match, mayLeave, navigate, usePath } from './router';
+import { Link, match, mayLeave, navigate, usePath, useSearch } from './router';
 import { RunPage, RunsPage } from './runs';
 import { listenForSaveKey } from './saveKey';
 import { SearchBox } from './search';
@@ -668,13 +668,15 @@ interface MenuLink {
   count?: number;
   /** What the count is, in words ("2 waiting for you"). */
   counted?: string;
+  /** AFS-621: the page shown says that count itself: the menu shows it, and does not say it again. */
+  said?: boolean;
   /** AFS-226: something waits for you; `fresh` since you last looked (it ripples). */
   dot?: { fresh: boolean; stamp: string } | undefined;
 }
 
 /** AFS-226: a counted link's name: "Approvals, 1 waiting for you", and ", new" while it ripples. */
 const linkName = (i: MenuLink) =>
-  i.count ? `${i.label}, ${i.counted}${i.dot?.fresh ? ', new' : ''}` : i.label;
+  i.count && !i.said ? `${i.label}, ${i.counted}${i.dot?.fresh ? ', new' : ''}` : i.label;
 
 /**
  * The side menu (AFS-274, ADR-0039 §10): Work (across every workspace you may see), Build (in the
@@ -818,6 +820,7 @@ function Side({
   const counts = inbox.data?.counts;
   const newest = inbox.data?.newest;
   const [seen, setSeen] = useState(() => keptSeen(me.login));
+  const search = useSearch();
   // AFS-409: Inbox is at / when it is the home, else at /inbox.
   const inboxAt = reach?.home === 'operations' ? '/inbox' : '/';
   const looking = path === inboxAt || path === '/approvals';
@@ -852,6 +855,8 @@ function Side({
           current: path === inboxAt,
           count: needs,
           counted: `${needs} ${needs === 1 ? 'needs' : 'need'} you`,
+          // Narrowed to a workspace, the page counts that one's only.
+          said: path === inboxAt && !new URLSearchParams(search).get('workspace'),
           dot: inboxDot,
         },
         { to: '/runs', icon: 'runs', label: 'Runs', current: /^\/runs(\/|$)/.test(path) },

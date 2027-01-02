@@ -13,6 +13,7 @@ All notable changes to Ansible Flow Server.
 - **Approvals**: **Approve…** and **Reject…** stay in sight at the bottom of the window while you read what is asked, on a computer as on a phone. On a laptop a run that waits for your decision opens with it beside the canvas.
 - **Runs and flows**: the canvas has more room. The panel under it starts folded to its tabs: it opens at the first output of a debug run, and when another run fails. The menu starts as icons on the pages of a flow and a run. What you fold or open yourself stays as you left it: a pause no longer opens a side bar you keep folded.
 - **Step-by-step and debug runs** have the same toolbar over the canvas and the same keys: `F8` Continue or Pause, `F10` Step, `Shift+F5` Stop, on the page and on the canvas. **Continue** is the filled button. `F5` still continues a debug run. The flow's page has the toolbar for a step-by-step run too. What the run waits for, until when, and who may go on is in the line under the canvas.
+- **Inbox** is calmer: how many items need you is said once, in the heading, only the first item has a filled button, and a row says in plain words what happened. **Why** opens the error as it was given. The line of the day's totals is gone; **Runs today** opens the runs of the day.
 - **Menu**: folded to icons, all of it fits a laptop's window, with the button that unfolds it.
 
 ### Fixed

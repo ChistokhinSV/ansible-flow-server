@@ -6135,7 +6135,7 @@ button.primary.real:hover:not(:disabled) {
   background: color-mix(in srgb, var(--mode-real) 85%, var(--fg));
 }
 
-/* AFS-212 (ADR-0039 §9): Home is an inbox. Four numbers, what needs you with what you may do
+/* AFS-212 (ADR-0039 §9): Home is an inbox. Three numbers, what needs you with what you may do
    about it, and beside it what runs now and what you may launch again. */
 .inbox-numbers {
   list-style: none;
@@ -6290,6 +6290,29 @@ button.primary.real:hover:not(:disabled) {
   color: var(--muted);
   overflow-wrap: anywhere;
 }
+/* AFS-621: the error as it was given, opened on a click. */
+.inbox-what > .inbox-why {
+  align-self: flex-start;
+  padding-left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  font-size: 13px;
+}
+.inbox-why .icon {
+  width: 12px;
+  height: 12px;
+}
+.inbox-error {
+  font-size: 12px;
+  color: var(--fg2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.inbox-error[hidden] {
+  display: none;
+}
 .inbox-verbs {
   display: flex;
   flex-wrap: wrap;
@@ -6335,6 +6358,9 @@ button.primary.real:hover:not(:disabled) {
   }
   .inbox-numbers {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .inbox-numbers li:last-child {
+    grid-column: 1 / -1;
   }
   .inbox .page-head {
     flex-wrap: wrap;

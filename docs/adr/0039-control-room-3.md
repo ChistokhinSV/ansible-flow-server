@@ -148,6 +148,15 @@ The glyph is decoration: the word stays the accessible text.
 - **Across workspaces,** as the whole Work group (§10): it lists what needs you in every workspace
   you may see, each item names its workspace, and its count on the menu covers them all.
 
+**Amended by AFS-621: a calmer inbox.** The count stood in the menu, in a number and in the heading,
+up to seven buttons were filled, and rows printed errors as Ansible gave them. Now:
+
+- The heading says how many; the sentence and that number are gone. Above the list stay three
+  numbers: runs today (a link to them), went well in 7 days, runners. On this page the menu's badge
+  is for the eye only, so a screen reader hears the count once.
+- Only the first item's main button is filled.
+- A row says in plain words what happened. **Why** opens the error as it was given.
+
 ### 10. The menu (S1, AFS-274)
 
 - **A workspace switcher** heads the Build group. It scopes that group only.
